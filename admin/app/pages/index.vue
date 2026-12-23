@@ -84,6 +84,7 @@ const views = [{ key: 'blocks', label: '色块' }, { key: 'list', label: '清单
 // —— 色块 ——
 const orders = useDayOrders(() => businessDate.value, onlyStaff)
 const floor = useStaffFloor()
+const { kinds: itemKinds } = useItemKinds()
 
 function minutesOf(value: string | undefined, fallback: number) {
   const [hour, minute] = (value ?? '').split(':').map(Number)
@@ -102,6 +103,7 @@ const blocks = computed(() => {
     open: orders.open.value,
     settled: orders.settled.value,
     durations: orders.durations.value,
+    kinds: itemKinds.value,
     staff: mine && me.value ? [{ id: mine, name: me.value.staff.name }] : [...people, ...orders.staff.list.value.filter(person => orders.settled.value.some(order => order.items.some(item => item.positions.some(position => position.staff_id === person.id))) && !people.some(row => row.id === person.id))],
     hours: { open: minutesOf(hours?.open, 600), close: minutesOf(hours?.close, 1320) },
     customerName: orders.customerName,

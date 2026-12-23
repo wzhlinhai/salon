@@ -9,6 +9,7 @@ definePageMeta({ permission: REPORT_PERMISSIONS, title: '报表', workbench: tru
 
 const api = useApi()
 const { can } = useMe()
+const { kinds: itemKinds, load: loadItemKinds } = useItemKinds()
 const visible = computed(() => reportCatalog.filter(r => can(r.permission)))
 
 const REPORT_GROUPS: { key: string, label: string, keys: string[] }[] = [
@@ -48,11 +49,13 @@ const ready = ref(false)
 const PER_BATCH = 6
 
 async function loadParts(current: () => boolean) {
+  // 颜色先到，再按颜色分钱。
+  await loadItemKinds()
   const todo = days.value.filter(day => day.revenue > 0).map(day => day.day).reverse()
   for (let i = 0; i < todo.length; i += PER_BATCH) {
     const got = await Promise.all(todo.slice(i, i + PER_BATCH).map(async (day) => {
       const { data } = await api.POST('/api/ops/get_item_report', { body: { from: day, to: day } })
-      return [day, data && moneyByKind(data.rows)] as const
+      return [day, data && moneyByKind(data.rows, itemKinds.value)] as const
     }))
     if (!current()) return
     const parts = new Map(got)

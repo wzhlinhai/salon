@@ -14,7 +14,7 @@ import (
 
 const createItem = `-- name: CreateItem :one
 INSERT INTO items (tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, kind, duration_minutes, bookable, category_id)
-VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id
+VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id, color
 `
 
 type CreateItemParams struct {
@@ -61,6 +61,7 @@ func (q *Queries) CreateItem(ctx context.Context, arg CreateItemParams) (Item, e
 		&i.DurationMinutes,
 		&i.Bookable,
 		&i.CategoryID,
+		&i.Color,
 	)
 	return i, err
 }
@@ -179,7 +180,7 @@ func (q *Queries) GetItemCategories(ctx context.Context, arg GetItemCategoriesPa
 }
 
 const getItems = `-- name: GetItems :many
-SELECT id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id FROM items WHERE store_id=$1 AND id=ANY($2::uuid[])
+SELECT id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id, color FROM items WHERE store_id=$1 AND id=ANY($2::uuid[])
 `
 
 type GetItemsParams struct {
@@ -211,6 +212,7 @@ func (q *Queries) GetItems(ctx context.Context, arg GetItemsParams) ([]Item, err
 			&i.DurationMinutes,
 			&i.Bookable,
 			&i.CategoryID,
+			&i.Color,
 		); err != nil {
 			return nil, err
 		}
@@ -394,7 +396,7 @@ func (q *Queries) ListItemPositions(ctx context.Context, arg ListItemPositionsPa
 }
 
 const listItems = `-- name: ListItems :many
-SELECT id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id FROM items WHERE store_id = $1 ORDER BY active DESC, created_at, id
+SELECT id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id, color FROM items WHERE store_id = $1 ORDER BY active DESC, created_at, id
 `
 
 func (q *Queries) ListItems(ctx context.Context, storeID uuid.UUID) ([]Item, error) {
@@ -421,6 +423,48 @@ func (q *Queries) ListItems(ctx context.Context, storeID uuid.UUID) ([]Item, err
 			&i.DurationMinutes,
 			&i.Bookable,
 			&i.CategoryID,
+			&i.Color,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listServiceItemColors = `-- name: ListServiceItemColors :many
+SELECT i.id, i.name, i.duration_minutes, i.color, c.name AS category_name
+FROM items i LEFT JOIN item_categories c ON c.id = i.category_id AND c.store_id = i.store_id
+WHERE i.store_id = $1 AND i.kind = 'service'
+ORDER BY i.active DESC, i.created_at, i.id
+`
+
+type ListServiceItemColorsRow struct {
+	ID              uuid.UUID
+	Name            string
+	DurationMinutes int32
+	Color           *string
+	CategoryName    *string
+}
+
+func (q *Queries) ListServiceItemColors(ctx context.Context, storeID uuid.UUID) ([]ListServiceItemColorsRow, error) {
+	rows, err := q.db.Query(ctx, listServiceItemColors, storeID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListServiceItemColorsRow
+	for rows.Next() {
+		var i ListServiceItemColorsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.DurationMinutes,
+			&i.Color,
+			&i.CategoryName,
 		); err != nil {
 			return nil, err
 		}
@@ -433,7 +477,7 @@ func (q *Queries) ListItems(ctx context.Context, storeID uuid.UUID) ([]Item, err
 }
 
 const lockItem = `-- name: LockItem :one
-SELECT id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id FROM items WHERE store_id = $1 AND id = $2 FOR NO KEY UPDATE
+SELECT id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id, color FROM items WHERE store_id = $1 AND id = $2 FOR NO KEY UPDATE
 `
 
 type LockItemParams struct {
@@ -460,6 +504,7 @@ func (q *Queries) LockItem(ctx context.Context, arg LockItemParams) (Item, error
 		&i.DurationMinutes,
 		&i.Bookable,
 		&i.CategoryID,
+		&i.Color,
 	)
 	return i, err
 }
@@ -488,8 +533,47 @@ func (q *Queries) LockItemCategory(ctx context.Context, arg LockItemCategoryPara
 	return i, err
 }
 
+const setItemBasics = `-- name: SetItemBasics :one
+UPDATE items SET duration_minutes = $3, color = $4 WHERE store_id = $1 AND id = $2 RETURNING id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id, color
+`
+
+type SetItemBasicsParams struct {
+	StoreID         uuid.UUID
+	ID              uuid.UUID
+	DurationMinutes int32
+	Color           *string
+}
+
+func (q *Queries) SetItemBasics(ctx context.Context, arg SetItemBasicsParams) (Item, error) {
+	row := q.db.QueryRow(ctx, setItemBasics,
+		arg.StoreID,
+		arg.ID,
+		arg.DurationMinutes,
+		arg.Color,
+	)
+	var i Item
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.StoreID,
+		&i.Name,
+		&i.Price,
+		&i.Discountable,
+		&i.LaborFeeAmount,
+		&i.LaborFeePercent,
+		&i.Active,
+		&i.CreatedAt,
+		&i.Kind,
+		&i.DurationMinutes,
+		&i.Bookable,
+		&i.CategoryID,
+		&i.Color,
+	)
+	return i, err
+}
+
 const shareItem = `-- name: ShareItem :one
-SELECT id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id FROM items WHERE store_id=$1 AND id=$2 FOR SHARE
+SELECT id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id, color FROM items WHERE store_id=$1 AND id=$2 FOR SHARE
 `
 
 type ShareItemParams struct {
@@ -515,6 +599,7 @@ func (q *Queries) ShareItem(ctx context.Context, arg ShareItemParams) (Item, err
 		&i.DurationMinutes,
 		&i.Bookable,
 		&i.CategoryID,
+		&i.Color,
 	)
 	return i, err
 }
@@ -545,7 +630,7 @@ func (q *Queries) ShareItemCategory(ctx context.Context, arg ShareItemCategoryPa
 
 const updateItem = `-- name: UpdateItem :one
 UPDATE items SET name=$2, price=$3, discountable=$4, labor_fee_amount=$5, labor_fee_percent=$6, active=$7, kind=$8, duration_minutes=$9, bookable=$10, category_id=$11
-WHERE id=$1 RETURNING id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id
+WHERE id=$1 RETURNING id, tenant_id, store_id, name, price, discountable, labor_fee_amount, labor_fee_percent, active, created_at, kind, duration_minutes, bookable, category_id, color
 `
 
 type UpdateItemParams struct {
@@ -592,6 +677,7 @@ func (q *Queries) UpdateItem(ctx context.Context, arg UpdateItemParams) (Item, e
 		&i.DurationMinutes,
 		&i.Bookable,
 		&i.CategoryID,
+		&i.Color,
 	)
 	return i, err
 }

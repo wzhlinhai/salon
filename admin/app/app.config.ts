@@ -95,11 +95,11 @@ export default defineAppConfig({
     modal: {
       slots: {
         content: 'divide-y-0 sm:max-w-[480px]',
-        header: 'min-h-0 px-7 pt-7 pb-0 sm:px-7',
+        header: 'min-h-0 shrink-0 px-7 pt-7 pb-0 sm:px-7',
         title: 'font-display text-figure font-extrabold text-highlighted',
-        description: 'mt-1 text-meta text-muted',
+        description: 'mt-1 pe-8 text-meta text-muted',
         body: 'px-7 py-5 sm:px-7 sm:py-5',
-        footer: 'justify-end gap-2 px-7 pt-2 pb-6 sm:px-7',
+        footer: 'shrink-0 justify-end gap-2 px-7 pt-2 pb-6 sm:px-7',
         close: 'top-6 end-6 size-7 min-h-0 p-0 justify-center rounded-md text-muted hover:bg-elevated hover:text-default focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-primary'
       },
       variants: {

@@ -47,6 +47,15 @@ async function loadTimes() {
   if (r.data) times.value = new Map(r.data.rows.map(row => [row.item_id, row.times]))
 }
 
+// 「今天」的色块按颜色和时长画：这两样没定的先提出来，一个弹窗里补完。
+const { unsure, load: loadKinds } = useItemKinds()
+const basics = useTemplateRef('basics')
+const services = computed(() => items.value.filter(i => i.active && i.kind === 'service'))
+const missing = computed(() => [
+  { count: services.value.filter(i => !i.duration_minutes).length, text: '没填时长，按半小时画' },
+  { count: services.value.filter(i => unsure.value.has(i.id)).length, text: '颜色还没定' }
+].filter(part => part.count).map(part => `${part.count} 个${part.text}`).join('；'))
+
 onMounted(() => {
   load()
   loadTimes()
@@ -134,7 +143,7 @@ async function save() {
     if (result.data) {
       open.value = false
       toast.add({ title: `${verb}项目「${body.name}」，开单和预约都能选`, color: 'success' })
-      await load()
+      await Promise.all([load(), loadKinds()])
     } else toast.add({ title: errorText(result.error), color: 'error' })
   })
 }
@@ -150,17 +159,21 @@ const matches = (item: Item) => {
 }
 const inactive = computed(() => items.value.filter(i => !i.active && matches(i)))
 
-const groups = computed(() => {
+// 在用的项目按类别分组。
+function grouped(keep: (item: Item, category: string) => boolean) {
   const order = new Map(categories.value.map((c, index) => [c.id, index]))
   const map = new Map<string, { key: string, name: string, rank: number, items: Item[] }>()
   for (const item of items.value) {
     const key = item.category?.id ?? 'none'
-    if (!item.active || !matches(item) || (tab.value !== 'all' && tab.value !== key)) continue
+    if (!keep(item, key)) continue
     if (!map.has(key)) map.set(key, { key, name: item.category?.name ?? '未归类', rank: order.get(key) ?? Number.MAX_SAFE_INTEGER, items: [] })
     map.get(key)!.items.push(item)
   }
   return [...map.values()].sort((a, b) => a.rank - b.rank)
-})
+}
+
+const groups = computed(() => grouped((item, key) => item.active && matches(item) && (tab.value === 'all' || tab.value === key)))
+const serviceGroups = computed(() => grouped(item => item.active && item.kind === 'service'))
 
 // 页签：全部 + 有在用项目的类别。
 const tabs = computed(() => {
@@ -180,7 +193,7 @@ watch(tabs, (list) => {
 function itemMeta(item: Item) {
   const count = times.value.get(item.id)
   return [
-    item.duration_minutes ? `约 ${item.duration_minutes} 分钟` : '',
+    item.duration_minutes ? `约 ${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '',
     ...item.level_prices.map(l => `${levelNames.value.get(l.level_id) ?? '级别'} ${yuan(l.price)}`),
     item.kind === 'goods' ? '卖品' : '',
     item.kind === 'service' && !item.bookable ? '不能预约' : '',
@@ -193,10 +206,15 @@ function itemMeta(item: Item) {
 <template>
   <div class="space-y-4">
     <PageActions>
+      <UButton v-if="services.length && !missing" color="neutral" variant="outline" @click="basics?.start()">颜色和时长</UButton>
       <PrimaryAction>
         <UButton @click="openEditor(null)">新建项目</UButton>
       </PrimaryAction>
     </PageActions>
+    <div v-if="missing" class="flex flex-wrap items-center gap-2 rounded-card bg-notice px-4 py-2 text-sm text-default" role="status" data-testid="items-missing">
+      <span class="me-auto">{{ missing }}</span>
+      <UButton size="sm" color="neutral" variant="outline" @click="basics?.start()">一起补上</UButton>
+    </div>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
       <ViewTabs v-model="tab" :items="tabs" label="项目类别" />
       <UInput v-model="search" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
@@ -214,13 +232,13 @@ function itemMeta(item: Item) {
             class="-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-3 rounded-card px-3 py-3 text-start hover:bg-hover"
             @click="openEditor(item)"
           >
-            <ItemMark :names="[item.name]" :goods="item.kind === 'goods'" class="sm:hidden" />
+            <ItemMark :ids="[item.id]" :goods="item.kind === 'goods'" class="sm:hidden" />
             <span class="block min-w-0 flex-1 sm:w-56 sm:flex-none">
               <span class="block font-medium">{{ item.name }}</span>
               <span v-if="itemMeta(item)" class="block truncate text-meta text-muted">{{ itemMeta(item) }}</span>
             </span>
             <!-- 颜色是哪类项目，长度是做多久（一分钟一个像素，最长画四小时）。 -->
-            <span class="flex min-w-0 flex-1 overflow-hidden max-sm:hidden"><ItemMark :names="[item.name]" :goods="item.kind === 'goods'" :minutes="Math.min(item.duration_minutes, 240)" /></span>
+            <span class="flex min-w-0 flex-1 overflow-hidden max-sm:hidden"><ItemMark :ids="[item.id]" :goods="item.kind === 'goods'" :minutes="item.duration_minutes ? Math.min(item.duration_minutes, 240) : undefined" /></span>
             <!-- 价钱就是标准价（页面说明里写了），每行不再重复「标准价」三个字。 -->
             <span class="block shrink-0 text-right tabular-nums" :class="zeroText(item.price) ? 'text-dimmed' : ''">{{ yuan(item.price) }}</span>
           </button>
@@ -246,6 +264,7 @@ function itemMeta(item: Item) {
         </button>
       </div>
     </section>
+    <ItemBasicsModal ref="basics" :groups="serviceGroups" @saved="load()" />
     <FormModal v-model:open="open" :title="editing ? '编辑项目' : '新建项目'" :ui="{ content: 'sm:max-w-[600px]' }" submit-label="保存" :loading="saving" @submit="save">
       <UFormField label="项目名称"><UInput v-model="name" aria-label="项目名称" :maxlength="40" class="w-full" /></UFormField>
       <AliasField v-model="aliases" placeholder="例如：大波浪" />

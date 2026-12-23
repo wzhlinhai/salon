@@ -2724,6 +2724,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/list_item_colors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出本店全部服务项目的颜色类别（剪、染、烫、护理）及归类是否有把握 */
+        post: operations["list_item_colors"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/list_items": {
         parameters: {
             query?: never;
@@ -4231,6 +4248,23 @@ export interface paths {
         put?: never;
         /** 设置项目的别名（整组替换），别名按门店在项目里唯一 */
         post: operations["set_item_aliases"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/set_item_basics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 批量设置服务项目的时长和颜色类别，整批同成功或同失败 */
+        post: operations["set_item_basics"];
         delete?: never;
         options?: never;
         head?: never;
@@ -8443,6 +8477,19 @@ export interface components {
             positions: components["schemas"]["ItemPosition"][];
             price: string;
         };
+        ItemBasicsInput: {
+            /**
+             * @description 颜色类别，不填为不改；只能给服务项目设置
+             * @enum {string}
+             */
+            color?: "cut" | "dye" | "perm" | "care";
+            /**
+             * Format: int64
+             * @description 一次服务的分钟数，不填为不改
+             */
+            duration_minutes?: number;
+            id: string;
+        };
         ItemCategory: {
             active: boolean;
             id: string;
@@ -8463,6 +8510,19 @@ export interface components {
         ItemCategoryRef: {
             id: string;
             name: string;
+        };
+        ItemColor: {
+            /**
+             * @description 店里选过的颜色类别，没选过时按类别名和项目名推断
+             * @enum {string}
+             */
+            color: "cut" | "dye" | "perm" | "care";
+            item_id: string;
+            /** @description 店里选过或推断有把握为 true；为 false 时建议店里确认 */
+            sure: boolean;
+        };
+        ItemColorList: {
+            items: components["schemas"]["ItemColor"][];
         };
         ItemList: {
             items: components["schemas"]["Item"][];
@@ -10719,6 +10779,9 @@ export interface components {
             /** @description 项目的全部别名；和正式名称一样的不存，空数组表示清空 */
             aliases: string[];
             id: string;
+        };
+        SetItemBasicsInput: {
+            items: components["schemas"]["ItemBasicsInput"][];
         };
         SetOrderItemStaffInput: {
             order_id: string;
@@ -16995,6 +17058,39 @@ export interface operations {
             };
         };
     };
+    list_item_colors: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListItemsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemColorList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     list_items: {
         parameters: {
             query?: never;
@@ -19919,6 +20015,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Item"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    set_item_basics: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetItemBasicsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ItemColorList"];
                 };
             };
             /** @description Error */

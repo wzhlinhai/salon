@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { components } from '../../app/utils/api'
-import { blockPath, colorDay, itemKind, segmentsOf, serviceProgress, type ColorDayInput, moneyByKind } from '../../app/utils/colorDay'
+import { blockPath, colorDay, kindOf, segmentsOf, serviceProgress, type ColorDayInput, moneyByKind } from '../../app/utils/colorDay'
 
 type Appointment = components['schemas']['Appointment']
 type Walkin = components['schemas']['WalkinOccupancyView']
@@ -28,21 +28,20 @@ function order(patch: Partial<Order> = {}): Order {
 
 function build(patch: Partial<ColorDayInput> = {}) {
   return colorDay({
-    day: DAY, now: Date.parse(at('14:30')), entries: [], walkIns: [], open: [], settled: [], durations: { i1: 45, i2: 120 },
+    day: DAY, now: Date.parse(at('14:30')), entries: [], walkIns: [], open: [], settled: [], durations: { i1: 45, i2: 120 }, kinds: { i1: 'cut', i2: 'dye', i3: 'care' },
     staff: [lin, zhou], hours: { open: 600, close: 1320 }, customerName: () => '江宁', unnamed: '未留姓名的顾客', ...patch
   })
 }
 
-describe('itemKind', () => {
-  it('按项目名归到四类，认不出的算剪吹', () => {
-    expect(['剪发', '洗吹', '全头染发', '挑染', '纹理烫', '头皮护理', '染后护理', '烫后发膜', '造型'].map(itemKind))
-      .toEqual(['cut', 'cut', 'dye', 'dye', 'perm', 'care', 'care', 'care', 'cut'])
+describe('kindOf', () => {
+  it('按项目 id 查，查不到的先算剪吹', () => {
+    expect([kindOf({ i1: 'care' }, 'i1'), kindOf({ i1: 'care' }, 'i9'), kindOf({}, undefined)]).toEqual(['care', 'cut', 'cut'])
   })
 })
 
 describe('segmentsOf', () => {
   it('按时长分段，外形跟最长的那段走，没有项目时整块算剪吹', () => {
-    const { kind, segments } = segmentsOf([{ name: '剪发', minutes: 30 }, { name: '全头染发', minutes: 90 }])
+    const { kind, segments } = segmentsOf([{ kind: 'cut', minutes: 30 }, { kind: 'dye', minutes: 90 }])
     expect(kind).toBe('dye')
     expect(segments).toEqual([{ kind: 'cut', share: 0.25 }, { kind: 'dye', share: 0.75 }])
     expect(segmentsOf([]).segments).toEqual([{ kind: 'cut', share: 1 }])
@@ -93,6 +92,11 @@ describe('colorDay', () => {
     expect(blocks[0]).toMatchObject({ kind: 'dye', items: ['全头染发'], amount: '100.00' })
   })
 
+  it('颜色看项目归在哪类，不看名字', () => {
+    const entry = appointment({ items: [{ item_id: 'i3', name: '业内顶级修护', duration_minutes: 60, position: 1 }] as Appointment['items'] })
+    expect(build({ entries: [entry] }).columns[0]!.blocks[0]!.kind).toBe('care')
+  })
+
   it('散客两个人做：各人一块，只算自己做的项目', () => {
     const items = [
       { item_id: 'i1', item_name: '剪发', removed_at: null, positions: [{ staff_id: 's1' }] },
@@ -140,10 +144,10 @@ describe('blockPath', () => {
 describe('moneyByKind', () => {
   it('同类项目合成一段，卖品单列，冲减成负数的不画', () => {
     expect(moneyByKind([
-      { item_name: '剪发', item_kind: 'service', paid: '88.00' },
-      { item_name: '女士剪发', item_kind: 'service', paid: '128.00' },
-      { item_name: '全头染发', item_kind: 'service', paid: '-468.00' },
-      { item_name: '护发精油', item_kind: 'goods', paid: '99.00' }
-    ])).toEqual([{ kind: 'cut', value: 216 }, { kind: 'goods', value: 99 }])
+      { item_id: 'i1', item_kind: 'service', paid: '88.00' },
+      { item_id: 'i9', item_kind: 'service', paid: '128.00' },
+      { item_id: 'i2', item_kind: 'service', paid: '-468.00' },
+      { item_id: 'g1', item_kind: 'goods', paid: '99.00' }
+    ], { i1: 'cut', i2: 'dye' })).toEqual([{ kind: 'cut', value: 216 }, { kind: 'goods', value: 99 }])
   })
 })

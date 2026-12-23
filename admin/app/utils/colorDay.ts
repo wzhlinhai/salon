@@ -8,16 +8,16 @@ type Appointment = components['schemas']['Appointment']
 type Walkin = components['schemas']['WalkinOccupancyView']
 type Order = components['schemas']['Order']
 
-// 四类项目：剪吹、染、烫、护理。店里的项目名字各起各的，按名字里的字归类；认不出的都算剪吹。
+// 四类项目：剪吹、染、烫、护理。每个项目是哪类由后端给（见 useItemKinds），这里按 id 查。
 export type ItemKind = 'cut' | 'dye' | 'perm' | 'care'
 export const ITEM_KINDS: ItemKind[] = ['cut', 'dye', 'perm', 'care']
 export const ITEM_KIND_LABELS: Record<ItemKind, string> = { cut: '剪吹', dye: '染发', perm: '烫发', care: '护理' }
 
-export function itemKind(name: string): ItemKind {
-  if (/护理|护发|发膜|头皮|养发|头疗|SPA/i.test(name)) return 'care'
-  if (/烫|拉直/.test(name)) return 'perm'
-  if (/染|漂|挑色/.test(name)) return 'dye'
-  return 'cut'
+export type ItemKinds = Record<string, ItemKind>
+
+// 还没读到、或是刚新建的项目，先按剪吹画。
+export function kindOf(kinds: ItemKinds, id: string | undefined): ItemKind {
+  return (id && kinds[id]) || 'cut'
 }
 
 export type BlockState = 'done' | 'serving' | 'late' | 'waiting' | 'pending' | 'missed' | 'hold'
@@ -73,6 +73,8 @@ export interface ColorDayInput {
   settled: Order[]
   // 项目时长（分钟），按 item_id
   durations: Record<string, number>
+  // 项目是哪一类，按 item_id
+  kinds: ItemKinds
   // 没事也要有一列的人，按这个顺序排
   staff: { id: string, name: string }[]
   hours: { open: number, close: number }
@@ -80,7 +82,8 @@ export interface ColorDayInput {
   unnamed: string
 }
 
-const DEFAULT_MINUTES = 30
+// 没填时长的项目按半小时画。
+export const DEFAULT_MINUTES = 30
 
 // 做到哪儿了：按已过时间占整段的比例，超时的是 100。
 export function serviceProgress(startsAt: string, endsAt: string, now: number) {
@@ -99,12 +102,9 @@ function appointmentState(entry: Appointment, now: number): BlockState {
   return entry.status === 'pending' ? 'pending' : 'waiting'
 }
 
-export function segmentsOf(items: { name: string, minutes: number }[]) {
+export function segmentsOf(items: { kind: ItemKind, minutes: number }[]) {
   const totals = new Map<ItemKind, number>()
-  for (const item of items) {
-    const kind = itemKind(item.name)
-    totals.set(kind, (totals.get(kind) ?? 0) + (item.minutes || DEFAULT_MINUTES))
-  }
+  for (const { kind, minutes } of items) totals.set(kind, (totals.get(kind) ?? 0) + (minutes || DEFAULT_MINUTES))
   if (!totals.size) return { kind: 'cut' as ItemKind, segments: [{ kind: 'cut' as ItemKind, share: 1 }] }
   const sum = [...totals.values()].reduce((a, b) => a + b, 0)
   const segments = [...totals].map(([kind, minutes]) => ({ kind, share: minutes / sum }))
@@ -114,7 +114,7 @@ export function segmentsOf(items: { name: string, minutes: number }[]) {
 const liveItems = (order: Order) => order.items.filter(item => !item.removed_at)
 
 export function colorDay(input: ColorDayInput): ColorDay {
-  const { day, now, entries, walkIns, durations } = input
+  const { day, now, entries, walkIns, durations, kinds } = input
   // 钟点按营业日那天的 0 点起算；做到后半夜的算 24 点以后，不折回到最上面。
   const minutesOf = (at: string | number) => {
     const clock = storeClock(at)
@@ -130,14 +130,14 @@ export function colorDay(input: ColorDayInput): ColorDay {
     const order = orderId ? orders.get(orderId) : undefined
     if (!order) return null
     const own = liveItems(order).filter(item => item.positions.some(position => position.staff_id === staffId))
-    return (own.length ? own : liveItems(order)).map(item => ({ name: item.item_name, minutes: durations[item.item_id] ?? 0 }))
+    return (own.length ? own : liveItems(order)).map(item => ({ name: item.item_name, kind: kindOf(kinds, item.item_id), minutes: durations[item.item_id] ?? 0 }))
   }
   const amountOf = (orderId: string | null) => {
     const order = orderId ? orders.get(orderId) : undefined
     return order ? (order.status === 'open' ? order.receivable : order.net) : null
   }
 
-  type Raw = Omit<DayBlock, 'lane' | 'lanes' | 'kind' | 'segments' | 'items'> & { parts: { name: string, minutes: number }[] }
+  type Raw = Omit<DayBlock, 'lane' | 'lanes' | 'kind' | 'segments' | 'items'> & { parts: { name: string, kind: ItemKind, minutes: number }[] }
   const raw: Raw[] = []
   const add = (block: Omit<Raw, 'start' | 'end'>) => {
     const start = minutesOf(block.startsAt)
@@ -152,7 +152,7 @@ export function colorDay(input: ColorDayInput): ColorDay {
       key: entry.id,
       staffId: entry.staff.id,
       title: entry.kind === 'block' ? entry.note || '占位' : entry.customer?.name || input.unnamed,
-      parts: orderItems(entry.order_id, entry.staff.id) ?? entry.items.map(item => ({ name: item.name, minutes: item.duration_minutes })),
+      parts: orderItems(entry.order_id, entry.staff.id) ?? entry.items.map(item => ({ name: item.name, kind: kindOf(kinds, item.item_id), minutes: item.duration_minutes })),
       state: appointmentState(entry, now),
       startsAt: entry.starts_at,
       endsAt: entry.ends_at,
@@ -287,10 +287,10 @@ export type MoneyKind = ItemKind | 'goods'
 export const MONEY_KINDS: MoneyKind[] = [...ITEM_KINDS, 'goods']
 export const MONEY_KIND_LABELS: Record<MoneyKind, string> = { ...ITEM_KIND_LABELS, goods: '卖品' }
 
-export function moneyByKind(rows: { item_name: string, item_kind: string, paid: string }[]) {
+export function moneyByKind(rows: { item_id: string, item_kind: string, paid: string }[], kinds: ItemKinds) {
   const sums = new Map<MoneyKind, number>()
   for (const row of rows) {
-    const kind = row.item_kind === 'goods' ? 'goods' : itemKind(row.item_name)
+    const kind = row.item_kind === 'goods' ? 'goods' : kindOf(kinds, row.item_id)
     sums.set(kind, (sums.get(kind) ?? 0) + Number(row.paid))
   }
   return MONEY_KINDS.map(kind => ({ kind, value: sums.get(kind) ?? 0 })).filter(part => part.value > 0)

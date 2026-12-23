@@ -640,7 +640,7 @@ onBeforeUnmount(() => {
                 <EmptyState v-else-if="!lastVisit" title="还没有服务记录" />
                 <div v-else class="box space-y-3">
                   <p class="text-meta text-muted tabular-nums">{{ shortDate(lastVisit.date) }} · {{ weekdayOf(lastVisit.date) }}<template v-if="lastVisit.staff"> · {{ lastVisit.staff }}</template></p>
-                  <p class="figure flex items-center gap-2"><ItemMark :names="lastVisit.items.map(item => item.item.name)" />{{ lastVisit.items.map(item => item.item.name).join(' · ') }}</p>
+                  <p class="figure flex items-center gap-2"><ItemMark :ids="lastVisit.items.map(item => item.item.id)" />{{ lastVisit.items.map(item => item.item.name).join(' · ') }}</p>
                   <div v-for="item in lastVisit.items" :key="item.order_item_id" class="space-y-2" :data-record-item="item.order_item_id">
                     <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
                     <template v-else>
@@ -664,7 +664,7 @@ onBeforeUnmount(() => {
                   <div v-for="visit in visits.slice(1)" :key="visit.orderID" data-testid="customer-visit" class="group/row grid grid-cols-[5rem_minmax(0,1fr)] gap-3 py-2 text-sm">
                     <span class="text-meta text-muted tabular-nums">{{ shortDate(visit.date) }}</span>
                     <div class="min-w-0 space-y-1">
-                      <p class="flex items-center gap-2"><ItemMark :names="visit.items.map(item => item.item.name)" /><span>{{ visit.items.map(item => item.item.name).join(' · ') }}<span v-if="visit.staff" class="text-muted"> · {{ visit.staff }}</span></span></p>
+                      <p class="flex items-center gap-2"><ItemMark :ids="visit.items.map(item => item.item.id)" /><span>{{ visit.items.map(item => item.item.name).join(' · ') }}<span v-if="visit.staff" class="text-muted"> · {{ visit.staff }}</span></span></p>
                       <p v-for="item in visit.items.filter(i => i.record?.formula)" :key="item.order_item_id" class="truncate text-meta text-muted" :title="item.record!.formula!">{{ isFormulaService(item) ? '配方' : '记录' }} {{ item.record!.formula }}</p>
                       <template v-for="item in visit.items" :key="item.order_item_id">
                         <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" class="mt-2" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
