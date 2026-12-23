@@ -1,8 +1,9 @@
 // 控件高两档（DESIGN.md「档位」）：xs、sm 紧凑 28，md、lg、xl 常规 36。电脑上用鼠标点，36 够了；收银、开单这类站着点的地方在平板上
 // 由 main.css 的 pointer: coarse 撑到 44，不靠在电脑上也画成 44。
+// 跳转用的按钮渲染成 <a>，main.css 那条只管 <button>，所以按钮这里自己也写上触屏 44。
 // 按钮的 md、lg、xl 完全一样；输入框和下拉的 lg、xl 只是字大一号（text-base），高度一样，同一行里的按钮和输入框等高。按钮和下拉用 min-h，内容折行时能撑高；输入框单行，直接定高。
-const compact = 'min-h-7 py-0.5 px-2 text-meta gap-1'
-const regular = 'min-h-9 py-1 px-3 text-sm gap-2'
+const compact = 'min-h-7 pointer-coarse:min-h-11 py-0.5 px-2 text-meta gap-1'
+const regular = 'min-h-9 pointer-coarse:min-h-11 py-1 px-3 text-sm gap-2'
 const sizes = { xs: { base: compact }, sm: { base: compact }, md: { base: regular }, lg: { base: regular }, xl: { base: regular } }
 const fieldSizes = {
   xs: { base: 'h-7 py-0 px-2 text-meta gap-1' },
@@ -22,8 +23,8 @@ const pickerSizes = {
 const numberSizes = Object.fromEntries(Object.entries(fieldSizes).map(([k, v]) => [k, v.base]))
 // 只放图标的方形按钮：宽高相等，跟着三档走。
 const squares = [
-  { size: ['xs', 'sm'], square: true, class: 'size-7 min-h-0 p-0 justify-center' },
-  { size: ['md', 'lg', 'xl'], square: true, class: 'size-9 min-h-0 p-0 justify-center' }
+  { size: ['xs', 'sm'], square: true, class: 'size-7 min-h-0 pointer-coarse:min-w-11 p-0 justify-center' },
+  { size: ['md', 'lg', 'xl'], square: true, class: 'size-9 min-h-0 pointer-coarse:min-w-11 p-0 justify-center' }
 ]
 
 const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'subtle' as const], class: 'outline-primary/15 focus-visible:outline-3' }

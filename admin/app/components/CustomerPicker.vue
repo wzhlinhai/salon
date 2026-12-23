@@ -5,10 +5,10 @@ import { scanIntent, scanQuery } from '~/utils/scanInput'
 
 // 顾客搜索与选择：
 // - mode="identify"（默认，开单弹窗）：搜名字、手机号或尾号，只找到一位直接选上，找不到当场建档。
-// - mode="list"（代约弹窗）：按姓名/手机号列出候选人，点击选中。
+// - mode="list"（约时间弹窗）：按姓名/手机号列出候选人，点击选中；没有这位就点「新顾客」（create，带上刚才找的字）。
 type Customer = components['schemas']['Customer']
 const props = withDefaults(defineProps<{ mode?: 'identify' | 'list' }>(), { mode: 'identify' })
-const emit = defineEmits<{ picked: [customer: Customer], cancel: [] }>()
+const emit = defineEmits<{ picked: [customer: Customer], cancel: [], create: [query: string] }>()
 
 const api = useApi()
 const { can } = useMe()
@@ -38,6 +38,7 @@ async function search() {
     await searchAction.post(
       () => api.POST('/api/ops/search_customers', { body: { query: query.value, limit: 10 } }),
       (data) => {
+        searched.value = query.value.trim()
         matches.value = data.items
       }
     )
@@ -63,20 +64,25 @@ function create() {
   createOpen.value = true
 }
 
-defineExpose({ reset })
+defineExpose({ query, reset })
 </script>
 
 <template>
   <div v-if="mode === 'list'" class="space-y-2">
     <div class="flex gap-2">
       <UInput v-model="query" aria-label="搜索顾客" placeholder="姓名或手机号" class="flex-1" @keydown.enter="!isImeKey($event) && search()" />
-      <UButton :loading="loading" color="neutral" variant="soft" @click="search">搜索</UButton>
+      <UButton :loading="loading" color="neutral" variant="outline" @click="search">查找</UButton>
     </div>
     <div v-if="matches.length" class="-mx-2" data-customer-results>
       <button v-for="customer in matches" :key="customer.id" type="button" class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary" @click="emit('picked', customer)">
         <span class="min-w-0 flex-1 truncate">{{ customerLabel(customer) }}</span>
         <span v-if="customer.phone" class="shrink-0 text-muted tabular-nums">{{ customer.phone }}</span>
       </button>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <!-- empty-state-exempt: 搜索没对上的一句状态，旁边紧跟新顾客 -->
+      <span v-if="searched && !matches.length" class="text-meta text-muted">没有找到「{{ searched }}」</span>
+      <UButton size="sm" color="neutral" variant="outline" icon="i-lucide-plus" @click="emit('create', query.trim())">新顾客</UButton>
     </div>
   </div>
   <div v-else class="space-y-2" data-testid="customer-picker">

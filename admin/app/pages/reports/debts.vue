@@ -170,9 +170,9 @@ const rows = computed(() => summary.value
             <tfoot class="font-semibold">
               <tr class="border-y border-default" data-testid="debt-totals">
                 <th scope="row" class="px-3 py-2 text-left">合计</th>
-                <td class="px-3 text-right" data-col="amount">{{ yuan(summary.amount) }}</td>
-                <td class="px-3 text-right" data-col="repaid">{{ yuan(summary.repaid) }}</td>
-                <td class="px-3 text-right" data-col="outstanding">{{ yuan(summary.outstanding) }}</td>
+                <td class="px-3 text-right" data-col="amount">{{ yuanCell(summary.amount) }}</td>
+                <td class="px-3 text-right" data-col="repaid">{{ yuanCell(summary.repaid) }}</td>
+                <td class="px-3 text-right" data-col="outstanding">{{ yuanCell(summary.outstanding) }}</td>
               </tr>
             </tfoot>
           </table>

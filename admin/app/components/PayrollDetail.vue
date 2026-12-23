@@ -45,7 +45,7 @@ async function remove() {
 }
 
 function signed(amount: string) {
-  return amount.startsWith('-') ? amount : `+${amount}`
+  return amount.startsWith('-') ? yuanFixed(amount) : `+${yuanFixed(amount)}`
 }
 
 defineExpose({ reloadAdjustments: adjustments.reload })
@@ -57,11 +57,11 @@ onMounted(() => Promise.all([commissions.reload(), adjustments.reload()]))
     <section>
       <h2 class="sec">提成明细</h2>
       <div data-testid="commission-totals" class="mb-3 grid grid-cols-2 gap-2 text-sm">
-        <p v-for="t in totals" :key="t.source" class="rounded-md bg-elevated px-3 py-2"><span class="text-muted">{{ commissionSourceNames[t.source] }}</span> <span class="font-medium tabular-nums">{{ t.amount }}</span></p>
+        <p v-for="t in totals" :key="t.source" class="rounded-md bg-elevated px-3 py-2"><span class="text-muted">{{ commissionSourceNames[t.source] }}</span> <span class="font-medium tabular-nums">{{ yuanFixed(t.amount) }}</span></p>
       </div>
       <div class="box overflow-hidden p-0">
         <div v-for="c in commissions.items.value" :key="c.id" class="border-t border-default px-3 py-2 text-sm first:border-t-0" data-testid="payroll-commission">
-          <p class="flex items-center gap-2"><span class="tabular-nums">{{ c.business_date }} · {{ commissionSourceNames[c.source] }} · {{ c.amount }}</span><span v-if="c.reversal" class="tag bg-tag-gray">冲回</span></p>
+          <p class="flex items-center gap-2"><span class="tabular-nums">{{ c.business_date }} · {{ commissionSourceNames[c.source] }} · {{ yuanFixed(c.amount) }}</span><span v-if="c.reversal" class="tag bg-tag-gray">冲回</span></p>
           <p class="text-meta text-muted">{{ commissionExplanation(c) }}</p>
         </div>
         <EmptyState v-if="!commissions.loading.value && !commissions.items.value.length" class="px-3" title="本月还没有提成" />

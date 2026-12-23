@@ -543,8 +543,27 @@ const booking = reactive({
 const bookingEndError = computed(() => endTimeError(booking.start_time, booking.end_time))
 const selectedCustomer = ref<Customer | null>(null)
 const customerPicker = useTemplateRef('customerPicker')
+// 先找老顾客，点了「新顾客」才出姓名、手机号两格：一上来就给空格，容易给老顾客再建一份档案。
+const newCustomer = ref(false)
+// 找了人却没选定时不让约：搜索框里的名字不会跟着预约存下来。
+const customerBlocked = computed(() => !selectedCustomer.value && !newCustomer.value && customerPicker.value?.query.trim() ? '先选一位顾客，或点「新顾客」' : '')
+// 从「新建预约」按钮来的叫「新建预约」，点时间格选「代约」来的叫「代约」。
+const bookingTitle = ref('代约')
 
-function openBooking(staffID: string, time: string) {
+function startNewCustomer(query: string) {
+  const isPhone = scanIntent(query) === 'phone'
+  booking.customer_name = isPhone ? '' : query
+  booking.customer_phone = isPhone ? scanQuery(query) : ''
+  newCustomer.value = true
+}
+
+function findCustomer() {
+  newCustomer.value = false
+  booking.customer_name = ''
+  booking.customer_phone = ''
+}
+
+function openBooking(staffID: string, time: string, title = '代约') {
   bookingEditor.begin(() => {
     bookingDay.value = day.value
     Object.assign(booking, {
@@ -556,7 +575,9 @@ function openBooking(staffID: string, time: string) {
       customer_phone: '',
       note: ''
     })
+    bookingTitle.value = title
     selectedCustomer.value = null
+    newCustomer.value = false
     customerPicker.value?.reset()
     itemQuery.value = ''
   })
@@ -577,7 +598,7 @@ function newBooking() {
     if (now.day !== day.value || next > closeMinutes.value - SLOT_MINUTES) day.value = addDays(day.value, 1)
     else minutes = next
   }
-  openBooking(first.value, clockText(minutes))
+  openBooking(first.value, clockText(minutes), '新建预约')
 }
 
 // 这天一个有效预约都没有时，网格上浮一句提示，告诉人从哪儿开始。
@@ -589,6 +610,7 @@ const toggleItem = (itemID: string, value: boolean | 'indeterminate') => {
 }
 const pickCustomer = (customer: Customer) => {
   selectedCustomer.value = customer
+  newCustomer.value = false
   booking.customer_name = ''
   booking.customer_phone = ''
 }
@@ -952,7 +974,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
             </div>
           </div>
         </div>
-        <div v-for="(person, index) in staffColumns" :key="person.id" class="w-40 shrink-0 grow border-default" :class="index ? 'border-l' : ''" :data-staff-column="person.id">
+        <div v-for="(person, index) in staffColumns" :key="person.id" class="w-32 shrink-0 grow border-default" :class="index ? 'border-l' : ''" :data-staff-column="person.id">
           <div class="sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-default bg-white px-2" :title="person.name" data-testid="booking-column-head">
             <span class="min-w-0 truncate text-sm font-medium">{{ staffOptionLabel(person) }}</span>
             <span class="ms-auto shrink-0 text-meta text-muted tabular-nums">{{ bookedCount.get(person.id) ?? 0 }} 约</span>
@@ -1037,7 +1059,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       </template>
     </UModal>
 
-    <FormModal v-model:open="bookingOpen" title="代约" :description="formDescription(bookingDay)" submit-label="约上" :loading="bookingSaving" @submit="saveBooking">
+    <FormModal v-model:open="bookingOpen" :title="bookingTitle" :description="formDescription(bookingDay)" submit-label="约上" :loading="bookingSaving" :blocked="customerBlocked" @submit="saveBooking">
       <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="activeStaffItems" aria-label="发型师" class="w-full" /></UFormField>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
@@ -1067,12 +1089,13 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
           <p class="min-w-0 flex-1 truncate text-sm"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums"> · {{ selectedCustomer.phone }}</span></p>
           <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" @click="selectedCustomer = null">换一位</UButton>
         </div>
+        <CustomerPicker v-else-if="!newCustomer" ref="customerPicker" mode="list" @picked="pickCustomer" @create="startNewCustomer" />
         <div v-else class="space-y-2">
-          <CustomerPicker ref="customerPicker" mode="list" @picked="pickCustomer" />
           <div class="grid grid-cols-2 gap-2">
-            <UInput v-model="booking.customer_name" aria-label="姓名" placeholder="新顾客姓名" class="w-full" />
+            <UInput v-model="booking.customer_name" autofocus aria-label="姓名" placeholder="新顾客姓名" class="w-full" />
             <UInput v-model="booking.customer_phone" aria-label="手机号" placeholder="新顾客手机号" inputmode="tel" class="w-full" />
           </div>
+          <UButton size="sm" color="neutral" variant="ghost" @click="findCustomer">找老顾客</UButton>
         </div>
       </UFormField>
       <UFormField label="备注"><UInput v-model="booking.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // 营业报表：先一段话说结论（和上一段同长时间比），折线看走势，明细表一天或一月一行、新的在上，末行合计。
-// 表格没竖线、金额不带 .00、0 写成 —；整段时间都是 0 的收款方式和附加列不出现。合计行直接用接口的 totals，不在前端再加一遍。
+// 表格没竖线、金额两位小数、0 写成 —；整段时间都是 0 的收款方式和附加列不出现。合计行直接用接口的 totals，不在前端再加一遍。
 import type { components } from '~/utils/api'
 
 definePageMeta({ permission: 'report.view', title: '营业报表', description: '实收不含办卡充值；撤单在撤单那天冲回。' })
@@ -179,11 +179,11 @@ const chart = computed(() => ({
             <tfoot class="font-semibold">
               <tr class="border-y border-default" data-testid="business-totals">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left">合计</th>
-                <td class="px-3 text-right whitespace-nowrap" data-col="service_revenue">{{ yuan(report.totals.service_revenue) }}</td>
-                <td v-for="c in onSiteColumns" :key="c.method" class="px-3 text-right whitespace-nowrap" :data-col="c.method">{{ yuan(methodAmount(report.totals.on_site, c.method)) }}</td>
-                <td v-for="c in nonSiteColumns" :key="c.method" class="px-3 text-right whitespace-nowrap" :data-col="c.method">{{ yuan(methodAmount(report.totals.non_site, c.method)) }}</td>
-                <td v-for="c in extraColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :data-col="c.key">{{ yuan(report.totals[c.key]) }}</td>
-                <td class="px-3 text-right whitespace-nowrap" data-col="sales_revenue">{{ yuan(report.totals.sales_revenue) }}</td>
+                <td class="px-3 text-right whitespace-nowrap" data-col="service_revenue">{{ yuanCell(report.totals.service_revenue) }}</td>
+                <td v-for="c in onSiteColumns" :key="c.method" class="px-3 text-right whitespace-nowrap" :data-col="c.method">{{ yuanCell(methodAmount(report.totals.on_site, c.method)) }}</td>
+                <td v-for="c in nonSiteColumns" :key="c.method" class="px-3 text-right whitespace-nowrap" :data-col="c.method">{{ yuanCell(methodAmount(report.totals.non_site, c.method)) }}</td>
+                <td v-for="c in extraColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :data-col="c.key">{{ yuanCell(report.totals[c.key]) }}</td>
+                <td class="px-3 text-right whitespace-nowrap" data-col="sales_revenue">{{ yuanCell(report.totals.sales_revenue) }}</td>
                 <td class="px-3 text-right" data-col="guest_total">{{ formatGuest(report.totals.guest_total) }}</td>
                 <td class="px-3 text-right" data-col="checkout_count">{{ report.totals.checkout_count }}</td>
                 <td v-if="report.totals.void_count" class="px-3 text-right" data-col="void_count">{{ report.totals.void_count }}</td>

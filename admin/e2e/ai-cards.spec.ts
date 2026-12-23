@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 import { mockSimpleAiChat, sayToAi } from './fixtures/aiMock'
 import { seedCheckedOutOrder } from './fixtures/seed'
 import { loginOwner } from './fixtures/ui'
+import { yuanFixed } from '../app/utils/money'
 import { shownDay } from './helpers'
 
 // AI 的结果卡片（工单 #616，ADR-0020）：AI 查了报表或顾客，回答里只带「查了什么」（op 和参数），
@@ -57,7 +58,7 @@ test('问营业额：回答下面出现报表卡片，和营业报表页用同�
   await card.getByRole('link', { name: '打开营业报表' }).click()
   await expect(page).toHaveURL(new RegExp(`/reports/business\\?g=day&from=${day}&to=${day}$`))
   const pageRevenue = ((await (await pageData).json()) as { totals: { service_revenue: string } }).totals.service_revenue
-  await expect(page.getByTestId('business-totals').locator('[data-col="service_revenue"]')).toHaveText(yuanText(pageRevenue))
+  await expect(page.getByTestId('business-totals').locator('[data-col="service_revenue"]')).toHaveText(yuanFixed(pageRevenue))
 })
 
 test('问顾客：顾客卡片显示真名并能打开档案；前端不认识的卡片不画', async ({ page }) => {

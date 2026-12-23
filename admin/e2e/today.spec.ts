@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { checkoutOrder, openOrder, seedShop } from './fixtures/seed'
 import { loginOwner, payWith, stubPrint } from './fixtures/ui'
-import { cash } from './helpers'
+import { api, cash } from './helpers'
 
 // 今天的色块、一位客人、这个月：三个铺满的画面。库里可能还有别的用例的客人，所以都按本用例的顾客名找。
 
@@ -91,4 +91,56 @@ test('这个月：每天一根色柱，默认看最近一天，左右键换天',
     await expect(bars.nth(count - 2)).toHaveAttribute('aria-pressed', 'true')
     await expect(bars.nth(count - 2)).toBeFocused()
   }
+})
+
+test('今天：没人约也没人来时，画布上写明白并给去预约的按钮，人名和钟点还在', async ({ page }) => {
+  const { token, staff, position } = await seedShop('空档')
+  // 首页只给选了岗位的员工画列。
+  await api(token, 'update_staff', { staff_id: staff.id, name: staff.name, number: staff.name.slice('发型师'.length), position_id: position.id })
+  // 库里有别的用例的单和预约，读回来的清单一律换成空的。
+  for (const op of ['list_orders', 'list_open_orders', 'list_appointments', 'list_walk_ins']) {
+    await page.route(`**/api/ops/${op}`, async (route) => {
+      const response = await route.fetch()
+      const json = await response.json()
+      for (const key of Object.keys(json)) if (Array.isArray(json[key])) json[key] = []
+      await route.fulfill({ response, json })
+    })
+  }
+  await loginOwner(page, '/?view=blocks')
+  const empty = page.getByTestId('day-canvas').locator('..').getByTestId('empty-state')
+  await expect(empty).toContainText('今天还没有预约，也没有客人在店')
+  await expect(page.getByTestId('day-block')).toHaveCount(0)
+  await expect(page.getByTestId('day-canvas')).toContainText(staff.name)
+  await empty.getByRole('link', { name: '去预约', exact: true }).click()
+  await expect(page).toHaveURL('/bookings')
+
+  // 有员工但都没选岗位：说清楚缺什么；名单读不到时不下这个结论。
+  await page.route('**/api/ops/get_staff_floor', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), staff: [] } })
+  })
+  await page.goto('/?view=blocks')
+  await expect(empty).toContainText('还没有选好岗位的发型师')
+  await expect(empty.getByRole('link', { name: '去员工页', exact: true })).toBeVisible()
+  await page.unroute('**/api/ops/get_staff_floor')
+  await page.route('**/api/ops/get_staff_floor', route => route.abort())
+  await page.reload()
+  await expect(empty).toContainText('今天还没有预约，也没有客人在店')
+})
+
+test.describe('触屏', () => {
+  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
+
+  test('这个月：一天一根的柱子不被撑宽，互相不盖住，点哪天就是哪天', async ({ page }) => {
+    await loginOwner(page, '/reports')
+    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
+    const bars = page.getByTestId('month-columns').getByRole('button')
+    await expect(bars.first()).toBeVisible()
+    const boxes = await bars.evaluateAll(all => all.map(el => el.getBoundingClientRect().toJSON() as DOMRect))
+    for (const [i, box] of boxes.entries()) {
+      if (i) expect(box.left).toBeGreaterThanOrEqual(boxes[i - 1]!.right - 0.5)
+    }
+    await bars.first().tap()
+    await expect(page.getByTestId('month-day')).toContainText(/\d+\/1(?!\d)/)
+  })
 })

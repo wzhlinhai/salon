@@ -112,9 +112,16 @@ const blocks = computed(() => {
 })
 
 // 单、预约、在岗一起重读：钟每走一分钟、AI 改了东西、收了款都来一次。
+// 读完过一次才说「今天还没有」，免得刚打开闪一下。
+const drawn = ref(false)
+const nothingYet = computed(() => drawn.value && blocks.value.columns.every(column => !column.blocks.length))
+// 首页只给选了岗位的员工画列。名单没读到（断网、没有看轮牌的权限）时不下这个结论。
+const noStylist = computed(() => !!floor.floor.value && !blocks.value.columns.length)
+
 async function refresh() {
-  if (view.value !== 'blocks') return
+  if (view.value !== 'blocks' || !businessDate.value) return
   await Promise.all([orders.load(), floor.load()])
+  drawn.value = true
 }
 
 watch([businessDate, day.now, view], () => void refresh())
@@ -196,13 +203,13 @@ onMounted(retrySettings)
       <div class="flex min-w-0 flex-wrap items-baseline gap-x-5 max-sm:flex-col">
         <h1 data-testid="home-greeting" class="text-title whitespace-nowrap max-sm:text-lead">{{ dayTitle }}</h1>
         <p class="flex items-baseline gap-4 text-base text-muted tabular-nums max-sm:text-meta">
-          <NuxtLink v-if="totals" to="/reports/business" class="hover:underline" data-testid="home-today">
+          <NuxtLink v-if="totals" to="/reports/business" class="tap-area hover:underline" data-testid="home-today">
             <template v-if="Number(totals.guest_total) || Number(totals.service_revenue)">结了 {{ formatGuest(totals.guest_total) }} 位，实收 <span class="font-semibold text-default">{{ yuan(totals.service_revenue) }}</span></template>
             <template v-else>还没有结账</template>
           </NuxtLink>
           <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
           <span v-if="!wholeStore && todayClockIn" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
-          <NuxtLink v-if="view === 'blocks' && revisitsLeft" :to="{ query: { view: 'list' } }" class="font-semibold text-default hover:underline" data-testid="home-revisits-left">{{ revisitsLeft }} 位要回访</NuxtLink>
+          <NuxtLink v-if="view === 'blocks' && revisitsLeft" :to="{ query: { view: 'list' } }" class="tap-area font-semibold text-default hover:underline" data-testid="home-revisits-left">{{ revisitsLeft }} 位要回访</NuxtLink>
         </p>
       </div>
       <div class="ms-auto flex items-center gap-3">
@@ -213,7 +220,7 @@ onMounted(retrySettings)
             :key="option.key"
             :to="{ query: { view: option.key } }"
             replace
-            class="inline-flex min-h-7 items-center rounded-md px-3 pointer-coarse:min-h-9"
+            class="inline-flex min-h-7 items-center rounded-md px-3 pointer-coarse:min-h-11"
             :class="view === option.key ? 'bg-page font-semibold shadow-line' : 'text-muted hover:text-default'"
             :aria-current="view === option.key ? 'true' : undefined"
           >{{ option.label }}</NuxtLink>
@@ -227,7 +234,14 @@ onMounted(retrySettings)
     <template v-if="view === 'blocks'">
       <LoadError v-if="settingsError || day.failed.value" class="mx-4 sm:mx-8" title="今日安排加载失败" :hint="settingsError || day.failed.value" @retry="settingsError ? retrySettings() : day.load()" />
       <ListSkeleton v-else-if="!day.loaded.value" :rows="6" class="mx-4 sm:mx-8" />
-      <DayCanvas v-else :inert="!!picked" class="min-h-0 flex-1" :day="blocks" :status-of="id => floor.statusOf(id)" @open="openBlock" />
+      <DayCanvas v-else :inert="!!picked" class="min-h-0 flex-1" :day="blocks" :status-of="id => floor.statusOf(id)" @open="openBlock">
+        <!-- 一块都没有时（还没人约、没人来，或没有选好岗位的发型师），浮一张纸条说清楚、给下一步；底下的人名和钟点照样看得到。 -->
+        <EmptyState v-if="nothingYet" :title="noStylist ? '还没有选好岗位的发型师，今天也没有客人' : wholeStore ? '今天还没有预约，也没有客人在店' : '我今天还没有预约，手上也没有客人'" :hint="noStylist ? '到「员工」添加发型师，给每人选好岗位' : '开了单或约了人，这里就有色块'" class="rounded-card bg-page px-5 py-4 shadow-lift">
+          <UButton v-if="noStylist && can('staff.manage')" to="/staff" color="neutral" variant="outline">去员工页</UButton>
+          <UButton v-if="!noStylist" to="/bookings" color="neutral" variant="outline">去预约</UButton>
+          <UButton v-if="!noStylist && can('queue.operate')" to="/rotation" color="neutral" variant="ghost">去轮牌</UButton>
+        </EmptyState>
+      </DayCanvas>
     </template>
     <div v-else :inert="!!picked" class="grid gap-10 px-4 pt-6 pb-16 sm:px-8 lg:has-[>aside>*]:grid-cols-[minmax(0,1fr)_20rem]">
       <div class="flex min-w-0 flex-col gap-8">
