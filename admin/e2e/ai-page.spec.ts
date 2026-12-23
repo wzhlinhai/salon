@@ -53,7 +53,9 @@ test('跟 AI 说话时拼音选字按回车不发送，选完再按才发', asyn
 test('收银台只在 AI 改了单时重新取单，改轮牌不取', async ({ page }) => {
   let done = [action(['rotation'])]
   await mockActions(page, () => done)
-  const loaded = page.waitForResponse(response => response.url().endsWith('/api/ops/list_open_orders'))
+  // 登录后先落在「今天」页，那里也取挂单：只认已经到了收银台的那一次，否则收银台自己的首次取单会被数成重新取单。
+  const loaded = page.waitForResponse(response =>
+    response.url().endsWith('/api/ops/list_open_orders') && new URL(page.url()).pathname === '/cashier')
   await loginOwner(page, '/cashier')
   await loaded
 
