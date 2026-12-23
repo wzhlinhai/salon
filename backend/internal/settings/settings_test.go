@@ -68,7 +68,7 @@ func TestUnconfiguredSettingsShowSystemDefault(t *testing.T) {
 				t.Fatalf("business_hours = %v, want default %v unconfigured", hours, want)
 			}
 			for key, value := range map[string]any{
-				"backfill_max_days": float64(3), "receipt_paper_width": "80mm", "receipt_header": "",
+				"backfill_max_days": float64(3), "auto_seal_days": float64(3), "receipt_paper_width": "80mm", "receipt_header": "",
 				"receipt_footer": "谢谢惠顾", "receipt_show_customer_name": "show", "receipt_show_staff": "show",
 				"receipt_show_payments": "show", "receipt_show_card_balance": "show",
 			} {

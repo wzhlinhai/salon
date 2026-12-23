@@ -152,6 +152,7 @@ const (
 	KeyReceiptShowPayments               = "receipt_show_payments"
 	KeyReceiptShowCardBalance            = "receipt_show_card_balance"
 	KeyPayrollAutoLockDay                = "payroll_auto_lock_day"
+	KeyAutoSealDays                      = "auto_seal_days"
 )
 
 // Catalogue 是全部门店设置，顺序即设置页面的显示顺序。后续模块的业务规则在这里添加。
@@ -233,7 +234,12 @@ var Catalogue = []Def{
 	{
 		Group: GroupBusiness,
 		Key:   KeyBackfillMaxDays, Label: "可补录天数", Kind: KindInteger, Min: 0, Max: 31, Default: 3,
-		Hint: "断网后用纸单补录时，最多能补录今天之前多少个营业日的单；0 为只能补录当天",
+		Hint: "断网后用纸单补录时，最多能补录今天之前多少个营业日的单；0 为只能补录当天；已封账的日子不能补录",
+	},
+	{
+		Group: GroupBusiness,
+		Key:   KeyAutoSealDays, Label: "自动封账天数", Kind: KindInteger, Min: 1, Max: 31, Default: 3,
+		Hint: "每个营业日过完几天后自动封账；封账后那天的单不能再改价、撤单或补录，仍然可以改是谁做的",
 	},
 	{
 		Group: GroupReceipt,

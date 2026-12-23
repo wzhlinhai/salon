@@ -26,7 +26,7 @@ type AddClosingEventParams struct {
 	PreviousThrough pgtype.Date
 	Kind            string
 	Reason          *string
-	ActorID         uuid.UUID
+	ActorID         *uuid.UUID
 	At              pgtype.Timestamptz
 }
 
@@ -500,6 +500,18 @@ func (q *Queries) DayMoneyFlows(ctx context.Context, arg DayMoneyFlowsParams) ([
 	return items, nil
 }
 
+const earliestOpenOrderDate = `-- name: EarliestOpenOrderDate :one
+SELECT min(business_date)::date AS business_date FROM orders
+WHERE store_id=$1 AND status='open'
+`
+
+func (q *Queries) EarliestOpenOrderDate(ctx context.Context, storeID uuid.UUID) (pgtype.Date, error) {
+	row := q.db.QueryRow(ctx, earliestOpenOrderDate, storeID)
+	var business_date pgtype.Date
+	err := row.Scan(&business_date)
+	return business_date, err
+}
+
 const getStoreSealing = `-- name: GetStoreSealing :one
 SELECT tenant_id, store_id, sealed_through, updated_at FROM store_sealings WHERE store_id=$1
 `
@@ -512,6 +524,29 @@ func (q *Queries) GetStoreSealing(ctx context.Context, storeID uuid.UUID) (Store
 		&i.StoreID,
 		&i.SealedThrough,
 		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const latestClosingEvent = `-- name: LatestClosingEvent :one
+SELECT tenant_id, store_id, id, business_date, previous_through, kind, reason, actor_id, at FROM closing_events
+WHERE store_id=$1
+ORDER BY at DESC, id DESC LIMIT 1
+`
+
+func (q *Queries) LatestClosingEvent(ctx context.Context, storeID uuid.UUID) (ClosingEvent, error) {
+	row := q.db.QueryRow(ctx, latestClosingEvent, storeID)
+	var i ClosingEvent
+	err := row.Scan(
+		&i.TenantID,
+		&i.StoreID,
+		&i.ID,
+		&i.BusinessDate,
+		&i.PreviousThrough,
+		&i.Kind,
+		&i.Reason,
+		&i.ActorID,
+		&i.At,
 	)
 	return i, err
 }

@@ -34,7 +34,7 @@ jobs:
             echo backend=false >> "$GITHUB_OUTPUT"
           fi
 
-  # 后端静态检查和测试分两台并行：测试一项就要七八分钟，检查不必排在它前面。
+  # 后端静态检查、全量测试、竞态检测各用各的机器并行：全量测试要二十分钟左右，另外两项不必排队等它。
   backend-checks:
     needs: changes
     if: needs.changes.outputs.backend == 'true'
@@ -65,11 +65,21 @@ jobs:
       - name: sqlc generated code is up to date
         run: go tool sqlc diff
 
+  # 竞态检测单独要十几分钟，和全量测试排在一台上会撞 30 分钟上限。
   backend:
+    name: backend (${{ matrix.name }})
     needs: changes
     if: needs.changes.outputs.backend == 'true'
     timeout-minutes: 30
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: test
+            args: -timeout 20m ./...
+          - name: race
+            args: -race -timeout 25m ./internal/ai ./internal/storeai ./internal/ops ./internal/slotfill/... ./internal/aidirect ./internal/ai/eval
     # 73 个 Go 测试包共用一台 tmpfs PostgreSQL 18（通过 SALON_TEST_PG_DSN 接入 dbtest，每包按独立模板与数据库隔离，退出时由 janitor 清理）。
     services:
       postgres:
@@ -97,12 +107,7 @@ jobs:
           cache-dependency-path: backend/go.sum
       - name: go test
         # CI 是全量测试的最终结果：恢复的 Go 缓存里存有旧的测试结果，-count=1 强制每个包真跑。
-        run: go test -count=1 -timeout 20m ./...
-        env:
-          SALON_TEST_PG_DSN: postgres://salon:salon@127.0.0.1:5432/salon?sslmode=disable
-          RYUK_RECONNECTION_TIMEOUT: 30m
-      - name: go test -race (AI & ops core)
-        run: go test -race -count=1 -timeout 15m ./internal/ai ./internal/storeai ./internal/ops ./internal/slotfill/... ./internal/aidirect ./internal/ai/eval
+        run: go test -count=1 ${{ matrix.args }}
         env:
           SALON_TEST_PG_DSN: postgres://salon:salon@127.0.0.1:5432/salon?sslmode=disable
           RYUK_RECONNECTION_TIMEOUT: 30m

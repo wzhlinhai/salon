@@ -26,6 +26,7 @@ const INTEGER_UNITS: Record<string, string> = {
   booking_default_minutes: '分钟',
   aftersale_window_days: '天',
   backfill_max_days: '天',
+  auto_seal_days: '天',
   ai_coupon_link_wait_minutes: '分钟',
   ai_handover_remind_minutes: '分钟',
   ai_handover_manager_margin_minutes: '分钟',

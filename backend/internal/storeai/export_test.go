@@ -127,3 +127,6 @@ func StaffNamesForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeI
 	}
 	return book.StaffNames(ctx)
 }
+
+// ClosingDayBySubjectForTest 让外部测试包断言一天的日结还要不要跟进。
+var ClosingDayBySubjectForTest = closingDayBySubject

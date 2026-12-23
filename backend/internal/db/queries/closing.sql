@@ -23,6 +23,15 @@ SELECT * FROM closing_events
 WHERE store_id=sqlc.arg(store_id) AND kind='seal' AND business_date=sqlc.arg(business_date)
 ORDER BY at DESC, id DESC LIMIT 1;
 
+-- name: LatestClosingEvent :one
+SELECT * FROM closing_events
+WHERE store_id=sqlc.arg(store_id)
+ORDER BY at DESC, id DESC LIMIT 1;
+
+-- name: EarliestOpenOrderDate :one
+SELECT min(business_date)::date AS business_date FROM orders
+WHERE store_id=sqlc.arg(store_id) AND status='open';
+
 -- name: CollectionCreatedAts :many
 SELECT created_at, business_date FROM collections
 WHERE store_id=sqlc.arg(store_id)

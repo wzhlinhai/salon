@@ -319,6 +319,11 @@ func (r Rules) PayrollAutoLockDay() int {
 	return r.integer(KeyPayrollAutoLockDay)
 }
 
+// AutoSealDays 返回营业日过完几天后自动封账。
+func (r Rules) AutoSealDays() int {
+	return r.integer(KeyAutoSealDays)
+}
+
 // AttendanceGraceMinutes 返回判断迟到、早退的宽限分钟数。
 func (r Rules) AttendanceGraceMinutes() int {
 	return r.integer(KeyAttendanceGraceMinutes)

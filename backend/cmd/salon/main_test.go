@@ -406,18 +406,20 @@ func TestClockWiringAppliesToHTTPConfigAndLoops(t *testing.T) {
 	if cfg.Now == nil || !cfg.Now().Equal(fixed) {
 		t.Fatal("httpapi.Config.Now must be the wired clock")
 	}
-	var lock, ai time.Time
-	startLoops(w, true, true,
+	var lock, seal, ai time.Time
+	startLoops(w, true, true, true,
 		func(now func() time.Time) { lock = now() },
+		func(now func() time.Time) { seal = now() },
 		func(now func() time.Time) { ai = now() })
-	if !lock.Equal(fixed) || !ai.Equal(fixed) {
-		t.Fatalf("loops must run on the wired clock, got lock=%s ai=%s", lock, ai)
+	if !lock.Equal(fixed) || !seal.Equal(fixed) || !ai.Equal(fixed) {
+		t.Fatalf("loops must run on the wired clock, got lock=%s seal=%s ai=%s", lock, seal, ai)
 	}
-	lock, ai = time.Time{}, time.Time{}
-	startLoops(w, false, false,
+	lock, seal, ai = time.Time{}, time.Time{}, time.Time{}
+	startLoops(w, false, false, false,
 		func(func() time.Time) { lock = fixed },
+		func(func() time.Time) { seal = fixed },
 		func(func() time.Time) { ai = fixed })
-	if !lock.IsZero() || !ai.IsZero() {
+	if !lock.IsZero() || !seal.IsZero() || !ai.IsZero() {
 		t.Fatal("disabled loops must not start")
 	}
 }

@@ -32,4 +32,4 @@ P0 从第一天起就要让这些接口在真实使用中跑通，因为从没�
 - `none`（`AINone`）：73 个（不向 AI 开放）
 - `draft_control`：12 个（草稿控制类）
 
-主要 `AINone` 例外包括：顾客小程序全部 9 个 `CustomerSelf` 操作（见 [ADR-0011](0011-customer-identity-in-mini-program.md)）、团购外部平台不可回滚操作（`verify_coupon`、`redeem_coupon`、`revoke_coupon`）、本人打卡（`clock_in`）、草稿确认与点选提交/撤回（`confirm_draft`、`undo_ai_action`）、本人 AI 会话与用量查询、售后审批/拒绝、数据导入提交/撤销、以及仅面向人工页面的组合/恢复操作（如 `close_and_seal_day`、`open_appointment_order`、`restore_order_item`、`set_*_aliases`）。具体以 `backend/internal/ops` 注册和 OpenAPI 的 `x-ai` 字段为准。
+主要 `AINone` 例外包括：顾客小程序全部 9 个 `CustomerSelf` 操作（见 [ADR-0011](0011-customer-identity-in-mini-program.md)）、团购外部平台不可回滚操作（`verify_coupon`、`redeem_coupon`、`revoke_coupon`）、本人打卡（`clock_in`）、草稿确认与点选提交/撤回（`confirm_draft`、`undo_ai_action`）、本人 AI 会话与用量查询、售后审批/拒绝、数据导入提交/撤销、以及仅面向人工页面的组合/恢复操作（如 `open_appointment_order`、`restore_order_item`、`set_*_aliases`）。具体以 `backend/internal/ops` 注册和 OpenAPI 的 `x-ai` 字段为准。
