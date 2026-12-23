@@ -20,6 +20,9 @@ const { load: loadDrafts, reset: resetDrafts } = useDrafts()
 const { load: loadReminders, reset: resetReminders } = useMyReminders()
 // 待处理的数：能确认的草稿加没看过的提醒，和首页「待处理」同一口径（utils/inbox.ts）。
 const { groups: inboxGroups } = useInbox()
+// 每个项目是什么颜色，全站的色块共用这一份；AI 改了项目就重读。
+const { load: loadItemKinds } = useItemKinds()
+onDataChanged(['catalog'], () => void loadItemKinds())
 const { reset: resetAi, open: aiOpen, ask } = useAiChat()
 const { toasts } = useToast()
 // 出错提示默认留 8 秒，让人有时间读清原因；调用方明确设了 duration 的不动。
@@ -190,6 +193,7 @@ watch(() => me.value?.staff.id, (staffId) => {
     void loadDrafts()
     void loadReminders({ quiet: true })
     void loadStore()
+    void loadItemKinds()
   }
 }, { immediate: true })
 

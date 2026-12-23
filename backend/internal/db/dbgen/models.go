@@ -1159,6 +1159,7 @@ type Item struct {
 	DurationMinutes int32
 	Bookable        bool
 	CategoryID      *uuid.UUID
+	Color           *string
 }
 
 type ItemCategory struct {

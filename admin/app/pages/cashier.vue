@@ -600,7 +600,7 @@ usePageContext(() => ({
   ...(!picking.value && selectedOrderID.value && (!phone.value || orderShown.value) ? { kind: 'order' as const, id: selectedOrderID.value } : {})
 }))
 
-const itemNames = (order: (typeof openOrders.value)[number]) => order.items.filter(item => !item.removed_at).map(item => item.item_name)
+const itemIds = (order: (typeof openOrders.value)[number]) => order.items.filter(item => !item.removed_at).map(item => item.item_id)
 // 过了零点还没到营业日结束时间，收的钱算在前一天：只有这时才写营业日。
 const otherDay = computed(() => !!businessDate.value && businessDate.value !== storeCalendarDay())
 </script>
@@ -734,12 +734,12 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
           >
             <CustomerPeek v-if="canCustomer && identifiedCustomers[order.customer_id]" :customer-id="order.customer_id" :reference="rowEls[order.id]">
               <button type="button" class="grid size-9 shrink-0 place-items-center rounded-md hover:bg-accented" :aria-label="`查看${customerName(order.customer_id)}`">
-                <ItemMark v-if="itemNames(order).length" :names="itemNames(order)" :scale="1.5" />
+                <ItemMark v-if="itemIds(order).length" :ids="itemIds(order)" :scale="1.5" />
                 <span v-else class="size-7 rounded-tick bg-accented" />
               </button>
             </CustomerPeek>
             <span v-else class="grid size-9 shrink-0 place-items-center">
-              <ItemMark v-if="itemNames(order).length" :names="itemNames(order)" :scale="1.5" />
+              <ItemMark v-if="itemIds(order).length" :ids="itemIds(order)" :scale="1.5" />
               <span v-else class="size-7 rounded-tick bg-accented" />
             </span>
             <button

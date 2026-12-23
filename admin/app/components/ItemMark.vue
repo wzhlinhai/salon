@@ -1,11 +1,12 @@
 <script setup lang="ts">
-import { blockPath, itemKind, segmentsOf } from '~/utils/colorDay'
+import { blockPath, kindOf, segmentsOf } from '~/utils/colorDay'
 
 // 项目的记号：和「今天」画面同一种颜色、同一种形状，剪是斜底，染是圆底，烫是波浪，护理是圆角。
 // 放在写项目名的字旁边，名字本身已经说清楚了，读屏跳过。传 minutes 时长度按时间（项目表），不传是一个小方块；scale 放大（收银列表行首）。
-const props = defineProps<{ names: string[], minutes?: number, goods?: boolean, scale?: number }>()
+const props = defineProps<{ ids: string[], minutes?: number, goods?: boolean, scale?: number }>()
 
-const segments = computed(() => segmentsOf(props.names.map(name => ({ name, minutes: 0 }))).segments)
+const { kinds } = useItemKinds()
+const segments = computed(() => segmentsOf(props.ids.map(id => ({ kind: kindOf(kinds.value, id), minutes: 0 }))).segments)
 const width = computed(() => props.minutes === undefined ? 18 : Math.max(10, props.minutes))
 const HEIGHT = 18
 const clip = useId()
@@ -18,7 +19,7 @@ const bands = computed(() => {
   })
 })
 // 四种形状都是给竖着的大块画的，缩小时按比例画了再缩，角和波浪不会比块还大。
-const path = computed(() => props.goods ? blockPath('care', width.value * 4, HEIGHT * 4) : blockPath(itemKind(props.names[0] ?? ''), width.value * 4, HEIGHT * 4, 16))
+const path = computed(() => props.goods ? blockPath('care', width.value * 4, HEIGHT * 4) : blockPath(kindOf(kinds.value, props.ids[0]), width.value * 4, HEIGHT * 4, 16))
 </script>
 
 <template>

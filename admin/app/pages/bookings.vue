@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { itemKind, serviceProgress } from '~/utils/colorDay'
+import { kindOf, serviceProgress } from '~/utils/colorDay'
 import type { components } from '~/utils/api'
 import type { Lane } from '~/utils/lanes'
 
@@ -18,6 +18,7 @@ const api = useApi()
 const NuxtLinkComponent = resolveComponent('NuxtLink')
 const toast = useToast()
 const route = useRoute()
+const { kinds: itemKinds } = useItemKinds()
 const router = useRouter()
 const { can, grant, me } = useMe()
 const bookingScope = computed(() => grant('booking.manage')?.scope)
@@ -270,10 +271,10 @@ const agenda = computed(() => {
   const people = agendaStaff.value ? [agendaStaff.value] : staffColumns.value
   const items = people.flatMap((person): AgendaItem[] => [
     ...visibleEntries(person.id).map(entry => ({
-      key: entry.id, ...entrySpan(entry), title: entryTitle(entry), line: entryLine(entry), staff: entry.staff, color: kindColor(entry.items.map(item => item.name)), entry
+      key: entry.id, ...entrySpan(entry), title: entryTitle(entry), line: entryLine(entry), staff: entry.staff, color: kindColor(entry.items.map(item => item.item_id)), entry
     })),
     ...visibleWalkIns(person.id).map(walk => ({
-      key: `${walkInKey(walk)}-${person.id}`, ...entrySpan(walk), title: walkInTitle(walk), line: '到店 · 服务中', staff: walk.staff, color: walkInColors.value[walk.order_id] ?? 'var(--color-goods)', walkIn: walk
+      key: `${walkInKey(walk)}-${person.id}`, ...entrySpan(walk), title: walkInTitle(walk), line: '到店 · 服务中', staff: walk.staff, color: walkInColor(walk), walkIn: walk
     }))
   ])
   // 空档只给在职的一位算；今天从现在往后，取整到下一刻钟。
@@ -668,16 +669,17 @@ const now = ref(Date.now())
 let nowTimer: ReturnType<typeof setInterval> | undefined
 
 // 散客的到店占用不带项目，照开着的单认颜色；认不出来（没有开单权限、单刚结）的画灰，不冒充剪发。
-const walkInColors = ref<Record<string, string>>({})
+const walkInItems = ref<Record<string, string[]>>({})
+const walkInColor = (walk: Walkin) => kindColor(walkInItems.value[walk.order_id] ?? [])
 
 async function loadWalkInColors() {
   if (!can('order.create') || !walkIns.value.length) return
   const { data } = await api.POST('/api/ops/list_open_orders', { body: {} })
   if (!data) return
-  walkInColors.value = Object.fromEntries(data.items.filter(order => order.items.some(item => !item.removed_at)).map(order => [order.id, kindColor(order.items.filter(item => !item.removed_at).map(item => item.item_name))]))
+  walkInItems.value = Object.fromEntries(data.items.map(order => [order.id, order.items.filter(item => !item.removed_at).map(item => item.item_id)]))
 }
 
-const kindColor = (names: string[]) => names.length ? `var(--color-${itemKind(names[0]!)})` : 'var(--color-goods)'
+const kindColor = (ids: string[]) => ids.length ? `var(--color-${kindOf(itemKinds.value, ids[0])})` : 'var(--color-goods)'
 
 watch(walkIns, () => void loadWalkInColors())
 
@@ -978,7 +980,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               class="grid-cell absolute z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
               :title="`${storeTime(entry.starts_at)}–${storeTime(entry.ends_at)}`"
               :class="entryClass(entry)"
-              :style="{ ...entryStyle(entry, person.id, entry.id), '--kind': kindColor(entry.items.map(item => item.name)) }"
+              :style="{ ...entryStyle(entry, person.id, entry.id), '--kind': kindColor(entry.items.map(item => item.item_id)) }"
               :data-entry="entry.id"
               :data-entry-status="entry.status"
               :data-entry-kind="entry.kind"
@@ -995,7 +997,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               :to="can('order.create') ? `/cashier?order=${walk.order_id}` : undefined"
               class="entry entry-serving absolute z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
               :title="`${storeTime(walk.starts_at)}–${storeTime(walk.ends_at)}`"
-              :style="{ ...entryStyle(walk, person.id, walkInKey(walk)), '--kind': walkInColors[walk.order_id] ?? 'var(--color-goods)' }"
+              :style="{ ...entryStyle(walk, person.id, walkInKey(walk)), '--kind': walkInColor(walk) }"
               :data-walkin="walk.order_id"
             >
               <span class="block text-sm font-medium" :class="nameClass(person.id, walkInKey(walk))">{{ walkInTitle(walk) }}</span>

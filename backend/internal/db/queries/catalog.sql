@@ -73,3 +73,12 @@ SELECT * FROM item_categories WHERE store_id = $1 AND id = $2 FOR NO KEY UPDATE;
 -- name: UpdateItemCategory :one
 UPDATE item_categories SET name = $2, performance_ratio = $3, active = $4
 WHERE store_id = $1 AND id = $5 RETURNING *;
+
+-- name: ListServiceItemColors :many
+SELECT i.id, i.name, i.duration_minutes, i.color, c.name AS category_name
+FROM items i LEFT JOIN item_categories c ON c.id = i.category_id AND c.store_id = i.store_id
+WHERE i.store_id = $1 AND i.kind = 'service'
+ORDER BY i.active DESC, i.created_at, i.id;
+
+-- name: SetItemBasics :one
+UPDATE items SET duration_minutes = $3, color = $4 WHERE store_id = $1 AND id = $2 RETURNING *;
