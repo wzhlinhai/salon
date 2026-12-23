@@ -35,6 +35,9 @@ const places = computed(() => {
 const total = computed(() => Math.max(width.value, (places.value.at(-1)?.x ?? 0) + (places.value.at(-1)?.w ?? 0) + 16))
 const height = computed(() => (props.day.to - props.day.from) * PX)
 const nowTop = computed(() => props.day.now === null ? null : (props.day.now - props.day.from) * PX)
+// 大时钟写在「现在」那条线上面；线离人名那条太近、上面放不下时写到线下面，不被人名条盖住半截。
+const CLOCK = 62
+const clockBelow = computed(() => nowTop.value !== null && TOP + nowTop.value - CLOCK < HEAD)
 const nowText = computed(() => props.day.now === null ? '' : clockOf(props.day.now))
 
 function clockOf(minutes: number) {
@@ -46,7 +49,7 @@ const hours = computed(() => {
   for (let at = props.day.from; at < props.day.to; at += 60) {
     // 离大时钟太近的钟点不写，两个数不叠在一起。
     const gap = props.day.now === null ? 999 : props.day.now - at
-    out.push({ label: clockOf(at), top: (at - props.day.from) * PX, hidden: gap > -8 && gap < 34 })
+    out.push({ label: clockOf(at), top: (at - props.day.from) * PX, hidden: clockBelow.value ? gap > -34 && gap < 8 : gap > -8 && gap < 34 })
   }
   return out
 })
@@ -130,7 +133,7 @@ onBeforeUnmount(() => observer?.disconnect())
     <section ref="box" class="peer relative h-full overflow-auto outline-none" aria-label="今天的客人，一位发型师一列" data-testid="day-canvas" tabindex="0">
       <div v-if="width" class="relative" :style="{ width: `${total}px`, height: `${TOP + height + 24}px` }">
         <!-- 发型师：停在顶上 -->
-        <div class="sticky top-0 z-20 flex bg-page" :style="{ height: `${HEAD}px`, paddingLeft: `${left}px` }">
+        <div data-testid="day-heads" class="sticky top-0 z-20 flex bg-page" :style="{ height: `${HEAD}px`, paddingLeft: `${left}px` }">
           <div v-for="person in columns" :key="person.staff.id" class="shrink-0 pt-3 pe-4" :style="{ width: `${person.w}px` }">
             <h2 class="truncate font-display text-lead font-extrabold" :title="person.staff.name">{{ person.staff.name }}</h2>
             <p v-if="person.status" class="truncate text-meta" :class="person.status.strong ? 'font-semibold' : 'text-muted'" :title="person.status.text">{{ person.status.text }}</p>
@@ -141,15 +144,15 @@ onBeforeUnmount(() => observer?.disconnect())
         <div class="pointer-events-none absolute inset-y-0 left-0 z-10" :style="{ width: '100%' }" aria-hidden="true">
           <div class="sticky left-0 h-full" :style="{ width: `${left - 12}px` }">
             <div class="absolute inset-0 bg-page" />
-            <span v-for="hour in hours" v-show="!hour.hidden" :key="hour.top" class="absolute start-4 text-meta tabular-nums sm:start-8" :style="{ top: `${TOP + hour.top - 10}px` }">{{ hour.label }}</span>
+            <span v-for="hour in hours" data-testid="day-hour" v-show="!hour.hidden" :key="hour.top" class="absolute start-4 text-meta tabular-nums sm:start-8" :style="{ top: `${TOP + hour.top - 10}px` }">{{ hour.label }}</span>
             <div v-if="nowTop !== null" class="absolute inset-x-0 h-px bg-inverted" :style="{ top: `${TOP + nowTop}px` }" />
           </div>
         </div>
         <template v-if="nowTop !== null">
           <!-- 横线压在色块下面，不划过客人的名字；左边钟点栏里另有一段接上。 -->
           <div class="pointer-events-none absolute inset-x-0 h-px bg-inverted" :style="{ top: `${TOP + nowTop}px` }" />
-          <p class="pointer-events-none absolute inset-x-0 z-10" :style="{ top: `${TOP + nowTop - 62}px` }">
-            <span :style="{ fontSize: `${Math.min(56, (left - 18) / 2.5)}px` }" class="clock sticky left-0 ps-4 font-display font-extralight sm:ps-8"><span class="sr-only">现在 </span>{{ nowText }}</span>
+          <p class="pointer-events-none absolute inset-x-0 z-10" :style="{ top: `${TOP + nowTop + (clockBelow ? 2 : -CLOCK)}px` }">
+            <span data-testid="day-clock" :style="{ fontSize: `${Math.min(56, (left - 18) / 2.5)}px` }" class="clock sticky left-0 ps-4 font-display font-extralight sm:ps-8"><span class="sr-only">现在 </span>{{ nowText }}</span>
           </p>
         </template>
 

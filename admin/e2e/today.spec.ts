@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test'
-import { checkoutOrder, openOrder, seedShop } from './fixtures/seed'
+import { checkoutOrder, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
 import { loginOwner, payWith, stubPrint } from './fixtures/ui'
 import { api, cash } from './helpers'
 
@@ -126,6 +126,33 @@ test('今天：没人约也没人来时，画布上写明白并给去预约的�
   await page.route('**/api/ops/get_staff_floor', route => route.abort())
   await page.reload()
   await expect(empty).toContainText('今天还没有预约，也没有客人在店')
+})
+
+test('今天：刚过整点、画布又从这个整点画起时，大时钟整个露在人名条下面，也不和钟点叠在一起', async ({ page }) => {
+  await loginOwner(page)
+  const day = await getBusinessDate(await ownerToken())
+  // 开门前一小时画布从现在这个整点画起；清单换成空的，不受库里别的单影响。
+  for (const op of ['list_orders', 'list_open_orders', 'list_appointments', 'list_walk_ins']) {
+    await page.route(`**/api/ops/${op}`, async (route) => {
+      const response = await route.fetch()
+      const json = await response.json()
+      for (const key of Object.keys(json)) if (Array.isArray(json[key])) json[key] = []
+      await route.fulfill({ response, json })
+    })
+  }
+  for (const time of ['07:00', '07:07', '07:16', '07:18', '07:40']) {
+    await page.clock.setFixedTime(new Date(`${day}T${time}:00+08:00`))
+    await page.goto('/?view=blocks')
+    const clock = page.getByTestId('day-clock')
+    await expect(clock).toContainText(time)
+    const box = (await clock.boundingBox())!
+    const heads = (await page.getByTestId('day-heads').boundingBox())!
+    expect(box.y, time).toBeGreaterThanOrEqual(heads.y + heads.height)
+    for (const label of await page.getByTestId('day-hour').filter({ visible: true }).all()) {
+      const hour = (await label.boundingBox())!
+      expect(hour.y + hour.height <= box.y || hour.y >= box.y + box.height, `${time} 和 ${await label.textContent()}`).toBe(true)
+    }
+  }
 })
 
 test.describe('触屏', () => {
