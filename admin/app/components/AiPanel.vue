@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { MAX_MESSAGE } from '~/composables/useAiChat'
 import { fieldQuestion } from '~/utils/fillCard'
+import { isImeKey } from '~/utils/ime'
 import { contextualStarters, type QuickStarter } from '~/utils/pageContext'
 
 // 右侧滑出的「问 AI」：人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
@@ -70,8 +71,7 @@ async function submit() {
 
 function onKeydown(event: KeyboardEvent) {
   // 回车发送，Shift+回车换行；输入法选字时的回车不发送。
-  // Safari 选字上屏的回车在 compositionend 之后才到，isComposing 已是 false，要再看 keyCode 229。
-  if (event.key !== 'Enter' || event.shiftKey || event.isComposing || event.keyCode === 229) return
+  if (event.key !== 'Enter' || event.shiftKey || isImeKey(event)) return
   event.preventDefault()
   void submit()
 }
