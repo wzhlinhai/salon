@@ -90,14 +90,11 @@ const chart = computed(() => {
     <NuxtLink :to="businessReportLink(reportBody)" class="tap-area inline-flex items-center text-sm hover:underline">打开营业报表<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
   </section>
   <section v-else-if="glance" class="space-y-2 border-t border-default pt-3 text-sm" data-testid="ai-result-card" data-kind="customer">
-    <div class="flex items-center gap-3">
-      <PersonAvatar :name="customerLabel(glance.customer)" size="md" />
-      <div class="min-w-0">
-        <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
-        <p class="truncate text-meta text-muted tabular-nums">
-          {{ [glance.customer.phone, glance.balance ? `储值卡余 ${yuan(money(glance.balance))}` : '', glance.counts ? `次卡剩 ${glance.counts} 次` : ''].filter(Boolean).join(' · ') || '未留手机号' }}
-        </p>
-      </div>
+    <div class="min-w-0">
+      <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
+      <p class="truncate text-meta text-muted tabular-nums">
+        {{ [glance.customer.phone, glance.balance ? `储值卡余 ${yuan(money(glance.balance))}` : '', glance.counts ? `次卡剩 ${glance.counts} 次` : ''].filter(Boolean).join(' · ') || '未留手机号' }}
+      </p>
     </div>
     <p v-if="glance.last" class="text-muted">上次 · {{ monthDay(glance.last.date) }}<template v-if="glance.last.staff"> · {{ glance.last.staff }}</template> · {{ glance.last.items }}</p>
     <p v-else class="text-muted">新客</p>

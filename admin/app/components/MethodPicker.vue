@@ -50,7 +50,7 @@ function move(event: KeyboardEvent, step: number) {
         color="neutral"
         variant="outline"
         class="justify-center px-0"
-        :class="model === m.value && 'bg-inverted font-medium text-inverted ring-2 ring-inset ring-inverted hover:bg-inverted active:bg-inverted'"
+        :class="model === m.value && 'bg-picked font-medium text-picked-text ring-2 ring-inset ring-picked-line hover:bg-picked active:bg-picked'"
         @click="pick(m.value)"
         @keydown.left.prevent="move($event, -1)"
         @keydown.right.prevent="move($event, 1)"

@@ -33,14 +33,11 @@ watch(open, async (value) => {
         <ListSkeleton v-if="loading" :rows="2" />
         <p v-else-if="failed || !glance" class="text-muted">顾客资料加载失败</p>
         <template v-else>
-          <div class="flex items-center gap-3">
-            <PersonAvatar :name="customerLabel(glance.customer)" size="md" />
-            <div class="min-w-0">
-              <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
-              <p class="truncate text-meta text-muted tabular-nums">
-                {{ [glance.customer.phone, glance.balance ? `储值卡余 ${yuan(money(glance.balance))}` : ''].filter(Boolean).join(' · ') || '未留手机号' }}
-              </p>
-            </div>
+          <div class="min-w-0">
+            <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
+            <p class="truncate text-meta text-muted tabular-nums">
+              {{ [glance.customer.phone, glance.balance ? `储值卡余 ${yuan(money(glance.balance))}` : ''].filter(Boolean).join(' · ') || '未留手机号' }}
+            </p>
           </div>
           <div class="mt-3 space-y-1 border-t border-default pt-3">
             <template v-if="glance.last">

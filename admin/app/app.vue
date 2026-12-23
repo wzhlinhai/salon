@@ -65,7 +65,7 @@ const parentCrumb = computed(() => {
   return null
 })
 
-// 手机（DESIGN.md「手机」）：底栏五格，规则收进右上角头像；二级页和规则下面的页，顶条换成返回键加标题。
+// 手机（DESIGN.md「手机」）：底栏五格，规则收进右上角菜单；二级页和规则下面的页，顶条换成返回键加标题。
 const phone = usePhone()
 const detail = usePhoneDetail()
 const phoneAreas = computed(() => areas.value.filter(entry => entry.area !== '规则'))
@@ -80,7 +80,7 @@ const titleInBar = computed(() => phone.value && showPageHeader.value && (!!phon
 const quietHeader = computed(() => Boolean(route.meta.workbench) || titleInBar.value)
 // 底栏五格是等宽的，只有当前这格是墨底。
 const TAB = 'relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-xs'
-const tabClass = (current: boolean) => [TAB, current ? 'bg-inverted font-semibold text-inverted' : 'text-muted']
+const tabClass = (current: boolean) => [TAB, 'm-1 rounded-card', current ? 'bg-picked font-semibold text-picked-text' : 'text-muted']
 
 // 顶条窄了能横着滚：换页后把当前这项滚进来。
 const pageNav = useTemplateRef<HTMLElement>('pageNav')
@@ -93,7 +93,7 @@ function revealActiveNav() {
 
 onMounted(revealActiveNav)
 watch(() => route.path, revealActiveNav)
-// 右上角的门店名；设置页改名后同一份状态跟着变。
+// 窗口标题和个人菜单里的门店名；设置页改名后同一份状态跟着变。
 const storeName = useState('store-name', () => '')
 useHead({
   title: computed(() => storeName.value ? `${pageTitle.value} - ${storeName.value}` : pageTitle.value)
@@ -216,7 +216,7 @@ onBeforeUnmount(() => {
 <template>
   <UApp :locale="zh_cn" :toaster="{ position: 'bottom-center', expand: false, progress: false, max: 1, duration: 4000 }">
     <NuxtPage v-if="isLogin" />
-    <!-- 外壳：顶上一条字（这个区域的几页、门店名、搜索、本人），中间是正文，底下常驻一栏（跟 AI 说一声、等你定的事、四个区域）。没有侧栏。 -->
+    <!-- 外壳：顶上一条字（这个区域的几页、搜索、本人），中间是正文，底下常驻一栏（跟 AI 说一声、等你定的事、四个区域）。没有侧栏。 -->
     <div v-else class="fixed inset-0 flex flex-col bg-page" data-testid="main-panel">
       <!-- 键盘用户第一下 Tab 落在这里：跳过导航直接到正文；平时看不见，聚焦时左上角出一个深色小条。 -->
       <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-50 focus:bg-inverted focus:px-3 focus:py-2 focus:text-sm focus:text-white" data-testid="skip-link">跳到正文</a>
@@ -231,13 +231,13 @@ onBeforeUnmount(() => {
           </NuxtLink>
           <!-- 正文里的 h1 只留给读屏，这里是给眼睛看的同一个标题。 -->
           <span v-if="titleInBar" class="min-w-0 flex-1 truncate font-display text-lead font-extrabold" aria-hidden="true" data-testid="phone-title">{{ pageTitle }}</span>
-          <nav v-else-if="siblings.length && !phoneBack" ref="pageNav" class="strip flex min-w-0 flex-1 items-center gap-5 overflow-x-auto max-sm:-ms-2 max-sm:gap-0" :aria-label="area ? `${area}里的页面` : '页面'" data-testid="page-nav">
+          <nav v-else-if="siblings.length && !phoneBack" ref="pageNav" class="strip flex min-w-0 flex-1 items-center gap-6 overflow-x-auto max-sm:-ms-2 max-sm:gap-0" :aria-label="area ? `${area}里的页面` : '页面'" data-testid="page-nav">
             <NuxtLink
               v-for="item in siblings"
               :key="item.to"
               :to="item.to"
-              class="flex min-h-8 shrink-0 items-center text-sm whitespace-nowrap max-sm:min-h-11 max-sm:px-2"
-              :class="onNavItem(item.to, route.path) ? 'font-display font-extrabold text-highlighted' : 'text-muted hover:text-default'"
+              class="flex min-h-9 shrink-0 items-center font-display text-base whitespace-nowrap max-sm:min-h-11 max-sm:px-2 max-sm:text-sm"
+              :class="onNavItem(item.to, route.path) ? 'font-extrabold text-highlighted' : 'text-muted hover:text-default'"
               :aria-current="onNavItem(item.to, route.path) ? 'page' : undefined"
             >
               <span data-nav-label>{{ item.label }}</span>
@@ -245,12 +245,9 @@ onBeforeUnmount(() => {
           </nav>
           <div v-else class="flex-1" />
         </template>
-        <span data-testid="store-name" class="max-w-48 shrink-0 truncate text-meta text-muted max-md:hidden">{{ storeName }}</span>
-        <button type="button" class="flex min-h-8 shrink-0 items-center gap-2 text-sm text-muted hover:text-default max-sm:size-11 max-sm:justify-center" data-testid="search-button" @click="openSearch">
-          <UIcon name="i-lucide-search" class="size-4 max-sm:size-5" aria-hidden="true" />
-          <span class="max-sm:sr-only">搜索</span>
-          <!-- 手机、平板上没有键盘，不提快捷键。 -->
-          <kbd class="font-sans text-xs text-dimmed max-lg:hidden pointer-coarse:hidden">Ctrl K</kbd>
+        <!-- 顶条右边只有搜索和本人；门店名、岗位在本人的菜单里。 -->
+        <button type="button" class="grid size-9 shrink-0 place-items-center rounded-md hover:bg-hover max-sm:size-11" aria-label="搜索" title="搜索（Ctrl K）" data-testid="search-button" @click="openSearch">
+          <UIcon name="i-lucide-search" class="size-5" aria-hidden="true" />
         </button>
         <PersonalMenu />
       </div>
@@ -316,7 +313,7 @@ onBeforeUnmount(() => {
         <NuxtLink to="/inbox" data-testid="inbox-nav" :class="tabClass(route.path === '/inbox')" :aria-current="route.path === '/inbox' ? 'page' : undefined">
           <span class="relative">
             <UIcon :name="INBOX_ICON" class="block size-6" aria-hidden="true" />
-            <span v-if="inboxGroups.count" data-testid="inbox-count" class="absolute -top-1 left-4 grid h-4 min-w-4 place-items-center bg-dye px-1 text-xs leading-none font-semibold text-ink tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
+            <span v-if="inboxGroups.count" data-testid="inbox-count" class="absolute -top-1 left-4 grid h-4 min-w-4 place-items-center rounded-tick bg-dye px-1 text-xs leading-none font-semibold text-ink tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
           </span>
           待处理
         </NuxtLink>
@@ -331,7 +328,7 @@ onBeforeUnmount(() => {
             aria-label="问 AI"
             title="问 AI"
             data-testid="ai-fab"
-            class="grid size-11 shrink-0 place-items-center hover:bg-elevated"
+            class="grid size-11 shrink-0 place-items-center rounded-md hover:bg-elevated"
             @click="openAi"
           >
             <AiMark class="size-8" />
@@ -340,24 +337,24 @@ onBeforeUnmount(() => {
             ref="sayBox"
             v-model="said"
             :maxlength="MAX_MESSAGE"
-            class="h-11 w-full max-w-xl min-w-0 border-b-2 border-inverted bg-transparent font-display text-lead font-extralight outline-none placeholder:text-dimmed focus:border-b-4 max-md:hidden forced-colors:focus-visible:outline-2"
+            class="h-11 w-full max-w-xl min-w-0 rounded-card bg-muted px-4 text-base outline-none placeholder:text-dimmed focus-visible:outline-2 focus-visible:outline-primary max-md:hidden forced-colors:focus-visible:outline-2"
             placeholder="说一声，AI 去办"
             aria-label="跟 AI 说一声"
             enterkeyhint="send"
             data-testid="say-input"
           >
         </form>
-        <NuxtLink to="/inbox" data-testid="inbox-nav" class="shrink-0 text-sm hover:underline" :aria-current="route.path === '/inbox' ? 'page' : undefined" :class="route.path === '/inbox' && 'underline underline-offset-4'">
+        <NuxtLink to="/inbox" data-testid="inbox-nav" class="inline-flex min-h-8 shrink-0 items-center font-display text-base hover:underline" :aria-current="route.path === '/inbox' ? 'page' : undefined" :class="route.path === '/inbox' && 'underline underline-offset-4'">
           <span v-if="inboxGroups.count" data-testid="inbox-count" class="font-semibold tabular-nums">{{ inboxGroups.count }}<span class="max-sm:sr-only"> 件要处理</span></span>
           <span v-else class="text-muted">待处理</span>
         </NuxtLink>
-        <nav class="flex items-baseline gap-4 max-md:ms-auto sm:gap-6" aria-label="区域" data-testid="area-nav">
+        <nav class="flex items-center gap-4 max-md:ms-auto sm:gap-6" aria-label="区域" data-testid="area-nav">
           <NuxtLink
             v-for="entry in areas"
             :key="entry.area"
             :to="entry.to"
-            class="inline-flex min-h-8 items-center font-display whitespace-nowrap"
-            :class="entry.area === area ? 'text-lead font-extrabold' : 'text-base text-muted hover:text-default'"
+            class="inline-flex min-h-8 items-center font-display text-base whitespace-nowrap"
+            :class="entry.area === area ? 'font-extrabold' : 'text-muted hover:text-default'"
             :aria-current="entry.area === area ? 'true' : undefined"
           >{{ entry.area }}</NuxtLink>
         </nav>

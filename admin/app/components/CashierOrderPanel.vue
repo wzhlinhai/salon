@@ -55,7 +55,7 @@ const canOrderEdit = computed(() => !!actions.value?.edit)
 const canReprice = computed(() => !!actions.value?.reprice)
 const itemOptions = computed(() => props.items.map(i => ({ label: `${i.name}（${i.price}）`, value: i.id })))
 
-// 顾客头：头像字、名字，下一行性别、手机、储值卡余；选单时顺手取一眼顾客（没有 customer.view 就只有性别）。
+// 顾客头：名字，下一行性别、手机、储值卡余；选单时顺手取一眼顾客（没有 customer.view 就只有性别）。
 const { load: loadGlance } = useCustomerGlance()
 const glance = ref<CustomerGlance | null>(null)
 const glanceGuard = useRequestGuard()
@@ -651,7 +651,6 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
       <div class="grid grid-cols-1 items-start gap-x-8 gap-y-6" :class="canCollect && '@2xl:grid-cols-[minmax(0,1fr)_20rem]'" data-testid="order-receipt">
         <div class="min-w-0">
           <header class="flex items-center gap-4 border-b border-default pb-4">
-            <PersonAvatar v-if="!named" :name="identified ? headName : '未'" size="lg" />
             <div class="min-w-0 flex-1">
               <h2 v-if="!named || order.designated || order.backfill" tabindex="-1" class="flex scroll-mt-4 flex-wrap items-center gap-2 text-figure font-semibold">
                 <span v-if="!named" class="truncate">{{ headName }}</span>
@@ -683,7 +682,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                     :model-value="position.staff_id ?? NONE"
                     :items="[{ label: '未填', value: NONE }, ...staffItems]"
                     size="sm"
-                    class="text-muted"
+                    class="bg-quiet text-muted ring-quiet-line"
                     :aria-label="`${item.item_name} 岗位${position.slot}员工`"
                     @update:model-value="value => changeStaff(item, position.slot, String(value === NONE ? '' : value))"
                   />
@@ -733,7 +732,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
           <div class="space-y-3">
             <div class="flex flex-wrap items-center gap-2 text-sm">
               <span class="text-muted">计价卡</span>
-              <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
+              <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" size="sm" class="min-w-0 bg-quiet ring-quiet-line" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
               <span v-if="selectedCardID === NONE && cardItems.length > 1" class="text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
               <span v-else-if="preview && selectedCardID !== NONE && !preview.pricing_card_id" class="text-meta text-muted" data-testid="card-price-hint">{{ cardCoversAll ? '卡价下已经抵完，按原价收' : '不用卡余额付，按原价收' }}</span>
               <span v-if="balanceShort" class="text-meta text-ink-orange" data-testid="card-short">余额不够</span>
@@ -756,8 +755,8 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <div class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'min-w-0 flex-1' : 'pt-2'">
                 <span class="text-sm font-medium">待收</span>
                 <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
-                <span v-if="preview" class="font-display font-extralight tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
-                <span v-else class="font-display font-extralight text-dimmed tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">{{ yuanFixed(order.net) }}</span>
+                <span v-if="preview" class="font-display font-medium tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
+                <span v-else class="font-display font-medium text-dimmed tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">{{ yuanFixed(order.net) }}</span>
               </div>
             </Teleport>
             <template v-if="preview">

@@ -12,6 +12,6 @@ const blocks: { kind: ItemKind, x: number, y: number, h: number }[] = [
 
 <template>
   <svg viewBox="0 0 802 800" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
-    <path v-for="(block, i) in blocks" :key="i" :d="blockPath(block.kind, 190, block.h)" :transform="`translate(${block.x} ${block.y})`" :fill="`var(--color-${block.kind})`" />
+    <path v-for="(block, i) in blocks" :key="i" :d="blockPath(block.kind, 190, block.h, 14)" :transform="`translate(${block.x} ${block.y})`" :fill="`var(--color-${block.kind})`" />
   </svg>
 </template>

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 员工详情：和顾客档案同一副骨架。页头头像和名字，下面一张资料表；下面一栏写「这个月」「考勤」「最近做的」，不分右栏。
+// 员工详情：和顾客档案同一副骨架。页头名字，下面一张资料表；下面一栏写「这个月」「考勤」「最近做的」，不分右栏。
 // 外壳只在顶栏写「员工 / 名字」。业绩要 performance.view，班次和考勤要 attendance.manage，没权限的那块不出现。
 definePageMeta({ permission: 'staff.manage', title: '员工', bare: true, width: 'narrow' })
 
@@ -155,7 +155,6 @@ const moreItems = computed(() => {
     <div class="pb-10" data-testid="staff-profile">
       <template v-if="staff">
         <header class="flex flex-wrap items-center gap-4">
-          <PersonAvatar :name="staff.name" size="lg" />
           <div class="min-w-0 flex-1">
             <h1 class="flex items-center gap-2 truncate text-title">
               {{ staff.name }}

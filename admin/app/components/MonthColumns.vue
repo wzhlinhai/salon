@@ -50,7 +50,7 @@ function move(event: KeyboardEvent) {
         <p class="font-display text-lead font-extrabold">{{ monthDay(current.day) }}<span class="ms-4">{{ yuan(current.revenue) }}</span></p>
         <p class="text-sm">{{ current.guests ? `${formatGuest(current.guests)} 位客` : '没有客人' }}</p>
         <ul class="flex flex-wrap justify-end gap-x-4 text-sm max-sm:justify-start">
-          <li v-for="part in legend" :key="part.kind" class="flex items-center gap-2" :class="!part.value && 'text-muted'"><i class="size-3" :style="{ background: colorOf(part.kind) }" aria-hidden="true" />{{ MONEY_KIND_LABELS[part.kind] }}{{ part.value ? ` ${yuan(part.value)}` : '' }}</li>
+          <li v-for="part in legend" :key="part.kind" class="flex items-center gap-2" :class="!part.value && 'text-muted'"><i class="size-3 rounded-tick" :style="{ background: colorOf(part.kind) }" aria-hidden="true" />{{ MONEY_KIND_LABELS[part.kind] }}{{ part.value ? ` ${yuan(part.value)}` : '' }}</li>
         </ul>
       </div>
     </div>
@@ -66,13 +66,13 @@ function move(event: KeyboardEvent) {
         :tabindex="bar.day === picked ? 0 : -1"
         @click="picked = bar.day"
       >
-        <span class="flex w-full flex-col-reverse bg-elevated group-hover:opacity-80" :style="{ height: `${bar.height}%` }">
+        <span class="flex w-full flex-col-reverse overflow-hidden rounded-t-md bg-elevated group-hover:opacity-80" :style="{ height: `${bar.height}%` }">
           <i v-for="band in bar.bands" :key="band.kind" class="block w-full" :style="{ height: `${band.share}%`, background: colorOf(band.kind) }" />
         </span>
       </button>
     </div>
     <div class="days text-center text-meta max-md:text-xs max-md:tracking-tighter tabular-nums" aria-hidden="true">
-      <span v-for="n in daysInMonth" :key="n" class="py-1 max-md:-mx-px" :class="[current?.date === n ? 'bg-inverted font-semibold text-inverted' : n > days.length && 'text-dimmed', n !== 1 && n % 5 && current?.date !== n && 'max-md:invisible']">{{ n }}</span>
+      <span v-for="n in daysInMonth" :key="n" class="mt-1 py-1 max-md:-mx-px" :class="[current?.date === n ? 'rounded-md bg-inverted font-semibold text-inverted' : n > days.length && 'text-dimmed', n !== 1 && n % 5 && current?.date !== n && 'max-md:invisible']">{{ n }}</span>
     </div>
   </section>
 </template>
@@ -81,6 +81,8 @@ function move(event: KeyboardEvent) {
 .total {
   font-size: var(--text-poster);
   line-height: 1.12;
+  /* 逗号的尾巴伸出行框，垫一点才不压到下面的字。 */
+  padding-bottom: 0.1em;
   letter-spacing: -0.06em;
   margin-inline-start: -0.04em;
 }

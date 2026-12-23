@@ -4,12 +4,12 @@
 /* 设计系统见 DESIGN.md。白底、墨字、四种项目色：颜色说的是做什么项目，长度说的是时间；没有侧栏、没有卡片堆。
    写成 static：图表和行内样式直接用 var(--color-*)，工具类扫不到的也要输出。 */
 @font-face {
-  /* 只管数字、字母和 ¥：中文标点仍由中文字体画，宽度才对。 */
+  /* 只管数字、字母、¥ 和间隔号（中文字体的间隔号占整格，太宽）：中文标点仍由中文字体画，宽度才对。 */
   font-family: "Archivo";
   src: url("/fonts/archivo-latin.woff2") format("woff2");
   font-weight: 100 900;
   font-display: swap;
-  unicode-range: U+0020-007E, U+00A5;
+  unicode-range: U+0020-007E, U+00A5, U+00B7;
 }
 
 @theme static {
@@ -19,10 +19,10 @@
   --color-perm: #38c495;
   --color-care: #ffcd45;
   /* 主按钮悬停、按下。 */
-  --color-ink-soft: #33353f;
+  --color-ink-soft: #3c3e45;
 
   --color-page: #ffffff;
-  --color-side: #f4f4f6;
+  --color-side: #f7f7f8;
   --color-ai-soft: #f1f1f4;
   --color-tag-gray: #e6e6ea;
   --color-tag-brown: #ecdfd8;
@@ -40,24 +40,30 @@
   --color-ink-red: #bf3414;
   --color-ink-yellow: #8a5d06;
   --color-ink-orange: #a8520a;
-  --color-ink: #15161c;
-  /* 图表五色，按顺序取、不循环：墨、蓝、橙、绿、黄，后四种是项目色的深一档，对白底都过 3:1。 */
+  --color-ink: #1f2024;
+  /* 图表五色，按顺序取、不循环：墨、蓝、橙、绿、深黄，后四种是项目色的深一档，对白底都过 3:1。深黄压得比别的深，色觉障碍下才和橙分得开。 */
   --color-goods: #a9abb5;
-  --color-chart-1: #15161c;
+  --color-chart-1: #1f2024;
   --color-chart-2: #5b7cf0;
   --color-chart-3: #f0623c;
   --color-chart-4: #1f9d74;
-  --color-chart-5: #b98300;
+  --color-chart-5: #704e00;
+  /* 选中的收款方式、手机底栏当前区域；次要按钮的底和边。 */
+  --color-picked: #ececef;
+  --color-picked-text: #1f2024;
+  --color-picked-line: #1f2024;
+  --color-quiet: #ffffff;
+  --color-quiet-line: rgba(31, 32, 36, 0.14);
   --color-lane: #f3f3f6;
   --color-card-hover: #fafafb;
   /* 表格悬停行：不透明，固定首列横向滚动时不透出底下的格子。 */
   --color-row-hover: #f7f7f9;
-  --color-line: rgba(21, 22, 28, 0.12);
-  --color-hover: rgba(21, 22, 28, 0.05);
-  --color-selected: rgba(21, 22, 28, 0.08);
+  --color-line: rgba(31, 32, 36, 0.12);
+  --color-hover: rgba(31, 32, 36, 0.05);
+  --color-selected: rgba(31, 32, 36, 0.08);
   --color-notice: #fff3d1;
   --color-hatch: #ededf1;
-  --color-scrim: rgba(21, 22, 28, 0.45);
+  --color-scrim: rgba(31, 32, 36, 0.45);
   --color-field: #ffffff;
 
   /* 字号：标题 32 text-title · 输入和当前位置 22 text-lead · 数字 20 text-figure · 区块 16 text-base · 正文 14 text-sm · 次要 13 text-meta · 注 12 text-xs；
@@ -74,30 +80,39 @@
   /* 画面主角的大字（月度实收），随屏宽放大。 */
   --text-poster: clamp(3.5rem, 11.5vw, 10.5rem);
 
-  --font-sans: "Archivo", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
-  /* 名字、标题、时钟和大金额：要 100–800 的真字重，系统黑体没有，随包带。 */
+  --font-sans: "Archivo", "Noto Sans SC Variable", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+  /* 名字、标题、时钟和大金额，和正文同一套随包字体；数字也用它，不用 Archivo。 */
   --font-display: "Noto Sans SC Variable", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
 
-  /* 圆角：控件和面全是直角，曲线只留给四种色块；圆的只有头像、圆点和开关（rounded-full）。 */
-  --radius-card: 0px;
-  --radius-sheet: 0px;
-  --radius-tick: 0px;
-  --radius-bubble: 0px;
+  /* 粗细两头各收一档：特粗 700，极细 300。 */
+  --font-weight-extrabold: 700;
+  --font-weight-extralight: 300;
+  --font-weight-thin: 300;
+
+  /* 圆角：控件 10（--ui-radius）、卡片和菜单 14、弹窗和气泡 20、勾选框 5。 */
+  --radius-card: 14px;
+  --radius-sheet: 20px;
+  --radius-tick: 5px;
+  --radius-bubble: 20px;
 
   --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
   --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
 
-  /* 面靠底色和线分开，不投影；浮在上面的东西（弹窗、菜单、侧滑）描一道墨线。 */
-  --shadow-line: 0 0 0 1px rgba(21, 22, 28, 0.14);
-  --shadow-paper: 0 0 0 1px rgba(21, 22, 28, 0.14);
-  --shadow-lift: 0 0 0 1.5px #15161c;
+  /* 面靠底色和线分开，不投影；浮在上面的东西（弹窗、菜单、侧滑）描一道深一点的细线。 */
+  --shadow-line: 0 0 0 1px var(--edge-line);
+  --shadow-paper: 0 0 0 1px var(--edge-line);
+  --shadow-lift: 0 0 0 var(--lift-width) var(--lift-line);
 }
 
 :root {
   /* 只做浅色：表单控件、滚动条也按浅色画，不跟系统深色。 */
   color-scheme: light;
   --chart-grid: var(--color-line);
-  --ui-radius: 0rem;
+  --ui-radius: 0.41667rem;
+  /* 阴影类会把值直接写进样式，能换的只有里面的变量。 */
+  --edge-line: rgba(31, 32, 36, 0.12);
+  --lift-line: rgba(31, 32, 36, 0.2);
+  --lift-width: 1px;
   --ui-primary: var(--color-ink);
   --ui-ai: var(--color-ink);
   --ui-success: var(--color-ink-green);
@@ -114,10 +129,10 @@
   --ui-bg-inverted: var(--color-ink);
   --ui-border: var(--color-line);
   --ui-border-muted: var(--color-line);
-  --ui-border-accented: rgba(21, 22, 28, 0.24);
+  --ui-border-accented: rgba(31, 32, 36, 0.24);
   --ui-border-inverted: var(--color-ink);
   /* 输入框的边：对白底 3:1，看得出是能填的。 */
-  --ui-border-field: #858792;
+  --ui-border-field: #8e8f96;
 }
 
 body {
@@ -142,7 +157,7 @@ body {
   h1,
   h2 {
     font-family: var(--font-display);
-    font-weight: 800;
+    font-weight: 700;
   }
 }
 
@@ -187,7 +202,7 @@ body {
   mask: radial-gradient(circle 7px at 50% 100%, #0000 98%, #000) 0 0 / 16px 100% repeat-x;
 }
 @utility receipt-drop {
-  filter: drop-shadow(0 0 1px rgba(21, 22, 28, 0.4)) drop-shadow(0 6px 18px rgba(21, 22, 28, 0.1));
+  filter: drop-shadow(0 0 1px rgba(31, 32, 36, 0.4)) drop-shadow(0 6px 18px rgba(31, 32, 36, 0.1));
 }
 
 /* 指标条：不包卡片，上下各一条细线，数字直接放在页面上。 */
@@ -204,7 +219,7 @@ body {
   font-size: 1rem;
   line-height: 1.4;
   color: var(--color-ink);
-  font-weight: 800;
+  font-weight: 700;
   margin: 28px 0 8px;
   /* 标题后面的灰色说明（写 font-normal）用正文字号。 */
   & > .font-normal {
@@ -223,7 +238,8 @@ body {
     content: '';
     position: absolute;
     top: 0;
-    inset-inline: 12px;
+    /* 行往左伸得更多的（顾客名册）自己给 --row-inset。 */
+    inset-inline: var(--row-inset, 12px) 12px;
     border-top: 1px solid var(--ui-border);
     pointer-events: none;
   }

@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 
 // 办售后（DESIGN.md 新建、短表单）：挑原单 → 选修补、重做还是退款 → 写原因；退款再一行一种方式填退多少。
-// 挑好的原单收成一条灰底条（头像、顾客、项目、怎么付的），右边「换一单」再回到挑单。
+// 挑好的原单收成一条灰底条（顾客、项目、怎么付的），右边「换一单」再回到挑单。
 // 提交后是待审批，批准了才真的退钱；可退金额、卡本金能退多少取 get_order_refundable，和后端校验同一个数。
 type Schema = components['schemas']
 type Aftersale = Schema['Aftersale']
@@ -242,7 +242,6 @@ async function save() {
   >
     <div class="space-y-5" data-testid="aftersale-form">
       <div v-if="picked" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2" data-testid="aftersale-order-strip">
-        <PersonAvatar :name="customerName(picked.customer_id)" />
         <div class="min-w-0 flex-1 wrap-anywhere">
           <p class="text-sm">
             <span class="font-semibold">{{ customerName(picked.customer_id) }}</span>

@@ -238,12 +238,23 @@ export function colorDay(input: ColorDayInput): ColorDay {
 const n = (value: number) => Number(value.toFixed(1))
 
 // 色块的外形（SVG 路径）：剪是底边斜切一刀，染是圆底，烫是波浪边，护理是四角圆。
-export function blockPath(kind: ItemKind, w: number, h: number) {
+// corner 是尖角收圆的半径（「今天」用 14）；不传就是尖角。
+export function blockPath(kind: ItemKind, w: number, h: number, corner = 0) {
   const r = Math.min(w / 2, h / 2)
-  if (kind === 'cut') return `M0 0H${n(w)}V${n(h - Math.min(34, h * 0.3))}L0 ${n(h)}Z`
+  const k = n(Math.min(corner, w / 4, h / 4))
+  if (kind === 'cut') {
+    const low = h - Math.min(34, h * 0.3)
+    if (!k) return `M0 0H${n(w)}V${n(low)}L0 ${n(h)}Z`
+    // 斜边两头各退 k，夹角用二次曲线带过去。
+    const long = Math.hypot(w, h - low)
+    const dx = (w * k) / long
+    const dy = ((h - low) * k) / long
+    return `M${k} 0H${n(w - k)}Q${n(w)} 0 ${n(w)} ${k}V${n(low - k)}Q${n(w)} ${n(low)} ${n(w - dx)} ${n(low + dy)}L${n(dx)} ${n(h - dy)}Q0 ${n(h)} 0 ${n(h - k)}V${k}Q0 0 ${k} 0Z`
+  }
   if (kind === 'dye') {
     const c = Math.min(r, 90)
-    return `M0 0H${n(w)}V${n(h - c)}A${n(c)} ${n(c)} 0 0 1 ${n(w - c)} ${n(h)}H${n(c)}A${n(c)} ${n(c)} 0 0 1 0 ${n(h - c)}Z`
+    const top = k ? `M${k} 0H${n(w - k)}Q${n(w)} 0 ${n(w)} ${k}` : `M0 0H${n(w)}`
+    return `${top}V${n(h - c)}A${n(c)} ${n(c)} 0 0 1 ${n(w - c)} ${n(h)}H${n(c)}A${n(c)} ${n(c)} 0 0 1 0 ${n(h - c)}${k ? `V${k}Q0 0 ${k} 0` : ''}Z`
   }
   if (kind === 'care') {
     const c = n(Math.min(r, 38))
@@ -255,11 +266,13 @@ export function blockPath(kind: ItemKind, w: number, h: number) {
   const right: string[] = []
   const left: string[] = []
   for (let i = 0; i <= steps; i++) {
-    const y = (h * i) / steps
+    const y = k + ((h - 2 * k) * i) / steps
     right.push(`${n(w - a + wave(y))} ${n(y)}`)
     left.unshift(`${n(a + wave(y))} ${n(y)}`)
   }
-  return `M${left.at(-1)}L${right.join('L')}L${left.join('L')}Z`
+  if (!k) return `M${left.at(-1)}L${right.join('L')}L${left.join('L')}Z`
+  const end = wave(h)
+  return `M${n(a + k)} 0H${n(w - a - k)}Q${n(w - a)} 0 ${right.join('L')}Q${n(w - a + end)} ${n(h)} ${n(w - a + end - k)} ${n(h)}H${n(a + end + k)}Q${n(a + end)} ${n(h)} ${left.join('L')}Q${n(a)} 0 ${n(a + k)} 0Z`
 }
 
 // 做到现在的那条边：一道浅浅的水波。

@@ -127,9 +127,11 @@ describe('blockPath', () => {
   it('四种外形都画在宽高以内，很矮的也不出错', () => {
     for (const kind of ['cut', 'dye', 'perm', 'care'] as const) {
       for (const h of [12, 40, 400]) {
-        const path = blockPath(kind, 160, h)
-        expect(path).toMatch(/^M.*Z$/)
-        expect(path).not.toMatch(/NaN|Infinity|-\d/)
+        for (const corner of [0, 14]) {
+          const path = blockPath(kind, 160, h, corner)
+          expect(path).toMatch(/^M.*Z$/)
+          expect(path).not.toMatch(/NaN|Infinity|-\d/)
+        }
       }
     }
   })

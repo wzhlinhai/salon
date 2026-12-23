@@ -607,12 +607,9 @@ function onMembersSaved() {
                   />
                 </UDropdownMenu>
               </div>
-              <div class="mt-2 flex items-center gap-3">
-                <PersonAvatar :name="t.staff.name" size="md" />
-                <div class="min-w-0">
-                  <p class="truncate text-base font-semibold" :title="t.staff.name" :data-testid="t === nextUp ? 'next-up' : undefined">{{ who(t.staff) }}</p>
-                  <p class="truncate text-meta text-muted tabular-nums">{{ tallyText(t.staff.id) }}</p>
-                </div>
+              <div class="mt-2 min-w-0">
+                <p class="truncate text-base font-semibold" :title="t.staff.name" :data-testid="t === nextUp ? 'next-up' : undefined">{{ who(t.staff) }}</p>
+                <p class="truncate text-meta text-muted tabular-nums">{{ tallyText(t.staff.id) }}</p>
               </div>
               <p class="mt-3 text-sm" :class="t.status === 'serving' ? 'text-default' : 'text-muted'">
                 <StaffStatusLabel v-if="chairStatus(t)" :status="chairStatus(t)" /><template v-else>{{ doingText(t) }}</template><span v-if="t.half_pending" class="text-muted"> · 已记半轮</span>
@@ -635,12 +632,9 @@ function onMembersSaved() {
           <ul v-if="offDuty.length" class="contents" role="list" data-testid="off-duty">
             <li v-for="s in offDuty" :key="s.id" class="chair chair-off" :data-staff="s.name">
               <p class="flex h-7 items-center text-meta text-muted">未上牌</p>
-              <div class="mt-2 flex items-center gap-3">
-                <PersonAvatar :name="s.name" size="md" />
-                <div class="min-w-0">
-                  <p class="truncate text-base font-semibold text-muted" :title="s.name">{{ who(s) }}</p>
-                  <p class="text-meta text-muted">未到岗</p>
-                </div>
+              <div class="mt-2 min-w-0">
+                <p class="truncate text-base font-semibold text-muted" :title="s.name">{{ who(s) }}</p>
+                <p class="text-meta text-muted">未到岗</p>
               </div>
               <div v-if="canOperate" class="mt-auto pt-4">
                 <UButton color="neutral" variant="outline" :disabled="busy" @click="join(s)">到岗</UButton>
@@ -662,7 +656,6 @@ function onMembersSaved() {
             <li v-for="r in rounds" :key="r.id" class="flex min-h-10 items-center gap-3 text-sm">
               <span class="w-12 shrink-0 text-end text-meta text-muted tabular-nums">{{ formatAttendanceTime(r.at) }}</span>
               <span class="rail" aria-hidden="true"><i /></span>
-              <PersonAvatar :name="r.staff.name" size="sm" />
               <span class="min-w-0 truncate" :title="`${r.staff.name} ${roundText(r).who} ${roundText(r).items}`">
                 {{ who(r.staff) }}
                 <template v-if="peekId(r)">

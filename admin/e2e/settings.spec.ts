@@ -318,7 +318,9 @@ test('老板改门店名，右上角跟着变；店长看不到修改', async ({
     await dialog.getByRole('button', { name: '保存' }).click()
     await expect(dialog).toHaveCount(0)
     await expect(card).toContainText(renamed)
-    await expect(page.getByTestId('store-name')).toHaveText(renamed)
+    await expect(page).toHaveTitle(new RegExp(` - ${renamed}$`))
+    await page.getByTestId('personal-menu').click()
+    await expect(page.getByRole('menu')).toContainText(renamed)
   } finally {
     await api(token, 'rename_store', { name: original })
   }

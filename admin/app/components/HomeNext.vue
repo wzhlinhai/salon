@@ -5,8 +5,8 @@ import { servingText } from '~/utils/staffFloor'
 
 // 首页的「接下来」：一条竖着的时间线，只回答接下来两个小时。
 // 做完的收成一行，正在做的实心点，现在一条墨线，两小时以后的也收成一行。
-// 传 staffId 时只列这个人的（个人首页），不画做的人的头像。
-const props = defineProps<{ date: string, staffId?: string, day: StoreDay }>()
+// 传 staffId 时只列这个人的（个人首页），不写做的人。
+const props = defineProps<{ staffId?: string, day: StoreDay }>()
 
 type Appointment = components['schemas']['Appointment']
 
@@ -181,12 +181,6 @@ function detail(row: Row) {
 }
 
 const timelineTitle = computed(() => props.staffId ? '今日服务' : '今日门店进度')
-const dateLabel = computed(() => {
-  const [year, month, day] = props.date.split('-').map(Number)
-  const weekday = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'][new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, day ?? 1)).getUTCDay()]
-  return `${month}月${day}日 ${weekday}`
-})
-
 const empty = computed(() => loaded.value && !rows.value.length && !done.value && !later.value)
 </script>
 
@@ -194,7 +188,6 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
   <section data-testid="home-next" class="min-w-0">
     <header class="mb-3 flex items-baseline gap-2">
       <h2 class="text-base font-semibold">{{ timelineTitle }}</h2>
-      <span class="text-meta text-muted tabular-nums">{{ dateLabel }}</span>
       <NuxtLink v-if="can('booking.manage')" to="/bookings" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:text-default">
         打开预约<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
       </NuxtLink>

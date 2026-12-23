@@ -48,12 +48,10 @@ async function loadRotationHint() {
   rotationState.value = data.entries.some(turn => turn.status !== 'off') ? 'active' : 'empty'
 }
 
-const greeting = computed(() => {
-  const hour = Math.floor(storeClock(new Date()).minutes / 60)
-  if (hour < 5) return '夜深了'
-  if (hour < 12) return '早上好'
-  if (hour < 18) return '下午好'
-  return '晚上好'
+// 标题写营业日：过了零点还没收工，仍算前一天。
+const dayTitle = computed(() => {
+  const day = businessDate.value || storeCalendarDay()
+  return `${shortDate(day)} ${weekdayOf(day)}`
 })
 
 async function loadAttendance() {
@@ -191,32 +189,35 @@ onMounted(retrySettings)
 
 <template>
   <div class="flex w-full flex-col" :class="view === 'blocks' && 'h-full'">
-    <header :inert="!!picked" class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2 sm:px-8">
-      <h1 data-testid="home-greeting" class="font-sans text-sm font-normal text-muted max-sm:sr-only">{{ greeting }}</h1>
-      <div v-if="canDraw" role="group" aria-label="怎么看今天" class="flex items-center gap-4 text-sm">
-        <NuxtLink
-          v-for="option in views"
-          :key="option.key"
-          :to="{ query: { view: option.key } }"
-          replace
-          class="inline-flex min-h-8 items-center"
-          :class="view === option.key ? 'font-semibold underline decoration-2 underline-offset-8' : 'text-muted hover:text-default'"
-          :aria-current="view === option.key ? 'true' : undefined"
-        >{{ option.label }}</NuxtLink>
+    <!-- 页头：左边是哪一天、今天做了多少，右边是怎么看和「来了一位」。 -->
+    <header :inert="!!picked" class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-2 pb-3 sm:px-8 sm:pt-5">
+      <div class="flex min-w-0 flex-wrap items-baseline gap-x-5 max-sm:flex-col">
+        <h1 data-testid="home-greeting" class="text-title whitespace-nowrap max-sm:text-lead">{{ dayTitle }}</h1>
+        <p class="flex items-baseline gap-4 text-base text-muted tabular-nums max-sm:text-meta">
+          <NuxtLink v-if="totals" to="/reports/business" class="hover:underline" data-testid="home-today">
+            <template v-if="Number(totals.guest_total) || Number(totals.service_revenue)">结了 {{ formatGuest(totals.guest_total) }} 位，实收 <span class="font-semibold text-default">{{ yuan(totals.service_revenue) }}</span></template>
+            <template v-else>还没有结账</template>
+          </NuxtLink>
+          <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
+          <span v-if="!wholeStore && todayClockIn" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
+          <NuxtLink v-if="view === 'blocks' && revisitsLeft" :to="{ query: { view: 'list' } }" class="font-semibold text-default hover:underline" data-testid="home-revisits-left">{{ revisitsLeft }} 位要回访</NuxtLink>
+        </p>
       </div>
-      <NuxtLink v-if="view === 'blocks' && revisitsLeft" :to="{ query: { view: 'list' } }" class="inline-flex min-h-8 items-center text-sm font-semibold tabular-nums hover:underline" data-testid="home-revisits-left">{{ revisitsLeft }} 位要回访</NuxtLink>
-      <template v-if="can('attendance.clock') && (punchKnown || attendanceTried)">
-        <UButton v-if="!todayClockIn" data-testid="home-punch" size="sm" color="neutral" variant="outline" :loading="punching" @click="punch">还没打卡，打卡</UButton>
-        <span v-else data-testid="home-punch-time" class="text-meta text-muted tabular-nums">已打卡 {{ clockTime(todayClockIn) }}</span>
-      </template>
-      <div class="ms-auto flex items-center gap-6">
-        <!-- 今天的生意：一行字，点进营业报表。 -->
-        <NuxtLink v-if="totals" to="/reports/business" class="flex items-baseline gap-4 text-sm tabular-nums hover:underline" data-testid="home-today">
-          <span>{{ formatGuest(totals.guest_total) }} 位客</span>
-          <span class="font-semibold">{{ yuan(totals.service_revenue) }}</span>
-        </NuxtLink>
+      <div class="ms-auto flex items-center gap-3">
+        <UButton v-if="can('attendance.clock') && (punchKnown || attendanceTried) && !todayClockIn" data-testid="home-punch" color="neutral" variant="outline" :loading="punching" @click="punch">上班打卡</UButton>
+        <div v-if="canDraw" role="group" aria-label="怎么看今天" class="flex items-center rounded-md bg-elevated p-1 text-sm">
+          <NuxtLink
+            v-for="option in views"
+            :key="option.key"
+            :to="{ query: { view: option.key } }"
+            replace
+            class="inline-flex min-h-7 items-center rounded-md px-3 pointer-coarse:min-h-9"
+            :class="view === option.key ? 'bg-page font-semibold shadow-line' : 'text-muted hover:text-default'"
+            :aria-current="view === option.key ? 'true' : undefined"
+          >{{ option.label }}</NuxtLink>
+        </div>
         <PrimaryAction>
-          <UButton v-if="can('order.create')" :to="{ path: '/cashier', query: { open: 'walkin' } }" size="sm" data-testid="walk-in">来了一位</UButton>
+          <UButton v-if="can('order.create')" :to="{ path: '/cashier', query: { open: 'walkin' } }" data-testid="walk-in">来了一位</UButton>
         </PrimaryAction>
       </div>
     </header>
@@ -231,7 +232,6 @@ onMounted(retrySettings)
         <LoadError v-if="settingsError" title="今日安排加载失败" :hint="settingsError" @retry="retrySettings()" />
         <HomeNext
           v-if="businessDate && can('booking.manage')"
-          :date="businessDate"
           :staff-id="wholeStore ? undefined : me?.staff.id"
           :day="day"
         />

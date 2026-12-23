@@ -73,7 +73,6 @@ defineExpose({ reset })
     </div>
     <div v-if="matches.length" class="-mx-2" data-customer-results>
       <button v-for="customer in matches" :key="customer.id" type="button" class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary" @click="emit('picked', customer)">
-        <PersonAvatar :name="customerLabel(customer)" />
         <span class="min-w-0 flex-1 truncate">{{ customerLabel(customer) }}</span>
         <span v-if="customer.phone" class="shrink-0 text-muted tabular-nums">{{ customer.phone }}</span>
       </button>

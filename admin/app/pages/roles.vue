@@ -278,7 +278,7 @@ async function confirmRemove() {
       <div class="flex flex-wrap items-center gap-3">
         <ViewTabs v-model="view" label="权限范围" :items="viewItems" />
         <p v-if="owner" class="ms-auto flex items-center gap-2 text-sm text-muted">
-          <PersonAvatar :name="owner.name" size="sm" />{{ owner.name }}<span class="tag bg-tag-gray">内置 · 全部权限</span>
+          {{ owner.name }}<span class="tag bg-tag-gray">内置 · 全部权限</span>
         </p>
       </div>
 
@@ -295,7 +295,6 @@ async function confirmRemove() {
                   :aria-label="`编辑角色${r.name}`"
                   @click="openEditor(r)"
                 >
-                  <PersonAvatar :name="r.name" size="sm" />
                   <span class="font-medium text-default">{{ r.name }}</span>
                   <span class="text-meta text-muted">
                     <span class="group-hover/h:hidden group-focus-visible/h:hidden">{{ staffCount ? `${staffCount[r.id] ?? 0} 人 · ` : '' }}{{ r.permissions.length }} 项</span>
