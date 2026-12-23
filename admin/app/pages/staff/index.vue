@@ -123,7 +123,6 @@ function shiftText(s: Staff) {
               data-testid="staff-row"
               class="-mx-3 flex items-center gap-3 rounded-card px-3 py-3 hover:bg-hover"
             >
-              <PersonAvatar :name="s.name" />
               <div class="min-w-0 flex-1">
                 <p class="flex items-center gap-2">
                   <span class="font-medium" data-staff-name>{{ s.name }}</span>

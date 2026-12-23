@@ -73,25 +73,23 @@ export default defineAppConfig({
         loading: 'p-0'
       }
     },
-    // 页签 14px 中等字重灰字，选中的墨底白字，没有下划线。
+    // 页签 14px 中等字重灰字，选中的浅灰底墨字，没有下划线。
     tabs: {
       variants: {
         variant: {
           link: {
             list: 'gap-0.5 border-0',
             indicator: 'hidden',
-            trigger: 'min-h-8 py-1 rounded-md font-medium text-muted hover:bg-hover hover:text-default data-[state=active]:bg-inverted data-[state=active]:text-inverted'
+            trigger: 'min-h-8 py-1 rounded-md font-medium text-muted hover:bg-hover hover:text-default data-[state=active]:bg-picked data-[state=active]:text-picked-text'
           }
         }
       },
       // 横排 link 自带一条底线（组合变体），这里不要。
       compoundVariants: [
-        { orientation: 'horizontal', variant: 'link', class: { list: 'border-b-0 mb-0' } },
-        // 组件自带的 neutral + link 会把选中的字改回墨色，压在墨底上看不见。
-        { color: 'neutral', variant: 'link', class: { trigger: 'data-[state=active]:text-inverted' } }
+        { orientation: 'horizontal', variant: 'link', class: { list: 'border-b-0 mb-0' } }
       ]
     },
-    // 弹窗：12 圆角、四边留 28；标题 20，标题栏和按钮栏不画线，靠留白分开；
+    // 弹窗：20 圆角、四边留 28；标题 20，标题栏和按钮栏不画线，靠留白分开；
     // 关闭是右上角一颗灰色小圆钮。控件和按钮与页面同一档，不另放大。
     // 默认宽 480，项目多的弹窗在页面上写 :ui="{ content: 'sm:max-w-[600px]' }"。
     modal: {
@@ -152,7 +150,7 @@ export default defineAppConfig({
       }
     },
     // 菜单和弹出层：白纸、拿起来的阴影、卡片圆角，分组之间一道细线；危险项红字放最后一组（各处 items 自己排）。
-    // 内边距 8：菜单项 6 的圆角加 8 的边，和外面 12 的卡片圆角差不多同心。
+    // 内边距 8：菜单项 10 的圆角、外面 14 的卡片圆角。
     // 菜单项高 36、左右 12，分组名是 12px 灰字（不加粗）。
     dropdownMenu: {
       slots: {
@@ -242,12 +240,12 @@ export default defineAppConfig({
       variants: { size: sizes },
       compoundVariants: [
         ...squares,
-        // 按钮和输入框同一个 6 圆角；有底的左右多留一点；
+        // 按钮和输入框同一个 10 圆角；有底的左右多留一点；
         // 次要按钮是白底加一圈灰描边。纯文字按钮（ghost、link）不变。
         // 按下时轻轻一沉（缩到 98%），松手回弹；只动 transform，不影响布局。
         { variant: ['solid', 'outline', 'soft', 'subtle'], class: 'rounded-md transition-[transform,background-color] duration-100 active:scale-[0.98] motion-reduce:active:scale-100' },
         { variant: ['solid', 'outline', 'soft', 'subtle'], square: false, size: ['md', 'lg', 'xl'], class: 'px-4' },
-        { color: ['primary', 'neutral'], variant: 'outline', class: 'bg-default text-default ring ring-inset ring-accented hover:bg-elevated active:bg-accented disabled:bg-default aria-disabled:bg-default' },
+        { color: ['primary', 'neutral'], variant: 'outline', class: 'bg-quiet text-default ring ring-inset ring-quiet-line hover:bg-elevated active:bg-accented disabled:bg-quiet aria-disabled:bg-quiet' },
         { color: 'primary', variant: 'solid', class: 'hover:bg-ink-soft active:bg-ink-soft' },
         { color: 'error', variant: 'ghost', class: 'text-muted hover:bg-hover hover:text-error active:bg-hover' },
         { color: 'primary', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed aria-disabled:active:scale-100' },

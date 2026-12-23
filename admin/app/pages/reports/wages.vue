@@ -206,7 +206,7 @@ function signed(value: string) {
             <tbody>
               <tr v-for="row in rows" :key="row.id" class="border-t border-default" :class="!row.active && 'text-muted'" :data-staff="row.name">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">
-                  <span class="inline-flex items-center gap-2"><PersonAvatar :name="row.name" size="sm" />{{ row.name }}<span v-if="!row.active" class="tag bg-tag-gray">离职</span></span>
+                  <span class="inline-flex items-center gap-2">{{ row.name }}<span v-if="!row.active" class="tag bg-tag-gray">离职</span></span>
                 </th>
                 <td class="px-3 text-right" :class="dimZero(row.perf?.guest_total)">{{ row.perf && Number(row.perf.guest_total) ? formatGuest(row.perf.guest_total) : '—' }}</td>
                 <td v-for="c in perfColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="dimZero(row.perf?.[c.key])" :data-col="'col' in c ? c.col : undefined">{{ signed(row.perf?.[c.key] ?? '0') }}</td>

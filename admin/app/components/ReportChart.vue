@@ -1,6 +1,7 @@
 <script setup lang="ts">
 // 报表走势图（DESIGN.md 图表）：原生 SVG 折线看走势，零图表库依赖。比大小、看构成用 ReportRank、ReportMix。
-// 规则照 dataviz：一根数值轴；系列色按图表色 --color-chart-1… 顺序取；两个以上系列才有图例；线 2px；
+// 规则照 dataviz：一根数值轴；系列色按图表色 --color-chart-1… 顺序取；两个以上系列时名字标在线尾，
+// 第二条起换虚线，不只靠颜色分；线 2px；
 // 网格细实线；悬停/轻触一条竖线，提示框列出这一格所有系列，数在前、名在后。
 // 图只是看个走势，每张图下面都有明细表，数字以表为准，读屏也读表。
 const props = withDefaults(defineProps<{
@@ -17,6 +18,10 @@ let observer: ResizeObserver | null = null
 
 const CHART_VARS = [1, 2, 3, 4, 5].map(i => `var(--color-chart-${i})`)
 const seriesColor = (index: number) => CHART_VARS[index % CHART_VARS.length]!
+const DASHES = [undefined, '7 5', '2 5', '12 4 2 4', '12 6']
+const seriesDash = (index: number) => DASHES[index % DASHES.length]
+// 线尾名字前那一小段线样。
+const SAMPLE = 16
 
 function textWidth(text: string) {
   let width = 0
@@ -69,7 +74,7 @@ const yTicks = computed(() => scale.value.ticks.map(value => ({ value, text: axi
 const layout = computed(() => {
   const maxYWidth = Math.max(...yTicks.value.map(t => textWidth(t.text)), 28)
   const left = Math.max(44, Math.ceil(maxYWidth) + 12)
-  const right = 16
+  const right = props.series.length > 1 ? 8 + SAMPLE + 4 + Math.max(...props.series.map(s => textWidth(s.name))) : 16
   const top = 10
   const bottom = 24
   const width = Math.max(size.value.width, left + right + 40)
@@ -126,8 +131,17 @@ const xTicks = computed(() => {
 const lines = computed(() => props.series.map((s, si) => {
   const points = props.categories.map((_, i) => ({ x: xOf(i), y: yOf(s.values[i] ?? 0) }))
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${p.x.toFixed(1)} ${p.y.toFixed(1)}`).join(' ')
-  return { name: s.name, color: seriesColor(si), points, d }
+  return { name: s.name, color: seriesColor(si), dash: seriesDash(si), points, d }
 }))
+
+// 名字对着各自的线尾；几条线收在一起时上下错开。
+const endLabels = computed(() => {
+  if (props.series.length < 2 || !props.categories.length) return []
+  const { top, plotH } = layout.value
+  const ends = lines.value.map(line => line.points.at(-1)!)
+  const ys = spreadLabels(ends.map(p => p.y), 16, top, top + plotH)
+  return lines.value.map((line, i) => ({ name: line.name, color: line.color, dash: line.dash, x: ends[i]!.x + 8, y: ys[i]! }))
+})
 
 const singlePoint = computed(() => props.categories.length === 1)
 
@@ -143,6 +157,7 @@ const active = computed(() => {
     rows: props.series.map((s, si) => ({
       name: s.name,
       color: seriesColor(si),
+      dash: seriesDash(si),
       value: tipValue(s.values[idx] ?? 0),
       y: yOf(s.values[idx] ?? 0)
     })),
@@ -200,13 +215,6 @@ onBeforeUnmount(() => {
 
 <template>
   <div role="img" :aria-label="label" class="flex h-64 w-full flex-col select-none" data-testid="report-chart">
-    <ul v-if="series.length > 1" class="mb-2 flex flex-wrap items-center gap-4 text-xs text-muted" aria-hidden="true">
-      <li v-for="(s, i) in series" :key="s.name" class="flex items-center gap-2">
-        <span class="inline-block h-[3px] w-3.5" :style="{ background: seriesColor(i) }" />
-        <span>{{ s.name }}</span>
-      </li>
-    </ul>
-
     <div
       ref="plotRef"
       class="relative min-h-0 flex-1 touch-pan-y"
@@ -265,7 +273,8 @@ onBeforeUnmount(() => {
             fill="none"
             :stroke="line.color"
             stroke-width="2"
-            stroke-linecap="round"
+            :stroke-dasharray="line.dash"
+            :stroke-linecap="line.dash ? 'butt' : 'round'"
             stroke-linejoin="round"
           />
           <circle
@@ -278,6 +287,11 @@ onBeforeUnmount(() => {
             stroke-width="2"
           />
         </template>
+
+        <g v-for="end in endLabels" :key="end.name" data-testid="chart-end-label">
+          <line :x1="end.x" :x2="end.x + SAMPLE" :y1="end.y" :y2="end.y" :stroke="end.color" stroke-width="2" :stroke-dasharray="end.dash" />
+          <text :x="end.x + SAMPLE + 4" :y="end.y" dominant-baseline="middle" fill="var(--ui-text)" class="text-xs">{{ end.name }}</text>
+        </g>
 
         <template v-if="active">
           <circle
@@ -301,7 +315,7 @@ onBeforeUnmount(() => {
       >
         <div class="mb-1 text-dimmed tabular-nums">{{ active.category }}</div>
         <div v-for="row in active.rows" :key="row.name" class="flex items-center gap-2">
-          <span class="inline-block h-[2px] w-2.5 shrink-0" :style="{ background: row.color }" />
+          <svg :width="SAMPLE" height="2" class="shrink-0"><line x1="0" :x2="SAMPLE" y1="1" y2="1" :stroke="row.color" stroke-width="2" :stroke-dasharray="row.dash" /></svg>
           <span class="font-semibold text-default tabular-nums">{{ row.value }}</span>
           <span class="text-muted">{{ row.name }}</span>
         </div>

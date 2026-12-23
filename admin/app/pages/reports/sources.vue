@@ -61,7 +61,7 @@ const brief = computed(() => {
 
       <section v-if="ranked.length > 1">
         <h2 class="sec">新客来源分布</h2>
-        <ReportRank :avatar="false" :rows="ranked.map(r => ({ key: r.source_id ?? '', name: nameOf(r), value: r.new_customers, display: `${r.new_customers} 人` }))" />
+        <ReportRank :rows="ranked.map(r => ({ key: r.source_id ?? '', name: nameOf(r), value: r.new_customers, display: `${r.new_customers} 人` }))" />
       </section>
 
       <section>

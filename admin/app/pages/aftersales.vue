@@ -280,12 +280,6 @@ onMounted(async () => {
       :title="selected ? `${customerName(selected.order.customer_id)} · ${aftersaleTypeLabels[selected.type]}` : '售后单'"
       :description="selected ? `原单 ${shortDate(selected.order.business_date)} · 应收 ${yuan(selected.order.receivable)}` : ''"
     >
-      <template #title>
-        <span v-if="selected" class="flex items-center gap-3">
-          <PersonAvatar :name="customerName(selected.order.customer_id)" />
-          <span class="min-w-0 truncate">{{ customerName(selected.order.customer_id) }} · {{ aftersaleTypeLabels[selected.type] }}</span>
-        </span>
-      </template>
       <template #body>
         <div v-if="selected" class="space-y-2" data-testid="aftersale-detail" :data-status="selected.status">
           <p class="flex flex-wrap items-center gap-2 text-sm" data-testid="detail-lead">

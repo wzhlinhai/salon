@@ -3,7 +3,7 @@ import { createStaff, ownerToken } from './fixtures/seed'
 import { abortOnce, deferred, holdOp, loginOwner, releaseStale } from './fixtures/ui'
 import { api, uniqueSuffix } from './helpers'
 
-// 员工名册的一行：头像、姓名，下面一句话；按姓名精确找。
+// 员工名册的一行：姓名，下面一句话；按姓名精确找。
 function staffRow(page: Page, name: string) {
   return page.getByTestId('staff-row').filter({ has: page.getByText(name, { exact: true }) })
 }

@@ -26,7 +26,7 @@ const sort = ref<SortKey>('last_visit')
 const responsible = ref(NONE)
 const offset = ref(0)
 const selected = ref<string[]>([])
-// 触屏默认保留头像，从 ··· 进入批量选择后才显示勾选框；桌面端仍保留悬停头像切勾选框。
+// 触屏从 ··· 进入批量选择后才显示勾选框；桌面端勾选框在左侧留白里，移到那一行才显示。
 const selecting = ref(false)
 const inSelectionMode = computed(() => selecting.value || selected.value.length > 0)
 const listAction = useGuardedAction()
@@ -402,29 +402,23 @@ async function handover() {
             v-for="row in group.rows"
             :key="row.customer.id"
             data-testid="customer-row"
-            class="group/row -mx-3 flex cursor-pointer items-center gap-3 rounded-card px-3 py-3 hover:bg-hover"
+            class="group/row -mx-3 flex cursor-pointer items-center gap-3 rounded-card px-3 py-3 hover:bg-hover sm:pointer-fine:-ms-7 sm:pointer-fine:ps-7 sm:pointer-fine:[--row-inset:28px]"
             :class="selected.includes(row.customer.id) && 'bg-hover'"
             @click="openDetail(row.customer.id)"
           >
-            <span v-if="can('customer.assign')" class="relative size-8 shrink-0">
-              <PersonAvatar
-                :name="displayName(row.customer)"
-                class="absolute inset-0 transition-opacity"
-                :class="inSelectionMode ? 'opacity-0' : 'pointer-fine:group-hover/row:opacity-0 pointer-fine:group-focus-within/row:opacity-0'"
+            <!-- 桌面端放在名字左边的留白里，不挤名字；触屏和窄窗口进了多选才占位置。 -->
+            <span
+              v-if="can('customer.assign')"
+              class="grid min-h-8 shrink-0 place-items-center transition-opacity sm:pointer-fine:absolute sm:pointer-fine:inset-y-0 sm:pointer-fine:start-0 sm:pointer-fine:w-7"
+              :class="!inSelectionMode && 'opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 max-sm:hidden pointer-coarse:hidden'"
+              @click.stop
+            >
+              <UCheckbox
+                :aria-label="`选择顾客 ${displayName(row.customer)}`"
+                :model-value="selected.includes(row.customer.id)"
+                @update:model-value="v => toggle(row.customer.id, v)"
               />
-              <span
-                class="absolute inset-0 grid place-items-center transition-opacity"
-                :class="inSelectionMode ? '' : 'opacity-0 pointer-coarse:hidden pointer-fine:group-hover/row:opacity-100 pointer-fine:focus-within:opacity-100'"
-                @click.stop
-              >
-                <UCheckbox
-                  :aria-label="`选择顾客 ${displayName(row.customer)}`"
-                  :model-value="selected.includes(row.customer.id)"
-                  @update:model-value="v => toggle(row.customer.id, v)"
-                />
-              </span>
             </span>
-            <PersonAvatar v-else :name="displayName(row.customer)" />
             <div class="min-w-0 flex-1">
               <p class="flex flex-wrap items-center gap-2">
                 <button type="button" class="min-w-0 text-start font-medium break-all hover:underline" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>

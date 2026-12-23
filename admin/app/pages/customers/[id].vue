@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 import { isImeKey } from '~/utils/ime'
 
 // 顾客档案（DESIGN.md 顾客档案）：整页，左边是做过的头发（上次那一次是主角，可以照着开单），右边是卡、欠款、红包、记住的事。
-// 页头自己画（头像、名字、一句话），外壳只在顶栏写「顾客 / 名字」。
+// 页头自己画（名字、一句话），外壳只在顶栏写「顾客 / 名字」。
 definePageMeta({ permission: 'customer.view', title: '顾客', bare: true })
 
 type Customer = components['schemas']['Customer']
@@ -854,7 +854,6 @@ onBeforeUnmount(() => {
             :class="other?.id === c.id ? 'bg-selected' : ''"
             @click="selectCandidate(c)"
           >
-            <PersonAvatar :name="customerName(c)" />
             <span class="min-w-0 flex-1 truncate">{{ customerName(c) }}</span>
             <span class="shrink-0 text-muted tabular-nums">{{ c.phone || '未留手机号' }}</span>
             <span class="shrink-0 text-muted tabular-nums">{{ storeDateTime(c.created_at) }}</span>

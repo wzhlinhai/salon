@@ -26,7 +26,7 @@ const small = useMediaQuery('(width < 64rem)')
 // 名字越长字越小，一行放得下；最大那档给两三个字的名字。
 const nameSize = computed(() => {
   const length = Math.max(2, [...props.block.title].reduce((sum, char) => sum + (/[ -~]/.test(char) ? 0.6 : 1), 0))
-  return collecting.value ? `clamp(3rem, min(${small.value ? 76 / length : 40 / length}vw, 28vh), 15rem)` : `clamp(3rem, min(${76 / length}vw, 42vh), 26rem)`
+  return collecting.value ? `clamp(3rem, min(${small.value ? 76 / length : 40 / length}vw, 20vh), 11rem)` : `clamp(3rem, min(${76 / length}vw, 24vh), 13rem)`
 })
 
 const time = computed(() => {
@@ -117,10 +117,10 @@ usePageContext(() => ({
     :aria-label="block.title"
     data-testid="customer-stage"
     class="fixed inset-x-0 top-0 bottom-16 z-30 flex flex-col overflow-y-auto sm:bottom-20 lg:flex-row lg:overflow-hidden"
-    :style="{ background: `var(--color-${block.kind})` }"
+    :style="{ background: `color-mix(in srgb, var(--color-${block.kind}) 45%, var(--color-page))` }"
   >
     <div class="flex min-w-0 flex-1 flex-col gap-6 p-4 sm:p-8 lg:overflow-y-auto">
-      <button ref="closeButton" type="button" class="flex min-h-8 items-center gap-2 self-start text-sm font-semibold hover:underline" data-testid="stage-close" :disabled="busy" @click="close">
+      <button ref="closeButton" type="button" class="-ms-2 flex min-h-8 items-center gap-2 self-start rounded-md px-2 text-sm font-semibold hover:underline" data-testid="stage-close" :disabled="busy" @click="close">
         <UIcon name="i-lucide-arrow-left" class="size-4" aria-hidden="true" />放回今天
       </button>
       <h1 class="name font-display font-thin" :style="{ fontSize: nameSize }">{{ block.title }}</h1>
@@ -130,7 +130,7 @@ usePageContext(() => ({
         <p class="font-semibold tabular-nums">{{ progress }}</p>
       </div>
 
-      <dl v-if="glance && (glance.formula || glance.balance || glance.counts || glance.last)" class="grid max-w-xl gap-x-8 gap-y-3 border-t-2 border-inverted pt-4 text-sm sm:grid-cols-2">
+      <dl v-if="glance && (glance.formula || glance.balance || glance.counts || glance.last)" class="grid max-w-xl gap-x-8 gap-y-3 border-t border-accented pt-4 text-sm sm:grid-cols-2">
         <div v-if="glance.formula" class="sm:col-span-2">
           <dt class="font-semibold">{{ monthDay(glance.formula.date) }} {{ glance.formula.item }}的配方</dt>
           <dd class="text-pretty">{{ glance.formula.formula }}</dd>

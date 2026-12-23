@@ -880,7 +880,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         v-for="person in [{ id: '', name: '全店' }, ...staffColumns]"
         :key="person.id"
         type="button"
-        class="flex min-h-11 shrink-0 items-center gap-1 px-3 text-sm font-medium"
+        class="flex min-h-11 shrink-0 items-center gap-1 rounded-md px-3 text-sm font-medium"
         :class="person.id === (agendaStaff?.id ?? '') ? 'bg-inverted text-inverted' : 'bg-elevated text-default'"
         :aria-pressed="person.id === (agendaStaff?.id ?? '')"
         @click="onlyStaff = person.id"
@@ -915,7 +915,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
                 <span class="block text-sm font-semibold">{{ clockText(row.start) }}</span>
                 <span class="block text-meta text-muted">{{ clockText(row.end) }}</span>
               </span>
-              <span class="w-1.5 shrink-0" :class="row.item.entry?.kind === 'block' && 'hatch'" :style="row.item.entry?.kind === 'block' ? undefined : { background: row.item.color }" aria-hidden="true" />
+              <span class="w-1.5 shrink-0 rounded-full" :class="row.item.entry?.kind === 'block' && 'hatch'" :style="row.item.entry?.kind === 'block' ? undefined : { background: row.item.color }" aria-hidden="true" />
               <span class="min-w-0 flex-1 py-0.5">
                 <span class="block text-base font-semibold break-words" :class="row.item.entry?.status === 'cancelled' && 'text-dimmed line-through'">{{ row.item.title }}</span>
                 <span v-if="row.item.line" class="block text-sm" :class="row.item.entry?.status === 'no_show' ? 'text-ink-red' : 'text-muted'">{{ row.item.line }}</span>
@@ -952,7 +952,6 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         </div>
         <div v-for="(person, index) in staffColumns" :key="person.id" class="w-40 shrink-0 grow border-default" :class="index ? 'border-l' : ''" :data-staff-column="person.id">
           <div class="sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-default bg-white px-2" :title="person.name" data-testid="booking-column-head">
-            <PersonAvatar :name="person.name" size="sm" />
             <span class="min-w-0 truncate text-sm font-medium">{{ staffOptionLabel(person) }}</span>
             <span class="ms-auto shrink-0 text-meta text-muted tabular-nums">{{ bookedCount.get(person.id) ?? 0 }} 约</span>
           </div>
@@ -1063,7 +1062,6 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       </UFormField>
       <UFormField label="顾客">
         <div v-if="selectedCustomer" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2">
-          <PersonAvatar :name="customerLabel(selectedCustomer)" />
           <p class="min-w-0 flex-1 truncate text-sm"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums"> · {{ selectedCustomer.phone }}</span></p>
           <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" @click="selectedCustomer = null">换一位</UButton>
         </div>
@@ -1093,7 +1091,6 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <ListSkeleton v-if="detailLoading" :rows="4" />
         <div v-else-if="detail" class="space-y-6" data-appointment-detail :data-detail-id="detail.id" :data-detail-status="detail.status">
           <div class="flex items-center gap-3">
-            <PersonAvatar v-if="detail.kind !== 'block'" :name="detail.customer?.name ?? '?'" />
             <div class="min-w-0 flex-1">
               <p class="truncate text-base font-semibold">
                 <CustomerPeek v-if="detail.kind !== 'block' && detail.customer?.name && can('customer.view')" :customer-id="detail.customer.id">

@@ -322,7 +322,6 @@ onBeforeUnmount(() => {
               >
                 <td class="px-3 py-2">
                   <div class="flex items-center gap-2">
-                    <PersonAvatar :name="line.staff.name" size="sm" />
                     <button type="button" class="text-start font-medium" @click.stop="openLine(line)">{{ line.staff.name }}</button>
                     <span v-if="!line.active" class="tag bg-tag-gray">离职</span>
                     <span v-if="attendance.has(line.staff.id)" class="tag bg-tag-red">缺卡 {{ attendance.get(line.staff.id) }} 次</span>
@@ -348,9 +347,6 @@ onBeforeUnmount(() => {
     </section>
 
     <USlideover v-model:open="detailOpen" :modal="false" :title="`${selected?.name ?? ''} · ${monthLabel(month)}`">
-      <template #title>
-        <span class="flex items-center gap-3"><PersonAvatar v-if="selected" :name="selected.name" />{{ selected?.name ?? '' }} · {{ monthLabel(month) }}</span>
-      </template>
       <template #body>
         <PayrollDetail v-if="selected && payroll" :key="`${month}:${selected.id}`" ref="detail" :month="month" :staff-id="selected.id" :locked="payroll.locked" @changed="reload" />
       </template>

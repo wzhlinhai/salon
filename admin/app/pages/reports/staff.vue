@@ -149,10 +149,7 @@ function signed(amount: string, reversal: boolean) {
                 @click="openDetail(row)"
               >
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">
-                  <span v-if="row.staff" class="inline-flex items-center gap-2">
-                    <PersonAvatar :name="row.staff.name" size="sm" />
-                    <button type="button" class="font-medium hover:underline" @click.stop="openDetail(row)">{{ row.staff.name }}</button>
-                  </span>
+                  <button v-if="row.staff" type="button" class="font-medium hover:underline" @click.stop="openDetail(row)">{{ row.staff.name }}</button>
                   <span v-else class="text-muted" title="结账时没记到员工的业绩，没有个人明细">未分配</span>
                 </th>
                 <td v-for="c in shownMoneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="dimZero(row[c.key])" :data-col="c.key">{{ yuanCell(row[c.key]) }}</td>
@@ -181,9 +178,6 @@ function signed(amount: string, reversal: boolean) {
       :title="picked?.staff ? `${picked.staff.name} 的业绩和提成` : ''"
       :description="`${range.from} 至 ${range.to}；冲回是撤单或售后在那天写的负数。`"
     >
-      <template #title>
-        <span class="flex items-center gap-3"><PersonAvatar v-if="picked?.staff" :name="picked.staff.name" />{{ picked?.staff ? `${picked.staff.name} 的业绩和提成` : '' }}</span>
-      </template>
       <template #body>
         <div v-if="picked" class="space-y-5" data-testid="staff-detail">
           <ViewTabs v-model="tab" :items="tabs" label="明细类别" />

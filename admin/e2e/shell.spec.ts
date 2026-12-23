@@ -4,7 +4,7 @@ import { getBusinessDate, ownerToken } from './fixtures/seed'
 import { loginOwner } from './fixtures/ui'
 import { hire, login, openArea } from './helpers'
 
-test('顶条列出当前区域的几页，底栏切区域；不请求 Iconify，搜索字不被截', async ({ page }) => {
+test('顶条列出当前区域的几页，底栏切区域；搜索图标不靠 Iconify 也画得出', async ({ page }) => {
   const iconifyRequests: string[] = []
   page.on('request', (request) => {
     if (/iconify/.test(new URL(request.url()).hostname)) iconifyRequests.push(request.url())
@@ -22,10 +22,13 @@ test('顶条列出当前区域的几页，底栏切区域；不请求 Iconify，
   await expect(page).toHaveURL(/\/closing$/)
   await expect(page.getByTestId('area-nav').locator('[aria-current="true"]')).toHaveText('生意')
 
-  const label = page.getByTestId('search-button').getByText('搜索', { exact: true })
-  expect(await label.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true)
+  const search = page.getByRole('button', { name: '搜索', exact: true })
+  // 图标没打包进来时按钮还在，但里面是空的。
+  await expect(search.locator('svg > *')).not.toHaveCount(0)
   // 正文铺满整屏，左边没有别的东西。
   expect((await page.getByTestId('page-scroll').boundingBox())!.x).toBe(0)
+  await search.click()
+  await expect(page.getByRole('dialog', { name: '搜索', exact: true })).toBeVisible()
   expect(iconifyRequests).toEqual([])
 })
 
@@ -65,7 +68,7 @@ test('手机底栏五格等宽，今天的五页一屏放得下，靠后的页�
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
-test('手机上规则从头像里进，下面的页顶条是返回键加标题，主按钮在底栏上面', async ({ page }) => {
+test('手机上规则从右上角菜单里进，下面的页顶条是返回键加标题，主按钮在底栏上面', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 })
   await loginOwner(page)
   await page.getByTestId('personal-menu').click()

@@ -337,8 +337,8 @@ const emptyTitle = computed(() => {
     <template #close>
       <button type="button" class="shrink-0 rounded-md px-2 py-1 text-meta text-dimmed hover:text-muted" @click="open = false"><span class="hidden sm:inline">Esc </span>关闭</button>
     </template>
-    <template #person-leading="{ item }">
-      <PersonAvatar :name="item.label ?? ''" />
+    <template #person-leading>
+      <UIcon name="i-lucide-user-round" class="size-5 shrink-0 text-dimmed" aria-hidden="true" />
     </template>
     <template #person-trailing="{ item }">
       <span class="hidden text-meta text-muted group-data-highlighted:inline">↵ {{ item.hint }}</span>

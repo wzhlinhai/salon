@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { BLOCK_STATE_LABELS, blockPath, fillPath, type ColorDay, type DayBlock } from '~/utils/colorDay'
 
-// 「今天」：一位发型师一列，时间从上往下。色块填实的是做完的部分，留着边的是还没做的；黑线是现在。
+// 「今天」：一位发型师一列，时间从上往下。颜色填满的是做完的部分，浅色是还没做的；细线是现在。
 // 只管画和点，数据由页面给。自己是滚动区：人名在顶上、钟点在左边都停住。
 const props = defineProps<{ day: ColorDay, statusOf: (staffId: string) => { text: string, strong: boolean } | null }>()
 const emit = defineEmits<{ open: [block: DayBlock, el: HTMLElement] }>()
@@ -10,6 +10,9 @@ const emit = defineEmits<{ open: [block: DayBlock, el: HTMLElement] }>()
 const PX = 2.7
 const HEAD = 76
 const GAP = 14
+const CORNER = 14
+// 还没做的那部分填多浅；待确认更浅，另外描一圈虚线。
+const TINT: Record<DayBlock['state'], number> = { hold: 0, done: 0.2, serving: 0.42, waiting: 0.42, late: 0.42, pending: 0.2, missed: 0.14 }
 const COLUMN_MIN = 148
 const LANE_MIN = 112
 
@@ -54,7 +57,7 @@ const columns = computed(() => props.day.columns.map(({ staff, blocks }, index) 
     const room = places.value[index]!.w - GAP
     const w = room / block.lanes - (block.lanes > 1 ? 4 : 0)
     const h = Math.max(30, (block.end - block.start) * PX - 5)
-    const path = blockPath(block.kind, w, h)
+    const path = blockPath(block.kind, w, h, CORNER)
     const filled = block.state === 'serving' && nowTop.value !== null ? Math.min(h, (props.day.now! - block.start) * PX) : 0
     const id = `block-${block.key}`
     let y = 0
@@ -63,6 +66,7 @@ const columns = computed(() => props.day.columns.map(({ staff, blocks }, index) 
       x: (room / block.lanes) * block.lane,
       y: (block.start - props.day.from) * PX,
       fill: filled && filled < h ? fillPath(w, filled) : `M0 0H${w}V${h}H0Z`,
+      tint: TINT[block.state],
       bands: block.segments.map((segment) => {
         const band = { color: `var(--color-${segment.kind})`, y, h: h * segment.share }
         y += band.h
@@ -132,10 +136,12 @@ onBeforeUnmount(() => observer?.disconnect())
         <div class="sticky left-0 h-full" :style="{ width: `${left - 12}px` }">
           <div class="absolute inset-0 bg-page" />
           <span v-for="hour in hours" v-show="!hour.hidden" :key="hour.top" class="absolute start-4 text-meta tabular-nums sm:start-8" :style="{ top: `${HEAD + hour.top - 10}px` }">{{ hour.label }}</span>
+          <div v-if="nowTop !== null" class="absolute inset-x-0 h-px bg-inverted" :style="{ top: `${HEAD + nowTop}px` }" />
         </div>
       </div>
       <template v-if="nowTop !== null">
-        <div class="pointer-events-none absolute inset-x-0 z-10 h-0.5 bg-inverted" :style="{ top: `${HEAD + nowTop - 1}px` }" />
+        <!-- 横线压在色块下面，不划过客人的名字；左边钟点栏里另有一段接上。 -->
+        <div class="pointer-events-none absolute inset-x-0 h-px bg-inverted" :style="{ top: `${HEAD + nowTop}px` }" />
         <p class="pointer-events-none absolute inset-x-0 z-10" :style="{ top: `${HEAD + nowTop - 62}px` }">
           <span :style="{ fontSize: `${Math.min(56, (left - 18) / 2.5)}px` }" class="clock sticky left-0 ps-4 font-display font-extralight sm:ps-8"><span class="sr-only">现在 </span>{{ nowText }}</span>
         </p>
@@ -153,7 +159,7 @@ onBeforeUnmount(() => observer?.disconnect())
           <svg class="absolute inset-0 size-full overflow-visible" aria-hidden="true">
             <defs>
               <clipPath :id="item.id"><path :d="item.path" /></clipPath>
-              <!-- 边也按项目分色：接着要做的是什么，看没填满的那截边就知道。 -->
+              <!-- 待确认的虚线边也按项目分色。 -->
               <linearGradient :id="`${item.id}-edge`" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" :y2="item.h">
                 <template v-for="(band, i) in item.bands" :key="i">
                   <stop :offset="band.y / item.h" :style="{ stopColor: band.color }" />
@@ -165,14 +171,17 @@ onBeforeUnmount(() => observer?.disconnect())
               <rect v-if="item.block.state === 'hold'" width="100%" height="100%" class="fill-elevated" />
               <template v-else>
                 <path :d="item.path" class="fill-page" />
-                <!-- 做完的淡下去，正在做的填到现在，还没来的只留边。 -->
-                <g v-if="item.block.state === 'done' || item.block.state === 'serving'" :opacity="item.block.state === 'done' ? 0.3 : 1" class="fills">
+                <!-- 整块先铺一层浅色，正在做的再用满色填到现在；结了账的整块淡下去。 -->
+                <g :opacity="item.tint">
+                  <rect v-for="(band, i) in item.bands" :key="i" :y="band.y" width="100%" :height="band.h" :style="{ fill: band.color }" />
+                </g>
+                <g v-if="item.block.state === 'serving'" class="fills">
                   <defs><clipPath :id="`${item.id}-fill`"><path :d="item.fill" /></clipPath></defs>
                   <g :clip-path="`url(#${item.id}-fill)`">
                     <rect v-for="(band, i) in item.bands" :key="i" :y="band.y" width="100%" :height="band.h + 0.5" :style="{ fill: band.color }" />
                   </g>
                 </g>
-                <path v-if="item.block.state !== 'done'" :d="item.path" fill="none" stroke-width="6" :stroke-dasharray="item.block.state === 'pending' ? '10 8' : undefined" :opacity="item.block.state === 'missed' ? 0.35 : 1" :stroke="`url(#${item.id}-edge)`" />
+                <path v-if="item.block.state === 'pending'" :d="item.path" fill="none" stroke-width="4" stroke-dasharray="8 6" :stroke="`url(#${item.id}-edge)`" />
               </template>
             </g>
           </svg>

@@ -6,7 +6,7 @@ type AttendanceDay = components['schemas']['AttendanceDay']
 const api = useApi()
 const { me, can } = useMe()
 
-const { punch } = usePunch()
+const { punch, clockIn } = usePunch()
 const attendance = useModalForm()
 const { open: attendanceOpen, loading: attendanceLoading } = attendance
 const attendanceMonth = ref('')
@@ -52,16 +52,19 @@ const roleLine = computed(() => {
   return staff.position?.name || staff.roles.map(role => role.name).join('、') || (me.value?.is_owner ? '老板' : '')
 })
 
-// 手机底栏放不下「规则」，它又偶尔才用，收在这里；顶条只放头像，名字写在菜单顶上。
+// 顶条只写名字，岗位和门店写在菜单顶上。手机底栏放不下「规则」，它又偶尔才用，也收在这里，按钮换成菜单图标。
 const phone = usePhone()
+const storeName = useState('store-name', () => '')
 
 const menuItems = computed(() => {
   const main = []
-  const top = phone.value
-    ? [[{ label: [me.value?.staff.name, roleLine.value].filter(Boolean).join(' · '), type: 'label' as const }], [{ label: '规则', icon: AREA_ICONS['规则'], to: RULES_PATH }]]
-    : []
+  const who = [me.value?.staff.name, roleLine.value, storeName.value].filter(Boolean).join(' · ')
+  const top = [
+    [{ label: who, type: 'label' as const }],
+    ...(phone.value ? [[{ label: '规则', icon: AREA_ICONS['规则'], to: RULES_PATH }]] : [])
+  ]
   if (can('attendance.clock')) {
-    main.push({ label: '打卡', icon: 'i-lucide-clock-3', onSelect: punch })
+    main.push({ label: clockIn.value ? `打卡（${clockTime(clockIn.value)} 已打）` : '打卡', icon: 'i-lucide-clock-3', onSelect: punch })
     main.push({ label: '我的考勤', icon: 'i-lucide-calendar-check', onSelect: openAttendance })
   }
   main.push({ label: '修改密码', icon: 'i-lucide-key-round', onSelect: openPassword })
@@ -75,12 +78,11 @@ const menuItems = computed(() => {
     <button
       type="button"
       data-testid="personal-menu"
-      class="flex min-h-8 shrink-0 items-center gap-2 px-2 text-sm hover:bg-hover max-sm:min-h-11"
+      class="flex min-h-9 shrink-0 items-center gap-1 rounded-md px-2 text-sm hover:bg-hover max-sm:size-11 max-sm:justify-center"
       :aria-label="me?.staff.name || '个人菜单'"
     >
-      <PersonAvatar v-if="phone" :name="me?.staff.name ?? ''" />
+      <UIcon name="i-lucide-menu" class="size-5 sm:hidden" aria-hidden="true" />
       <span class="max-w-24 truncate font-medium max-sm:hidden">{{ me?.staff.name }}</span>
-      <span v-if="roleLine" class="max-w-24 truncate text-meta text-muted max-lg:hidden">{{ roleLine }}</span>
       <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted max-sm:hidden" aria-hidden="true" />
     </button>
   </UDropdownMenu>
