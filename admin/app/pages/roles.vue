@@ -381,13 +381,13 @@ async function confirmRemove() {
             >
               <label :for="`perm-${d.name}`" class="flex-1 text-sm" :class="rows[d.name]?.on ? '' : 'text-muted'">{{ d.label }}</label>
               <template v-if="rows[d.name]?.on">
-                <div v-if="d.scoped" class="flex rounded-md bg-lane p-0.5 text-meta" role="group" :aria-label="`${d.label}的范围`">
+                <div v-if="d.scoped" class="flex gap-0.5 text-meta" role="group" :aria-label="`${d.label}的范围`">
                   <button
                     v-for="s in scopeItems"
                     :key="s.value"
                     type="button"
-                    class="rounded-md px-2 py-0.5"
-                    :class="rows[d.name]!.scope === s.value ? 'bg-white shadow-line' : 'text-muted'"
+                    class="min-h-7 rounded-md px-2 py-0.5 transition-colors"
+                    :class="rows[d.name]!.scope === s.value ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
                     :aria-pressed="rows[d.name]!.scope === s.value"
                     :disabled="!mine(d.name)"
                     @click="rows[d.name]!.scope = s.value"
@@ -404,8 +404,8 @@ async function confirmRemove() {
                     :aria-invalid="daysErrors[d.name] ? 'true' : undefined"
                     :aria-describedby="daysErrors[d.name] ? `perm-days-err-${d.name}` : undefined"
                     :disabled="!mine(d.name)"
-                    class="w-16 rounded-md bg-field ring ring-inset px-1 py-0.5 text-center text-default outline-none placeholder:text-dimmed focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-hidden forced-colors:focus-visible:outline-2"
-                    :class="daysErrors[d.name] ? 'ring-error' : 'ring-(--ui-border-field)'"
+                    class="w-16 rounded-md bg-transparent ring ring-inset px-1 transition-colors pointer-coarse:bg-hover hover:not-focus:not-disabled:bg-hover focus:bg-field py-0.5 text-center text-default outline-none placeholder:text-dimmed focus-visible:ring-2 focus-visible:ring-primary focus-visible:outline-hidden forced-colors:focus-visible:outline-2"
+                    :class="daysErrors[d.name] ? 'ring-error' : 'ring-transparent'"
                     @input="daysErrors[d.name] = ''"
                   >天内
                 </span>

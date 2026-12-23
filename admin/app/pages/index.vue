@@ -79,7 +79,7 @@ const view = computed<'blocks' | 'list'>(() => {
   if (route.query.view === 'list' || route.query.view === 'blocks') return route.query.view
   return wholeStore.value && !small.value ? 'blocks' : 'list'
 })
-const views = [{ key: 'blocks', label: '色块' }, { key: 'list', label: '清单' }] as const
+const views = [{ key: 'blocks', label: '色块', icon: 'i-lucide-columns-3' }, { key: 'list', label: '清单', icon: 'i-lucide-list' }] as const
 
 // —— 色块 ——
 const orders = useDayOrders(() => businessDate.value, onlyStaff)
@@ -213,17 +213,18 @@ onMounted(retrySettings)
         </p>
       </div>
       <div class="ms-auto flex items-center gap-3">
-        <UButton v-if="can('attendance.clock') && (punchKnown || attendanceTried) && !todayClockIn" data-testid="home-punch" color="neutral" variant="outline" :loading="punching" @click="punch">上班打卡</UButton>
-        <div v-if="canDraw" role="group" aria-label="怎么看今天" class="flex items-center rounded-md bg-elevated p-1 text-sm">
+        <UButton v-if="can('attendance.clock') && (punchKnown || attendanceTried) && !todayClockIn" data-testid="home-punch" color="neutral" variant="ghost" icon="i-lucide-clock" :loading="punching" @click="punch">上班打卡</UButton>
+        <!-- 和 ViewTabs 一个样子；换看法要写进网址，所以用链接。 -->
+        <div v-if="canDraw" role="group" aria-label="怎么看今天" class="flex items-center gap-0.5 text-sm font-medium">
           <NuxtLink
             v-for="option in views"
             :key="option.key"
             :to="{ query: { view: option.key } }"
             replace
-            class="inline-flex min-h-7 items-center rounded-md px-3 pointer-coarse:min-h-11"
-            :class="view === option.key ? 'bg-page font-semibold shadow-line' : 'text-muted hover:text-default'"
+            class="inline-flex min-h-9 items-center gap-2 rounded-md px-3 transition-colors pointer-coarse:min-h-11"
+            :class="view === option.key ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
             :aria-current="view === option.key ? 'true' : undefined"
-          >{{ option.label }}</NuxtLink>
+          ><UIcon :name="option.icon" class="size-5 shrink-0" aria-hidden="true" />{{ option.label }}</NuxtLink>
         </div>
         <PrimaryAction>
           <UButton v-if="can('order.create')" :to="{ path: '/cashier', query: { open: 'walkin' } }" data-testid="walk-in">来了一位</UButton>
@@ -237,9 +238,9 @@ onMounted(retrySettings)
       <DayCanvas v-else :inert="!!picked" class="min-h-0 flex-1" :day="blocks" :status-of="id => floor.statusOf(id)" @open="openBlock">
         <!-- 一块都没有时（还没人约、没人来，或没有选好岗位的发型师），浮一张纸条说清楚、给下一步；底下的人名和钟点照样看得到。 -->
         <EmptyState v-if="nothingYet" :title="noStylist ? '还没有选好岗位的发型师，今天也没有客人' : wholeStore ? '今天还没有预约，也没有客人在店' : '我今天还没有预约，手上也没有客人'" :hint="noStylist ? '到「员工」添加发型师，给每人选好岗位' : '开了单或约了人，这里就有色块'" class="rounded-card bg-page px-5 py-4 shadow-lift">
-          <UButton v-if="noStylist && can('staff.manage')" to="/staff" color="neutral" variant="outline">去员工页</UButton>
-          <UButton v-if="!noStylist" to="/bookings" color="neutral" variant="outline">去预约</UButton>
-          <UButton v-if="!noStylist && can('queue.operate')" to="/rotation" color="neutral" variant="ghost">去轮牌</UButton>
+          <UButton v-if="noStylist && can('staff.manage')" to="/staff" color="neutral" variant="ghost" icon="i-lucide-users" class="-ms-3">去员工页</UButton>
+          <UButton v-if="!noStylist" to="/bookings" color="neutral" variant="ghost" icon="i-lucide-calendar-days" class="-ms-3">去预约</UButton>
+          <UButton v-if="!noStylist && can('queue.operate')" to="/rotation" color="neutral" variant="ghost" icon="i-lucide-arrow-right">去轮牌</UButton>
         </EmptyState>
       </DayCanvas>
     </template>

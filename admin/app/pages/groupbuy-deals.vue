@@ -89,7 +89,7 @@ async function save() {
           </div>
           <span class="w-48 text-muted">对应项目 {{ deal.item_name }}</span>
           <span class="w-24 text-right font-medium tabular-nums">{{ yuanFixed(deal.purchase_price) }}</span>
-          <UButton size="sm" color="neutral" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="openEditor(deal)">编辑</UButton>
+          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="openEditor(deal)">编辑</UButton>
         </div>
       </ListView>
     </div>

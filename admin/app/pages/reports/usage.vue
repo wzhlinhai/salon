@@ -112,7 +112,7 @@ const modelColumns = [
 <template>
   <div class="space-y-4">
     <PageActions>
-      <UButton to="/reports/ai-health" color="neutral" variant="outline" size="sm" data-testid="link-ai-health">AI 健康度</UButton>
+      <UButton to="/reports/ai-health" color="neutral" variant="ghost" size="sm" data-testid="link-ai-health" icon="i-lucide-activity">AI 健康度</UButton>
     </PageActions>
 
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />

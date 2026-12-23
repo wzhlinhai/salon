@@ -195,8 +195,8 @@ async function saveReject() {
     <footer v-else-if="isPending" class="mt-auto flex items-center gap-2 pt-1">
       <UButton v-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" @click="confirm">{{ confirmLabel }}</UButton>
       <span v-else class="flex-1 text-meta text-muted text-pretty">你目前不能确认这张草稿。</span>
-      <UButton v-if="!isGroup" color="neutral" variant="outline" data-testid="draft-modify" class="min-h-8 px-3" @click="modify">修改</UButton>
-      <UButton color="neutral" variant="outline" data-testid="draft-reject" class="min-h-8 px-3" @click="beginReject">拒绝</UButton>
+      <UButton v-if="!isGroup" color="neutral" variant="ghost" icon="i-lucide-pencil" data-testid="draft-modify" class="min-h-8 px-3" @click="modify">修改</UButton>
+      <UButton color="neutral" variant="ghost" icon="i-lucide-x" data-testid="draft-reject" class="min-h-8 px-3" @click="beginReject">拒绝</UButton>
     </footer>
 
     <DraftEditModal v-if="formEditable" ref="editModal" @saved="load()" />

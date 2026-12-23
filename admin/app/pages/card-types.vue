@@ -236,7 +236,7 @@ async function saveRule() {
     <section aria-label="卡类型" class="space-y-3">
       <div v-if="items.length" class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <ViewTabs v-model="kindFilter" :items="filterTabs" label="卡类型" />
-        <UInput v-model="search" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '搜索卡名'" aria-label="搜索卡类型" class="ms-auto w-40" />
+        <UInput v-model="search" variant="ghost" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '搜索卡名'" aria-label="搜索卡类型" class="ms-auto w-40" />
       </div>
       <div class="overflow-x-auto">
         <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="3" error-title="卡类型加载失败" empty-title="还没有卡类型" @retry="load()">
@@ -263,8 +263,8 @@ async function saveRule() {
               </div>
               <span class="w-24" :class="item.discount_percent ? 'text-muted' : 'text-dimmed'">{{ item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : '不打折' }}</span>
               <span class="w-36" :class="item.validity_kind === 'none' ? 'text-dimmed' : 'text-muted'">{{ validityText(item) }}</span>
-              <div class="flex w-12 justify-end">
-                <UButton size="sm" color="neutral" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click.stop="edit(item)">编辑</UButton>
+              <div class="flex w-20 shrink-0 justify-end">
+                <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click.stop="edit(item)">编辑</UButton>
               </div>
             </div>
           </template>
@@ -274,7 +274,7 @@ async function saveRule() {
     <section aria-label="升级规则">
       <div class="sec">
         <h2>升级规则</h2><span class="ms-2 font-normal text-muted">{{ upgradeRules.length }}</span>
-        <UButton size="xs" color="neutral" variant="ghost" class="ms-auto" @click="editRule(null)">新建升级规则</UButton>
+        <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" class="ms-auto" @click="editRule(null)">新建升级规则</UButton>
       </div>
       <div class="overflow-x-auto">
         <EmptyState v-if="!loading && !upgradeRules.length" class="px-3" title="还没有升级规则。" hint="储值卡累计充值或消费到门槛后，可以自动升到更高的卡。" />
@@ -289,7 +289,7 @@ async function saveRule() {
           <button type="button" class="flex-1 text-start font-medium hover:underline" @click.stop="editRule(rule)">{{ rule.from_type_name }} → {{ rule.to_type_name }}</button>
           <span class="text-muted tabular-nums">{{ ruleConditions.find(c => c.value === rule.condition_kind)?.label }} {{ rule.threshold }}</span>
           <span v-if="!rule.active" class="tag bg-tag-gray">停用</span>
-          <UButton size="sm" color="neutral" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click.stop="editRule(rule)">编辑升级规则</UButton>
+          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click.stop="editRule(rule)">编辑升级规则</UButton>
         </div>
       </div>
     </section>
@@ -321,10 +321,10 @@ async function saveRule() {
               <UFormField label="赠送次数" :error="fieldErrors[`gift-${row._key}`]" :data-field="`gift-${row._key}`"><UInput v-model="row.gift_count" type="number" :min="0" @update:model-value="cardValidation.clear(`gift-${row._key}`)" /></UFormField>
               <UFormField label="单次金额" :error="fieldErrors[`price-${row._key}`]" :data-field="`price-${row._key}`"><UInput v-model="row.unit_price" inputmode="decimal" @update:model-value="cardValidation.clear(`price-${row._key}`)" /></UFormField>
             </div>
-            <UButton color="error" variant="ghost" class="-ms-2" @click="removeDefinitionRow(index)">移除项目</UButton>
+            <UButton color="error" variant="ghost" icon="i-lucide-trash-2" class="-ms-2" @click="removeDefinitionRow(index)">移除项目</UButton>
           </div>
           <div data-field="items">
-            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="definition.length >= 20" variant="ghost" @click="addDefinitionRow">添加项目</UButton>
+            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="definition.length >= 20" variant="ghost" icon="i-lucide-plus" @click="addDefinitionRow">添加项目</UButton>
             <p v-if="fieldErrors.items" role="alert" class="mt-1 text-meta text-error">{{ fieldErrors.items }}</p>
           </div>
           <p class="text-meta text-muted">次数售价 {{ countsPrice.toFixed(2) }}。编辑项目只影响以后开卡，已开卡保留原次数和单次金额。</p>

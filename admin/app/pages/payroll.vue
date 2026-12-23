@@ -148,7 +148,7 @@ function edit(target: 'salary' | 'adjustment') {
 // 工资到每月设定的那天自动锁定（设置里「每月几号自动锁定上个月的工资」），平时不用人管；月份过完、前面的月份都锁了、补录单已结清，才在菜单里给「提前锁定」。
 const moreItems = computed(() => [[
   { label: '设置底薪', icon: 'i-lucide-wallet', onSelect: () => edit('salary') },
-  { label: '添加加减项', icon: 'i-lucide-plus-minus', onSelect: () => edit('adjustment') }
+  { label: '添加加减项', icon: 'i-lucide-diff', onSelect: () => edit('adjustment') }
 ], ...(status.value?.lockable ? [[{ label: '提前锁定', icon: 'i-lucide-lock', disabled: !canLock.value, onSelect: askLock }]] : [])])
 
 // 「2026-12-15」写成「12 月 15 日」。
@@ -274,7 +274,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="space-y-6">
     <PageActions>
-      <USelect v-model="month" icon="i-lucide-calendar" aria-label="结算月" :items="monthItems" class="min-w-36" />
+      <USelect v-model="month" variant="ghost" icon="i-lucide-calendar" aria-label="结算月" :items="monthItems" class="min-w-36" />
       <UDropdownMenu v-if="payroll && !payroll.locked" :items="moreItems" :content="{ align: 'end' }">
         <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="更多操作" />
       </UDropdownMenu>

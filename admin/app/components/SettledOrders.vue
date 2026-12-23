@@ -216,13 +216,16 @@ async function submitVoid() {
       <span class="truncate font-medium" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
       <span class="font-medium tabular-nums" :class="order.status === 'voided' ? 'line-through' : ''">{{ yuanFixed(order.net) }}</span>
     </div>
-    <div class="mt-0.5 flex items-center gap-2 text-meta text-muted">
+    <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-meta text-muted sm:flex-nowrap">
       <span v-if="order.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
       <ItemMark v-if="order.items.some(i => !i.removed_at)" :ids="order.items.filter(i => !i.removed_at).map(i => i.item_id)" :class="order.status === 'voided' && 'opacity-30'" />
-      <span class="me-auto truncate" :title="itemNames(order)">{{ itemNames(order) }}</span>
-      <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
-      <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
-      <UButton v-if="order.status === 'paid' && order.actions?.void" size="sm" color="error" variant="ghost" class="-my-2 opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
+      <span class="min-w-0 flex-1 truncate" :title="itemNames(order)">{{ itemNames(order) }}</span>
+      <!-- 手机上三个按钮放不下一行，单独占一行；宽屏跟在项目名后面。 -->
+      <div class="flex w-full flex-wrap justify-end gap-x-2 sm:-my-2 sm:w-auto sm:shrink-0 sm:flex-nowrap">
+        <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" icon="i-lucide-receipt" class="whitespace-nowrap opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
+        <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" icon="i-lucide-user-round-pen" class="whitespace-nowrap opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
+        <UButton v-if="order.status === 'paid' && order.actions?.void" size="sm" color="error" variant="ghost" icon="i-lucide-undo-2" class="whitespace-nowrap opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
+      </div>
     </div>
     <p v-if="order.void" class="mt-0.5 text-meta text-muted">撤单原因：{{ order.void.reason }}</p>
     <p v-for="change in order.staff_changes" :key="change.id" class="mt-0.5 truncate text-meta text-muted" :title="changeText(order, change)">

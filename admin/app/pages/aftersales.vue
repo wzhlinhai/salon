@@ -339,7 +339,7 @@ onMounted(async () => {
       <template v-if="selected && selected.status === 'pending'" #footer>
         <p v-if="ownPending" class="me-auto text-meta text-muted" data-testid="own-pending">这张是你开的，要另一位同事来批</p>
         <template v-else>
-          <UButton color="error" variant="ghost" class="me-auto" :disabled="deciding" data-testid="aftersale-reject" @click="askReject">拒绝</UButton>
+          <UButton color="error" variant="ghost" icon="i-lucide-x" class="me-auto" :disabled="deciding" data-testid="aftersale-reject" @click="askReject">拒绝</UButton>
           <UButton :loading="deciding" data-testid="aftersale-approve" @click="approve">
             {{ isRefundType(selected.type) ? `批准，退 ${yuan(refundTotal(selected))}` : '批准' }}
           </UButton>

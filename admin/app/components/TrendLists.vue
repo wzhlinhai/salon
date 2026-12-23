@@ -104,7 +104,7 @@ async function remove(kind: Kind, row: Row) {
           />
         </div>
         <form v-if="canEdit && rows[list.kind].length < limits[list.kind]" class="flex min-h-12 items-center gap-2 px-2 py-2" @submit.prevent="add(list.kind)">
-          <UInput v-model="drafts[list.kind]" icon="i-lucide-plus" :aria-label="`新${list.title}`" :placeholder="list.placeholder" class="min-w-0 flex-1" />
+          <UInput v-model="drafts[list.kind]" variant="ghost" icon="i-lucide-plus" :aria-label="`新${list.title}`" :placeholder="list.placeholder" class="min-w-0 flex-1" />
           <UButton v-if="drafts[list.kind] || saving[list.kind]" type="submit" size="sm" color="neutral" variant="ghost" :loading="saving[list.kind]">添加</UButton>
         </form>
         <p v-else-if="canEdit" class="px-3 py-3 text-meta text-muted">已到上限 {{ limits[list.kind] }} 个，删掉一个才能再加。</p>

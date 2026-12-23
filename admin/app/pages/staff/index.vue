@@ -106,7 +106,7 @@ function shiftText(s: Staff) {
     <div class="space-y-2">
       <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
         <ViewTabs v-model="filterKey" :items="filterTabs" label="筛选员工" />
-        <UInput v-model="search" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '姓名或编号'" aria-label="搜索姓名或编号" class="ms-auto w-40" />
+        <UInput v-model="search" variant="ghost" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '姓名或编号'" aria-label="搜索姓名或编号" class="ms-auto w-40" />
       </div>
     </div>
 

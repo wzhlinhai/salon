@@ -87,7 +87,7 @@ defineExpose({ start })
         <form v-if="emptyIn(group).length > 1" class="flex items-center gap-2 text-meta text-muted" @submit.prevent="fillGroup(group)">
           <span>{{ emptyIn(group).length }} 个没填，都按</span>
           <UInput v-model="fill[group.key]" type="number" min="1" max="600" size="sm" class="w-20" :aria-label="`${group.name}没填的都按几分钟`" />
-          <UButton type="submit" size="sm" color="neutral" variant="outline" :disabled="!minutesOf(fill[group.key] ?? '') || badMinutes(fill[group.key] ?? '')">填上</UButton>
+          <UButton type="submit" size="sm" color="neutral" variant="ghost" icon="i-lucide-check" :disabled="!minutesOf(fill[group.key] ?? '') || badMinutes(fill[group.key] ?? '')">填上</UButton>
         </form>
       </div>
       <div class="mt-2 row-list">

@@ -292,7 +292,7 @@ function changeSource(o: OverrideForm) {
             </tr>
           </tbody>
         </table>
-        <UButton v-if="versions.hasMore.value" :loading="versions.loading.value" size="sm" color="neutral" variant="ghost" class="m-2" @click="versions.loadMore">加载更多</UButton>
+        <UButton v-if="versions.hasMore.value" :loading="versions.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="m-2" @click="versions.loadMore">加载更多</UButton>
       </div>
     </section>
     <ListSkeleton v-if="detailLoading" :rows="3" />
@@ -378,9 +378,9 @@ function changeSource(o: OverrideForm) {
               <UFormField v-if="o.source !== 'sale'" label="项目"><USelect v-model="o.item_id" :items="[{ label: '全部项目', value: '__all__' }, ...items.map(i => ({ label: i.name, value: i.id }))]" /></UFormField>
             </template>
             <CommissionValueEditor v-model="o.value" />
-            <UButton variant="ghost" @click="overrides.splice(index, 1)">删除覆盖</UButton>
+            <UButton variant="ghost" icon="i-lucide-trash-2" @click="overrides.splice(index, 1)">删除覆盖</UButton>
           </div>
-          <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="!enabledSources.length" variant="ghost" @click="addOverride">添加覆盖</UButton>
+          <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="!enabledSources.length" variant="ghost" icon="i-lucide-plus" @click="addOverride">添加覆盖</UButton>
         </section>
         <UFormField label="不计提成的员工"><USelect v-model="excludedStaff" multiple :items="staffOptions" class="w-full" /></UFormField>
       </div>

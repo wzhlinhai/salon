@@ -269,7 +269,7 @@ onBeforeUnmount(() => {
             <AiMark class="size-4 shrink-0" />
             <span class="tag shrink-0 bg-tag-yellow">要马上处理</span>
             <span class="min-w-0 flex-1 text-pretty">{{ urgentNotice.body }}</span>
-            <UButton :to="urgentNotice.to" size="xs" color="neutral" variant="outline" data-testid="urgent-inbox-action" @click="dismissNotice">
+            <UButton :to="urgentNotice.to" size="xs" color="neutral" variant="ghost" data-testid="urgent-inbox-action" @click="dismissNotice">
               {{ urgentNotice.actionLabel }}
             </UButton>
             <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="关闭提醒" data-testid="urgent-inbox-dismiss" @click="dismissNotice" />

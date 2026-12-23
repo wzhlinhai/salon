@@ -95,7 +95,7 @@ function remove(row: OrderItemRow) {
       <UPopover v-else v-model:open="pickerOpen" :content="{ align: 'start', sideOffset: 4 }">
         <button
           type="button"
-          class="inline-flex h-9 items-center gap-2 rounded-md bg-elevated px-3 text-sm text-default transition-colors hover:bg-accented focus-visible:outline-2 focus-visible:outline-primary"
+          class="inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm text-default transition-colors hover:bg-hover data-[state=open]:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
           data-first-field
           data-testid="item-picker-trigger"
         >
@@ -142,6 +142,7 @@ function remove(row: OrderItemRow) {
                 <USelect
                   v-model="row.staff[position.slot]"
                   :items="slotItems(position)"
+                  variant="ghost"
                   size="sm"
                   class="w-28 shrink-0"
                   :ui="{ content: 'min-w-60' }"

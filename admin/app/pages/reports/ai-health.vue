@@ -211,8 +211,8 @@ const onlineQualityStats = computed<StatCell[]>(() => {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <UButton to="/reports/usage" color="neutral" variant="outline" size="sm" data-testid="link-usage">使用指标</UButton>
-      <UButton to="/ai-runs" color="neutral" variant="outline" size="sm" data-testid="link-ai-runs">后台运行记录</UButton>
+      <UButton to="/reports/usage" color="neutral" variant="ghost" size="sm" data-testid="link-usage" icon="i-lucide-chart-line">使用指标</UButton>
+      <UButton to="/ai-runs" color="neutral" variant="ghost" size="sm" data-testid="link-ai-runs" icon="i-lucide-list">后台运行记录</UButton>
     </PageActions>
 
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -299,7 +299,7 @@ const onlineQualityStats = computed<StatCell[]>(() => {
               死信失败 {{ formatCount(metrics.proactive.dead_letter_failed) }}
             </span>
             <span class="min-w-0 flex-1 text-pretty">后台队列存在积压或重试耗尽的事件，可在运行记录中排查原因。</span>
-            <NuxtLink to="/ai-runs" class="tap-area inline-flex items-center text-meta font-medium hover:underline">去排查</NuxtLink>
+            <UButton to="/ai-runs" size="sm" color="neutral" variant="ghost" icon="i-lucide-search">去排查</UButton>
           </div>
           <dl class="grid grid-cols-2 gap-x-12 gap-y-2 border-y border-default py-3 text-sm tabular-nums sm:grid-cols-4">
             <div v-for="stat in proactiveStats" :key="stat.label">

@@ -4,21 +4,33 @@ import { checkSource } from '../../scripts/check-tokens.mjs'
 
 const why = (path: string, text: string) => checkSource(path, text).map(v => v.why)
 
-describe('全站一种输入框', () => {
-  it('输入类控件不另设 variant，跨行写的也拦', () => {
-    expect(why('pages/items.vue', '<UInput v-model="q" variant="ghost" />')).toContain('全站一种输入框：输入类控件不写 variant')
-    expect(why('components/A.vue', '<USelect\n  v-model="x"\n  variant="soft"\n  :items="a"\n/>')).toContain('全站一种输入框：输入类控件不写 variant')
-    expect(why('components/A.vue', '<UTextarea v-model="x" variant="none" />')).toContain('全站一种输入框：输入类控件不写 variant')
+const FIELD = '输入类控件只有两种：弹窗和表单里不写 variant，页面上写 variant="ghost"'
+const BUTTON = '次要按钮一律 variant="ghost"，不用描边和灰底'
+
+describe('输入框两种场合', () => {
+  it('不写 variant 和写 ghost 都行', () => {
+    expect(why('pages/items.vue', '<UInput v-model="q" variant="ghost" />')).toEqual([])
+    expect(why('pages/items.vue', '<UInput v-model="q" />')).toEqual([])
+  })
+
+  it('别的 variant 都拦，跨行写的、动态写的也拦', () => {
+    expect(why('components/A.vue', '<USelect\n  v-model="x"\n  variant="soft"\n  :items="a"\n/>')).toContain(FIELD)
+    expect(why('components/A.vue', '<UInput @change="v => save(v)" variant="outline" />')).toContain(FIELD)
+    expect(why('components/A.vue', '<UTextarea v-model="x" variant="none" />')).toContain(FIELD)
+    expect(why('components/A.vue', '<UInput v-model="x" :variant="kind" />')).toContain(FIELD)
   })
 
   it('写明理由的组合控件可以豁免（外面那层才是输入框）', () => {
     expect(why('components/AiPanel.vue', '<!-- one-input-exempt: 指令框外面那张纸就是输入框 -->\n<div>\n  <UTextarea v-model="t" variant="none" />')).toEqual([])
-    expect(why('components/AiPanel.vue', '<!-- one-input-exempt: -->\n<UTextarea v-model="t" variant="none" />')).toContain('全站一种输入框：输入类控件不写 variant')
+    expect(why('components/AiPanel.vue', '<!-- one-input-exempt: -->\n<UTextarea v-model="t" variant="none" />')).toContain(FIELD)
   })
 
-  it('按钮的 variant 不归这条管', () => {
+  it('次要按钮只有 ghost，描边和灰底都拦', () => {
     expect(why('components/A.vue', '<UButton variant="ghost" />')).toEqual([])
-    expect(why('components/A.vue', '<UInput v-model="x" size="sm" />')).toEqual([])
+    expect(why('components/A.vue', '<UButton :variant="a ? \'ghost\' : \'solid\'" />')).toEqual([])
+    expect(why('components/A.vue', '<UButton @click="() => go()" variant="outline" />')).toContain(BUTTON)
+    expect(why('components/A.vue', '<UButton :variant="a ? \'solid\' : \'outline\'" />')).toContain(BUTTON)
+    expect(why('components/A.vue', '<UButton variant="soft" />')).toContain(BUTTON)
   })
 
   it('不用浏览器原生的钟点框（按系统语言会显示成 02:45 PM）', () => {

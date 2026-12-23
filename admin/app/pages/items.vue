@@ -206,18 +206,18 @@ function itemMeta(item: Item) {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <UButton v-if="services.length && !missing" color="neutral" variant="outline" @click="basics?.start()">颜色和时长</UButton>
+      <UButton v-if="services.length && !missing" color="neutral" variant="ghost" icon="i-lucide-palette" @click="basics?.start()">颜色和时长</UButton>
       <PrimaryAction>
         <UButton @click="openEditor(null)">新建项目</UButton>
       </PrimaryAction>
     </PageActions>
     <div v-if="missing" class="flex flex-wrap items-center gap-2 rounded-card bg-notice px-4 py-2 text-sm text-default" role="status" data-testid="items-missing">
       <span class="me-auto">{{ missing }}</span>
-      <UButton size="sm" color="neutral" variant="outline" @click="basics?.start()">一起补上</UButton>
+      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-list-checks" @click="basics?.start()">一起补上</UButton>
     </div>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
       <ViewTabs v-model="tab" :items="tabs" label="项目类别" />
-      <UInput v-model="search" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
+      <UInput v-model="search" variant="ghost" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
     </div>
     <ListView :loading="loading" :error="loadError" :empty="!items.length" error-title="项目加载失败" empty-title="还没有项目" @retry="load()">
       <EmptyState v-if="!groups.length && search.trim()" title="没有找到这个项目" />

@@ -391,7 +391,7 @@ watch(sending, (now, prev) => {
           <div class="flex justify-end px-2 pb-2">
             <UButton
               color="neutral"
-              :variant="text.trim() ? 'solid' : 'soft'"
+              :variant="text.trim() ? 'solid' : 'ghost'"
               size="sm"
               icon="i-lucide-arrow-up"
               aria-label="发送"

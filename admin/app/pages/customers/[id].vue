@@ -617,17 +617,17 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="!customer.merged_into" class="flex items-center gap-2">
             <PrimaryAction>
-              <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`" :color="lastVisit && !onPhone ? 'neutral' : 'primary'" :variant="lastVisit && !onPhone ? 'outline' : 'solid'">开单</UButton>
+              <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`" :color="lastVisit && !onPhone ? 'neutral' : 'primary'" :variant="lastVisit && !onPhone ? 'ghost' : 'solid'" icon="i-lucide-plus">开单</UButton>
             </PrimaryAction>
             <UDropdownMenu v-if="moreItems.length" :items="moreItems" :content="{ align: 'end' }">
-              <UButton color="neutral" variant="outline" icon="i-lucide-ellipsis" aria-label="顾客操作" />
+              <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="顾客操作" />
             </UDropdownMenu>
           </div>
         </header>
 
         <UAlert v-if="customer.merged_into" class="mt-6" title="已合并到另一位顾客" color="warning" variant="subtle">
           <template #description>
-            <UButton size="sm" color="neutral" variant="outline" class="mt-1" :to="`/customers/${customer.merged_into}`">查看保留的顾客</UButton>
+            <UButton size="sm" color="neutral" variant="ghost" class="mt-1" :to="`/customers/${customer.merged_into}`" icon="i-lucide-arrow-right">查看保留的顾客</UButton>
           </template>
         </UAlert>
 
@@ -654,7 +654,7 @@ onBeforeUnmount(() => {
                     </template>
                   </div>
                   <div v-if="can('order.create')" class="flex justify-end">
-                    <UButton :to="againLink" :color="onPhone ? 'neutral' : 'primary'" :variant="onPhone ? 'outline' : 'solid'">按此开单</UButton>
+                    <UButton :to="againLink" :color="onPhone ? 'neutral' : 'primary'" :variant="onPhone ? 'ghost' : 'solid'" icon="i-lucide-plus">按此开单</UButton>
                   </div>
                 </div>
               </section>
@@ -675,7 +675,7 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </div>
-                <UButton v-if="historyHasMore" :loading="historyLoading" size="sm" color="neutral" variant="ghost" class="mt-2" @click="fetchHistory(historyItems.length)">加载更多</UButton>
+                <UButton v-if="historyHasMore" :loading="historyLoading" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" @click="fetchHistory(historyItems.length)">加载更多</UButton>
               </section>
             </template>
           </div>
@@ -728,7 +728,7 @@ onBeforeUnmount(() => {
                   <p class="text-meta text-muted">{{ labelSources[l.source] }} · {{ l.observed_on }}</p>
                   <p class="whitespace-pre-wrap" :class="l.note && 'said'">{{ l.note || '无备注' }}</p>
                 </div>
-                <UButton v-if="!customer.merged_into && can('customer.safety_label')" size="xs" color="error" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`撤销${labelNames[l.kind]}`" @click="revokeTarget = l">撤销</UButton>
+                <UButton v-if="!customer.merged_into && can('customer.safety_label')" size="xs" color="error" variant="ghost" icon="i-lucide-undo-2" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`撤销${labelNames[l.kind]}`" @click="revokeTarget = l">撤销</UButton>
               </div>
             </section>
             <footer class="space-y-1 border-t border-default pt-3 text-meta text-muted">
@@ -764,7 +764,7 @@ onBeforeUnmount(() => {
             <!-- empty-state-exempt: 一条修改记录里的说明，不是列表空了 -->
             <p v-if="!changes.length" class="text-muted">资料没有变化</p>
           </div>
-          <UButton v-if="logs.hasMore.value" :loading="logs.loading.value" size="xs" color="neutral" variant="ghost" class="mt-2" @click="logs.loadMore">加载更多</UButton>
+          <UButton v-if="logs.hasMore.value" :loading="logs.loading.value" size="xs" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" @click="logs.loadMore">加载更多</UButton>
         </div>
       </template>
     </USlideover>
@@ -879,7 +879,7 @@ onBeforeUnmount(() => {
                 <span v-for="l in c.active_safety_labels" :key="l.id" class="tag mr-1 bg-tag-red">{{ labelNames[l.kind] }}</span>
               </dd>
             </dl>
-            <UButton class="mt-3" color="neutral" :variant="keepID === c.id ? 'solid' : 'outline'" :aria-pressed="keepID === c.id" @click="keepID = c.id">保留这位顾客</UButton>
+            <UButton class="mt-3" color="neutral" variant="ghost" :icon="keepID === c.id ? 'i-lucide-check' : undefined" :class="keepID === c.id && 'bg-selected'" :aria-pressed="keepID === c.id" @click="keepID = c.id">保留这位顾客</UButton>
           </div>
         </div>
       </div>

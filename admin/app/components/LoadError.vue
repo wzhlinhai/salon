@@ -12,6 +12,6 @@ defineEmits<{ retry: [] }>()
       <p class="font-medium">{{ title }}</p>
       <p v-if="hint" class="text-meta text-toned">{{ hint }}</p>
     </div>
-    <UButton color="neutral" variant="outline" size="sm" class="bg-default" @click="$emit('retry')">重试</UButton>
+    <UButton color="neutral" variant="ghost" icon="i-lucide-rotate-cw" size="sm" @click="$emit('retry')">重试</UButton>
   </div>
 </template>

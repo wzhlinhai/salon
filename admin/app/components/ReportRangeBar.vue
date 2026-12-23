@@ -52,7 +52,7 @@ function setTo(value: string) {
         <UPopover v-model:open="open" :content="{ align: 'start', sideOffset: 4 }">
           <button
             type="button"
-            class="inline-flex h-8 max-w-full items-center gap-2 rounded-md bg-elevated px-3 text-sm transition-colors hover:bg-accented focus-visible:outline-2 focus-visible:outline-primary"
+            class="inline-flex h-8 max-w-full items-center gap-2 rounded-md px-3 text-sm transition-colors hover:bg-hover data-[state=open]:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
             aria-label="统计区间"
             data-testid="range-trigger"
           >

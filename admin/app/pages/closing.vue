@@ -391,7 +391,7 @@ function saveUnseal() {
 <template>
   <div class="space-y-6">
     <PageActions>
-      <UButton v-if="canSealEarly" color="neutral" variant="ghost" :disabled="busy" @click="openSeal">提前封账…</UButton>
+      <UButton v-if="canSealEarly" color="neutral" variant="ghost" icon="i-lucide-lock" :disabled="busy" @click="openSeal">提前封账…</UButton>
       <PrimaryAction>
         <UButton v-if="primaryLabel" :loading="closing" :disabled="loading" @click="saveClose">{{ primaryLabel }}</UButton>
       </PrimaryAction>
@@ -453,6 +453,7 @@ function saveUnseal() {
                   <div class="flex flex-col items-end">
                     <span v-if="sealed" class="tabular-nums">{{ filled(line.method) === null ? '—' : yuan(filled(line.method)) }}</span>
                     <template v-else>
+                      <!-- 往右让 8px，数字和表头、合计对齐。 -->
                       <UInput
                         v-model="actual[line.method as Method]"
                         :disabled="busy"
@@ -463,7 +464,8 @@ function saveUnseal() {
                         :color="actualErrors[line.method as Method] ? 'error' : undefined"
                         :highlight="!!actualErrors[line.method as Method]"
                         placeholder="未填"
-                        class="w-28"
+                        variant="ghost"
+                        class="-me-2 w-28"
                         :ui="{ base: 'h-8 py-1 px-2 text-sm text-end tabular-nums' }"
                         @update:model-value="actualFieldErrors.clear(line.method)"
                       />

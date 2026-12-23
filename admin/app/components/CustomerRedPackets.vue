@@ -123,7 +123,7 @@ defineExpose({ editIssue })
       <p v-if="packet.price" class="text-meta text-muted">售价 {{ yuanFixed(packet.price) }} · 业绩归属人：{{ packet.sales_staff.map(s => s.name).join('、') }}</p>
       <p v-if="packet.order_id" class="text-meta text-muted">已用单据 {{ packet.order_id }} · 抵扣 {{ yuanFixed(packet.used_amount) }}</p>
       <p v-if="packet.revoke_reason" class="text-meta text-muted">撤回原因：{{ packet.revoke_reason }}</p>
-      <UButton v-if="can('card.adjust') && (packet.status === 'available' || packet.status === 'expired')" size="sm" color="error" variant="ghost" class="-mx-2" @click="editRevoke(packet)">撤回</UButton>
+      <UButton v-if="can('card.adjust') && (packet.status === 'available' || packet.status === 'expired')" size="sm" color="error" variant="ghost" icon="i-lucide-undo-2" class="-mx-2" @click="editRevoke(packet)">撤回</UButton>
     </div>
   </section>
   <FormModal v-model:open="issueOpen" title="发放红包" submit-label="发放" :loading="issuing" :blocked="issueBlocked" @submit="issue">

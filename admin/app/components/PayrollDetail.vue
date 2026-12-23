@@ -66,7 +66,7 @@ onMounted(() => Promise.all([commissions.reload(), adjustments.reload()]))
         </div>
         <EmptyState v-if="!commissions.loading.value && !commissions.items.value.length" class="px-3" title="本月还没有提成" />
       </div>
-      <UButton v-if="commissions.hasMore.value" :loading="commissions.loading.value" size="sm" color="neutral" variant="ghost" class="mt-1" @click="commissions.loadMore">加载更多</UButton>
+      <UButton v-if="commissions.hasMore.value" :loading="commissions.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-1" @click="commissions.loadMore">加载更多</UButton>
     </section>
     <section>
       <h2 class="sec">加减项</h2>
@@ -74,13 +74,13 @@ onMounted(() => Promise.all([commissions.reload(), adjustments.reload()]))
         <div v-for="a in adjustments.items.value" :key="a.id" data-testid="payroll-adjustment" class="group/row border-t border-default px-3 py-2 text-sm first:border-t-0">
           <div class="flex items-center justify-between gap-2">
             <p>{{ a.name }} <span class="tabular-nums" :class="a.amount.startsWith('-') ? 'text-ink-red' : ''">{{ signed(a.amount) }}</span></p>
-            <UButton v-if="!locked" size="sm" color="error" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askDelete(a)">删除</UButton>
+            <UButton v-if="!locked" size="sm" color="error" variant="ghost" icon="i-lucide-trash-2" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askDelete(a)">删除</UButton>
           </div>
           <p data-testid="adjustment-meta" class="text-meta text-muted"><template v-if="a.note">{{ a.note }} · </template>{{ a.created_by.name }} · {{ storeDateTime(a.created_at) }}</p>
         </div>
         <EmptyState v-if="!adjustments.loading.value && !adjustments.items.value.length" class="px-3" title="本月没有加减项" />
       </div>
-      <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" class="mt-1" @click="adjustments.loadMore">加载更多</UButton>
+      <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-1" @click="adjustments.loadMore">加载更多</UButton>
     </section>
     <FormModal v-model:open="open" :title="`删除加减项「${target?.name ?? ''}」？`" :has-body="false" cancel-label="取消" submit-label="删除" submit-color="error" :loading="saving" @submit="remove" />
   </div>

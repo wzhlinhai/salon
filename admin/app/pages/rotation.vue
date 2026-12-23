@@ -618,15 +618,15 @@ function onMembersSaved() {
               <div v-if="canOperate" class="mt-auto flex items-center gap-2 pt-4">
                 <template v-if="t === nextUp">
                   <UButton size="lg" class="flex-1 justify-center whitespace-nowrap" :disabled="busy" data-testid="assign-next" @click="assignNext">接散客</UButton>
-                  <UButton size="lg" color="neutral" variant="outline" class="whitespace-nowrap" :disabled="busy" @click="askSkip(t)">跳过…</UButton>
+                  <UButton size="lg" color="neutral" variant="ghost" icon="i-lucide-skip-forward" class="whitespace-nowrap" :disabled="busy" @click="askSkip(t)">跳过…</UButton>
                 </template>
-                <UButton v-else-if="t.status === 'waiting'" color="neutral" variant="outline" :disabled="busy" @click="designate(t)">点客</UButton>
+                <UButton v-else-if="t.status === 'waiting'" color="neutral" variant="ghost" icon="i-lucide-user-check" :disabled="busy" @click="designate(t)">点客</UButton>
                 <template v-else-if="t.status === 'serving'">
-                  <UButton color="neutral" variant="outline" :disabled="busy" @click="designate(t)">点客</UButton>
-                  <UButton color="neutral" variant="ghost" :disabled="busy" @click="release(t)">撤销接客</UButton>
+                  <UButton color="neutral" variant="ghost" icon="i-lucide-user-check" :disabled="busy" @click="designate(t)">点客</UButton>
+                  <UButton color="neutral" variant="ghost" icon="i-lucide-undo-2" :disabled="busy" @click="release(t)">撤销接客</UButton>
                 </template>
-                <UButton v-else-if="t.status === 'resting'" color="neutral" variant="outline" :disabled="busy" @click="endRest(t)">结束休息</UButton>
-                <UButton v-else-if="t.status === 'covered'" color="neutral" variant="outline" :disabled="busy" @click="uncover(t)">取消盖牌</UButton>
+                <UButton v-else-if="t.status === 'resting'" color="neutral" variant="ghost" icon="i-lucide-play" :disabled="busy" @click="endRest(t)">结束休息</UButton>
+                <UButton v-else-if="t.status === 'covered'" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" :disabled="busy" @click="uncover(t)">取消盖牌</UButton>
               </div>
             </li>
           </ol>
@@ -638,7 +638,7 @@ function onMembersSaved() {
                 <p class="text-meta text-muted">未到岗</p>
               </div>
               <div v-if="canOperate" class="mt-auto pt-4">
-                <UButton color="neutral" variant="outline" :disabled="busy" @click="join(s)">到岗</UButton>
+                <UButton color="neutral" variant="ghost" icon="i-lucide-log-in" :disabled="busy" @click="join(s)">到岗</UButton>
               </div>
             </li>
           </ul>
@@ -708,7 +708,7 @@ function onMembersSaved() {
       <div ref="restEl">
         <UFormField label="休息多久（分钟）" :error="formErrors.restMinutes || undefined">
           <div class="flex flex-wrap items-center gap-2">
-            <button v-for="m in REST_PRESETS" :key="m" type="button" :aria-pressed="restMinutes === m" class="h-8 rounded-full px-4 text-meta tabular-nums transition-colors" :class="restMinutes === m ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="pickRestMinutes(m)">{{ m }}</button>
+            <button v-for="m in REST_PRESETS" :key="m" type="button" :aria-pressed="restMinutes === m" class="h-8 rounded-md px-3 text-meta tabular-nums transition-colors" :class="restMinutes === m ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'" @click="pickRestMinutes(m)">{{ m }}</button>
             <UInputNumber v-model="restMinutes" :min="1" :max="240" class="w-32" data-field="restMinutes" @update:model-value="modalErrors.clear('restMinutes')" />
           </div>
         </UFormField>

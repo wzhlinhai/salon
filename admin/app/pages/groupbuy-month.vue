@@ -77,7 +77,7 @@ async function saveSettlement() {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <DateInput v-model="month" month aria-label="结算月" class="w-36" />
+      <DateInput v-model="month" month variant="ghost" aria-label="结算月" class="w-36" />
       <PrimaryAction>
         <UButton v-if="can('closing.daily')" @click="openSettlement">录入结算</UButton>
       </PrimaryAction>

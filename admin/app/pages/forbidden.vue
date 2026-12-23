@@ -8,6 +8,6 @@ definePageMeta({ title: '无权限', bare: true })
     <UIcon name="i-lucide-shield-alert" class="mx-auto mb-4 size-8 text-muted" aria-hidden="true" />
     <h1 class="text-figure font-semibold">没有权限</h1>
     <p class="mt-2 text-sm text-pretty text-muted">你的角色看不了这一页。需要的话，请老板或店长帮你开权限。</p>
-    <UButton to="/" color="neutral" variant="outline" class="mt-6">回到今天</UButton>
+    <UButton to="/" color="neutral" variant="ghost" class="mt-6" icon="i-lucide-arrow-left">回到今天</UButton>
   </div>
 </template>

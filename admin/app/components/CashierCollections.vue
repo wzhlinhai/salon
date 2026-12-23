@@ -105,8 +105,8 @@ async function submitChange() {
               </p>
               <p v-if="c.external_ref" class="mt-0.5 text-meta text-muted">流水号 {{ c.external_ref }}</p>
               <div v-if="can('payment.collect') && (canRefund(c) || canCancel(c))" class="mt-1 -mx-2 flex gap-1">
-                <UButton v-if="canRefund(c)" size="sm" color="neutral" variant="ghost" :aria-label="`登记退款 ${yuanFixed(c.amount)}`" @click="editChange(c, 'refund')">登记退款</UButton>
-                <UButton v-if="canCancel(c)" size="sm" color="neutral" variant="ghost" :aria-label="`撤销收款 ${yuanFixed(c.amount)}`" @click="editChange(c, 'cancel')">撤销</UButton>
+                <UButton v-if="canRefund(c)" size="sm" color="neutral" variant="ghost" icon="i-lucide-banknote-arrow-down" :aria-label="`登记退款 ${yuanFixed(c.amount)}`" @click="editChange(c, 'refund')">登记退款</UButton>
+                <UButton v-if="canCancel(c)" size="sm" color="neutral" variant="ghost" icon="i-lucide-undo-2" :aria-label="`撤销收款 ${yuanFixed(c.amount)}`" @click="editChange(c, 'cancel')">撤销</UButton>
               </div>
             </div>
           </ListView>

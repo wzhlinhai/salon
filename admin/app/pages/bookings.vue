@@ -873,7 +873,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
     <div class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
       <!-- 翻日期的一组放在最前（日历的习惯：今天、前一天、后一天）；「今天」是按钮，已经在看今天时变灰；不和后面的灰字摘要挨着，免得读成「还没有人约今天」。 -->
       <div class="flex items-center gap-1">
-        <UButton color="neutral" variant="outline" size="sm" :disabled="!!day && day === businessDate" @click="goToday">今天</UButton>
+        <UButton color="neutral" variant="ghost" size="sm" :disabled="!!day && day === businessDate" @click="goToday">今天</UButton>
         <UButton size="sm" icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
         <UButton size="sm" icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" @click="moveDay(1)" />
       </div>
@@ -905,7 +905,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         :key="person.id"
         type="button"
         class="flex min-h-11 shrink-0 items-center gap-1 rounded-md px-3 text-sm font-medium"
-        :class="person.id === (agendaStaff?.id ?? '') ? 'bg-inverted text-inverted' : 'bg-elevated text-default'"
+        :class="person.id === (agendaStaff?.id ?? '') ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
         :aria-pressed="person.id === (agendaStaff?.id ?? '')"
         @click="onlyStaff = person.id"
       >
@@ -1045,7 +1045,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
             type="button"
             :aria-label="choice.label"
             :aria-describedby="`chooser-${choice.label}`"
-            class="flex w-full items-center gap-4 rounded-card bg-elevated px-4 py-4 text-left hover:bg-accented focus-visible:outline-2 focus-visible:outline-primary"
+            class="flex w-full items-center gap-4 rounded-card px-4 py-4 text-left transition-colors hover:bg-hover pointer-coarse:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
             @click="pickSlotAction(choice.kind)"
           >
             <UIcon :name="choice.icon" class="size-5 shrink-0 text-muted" aria-hidden="true" />
@@ -1067,16 +1067,16 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       </div>
       <UFormField label="项目">
         <div v-if="bookableItems.length" class="space-y-3">
-          <div class="flex flex-wrap gap-2 pointer-coarse:gap-y-3">
-            <button v-for="item in shownItems" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-primary text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="toggleItem(item.id, !itemChecked(item.id))">
-              {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/85' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
+          <div class="flex flex-wrap gap-0.5 pointer-coarse:gap-y-3">
+            <button v-for="item in shownItems" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-picked text-picked-text' : 'text-default hover:bg-hover'" @click="toggleItem(item.id, !itemChecked(item.id))">
+              <UIcon v-if="itemChecked(item.id)" name="i-lucide-check" class="me-1 size-4" aria-hidden="true" />{{ item.name }}<span v-if="item.duration_minutes" class="ms-1 text-muted tabular-nums">{{ item.duration_minutes }} 分钟</span>
             </button>
           </div>
           <template v-if="bookableItems.length > shownItems.length || itemQuery">
             <UInput v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
-            <div v-if="itemMatches.length" class="flex flex-wrap gap-2 pointer-coarse:gap-y-3">
-              <button v-for="item in itemMatches" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-primary text-inverted' : 'bg-elevated text-default hover:bg-accented'" @click="toggleItem(item.id, !itemChecked(item.id))">
-                {{ item.name }}<span v-if="item.duration_minutes" class="ms-1 tabular-nums" :class="itemChecked(item.id) ? 'text-inverted/85' : 'text-muted'">{{ item.duration_minutes }} 分钟</span>
+            <div v-if="itemMatches.length" class="flex flex-wrap gap-0.5 pointer-coarse:gap-y-3">
+              <button v-for="item in itemMatches" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-picked text-picked-text' : 'text-default hover:bg-hover'" @click="toggleItem(item.id, !itemChecked(item.id))">
+                <UIcon v-if="itemChecked(item.id)" name="i-lucide-check" class="me-1 size-4" aria-hidden="true" />{{ item.name }}<span v-if="item.duration_minutes" class="ms-1 text-muted tabular-nums">{{ item.duration_minutes }} 分钟</span>
               </button>
             </div>
             <EmptyState v-else-if="itemQuery.trim()" title="没有这个项目" />
@@ -1087,7 +1087,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <UFormField label="顾客">
         <div v-if="selectedCustomer" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2">
           <p class="min-w-0 flex-1 truncate text-sm"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums"> · {{ selectedCustomer.phone }}</span></p>
-          <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" @click="selectedCustomer = null">换一位</UButton>
+          <UButton color="neutral" variant="ghost" icon="i-lucide-repeat" size="sm" class="text-muted hover:text-default" @click="selectedCustomer = null">换一位</UButton>
         </div>
         <CustomerPicker v-else-if="!newCustomer" ref="customerPicker" mode="list" @picked="pickCustomer" @create="startNewCustomer" />
         <div v-else class="space-y-2">
@@ -1095,7 +1095,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
             <UInput v-model="booking.customer_name" autofocus aria-label="姓名" placeholder="新顾客姓名" class="w-full" />
             <UInput v-model="booking.customer_phone" aria-label="手机号" placeholder="新顾客手机号" inputmode="tel" class="w-full" />
           </div>
-          <UButton size="sm" color="neutral" variant="ghost" @click="findCustomer">找老顾客</UButton>
+          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-search" @click="findCustomer">找老顾客</UButton>
         </div>
       </UFormField>
       <UFormField label="备注"><UInput v-model="booking.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
@@ -1178,12 +1178,12 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <template v-if="detail && !detailLoading && detailActionable" #footer>
         <div class="flex w-full flex-wrap items-center gap-2">
           <UButton v-if="detail.kind === 'appointment'" color="error" variant="ghost" @click="askCancel">取消</UButton>
-          <UButton v-if="detail.kind === 'block' && detail.status === 'confirmed'" color="error" variant="ghost" :loading="detailSaving" @click="cancelBlock">取消占位</UButton>
-          <UButton v-if="detail.kind === 'appointment' && detail.status === 'confirmed' && noShowAllowed" color="error" variant="ghost" :loading="detailSaving" @click="markNoShow">记爽约</UButton>
+          <UButton v-if="detail.kind === 'block' && detail.status === 'confirmed'" color="error" variant="ghost" icon="i-lucide-x" :loading="detailSaving" @click="cancelBlock">取消占位</UButton>
+          <UButton v-if="detail.kind === 'appointment' && detail.status === 'confirmed' && noShowAllowed" color="error" variant="ghost" icon="i-lucide-user-x" :loading="detailSaving" @click="markNoShow">记爽约</UButton>
           <div class="ms-auto flex gap-2">
-            <UButton v-if="detail.kind === 'appointment'" color="neutral" variant="outline" @click="askReschedule">改约</UButton>
+            <UButton v-if="detail.kind === 'appointment'" color="neutral" variant="ghost" icon="i-lucide-calendar-clock" @click="askReschedule">改约</UButton>
             <UButton v-if="detail.kind === 'appointment' && detail.status === 'pending'" :loading="detailSaving" @click="confirmAppointment">确认</UButton>
-            <UButton v-if="detail.kind === 'appointment' && detail.status === 'confirmed'" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'outline' : 'solid'" :loading="detailSaving" @click="askComplete">完成</UButton>
+            <UButton v-if="detail.kind === 'appointment' && detail.status === 'confirmed'" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'ghost' : 'solid'" icon="i-lucide-check" :loading="detailSaving" @click="askComplete">完成</UButton>
             <UButton v-if="arrivalAllowed" :to="`/cashier?open=appointment&appointment=${detail.id}`" data-testid="booking-arrive">到店开单</UButton>
           </div>
         </div>

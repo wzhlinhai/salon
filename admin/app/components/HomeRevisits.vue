@@ -136,8 +136,8 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
             帮约
           </UButton>
           <template v-if="choosing !== item.id">
-            <UButton class="ms-auto" size="sm" color="neutral" variant="ghost" :disabled="!!marking[item.id]" :loading="marking[item.id] === 'skipped'" @click="mark(item, 'skipped')">跳过</UButton>
-            <UButton size="sm" color="neutral" variant="soft" :disabled="!!marking[item.id]" @click="choosing = item.id">已回访</UButton>
+            <UButton class="ms-auto" size="sm" color="neutral" variant="ghost" icon="i-lucide-skip-forward" :disabled="!!marking[item.id]" :loading="marking[item.id] === 'skipped'" @click="mark(item, 'skipped')">跳过</UButton>
+            <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-check" :disabled="!!marking[item.id]" @click="choosing = item.id">已回访</UButton>
           </template>
         </div>
         <div v-if="choosing === item.id" class="mt-2 flex flex-wrap items-center gap-1" data-testid="revisit-reactions">
@@ -147,7 +147,7 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
             :key="r.value"
             size="sm"
             color="neutral"
-            variant="outline"
+            variant="ghost"
             :disabled="!!marking[item.id]"
             @click="mark(item, 'done', r.value)"
           >

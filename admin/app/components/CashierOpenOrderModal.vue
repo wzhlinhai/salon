@@ -315,7 +315,7 @@ defineExpose({ begin, open })
           <div v-if="todayAppointment && !backfill" class="mt-2 flex items-center gap-2 rounded-md bg-notice px-3 py-2 text-sm" role="status" data-testid="open-order-appointment">
             <span class="min-w-0 flex-1">{{ storeTime(todayAppointment.starts_at) }} 约了{{ todayAppointment.staff.name }}{{ pendingAppointment ? '，开好单这条预约记为完成' : '' }}</span>
             <UButton v-if="pendingAppointment" size="sm" color="neutral" variant="ghost" @click="pendingAppointment = null">不按预约</UButton>
-            <UButton v-else size="sm" color="neutral" variant="outline" @click="acceptAppointment(todayAppointment)">按预约开单</UButton>
+            <UButton v-else size="sm" color="neutral" variant="ghost" icon="i-lucide-calendar-check" @click="acceptAppointment(todayAppointment)">按预约开单</UButton>
           </div>
         </div>
         <p v-if="lastVisit && rows.length" class="mb-2 text-meta text-muted" data-testid="open-order-last">照上次（{{ lastVisit }}）的项目填好了，可以改</p>

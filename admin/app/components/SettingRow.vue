@@ -72,8 +72,8 @@ function displayValue(setting: Setting, value: unknown): string {
         {{ u.effective_from }} 起改为 {{ displayValue(setting, u.value) }}{{ u.is_default ? '（系统默认）' : '' }}
       </p>
     </div>
-    <div v-if="editable" class="flex w-14 justify-end">
-      <UButton size="sm" color="neutral" variant="ghost" :aria-describedby="`setting-label-${setting.key}`" @click="$emit('edit')">修改</UButton>
+    <div v-if="editable" class="flex shrink-0 justify-end md:w-20">
+      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" :aria-describedby="`setting-label-${setting.key}`" @click="$emit('edit')">修改</UButton>
     </div>
   </div>
 </template>

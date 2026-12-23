@@ -256,7 +256,7 @@ onMounted(start)
     <section v-else-if="tab === 'monthly'" class="space-y-4">
       <p class="text-sm text-muted">点一行看这个人每天的打卡</p>
       <PageActions>
-        <DateInput v-model="month" month :max="currentMonth" aria-label="月份" class="w-36" />
+        <DateInput v-model="month" month variant="ghost" :max="currentMonth" aria-label="月份" class="w-36" />
         <PrimaryAction>
           <UButton @click="openAddPunch()">补卡</UButton>
         </PrimaryAction>
@@ -308,13 +308,13 @@ onMounted(start)
       <div class="space-y-3">
         <div class="sec">
           <h2>班次</h2>
-          <UButton size="xs" color="neutral" variant="ghost" class="ms-auto" @click="openCreateShift">新建班次</UButton>
+          <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" class="ms-auto" @click="openCreateShift">新建班次</UButton>
         </div>
         <div class="overflow-x-auto">
           <UTable :data="shifts" :columns="shiftColumns" :loading="shiftsLoading" :aria-busy="shiftsLoading" :ui="{ tr: 'group/row' }" data-testid="shifts-table">
             <template #active-cell="{ row }"><span v-if="row.original.active" class="text-muted">在用</span><span v-else class="tag bg-tag-gray">已停用</span></template>
             <template #actions-cell="{ row }">
-              <UButton v-if="row.original.active" size="sm" color="error" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askDeactivate(row.original)">停用</UButton>
+              <UButton v-if="row.original.active" size="sm" color="error" variant="ghost" icon="i-lucide-ban" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askDeactivate(row.original)">停用</UButton>
             </template>
             <template #empty><EmptyState title="还没有班次" /></template>
             <template #loading>
@@ -338,7 +338,7 @@ onMounted(start)
               </div>
             </template>
             <template #actions-cell="{ row }">
-              <UButton v-if="row.original.active" size="sm" color="neutral" variant="ghost" @click="askAssign(row.original)">指定班次</UButton>
+              <UButton v-if="row.original.active" size="sm" color="neutral" variant="ghost" icon="i-lucide-calendar" @click="askAssign(row.original)">指定班次</UButton>
             </template>
             <template #empty><EmptyState title="还没有员工" /></template>
             <template #loading>

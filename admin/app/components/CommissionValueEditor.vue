@@ -27,10 +27,10 @@ const kinds = computed(() => [
       <div v-for="(level, index) in value.levels" :key="index" class="grid grid-cols-[1fr_1fr_auto] items-end gap-3" data-testid="tier-level">
         <UFormField label="起点"><UInput v-model="level.from" :disabled="index === 0" aria-label="起点" inputmode="decimal" /></UFormField>
         <UFormField label="比例"><UInput v-model="level.percent" aria-label="档比例" inputmode="decimal" /></UFormField>
-        <UButton v-if="index > 0" color="error" variant="ghost" @click="value.levels.splice(index, 1)">删除</UButton>
+        <UButton v-if="index > 0" color="error" variant="ghost" icon="i-lucide-trash-2" @click="value.levels.splice(index, 1)">删除</UButton>
         <span v-else />
       </div>
-      <UButton color="neutral" class="-ms-2 self-start" variant="ghost" @click="value.levels.push({ from: '', percent: '' })">添加档位</UButton>
+      <UButton color="neutral" class="-ms-2 self-start" variant="ghost" icon="i-lucide-plus" @click="value.levels.push({ from: '', percent: '' })">添加档位</UButton>
     </template>
   </div>
 </template>

@@ -48,12 +48,10 @@
   --color-chart-3: #f0623c;
   --color-chart-4: #1f9d74;
   --color-chart-5: #704e00;
-  /* 选中的收款方式、手机底栏当前区域；次要按钮的底和边。 */
+  /* 选中的收款方式、手机底栏当前区域。 */
   --color-picked: #ececef;
   --color-picked-text: #1f2024;
   --color-picked-line: #1f2024;
-  --color-quiet: #ffffff;
-  --color-quiet-line: rgba(31, 32, 36, 0.14);
   --color-lane: #f3f3f6;
   --color-card-hover: #fafafb;
   /* 表格悬停行：不透明，固定首列横向滚动时不透出底下的格子。 */

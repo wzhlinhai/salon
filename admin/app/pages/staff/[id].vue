@@ -162,9 +162,9 @@ const moreItems = computed(() => {
             </h1>
           </div>
           <div class="flex items-center gap-2">
-            <UButton color="neutral" variant="outline" @click="editors?.openProfile(staff)">修改档案</UButton>
+            <UButton color="neutral" variant="ghost" icon="i-lucide-pencil" @click="editors?.openProfile(staff)">修改档案</UButton>
             <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
-              <UButton color="neutral" variant="outline" icon="i-lucide-ellipsis" aria-label="员工操作" :loading="editors?.activeSaving[staff.id]" />
+              <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="员工操作" :loading="editors?.activeSaving[staff.id]" />
             </UDropdownMenu>
           </div>
         </header>

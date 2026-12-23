@@ -144,7 +144,7 @@ onBeforeUnmount(() => observer?.disconnect())
         <div class="pointer-events-none absolute inset-y-0 left-0 z-10" :style="{ width: '100%' }" aria-hidden="true">
           <div class="sticky left-0 h-full" :style="{ width: `${left - 12}px` }">
             <div class="absolute inset-0 bg-page" />
-            <span v-for="hour in hours" data-testid="day-hour" v-show="!hour.hidden" :key="hour.top" class="absolute start-4 text-meta tabular-nums sm:start-8" :style="{ top: `${TOP + hour.top - 10}px` }">{{ hour.label }}</span>
+            <span v-for="hour in hours" v-show="!hour.hidden" :key="hour.top" data-testid="day-hour" class="absolute start-4 text-meta tabular-nums sm:start-8" :style="{ top: `${TOP + hour.top - 10}px` }">{{ hour.label }}</span>
             <div v-if="nowTop !== null" class="absolute inset-x-0 h-px bg-inverted" :style="{ top: `${TOP + nowTop}px` }" />
           </div>
         </div>

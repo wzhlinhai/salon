@@ -1,8 +1,8 @@
 <script setup lang="ts" generic="T extends string">
 // 表单里一键选一个值（DESIGN.md 表单）：收款方式、性别这类选项不多的，平铺成一排按钮，不用下拉。页面上切视图用 ViewTabs。
-// 表单里长得和 URadioGroup 一样（分段选择器），全站「两三个里挑一个」只有一种样子。
+// 表单里长得和 URadioGroup、ViewTabs 一样，全站「两三个里挑一个」只有一种样子：选中的浅灰底，其余只有字，移上去才出浅底。
 // 单选组的键盘约定：整组只占一个 Tab 位，方向键在方式间移动并选中。
-// counter：收银台站着点，一排常规高的按钮（平板触屏撑到 44），选中的墨底白字，一眼看清收的是哪种；
+// counter：收银台站着点，一排常规高的按钮（平板触屏撑到 44），选中的加一圈墨边，一眼看清收的是哪种；
 // 不用实心：一屏只留「结账」一个实心主按钮。
 const props = withDefaults(defineProps<{
   items: { label: string, value: T }[]
@@ -48,7 +48,7 @@ function move(event: KeyboardEvent, step: number) {
         :tabindex="tabStop(m.value)"
         size="lg"
         color="neutral"
-        variant="outline"
+        variant="ghost"
         class="justify-center px-0"
         :class="model === m.value && 'bg-picked font-medium text-picked-text ring-2 ring-inset ring-picked-line hover:bg-picked active:bg-picked'"
         @click="pick(m.value)"
@@ -61,10 +61,10 @@ function move(event: KeyboardEvent, step: number) {
       </UButton>
     </div>
   </div>
-  <!-- 表单里：和 URadioGroup 同一种分段选择器（app.config.ts 的 radioGroup）——浅灰底槽，选中的一段变白、浮起一道细线。
-       外层占满表单栏（main.css 的 .field-fill 会把直接子元素撑满），底槽本身按内容收窄。 -->
+  <!-- 表单里：和 URadioGroup 同一个样子（app.config.ts 的 radioGroup）。
+       外层占满表单栏（main.css 的 .field-fill 会把直接子元素撑满），里面按内容收窄。 -->
   <div v-else class="flex">
-    <div role="radiogroup" :aria-label="label" class="inline-flex max-w-full flex-wrap rounded-card bg-accented p-0.5">
+    <div role="radiogroup" :aria-label="label" class="inline-flex max-w-full flex-wrap gap-0.5">
       <button
         v-for="m in items"
         :key="m.value"
@@ -72,8 +72,8 @@ function move(event: KeyboardEvent, step: number) {
         role="radio"
         :aria-checked="model === m.value"
         :tabindex="tabStop(m.value)"
-        class="inline-flex min-h-7 cursor-pointer items-center justify-center rounded-md px-4 py-0.5 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary"
-        :class="model === m.value ? 'bg-default text-highlighted shadow-line' : 'text-toned hover:text-default'"
+        class="inline-flex min-h-8 cursor-pointer items-center justify-center rounded-md px-3 py-1 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary"
+        :class="model === m.value ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
         @click="pick(m.value)"
         @keydown.left.prevent="move($event, -1)"
         @keydown.right.prevent="move($event, 1)"

@@ -77,19 +77,19 @@ function save() {
     <div v-else class="flex flex-col gap-5" data-testid="half-items">
       <fieldset v-for="g in groups" :key="g.name">
         <legend class="mb-2 text-meta text-muted">{{ g.name }}</legend>
-        <!-- 项目多，做成胶囊（和代约选项目一样），不铺几十个勾选框。 -->
-        <div class="flex flex-wrap gap-2">
+        <!-- 项目多，平铺成一片（和代约选项目一样），选中的浅灰底加勾，不铺几十个勾选框。 -->
+        <div class="flex flex-wrap gap-0.5">
           <button
             v-for="it in g.list"
             :key="it.id"
             type="button"
             role="checkbox"
             :aria-checked="chosen.has(it.id)"
-            class="h-8 rounded-full px-4 text-meta transition-colors"
-            :class="chosen.has(it.id) ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
+            class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors"
+            :class="chosen.has(it.id) ? 'bg-picked text-picked-text' : 'text-default hover:bg-hover'"
             @click="toggle(it.id, !chosen.has(it.id))"
           >
-            {{ it.name }}
+            <UIcon v-if="chosen.has(it.id)" name="i-lucide-check" class="me-1 size-4" aria-hidden="true" />{{ it.name }}
           </button>
         </div>
       </fieldset>

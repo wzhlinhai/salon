@@ -70,7 +70,7 @@ function weeksOf(keyword: string, platform: Platform) {
 
     <template v-else-if="!overview.enabled">
       <EmptyState title="行业趋势还没开" hint="还没接上小红书、抖音和公众号的数据来源；接上之后每周一早上出一份简报。关键词和公众号名单可以先填好。">
-        <UButton v-if="can('settings.manage')" to="/settings/trends" color="neutral" variant="outline" label="去设置关键词和公众号" />
+        <UButton v-if="can('settings.manage')" to="/settings/trends" color="neutral" variant="ghost" icon="i-lucide-settings" class="-ms-3" label="去设置关键词和公众号" />
       </EmptyState>
     </template>
 

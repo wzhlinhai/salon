@@ -1,7 +1,7 @@
 // 档位守门（DESIGN.md「档位」）：扫 app/ 下的 .vue、.ts、.css，档外的字号、圆角、阴影、间距直接报错。
 // 档位：字号 xs 12 · meta 13 · sm 14 · base 16 · figure 20 · lead 22 · title 32 · amount 56 · poster 随屏宽（画面主角）；圆角 md · tick 5 · card 8 · sheet 12 · bubble 20 · full · none；
 // 阴影 line · paper · lift · none，或只画一道描边的 shadow-[inset_…]（不带逗号，不叠投影）；字重 normal、medium、semibold，名字和标题用 extrabold，大字用 thin、extralight；间距用 Tailwind 的整数档（4 的倍数）和 0.5（2px 细缝）。
-// 再加三条「全站一种写法」（DESIGN.md 组件约定、页面骨架）：输入类控件不另设 variant、钟点不用原生 type="time"；宽度只有铺满和 narrow 两档，页面不自己写 mx-auto、max-w；
+// 再加几条「全站一种写法」（DESIGN.md 组件约定、页面骨架）：输入类控件除了 ghost 不另设 variant、次要按钮一律 ghost、钟点不用原生 type="time"；宽度只有铺满和 narrow 两档，页面不自己写 mx-auto、max-w；
 // 「还没有……」这类空状态不手写灰字，一律用 EmptyState。
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -32,7 +32,9 @@ function* files(dir) {
   }
 }
 
-const FIELD_TAG = /<(UInput|UTextarea|USelect|USelectMenu|UInputNumber|UInputMenu)\b[^>]*?\svariant="/g
+const FIELD_TAG = /<(UInput|UTextarea|USelect|USelectMenu|UInputNumber|UInputMenu)\b(?:[^>"]|"[^"]*")*?\s(?::variant="|variant="(?!ghost"))/g
+// 按钮只有实心（主操作）和 ghost 两种，动态写的 :variant="a ? 'solid' : 'outline'" 也算。
+const BUTTON_TAG = /<UButton\b(?:[^>"]|"[^"]*")*?\s:?variant="(?:[^"]*')?(outline|soft|subtle)\b/g
 // 一张纸的页面自己居中一窄栏（DESIGN.md 内容模式「登录」），不归宽度两档管。
 const PAPER_PAGES = new Set(['pages/login.vue', 'pages/forbidden.vue'])
 // 属性值里可能有 =>（:class="x => ..."），所以引号里的内容整段跳过；文字可以直接写，也可以写在 {{ a ? '没有找到' : … }} 里。
@@ -47,7 +49,8 @@ function fileRules(path, text) {
   // 组合控件（AI 指令框）外面那层才是输入框：前三行写「one-input-exempt: 理由」就不拦，理由不能空。
   // 时间轴里「两小时内没有预约」这种是一行状态、不是列表空了：前三行写「empty-state-exempt: 理由」就不拦。
   const exempt = (index, mark) => new RegExp(`${mark}:\\s*[^\\s-]`).test(text.slice(0, index).split('\n').slice(-4).join('\n'))
-  for (const m of text.matchAll(FIELD_TAG)) if (!exempt(m.index, 'one-input-exempt')) out.push({ line: lineOf(m.index), match: m[1], why: '全站一种输入框：输入类控件不写 variant' })
+  for (const m of text.matchAll(FIELD_TAG)) if (!exempt(m.index, 'one-input-exempt')) out.push({ line: lineOf(m.index), match: m[1], why: '输入类控件只有两种：弹窗和表单里不写 variant，页面上写 variant="ghost"' })
+  for (const m of text.matchAll(BUTTON_TAG)) out.push({ line: lineOf(m.index), match: m[1], why: '次要按钮一律 variant="ghost"，不用描边和灰底' })
   for (const m of text.matchAll(/\btype="time"/g)) out.push({ line: lineOf(m.index), match: m[0], why: '钟点用 TimeInput，不用原生 type="time"' })
   for (const m of text.matchAll(/\bwidth:\s*'wide'/g)) out.push({ line: lineOf(m.index), match: m[0], why: '宽度只有两档：铺满，或 width: \'narrow\'' })
   if (path.startsWith('pages/') && !PAPER_PAGES.has(path)) {

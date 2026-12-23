@@ -667,7 +667,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
 
           <div v-if="canOrderEdit && mergeableOrders.length" class="mt-4 flex items-center gap-2 rounded-md bg-notice px-3 py-2 text-sm" role="status" data-testid="merge-hint">
             <span>还有 {{ mergeableOrders.length }} 张同日挂单 {{ yuan(money(mergeableOrders.reduce((sum, o) => sum + cents(o.receivable), 0))) }}，可以并成一张</span>
-            <UButton size="sm" color="neutral" variant="outline" class="ms-auto shrink-0" :loading="actionSaving" :disabled="busy" @click="mergeOrders">合并到这张</UButton>
+            <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-merge" class="ms-auto shrink-0" :loading="actionSaving" :disabled="busy" @click="mergeOrders">合并到这张</UButton>
           </div>
 
           <div class="py-2">
@@ -685,8 +685,9 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                     v-if="canOrderEdit"
                     :model-value="position.staff_id ?? NONE"
                     :items="[{ label: '未填', value: NONE }, ...staffItems]"
+                    variant="ghost"
                     size="sm"
-                    class="bg-quiet text-muted ring-quiet-line"
+                    class="text-muted"
                     :aria-label="`${item.item_name} 岗位${position.slot}员工`"
                     @update:model-value="value => changeStaff(item, position.slot, String(value === NONE ? '' : value))"
                   />
@@ -698,14 +699,14 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                 <template v-if="canCollect">
                   <template v-if="countPaymentFor(item.id)">
                     <span class="tag bg-tag-gray">已用次卡 {{ countPaymentFor(item.id)?.card_name }}</span>
-                    <UButton size="sm" color="neutral" variant="ghost" @click="removeCountPayment(item.id)">取消用次卡</UButton>
+                    <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-x" @click="removeCountPayment(item.id)">取消用次卡</UButton>
                   </template>
-                  <UButton v-else-if="countCardsFor(item.id).length" size="sm" color="neutral" variant="outline" :disabled="!preview || busy" @click="countBegin(item)">用次卡</UButton>
+                  <UButton v-else-if="countCardsFor(item.id).length" size="sm" color="neutral" variant="ghost" icon="i-lucide-ticket" :disabled="!preview || busy" @click="countBegin(item)">用次卡</UButton>
                 </template>
                 <span class="ms-auto flex items-center gap-1">
                   <span v-if="canReprice || canOrderEdit" class="flex gap-1 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100">
-                    <UButton v-if="canReprice" size="sm" color="neutral" variant="ghost" @click="repriceBegin(item)">改价</UButton>
-                    <UButton v-if="canOrderEdit" size="sm" color="error" variant="ghost" :loading="actionSaving" @click="removeItem(item)">移除</UButton>
+                    <UButton v-if="canReprice" size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" @click="repriceBegin(item)">改价</UButton>
+                    <UButton v-if="canOrderEdit" size="sm" color="error" variant="ghost" icon="i-lucide-trash-2" :loading="actionSaving" @click="removeItem(item)">移除</UButton>
                   </span>
                   <span class="min-w-14 text-right font-medium tabular-nums">{{ yuan(item.price) }}</span>
                 </span>
@@ -720,7 +721,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <span>{{ coupon.deal_name }}</span>
               <span class="tag bg-tag-gray">{{ platformLabel(coupon.platform) }}</span>
               <span class="text-meta text-muted tabular-nums">购买价 {{ coupon.purchase_price }} · 门店标价 {{ coupon.store_price }}</span>
-              <UButton size="sm" color="error" variant="ghost" class="ms-auto" :loading="actionSaving" @click="unlinkCoupon(coupon.redemption_id)">解除关联</UButton>
+              <UButton size="sm" color="error" variant="ghost" icon="i-lucide-unlink" class="ms-auto" :loading="actionSaving" @click="unlinkCoupon(coupon.redemption_id)">解除关联</UButton>
             </div>
           </div>
 
@@ -736,11 +737,11 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
           <div class="space-y-3">
             <div class="flex flex-wrap items-center gap-2 text-sm">
               <span class="text-muted">计价卡</span>
-              <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" size="sm" class="min-w-0 bg-quiet ring-quiet-line" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
+              <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" variant="ghost" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
               <span v-if="selectedCardID === NONE && cardItems.length > 1" class="text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
               <span v-else-if="preview && selectedCardID !== NONE && !preview.pricing_card_id" class="text-meta text-muted" data-testid="card-price-hint">{{ cardCoversAll ? '卡价下已经抵完，按原价收' : '不用卡余额付，按原价收' }}</span>
               <span v-if="balanceShort" class="text-meta text-ink-orange" data-testid="card-short">余额不够</span>
-              <UButton v-if="canSell" size="sm" color="neutral" variant="outline" :disabled="busy" data-testid="cashier-sell-card" @click="sellBegin">{{ rechargeCard ? '充值' : '办卡' }}</UButton>
+              <UButton v-if="canSell" size="sm" color="neutral" variant="ghost" icon="i-lucide-credit-card" :disabled="busy" data-testid="cashier-sell-card" @click="sellBegin">{{ rechargeCard ? '充值' : '办卡' }}</UButton>
               <span v-if="previewLoading" class="text-meta text-muted">试算中…</span>
               <span v-if="preview && discountTotal" class="ms-auto text-muted tabular-nums">−{{ yuanFixed(discountTotal / 100) }}</span>
             </div>
@@ -768,7 +769,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :initial-method="initialMethod" :reset-key="paymentResetKey" :issue="paymentIssue" :submitting="busy" />
               <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
                 <div class="flex gap-2">
-                  <UButton size="lg" color="neutral" variant="outline" :class="payBar && 'min-h-12'" :disabled="busy" @click="hold">挂起</UButton>
+                  <UButton size="lg" color="neutral" variant="ghost" icon="i-lucide-pause" :class="payBar && 'min-h-12'" :disabled="busy" @click="hold">挂起</UButton>
                   <UButton size="lg" block class="flex-1 tabular-nums" :class="payBar && 'min-h-12'" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || (!pricingMismatch && !!paymentIssue)" @click="checkout">{{ checkoutText }}</UButton>
                 </div>
               </Teleport>

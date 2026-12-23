@@ -108,7 +108,7 @@ function askAiToHandle() {
       />
       <div class="flex flex-wrap gap-1">
         <template v-if="reminder.request.kind === 'inform'">
-          <UButton size="sm" color="neutral" variant="soft" :loading="answeringKey === '__inform__'" :disabled="answering" @click="answer()">标记完成</UButton>
+          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-check" :loading="answeringKey === '__inform__'" :disabled="answering" @click="answer()">标记完成</UButton>
         </template>
         <template v-else>
           <UButton
@@ -116,7 +116,7 @@ function askAiToHandle() {
             :key="option"
             size="sm"
             color="neutral"
-            variant="outline"
+            variant="ghost"
             :loading="answeringKey === option"
             :disabled="answering"
             @click="answer(option)"
@@ -127,11 +127,12 @@ function askAiToHandle() {
       </div>
     </div>
     <div class="mt-2 flex flex-wrap gap-1">
-      <UButton v-if="subjectLink" :to="subjectLink.to" size="sm" color="neutral" variant="outline">{{ subjectLink.label }}</UButton>
+      <UButton v-if="subjectLink" :to="subjectLink.to" size="sm" color="neutral" variant="ghost">{{ subjectLink.label }}</UButton>
       <UButton
         size="sm"
         color="neutral"
         variant="ghost"
+        icon="i-lucide-message-circle"
         data-testid="reminder-ask-ai"
         @click="askAiToHandle"
       >
@@ -142,6 +143,7 @@ function askAiToHandle() {
         size="sm"
         color="neutral"
         variant="ghost"
+        icon="i-lucide-check"
         data-testid="reminder-read"
         :loading="marking[reminder.id]"
         @click="markRead(reminder.id)"

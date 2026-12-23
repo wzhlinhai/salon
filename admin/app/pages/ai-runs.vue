@@ -181,7 +181,7 @@ function prettyPayload(payload: unknown) {
             </button>
           </li>
         </ul>
-        <UButton v-if="hasMore" :loading="loading" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="runs-more" @click="runs.loadMore">加载更多</UButton>
+        <UButton v-if="hasMore" :loading="loading" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" data-testid="runs-more" @click="runs.loadMore">加载更多</UButton>
       </section>
     </ListView>
 

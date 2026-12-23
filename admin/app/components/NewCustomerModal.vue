@@ -94,20 +94,20 @@ async function save(thenOrder: boolean) {
         </div>
         <div v-if="sources.length">
           <p class="mb-2 text-sm text-muted">来源</p>
-          <div class="flex flex-wrap gap-2" role="group" aria-label="来源">
+          <div class="flex flex-wrap gap-0.5" role="group" aria-label="来源">
             <button
               v-for="item in frontSources"
               :key="item.id"
               type="button"
               :aria-pressed="source === item.id"
-              class="inline-flex min-h-8 items-center rounded-full px-4 py-1 text-meta transition-colors"
-              :class="source === item.id ? 'bg-inverted text-inverted' : 'bg-elevated text-default hover:bg-accented'"
+              class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors"
+              :class="source === item.id ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
               @click="pickSource(item.id)"
             >
               {{ item.name }}
             </button>
             <UDropdownMenu v-if="moreSources.length" :items="moreSources">
-              <button type="button" class="inline-flex min-h-8 items-center gap-1 rounded-full px-3 py-1 text-meta text-muted transition-colors hover:bg-hover hover:text-default">
+              <button type="button" class="inline-flex min-h-8 items-center gap-1 rounded-md px-3 py-1 text-meta text-muted transition-colors hover:bg-hover hover:text-default">
                 更多 {{ moreSources.length }}
                 <UIcon name="i-lucide-chevron-down" class="size-3.5" aria-hidden="true" />
               </button>
@@ -120,7 +120,7 @@ async function save(thenOrder: boolean) {
     <template #footer>
       <!-- 保留真正的「取消」在左，能开单时依次排「取消」「仅建档」「建档并开单」。 -->
       <ModalActions @cancel="open = false">
-        <UButton v-if="canOrder" color="neutral" variant="outline" :loading="savingMode === 'only'" :disabled="saving" @click="save(false)">仅建档</UButton>
+        <UButton v-if="canOrder" color="neutral" variant="ghost" icon="i-lucide-user-plus" :loading="savingMode === 'only'" :disabled="saving" @click="save(false)">仅建档</UButton>
         <UButton :loading="savingMode === (canOrder ? 'order' : 'only')" :disabled="saving" @click="save(canOrder)">{{ canOrder ? '建档并开单' : '建档' }}</UButton>
       </ModalActions>
     </template>

@@ -107,7 +107,7 @@ const saveRevoke = () => submitDetailModal(
     <section v-if="attendance">
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p data-testid="attendance-summary-line" class="text-sm">{{ summaryText(attendance.summary) }}</p>
-        <UButton size="sm" color="neutral" variant="outline" @click="emit('add-punch', attendance.summary)">给该员工补卡</UButton>
+        <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-clock" @click="emit('add-punch', attendance.summary)">给该员工补卡</UButton>
       </div>
       <EmptyState v-if="!days.length && !loading" title="本月还没有考勤明细" />
       <div v-else class="box overflow-hidden p-0">
@@ -119,8 +119,8 @@ const saveRevoke = () => submitDetailModal(
               <span v-if="day.early" class="tag bg-tag-yellow">早退 {{ day.early_minutes }} 分钟</span>
               <span v-if="day.missing" class="tag bg-tag-red">缺卡</span>
             </div>
-            <UButton v-if="(day.late || day.early || day.missing) && !day.approval" size="sm" color="neutral" variant="outline" @click="askApprove(day)">核准</UButton>
-            <UButton v-if="day.approval" size="sm" color="neutral" variant="ghost" @click="askRevoke(day)">撤销核准</UButton>
+            <UButton v-if="(day.late || day.early || day.missing) && !day.approval" size="sm" color="neutral" variant="ghost" icon="i-lucide-check" @click="askApprove(day)">核准</UButton>
+            <UButton v-if="day.approval" size="sm" color="neutral" variant="ghost" icon="i-lucide-undo-2" @click="askRevoke(day)">撤销核准</UButton>
           </div>
           <p class="text-muted">班次：{{ day.shift ? `${day.shift.name} ${day.shift.start_time}–${day.shift.end_time}` : '无班次' }} · 上班：{{ formatAttendanceTime(day.clock_in) }} · 下班：{{ formatAttendanceTime(day.clock_out) }}</p>
           <p v-if="day.approval" class="text-meta text-muted">
@@ -134,7 +134,7 @@ const saveRevoke = () => submitDetailModal(
                   · 已作废 · {{ punch.void_reason }} · {{ punch.voided_by?.name }}
                 </template>
               </span>
-              <UButton v-if="punch.source === 'manual' && !punch.voided" size="xs" color="error" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askVoid(punch)">作废</UButton>
+              <UButton v-if="punch.source === 'manual' && !punch.voided" size="xs" color="error" variant="ghost" icon="i-lucide-ban" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askVoid(punch)">作废</UButton>
             </div>
           </div>
         </div>

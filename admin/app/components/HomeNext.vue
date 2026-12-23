@@ -195,8 +195,8 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
 
     <LoadError v-if="failed" :title="`${timelineTitle}加载失败`" :hint="failed" @retry="load()" />
     <EmptyState v-else-if="empty" title="今天还没有预约或进行中的服务。">
-      <UButton v-if="can('order.create')" to="/cashier" size="sm" color="neutral" variant="outline">去开单</UButton>
-      <UButton v-if="can('booking.manage')" to="/bookings" size="sm" color="neutral" variant="outline">新建预约</UButton>
+      <UButton v-if="can('order.create')" to="/cashier" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus">去开单</UButton>
+      <UButton v-if="can('booking.manage')" to="/bookings" size="sm" color="neutral" variant="ghost" icon="i-lucide-calendar-plus">新建预约</UButton>
     </EmptyState>
     <ol v-else-if="loaded" class="next tabular-nums">
       <li v-if="done" class="row" data-testid="next-done">
@@ -245,8 +245,8 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
           <!-- empty-state-exempt: 时间轴上的一行状态，左边还有时间和圆点，不是列表空了 -->
           <span class="text-sm text-muted">两小时内没有预约，也没有服务中的顾客</span>
           <span v-if="can('order.create') || can('booking.manage')" class="inline-flex flex-wrap items-center gap-2">
-            <UButton v-if="can('order.create')" to="/cashier" size="xs" color="neutral" variant="outline">去开单</UButton>
-            <UButton v-if="can('booking.manage')" to="/bookings" size="xs" color="neutral" variant="outline">新建预约</UButton>
+            <UButton v-if="can('order.create')" to="/cashier" size="xs" color="neutral" variant="ghost" icon="i-lucide-plus">去开单</UButton>
+            <UButton v-if="can('booking.manage')" to="/bookings" size="xs" color="neutral" variant="ghost" icon="i-lucide-calendar-plus">新建预约</UButton>
           </span>
         </div>
       </li>

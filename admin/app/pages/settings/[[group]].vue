@@ -313,7 +313,7 @@ onMounted(loadSources)
 
     <div class="md:grid md:grid-cols-[192px_minmax(0,720px)] md:gap-12">
       <aside class="mb-6 space-y-3 md:sticky md:top-4 md:mb-0 md:self-start">
-        <UInput v-model="term" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" size="sm" class="w-full" data-testid="settings-search" />
+        <UInput v-model="term" variant="ghost" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" size="sm" class="w-full" data-testid="settings-search" />
         <div class="relative -mx-4 md:mx-0">
           <nav
             ref="nav"
@@ -371,8 +371,8 @@ onMounted(loadSources)
                 <p class="text-meta text-muted">显示在右上角菜单和小票上，改了立即生效</p>
               </div>
               <p class="flex-1 md:w-64 md:flex-none md:text-right">{{ storeName }}</p>
-              <div v-if="can('settings.manage')" class="flex w-14 justify-end">
-                <UButton v-if="storeName" size="sm" color="neutral" variant="ghost" aria-label="修改门店名" @click="editName">修改</UButton>
+              <div v-if="can('settings.manage')" class="flex shrink-0 justify-end md:w-20">
+                <UButton v-if="storeName" size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="修改门店名" @click="editName">修改</UButton>
               </div>
             </div>
           </div>
@@ -384,7 +384,7 @@ onMounted(loadSources)
           <div class="divide-y divide-default border-y border-default">
             <div v-for="source in sources" :key="source.id" class="flex min-h-12 items-center gap-2 px-2 py-2 hover:bg-hover">
               <template v-if="can('settings.manage')">
-                <UInput v-model="source.name" :aria-label="`顾客来源 ${source.name}`" class="min-w-0 flex-1" :ui="{ base: source.active ? '' : 'text-muted' }" @change="saveSource(source)" />
+                <UInput v-model="source.name" variant="ghost" :aria-label="`顾客来源 ${source.name}`" class="min-w-0 flex-1" :ui="{ base: source.active ? '' : 'text-muted' }" @change="saveSource(source)" />
                 <USwitch v-model="source.active" size="sm" :label="source.active ? '启用' : '停用'" :ui="{ label: source.active ? 'sr-only' : 'text-muted' }" @update:model-value="saveSource(source)" />
               </template>
               <template v-else>
@@ -393,8 +393,8 @@ onMounted(loadSources)
               </template>
             </div>
             <form v-if="can('settings.manage')" class="flex min-h-12 items-center gap-2 px-2 py-2" @submit.prevent="addSource">
-              <UInput v-model="sourceName" icon="i-lucide-plus" aria-label="新顾客来源" placeholder="新顾客来源" class="min-w-0 flex-1" />
-              <UButton v-if="sourceName || sourceSaving" type="submit" size="sm" color="neutral" variant="ghost" :loading="sourceSaving">添加</UButton>
+              <UInput v-model="sourceName" variant="ghost" icon="i-lucide-plus" aria-label="新顾客来源" placeholder="新顾客来源" class="min-w-0 flex-1" />
+              <UButton v-if="sourceName || sourceSaving" type="submit" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" :loading="sourceSaving">添加</UButton>
             </form>
           </div>
         </section>
@@ -422,7 +422,7 @@ onMounted(loadSources)
                 </tr>
               </tbody>
             </table>
-            <UButton v-if="changes.hasMore.value" :loading="changes.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="changes.loadMore">加载更多</UButton>
+            <UButton v-if="changes.hasMore.value" :loading="changes.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" @click="changes.loadMore">加载更多</UButton>
           </div>
         </section>
 
@@ -472,8 +472,8 @@ onMounted(loadSources)
                       <p class="font-medium">各支付方式业绩比例</p>
                       <p class="text-meta text-pretty text-muted">每种支付方式付的钱按百分之几计入业绩；次卡按单次金额的百分之几计入耗卡业绩</p>
                     </div>
-                    <div v-if="can('settings.manage')" class="flex w-14 justify-end">
-                      <UButton size="sm" color="neutral" variant="ghost" aria-label="修改各支付方式业绩比例" @click="openRatios">修改</UButton>
+                    <div v-if="can('settings.manage')" class="flex shrink-0 justify-end md:w-20">
+                      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="修改各支付方式业绩比例" @click="openRatios">修改</UButton>
                     </div>
                   </div>
                   <div class="mt-2 overflow-x-auto">
@@ -541,7 +541,7 @@ onMounted(loadSources)
         <UFormField label="生效日期"><DateInput v-model="form.from" :min="today" /></UFormField>
       </template>
       <template #leading>
-        <UButton color="neutral" variant="ghost" :disabled="settingSaving" @click="save(true)">恢复系统默认</UButton>
+        <UButton color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" :disabled="settingSaving" @click="save(true)">恢复系统默认</UButton>
       </template>
     </FormModal>
 
@@ -556,7 +556,7 @@ onMounted(loadSources)
               <td>{{ ratioName(s.label) }}</td>
               <td class="text-right">
                 <UFormField :error="settingIntegerError(s, ratioForm[s.key])">
-                  <UInput v-model.number="ratioForm[s.key]" type="number" :min="s.min" :max="s.max" :step="1" size="sm" class="w-24" :aria-label="`${ratioName(s.label)}比例`" />
+                  <UInput v-model.number="ratioForm[s.key]" variant="ghost" type="number" :min="s.min" :max="s.max" :step="1" size="sm" class="w-24" :aria-label="`${ratioName(s.label)}比例`" />
                 </UFormField>
               </td>
               <td class="text-muted tabular-nums">{{ s.default }}%</td>

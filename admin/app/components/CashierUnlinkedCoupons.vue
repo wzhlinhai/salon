@@ -96,8 +96,8 @@ defineExpose({ load })
         <span class="tag bg-tag-gray">{{ platformLabel(row.platform) }}</span>
         <span class="font-medium tabular-nums">{{ row.coupon_code }}</span>
         <span class="text-meta text-muted">{{ row.redeemed_at ? storeDateTime(row.redeemed_at) : '' }}</span>
-        <UButton size="sm" color="neutral" variant="outline" class="ms-auto" @click="linkBegin(row)">关联挂单</UButton>
-        <UButton size="sm" color="error" variant="ghost" :loading="revoking" @click="revokeCoupon(row)">撤销核销</UButton>
+        <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-link" class="ms-auto" @click="linkBegin(row)">关联挂单</UButton>
+        <UButton size="sm" color="error" variant="ghost" icon="i-lucide-undo-2" :loading="revoking" @click="revokeCoupon(row)">撤销核销</UButton>
       </div>
     </div>
     <FormModal

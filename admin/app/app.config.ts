@@ -27,15 +27,17 @@ const squares = [
   { size: ['md', 'lg', 'xl'], square: true, class: 'size-9 min-h-0 pointer-coarse:min-w-11 p-0 justify-center' }
 ]
 
-const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'subtle' as const], class: 'outline-primary/15 focus-visible:outline-3' }
+const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'subtle' as const, 'ghost' as const], class: 'outline-primary/15 focus-visible:outline-3 focus-visible:ring-primary' }
 
-// 输入类控件：白底一圈看得清的边；悬停加深，聚焦描墨色（focusRing 再加一圈淡光晕）。
+// 输入类控件：弹窗和表单里白底一圈看得清的边；悬停加深，聚焦描墨色（focusRing 再加一圈淡光晕）。
 // 报错时 Nuxt UI 把 color 换成 error，描线跟着变红，平时不红。
+// ghost 给页面上的搜索、月份、筛选和表格、清单里就地改的格子（DESIGN.md 输入框）：平时只有字，移上去出浅底，点进去才出框；触屏没有悬停，一直留浅底。
 const filled = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-field) hover:ring-(--ui-text-muted) disabled:bg-elevated'
-const filledField = { variants: { variant: { outline: filled } } }
+const bare = 'text-highlighted bg-transparent ring ring-inset ring-transparent pointer-coarse:bg-hover hover:not-focus:not-disabled:bg-hover'
+const filledField = { variants: { variant: { outline: filled, ghost: `${bare} focus:bg-field` } } }
 // 下拉按钮在弹窗打开时会被脚本聚焦（:focus 但不一定 :focus-visible）：不用 focus-within 变白，只在真正打开菜单或键盘聚焦时变白描线，避免贴在白纸弹窗上隐形。
 const filledSelect = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-field) hover:ring-(--ui-text-muted) data-[state=open]:ring-primary disabled:bg-elevated'
-const filledSelectField = { variants: { variant: { outline: filledSelect } } }
+const filledSelectField = { variants: { variant: { outline: filledSelect, ghost: `${bare} focus:bg-transparent data-[state=open]:bg-field data-[state=open]:ring-primary` } } }
 
 export default defineAppConfig({
   ui: {
@@ -184,22 +186,21 @@ export default defineAppConfig({
       },
       defaultVariants: { color: 'primary' }
     },
-    // 单选：浅灰底槽，选中的一段变白、浮起一点；没有小圆点。
-    // 没选中的字用 text-toned：底槽是 bg-accented，text-muted 在上面只有 4.22:1，不够 AA。
+    // 单选：和 ViewTabs 一个样子，没有底槽，选中的浅灰底，其余只有字、移上去才出浅底；没有小圆点。
     // 全站的单选都是两三个短选项横排，一律用这一种；圆点留给以后真有长列表的地方（写 variant="list"）。
     radioGroup: {
       slots: { label: 'font-normal text-current' },
       variants: {
         variant: {
           card: {
-            fieldset: 'w-fit gap-0 rounded-card bg-accented p-0.5',
-            item: 'min-h-7 py-0.5 cursor-pointer items-center rounded-md border-0 px-4 text-toned hover:text-default has-data-[state=checked]:bg-default has-data-[state=checked]:text-highlighted has-data-[state=checked]:shadow-line has-focus-visible:outline-2 has-focus-visible:outline-primary'
+            fieldset: 'w-fit gap-0.5',
+            item: 'min-h-8 py-1 cursor-pointer items-center rounded-md border-0 px-3 text-muted transition-colors hover:bg-hover hover:text-default has-data-[state=checked]:bg-picked has-data-[state=checked]:text-picked-text has-focus-visible:outline-2 has-focus-visible:outline-primary'
           }
         }
       },
       // 真的单选按钮铺满整段、透明：点胶囊任何地方都能选（默认藏成 1px，只有点到字上才算）。
       compoundVariants: [
-        { variant: 'card', indicator: 'hidden', class: { item: 'relative has-data-[state=checked]:bg-default', base: 'not-sr-only absolute inset-0 size-auto cursor-pointer rounded-md opacity-0' } }
+        { variant: 'card', indicator: 'hidden', class: { item: 'relative has-data-[state=checked]:bg-picked', base: 'not-sr-only absolute inset-0 size-auto cursor-pointer rounded-md opacity-0' } }
       ],
       defaultVariants: { variant: 'card', indicator: 'hidden', color: 'neutral' }
     },
@@ -233,20 +234,19 @@ export default defineAppConfig({
         }
       }
     },
-    // 禁用的实心按钮用极浅底（bg-hover）配淡灰字、70% 不透明度与禁用光标，和旁边可点的描边按钮一眼区分。
-    // 描边按钮白底深色字、一圈淡灰框，不出现主色框和主色字（没写 color 时默认是 primary）。
+    // 禁用的实心按钮用极浅底（bg-hover）配淡灰字、70% 不透明度与禁用光标，和旁边可点的按钮一眼区分。
+    // 其余按钮一律 ghost：平时只有图标和字，移上去才出浅底，按下深一点；不用描边和灰底的写法。
     // 实心主按钮是墨色，悬停和按下深一档。
     // 行内的删除类文字按钮（去掉、撤销、删除）平时是灰字，悬停才变红，免得列表里一排红字。
     button: {
       variants: { size: sizes },
       compoundVariants: [
         ...squares,
-        // 按钮和输入框同一个 10 圆角；有底的左右多留一点；
-        // 次要按钮是白底加一圈灰描边。纯文字按钮（ghost、link）不变。
+        // 按钮和输入框同一个 10 圆角；实心的左右多留一点，ghost 和 link 不变。
         // 按下时轻轻一沉（缩到 98%），松手回弹；只动 transform，不影响布局。
-        { variant: ['solid', 'outline', 'soft', 'subtle'], class: 'rounded-md transition-[transform,background-color] duration-100 active:scale-[0.98] motion-reduce:active:scale-100' },
-        { variant: ['solid', 'outline', 'soft', 'subtle'], square: false, size: ['md', 'lg', 'xl'], class: 'px-4' },
-        { color: ['primary', 'neutral'], variant: 'outline', class: 'bg-quiet text-default ring ring-inset ring-quiet-line hover:bg-elevated active:bg-accented disabled:bg-quiet aria-disabled:bg-quiet' },
+        { variant: 'solid', class: 'rounded-md transition-[transform,background-color] duration-100 active:scale-[0.98] motion-reduce:active:scale-100' },
+        { variant: 'solid', square: false, size: ['md', 'lg', 'xl'], class: 'px-4' },
+        { color: ['primary', 'neutral'], variant: 'ghost', class: 'text-default hover:bg-hover active:bg-selected' },
         { color: 'primary', variant: 'solid', class: 'hover:bg-ink-soft active:bg-ink-soft' },
         { color: 'error', variant: 'ghost', class: 'text-muted hover:bg-hover hover:text-error active:bg-hover' },
         { color: 'primary', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed aria-disabled:active:scale-100' },

@@ -304,8 +304,8 @@ async function remove() {
         />
         <div class="mt-2 flex items-center justify-end gap-2">
           <span v-if="tooLong" class="me-auto text-meta text-error">内容过长，请精简后保存</span>
-          <UButton v-else-if="!dirty" class="me-auto" color="neutral" variant="ghost" aria-label="AI 规则历史版本" data-testid="memory-instructions-history" @click="openHistory('instructions.md', 'AI 规则')">历史版本</UButton>
-          <UButton v-if="dirty" color="neutral" variant="ghost" @click="draft = saved">放弃修改</UButton>
+          <UButton v-else-if="!dirty" class="me-auto" color="neutral" variant="ghost" icon="i-lucide-history" aria-label="AI 规则历史版本" data-testid="memory-instructions-history" @click="openHistory('instructions.md', 'AI 规则')">历史版本</UButton>
+          <UButton v-if="dirty" color="neutral" variant="ghost" icon="i-lucide-undo-2" @click="draft = saved">放弃修改</UButton>
           <UButton :disabled="!dirty || tooLong" :loading="saving" data-testid="memory-instructions-save" @click="save">保存</UButton>
         </div>
       </section>
@@ -317,14 +317,14 @@ async function remove() {
           <li v-for="(rule, i) in rules" :key="i">{{ rule }}</li>
         </ul>
         <div class="mt-2 flex">
-          <UButton class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="常驻规则历史版本" data-testid="memory-core-history" @click="openHistory('core.md', '常驻规则（AI 总结）')">历史版本</UButton>
+          <UButton class="me-auto" color="neutral" variant="ghost" icon="i-lucide-history" size="sm" aria-label="常驻规则历史版本" data-testid="memory-core-history" @click="openHistory('core.md', '常驻规则（AI 总结）')">历史版本</UButton>
         </div>
       </section>
 
       <section data-testid="memory-files">
         <div class="mt-7 mb-2 flex items-center justify-between gap-2">
           <h2 class="sec my-0!">记忆条目</h2>
-          <UButton size="sm" color="neutral" variant="outline" data-testid="memory-note-new" @click="openNew">新建</UButton>
+          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" data-testid="memory-note-new" @click="openNew">新建</UButton>
         </div>
         <p class="mb-2 text-meta text-muted">AI 做事前按这次的事挑相关的几条看；你纠正过的做法、门店的老规矩，AI 也会自己记。</p>
         <EmptyState v-if="!noted.length" title="还没有记忆条目" />
@@ -346,10 +346,10 @@ async function remove() {
                 <p v-else class="text-meta text-muted">加载失败，请收起后重新展开。</p>
                 <div class="mt-2 flex gap-1">
                   <template v-if="deletable(file)">
-                    <UButton v-if="editable(file) && file.path in contents" size="sm" color="neutral" variant="ghost" @click="openEdit(file)">编辑</UButton>
-                    <UButton size="sm" color="neutral" variant="ghost" @click="askDelete(file)">删除</UButton>
+                    <UButton v-if="editable(file) && file.path in contents" size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" @click="openEdit(file)">编辑</UButton>
+                    <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-trash-2" @click="askDelete(file)">删除</UButton>
                   </template>
-                  <UButton size="sm" color="neutral" variant="ghost" :aria-label="`「${fileTitle(file)}」历史版本`" @click="openHistory(file.path, fileTitle(file))">历史版本</UButton>
+                  <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-history" :aria-label="`「${fileTitle(file)}」历史版本`" @click="openHistory(file.path, fileTitle(file))">历史版本</UButton>
                 </div>
               </div>
             </details>
@@ -369,7 +369,7 @@ async function remove() {
                 <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 py-2 text-sm" :data-memory-deleted="file.path">
                   <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>
                   <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.last_changed_at) }}</span>
-                  <UButton size="sm" color="neutral" variant="ghost" :aria-label="`恢复「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">恢复</UButton>
+                  <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" :aria-label="`恢复「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">恢复</UButton>
                 </li>
               </ul>
             </ListView>

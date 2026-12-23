@@ -107,7 +107,7 @@ async function restore(version: Version) {
                 </template>
                 <p v-else class="text-meta text-muted">加载失败，请收起后重新展开。</p>
                 <div v-if="version.existed && version.id in contents" class="mt-2">
-                  <UButton size="sm" color="neutral" variant="outline" :aria-label="`恢复此版本：${memoryVersionLabel(version)} ${formatStamp(version.created_at)}`" :loading="restoring === version.id" :disabled="!!restoring && restoring !== version.id" @click="restore(version)">恢复此版本</UButton>
+                  <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-history" :aria-label="`恢复此版本：${memoryVersionLabel(version)} ${formatStamp(version.created_at)}`" :loading="restoring === version.id" :disabled="!!restoring && restoring !== version.id" @click="restore(version)">恢复此版本</UButton>
                 </div>
               </div>
             </details>

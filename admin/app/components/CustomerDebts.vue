@@ -104,7 +104,7 @@ defineExpose({ editHistory })
       </p>
       <p v-if="debt.note" class="text-meta text-muted">{{ debt.note }}</p>
       <p v-for="r in debt.repayments" :key="r.id" class="text-meta text-muted tabular-nums">{{ r.business_date }} 还 {{ yuanFixed(r.amount) }} · {{ methodNames[r.method] }}</p>
-      <UButton v-if="can('payment.collect') && debt.status === 'outstanding'" size="sm" color="neutral" variant="ghost" class="-mx-2" :aria-label="`收还款 ${debt.business_date} 未还 ${yuanFixed(debt.outstanding)}`" @click="editRepay(debt)">收还款</UButton>
+      <UButton v-if="can('payment.collect') && debt.status === 'outstanding'" size="sm" color="neutral" variant="ghost" icon="i-lucide-banknote" class="-mx-2" :aria-label="`收还款 ${debt.business_date} 未还 ${yuanFixed(debt.outstanding)}`" @click="editRepay(debt)">收还款</UButton>
     </div>
   </section>
   <FormModal v-model:open="historyOpen" title="登记历史欠款" description="上线前欠下、不关联单的钱" submit-label="登记" :loading="historySaving" :blocked="historyBlocked" @submit="registerHistory">

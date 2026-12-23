@@ -368,6 +368,7 @@ async function handover() {
         <div class="ms-auto flex items-center gap-1 max-sm:w-full max-sm:gap-0.5">
           <UInput
             v-model="query"
+            variant="ghost"
             :size="compact ? undefined : 'sm'"
             icon="i-lucide-search"
             aria-label="搜索顾客"
@@ -379,7 +380,7 @@ async function handover() {
             @keydown.enter="!isImeKey($event) && search()"
           />
           <UDropdownMenu :items="filterItems" :content="{ align: 'end' }">
-            <UButton :size="compact ? undefined : 'sm'" color="neutral" variant="ghost" class="text-muted max-sm:px-2">筛选</UButton>
+            <UButton :size="compact ? undefined : 'sm'" color="neutral" variant="ghost" class="text-muted max-sm:px-2" icon="i-lucide-list-filter">筛选</UButton>
           </UDropdownMenu>
           <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
             <UButton :size="compact ? undefined : 'sm'" color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="text-muted" aria-label="更多操作" />
@@ -446,7 +447,7 @@ async function handover() {
       <LoadError v-if="loadError && !loading" title="顾客名册加载失败" :hint="loadError" @retry="load()" />
       <template v-else-if="!items.length && !loading">
         <EmptyState v-if="query || responsible !== NONE" title="没有找到顾客">
-          <UButton color="neutral" variant="outline" @click="clearFilters">清除筛选</UButton>
+          <UButton color="neutral" variant="ghost" icon="i-lucide-filter-x" class="-ms-3" @click="clearFilters">清除筛选</UButton>
         </EmptyState>
         <EmptyState v-else v-bind="emptyTexts[segment]" />
       </template>

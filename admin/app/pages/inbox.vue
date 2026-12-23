@@ -138,7 +138,7 @@ onMounted(() => load())
         <DraftCard v-for="draft in done.items.value" :key="draft.id" :draft="draft" @open="openDetail" />
       </div>
       <EmptyState v-else-if="!done.loading.value" class="mt-1" title="还没有处理过的草稿。" />
-      <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
+      <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
     </details>
 
     <USlideover v-model:open="detailOpen" :modal="false" side="right" title="草稿详情" :ui="{ content: 'max-w-md' }">

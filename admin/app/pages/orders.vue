@@ -146,7 +146,7 @@ const emptyTitle = computed(() => {
       <!-- 换日子照预约页（DESIGN.md「换日子、换月份」）：今天、‹ ›、大日期（点它选日子）；后面是看哪种单。 -->
       <div class="flex flex-wrap items-center gap-2">
         <div class="flex items-center gap-1">
-          <UButton color="neutral" variant="outline" size="sm" :disabled="date === today" @click="date = today">今天</UButton>
+          <UButton color="neutral" variant="ghost" size="sm" :disabled="date === today" @click="date = today">今天</UButton>
           <UButton size="sm" icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
           <UButton size="sm" icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" :disabled="date >= today" @click="moveDay(1)" />
         </div>
@@ -170,8 +170,8 @@ const emptyTitle = computed(() => {
 
       <div v-if="ready && total > PAGE" class="flex items-center gap-2 text-sm text-muted" data-testid="orders-pager">
         <span class="tabular-nums">第 {{ first }} – {{ last }} 张，共 {{ total }} 张</span>
-        <UButton color="neutral" variant="outline" class="ms-auto" :disabled="page <= 1" @click="goPage(page - 1)">上一页</UButton>
-        <UButton color="neutral" variant="outline" :disabled="last >= total" @click="goPage(page + 1)">下一页</UButton>
+        <UButton color="neutral" variant="ghost" icon="i-lucide-chevron-left" class="ms-auto" :disabled="page <= 1" @click="goPage(page - 1)">上一页</UButton>
+        <UButton color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-right" :disabled="last >= total" @click="goPage(page + 1)">下一页</UButton>
       </div>
     </template>
     <ListSkeleton v-else :rows="5" />

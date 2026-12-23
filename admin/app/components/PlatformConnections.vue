@@ -193,8 +193,8 @@ onBeforeUnmount(() => {
             </p>
           </div>
           <div class="flex gap-1">
-            <UButton v-if="c.status !== 'not_connected'" size="sm" color="neutral" variant="ghost" :aria-label="`断开${c.label}`" @click="confirming = c">断开</UButton>
-            <UButton v-if="state.enabled" size="sm" color="neutral" variant="outline" :aria-label="`连接${c.label}`" @click="startLogin(c)">{{ c.status === 'not_connected' ? '连接' : '重新连接' }}</UButton>
+            <UButton v-if="c.status !== 'not_connected'" size="sm" color="neutral" variant="ghost" icon="i-lucide-unplug" :aria-label="`断开${c.label}`" @click="confirming = c">断开</UButton>
+            <UButton v-if="state.enabled" size="sm" color="neutral" variant="ghost" icon="i-lucide-plug" :aria-label="`连接${c.label}`" @click="startLogin(c)">{{ c.status === 'not_connected' ? '连接' : '重新连接' }}</UButton>
           </div>
         </div>
       </div>
@@ -233,7 +233,7 @@ onBeforeUnmount(() => {
           </button>
           <form v-if="login.session" class="flex flex-wrap items-center gap-2" @submit.prevent="sendText">
             <UInput v-model="login.text" placeholder="要输入的文字，例如短信验证码" aria-label="输入到登录页" :maxlength="200" class="min-w-0 flex-1" autocomplete="off" />
-            <UButton type="submit" size="sm" color="neutral" variant="outline" :disabled="!login.text || login.busy" :loading="login.busy">输入</UButton>
+            <UButton type="submit" size="sm" color="neutral" variant="ghost" :disabled="!login.text || login.busy" :loading="login.busy">输入</UButton>
             <UButton size="sm" color="neutral" variant="ghost" :disabled="login.busy" @click="press('Enter')">回车</UButton>
             <UButton size="sm" color="neutral" variant="ghost" :disabled="login.busy" @click="press('Tab')">Tab</UButton>
             <UButton size="sm" color="neutral" variant="ghost" :disabled="login.busy" @click="press('Backspace')">退格</UButton>

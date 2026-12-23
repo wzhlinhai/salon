@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // 日期或月份输入（DESIGN.md 组件约定）：框里是 2026-11-22 / 2026-11，可以直接键入；右边按钮弹出中文月历。
 // 不用浏览器原生 type=date，它按系统语言显示成 11/22/2026，弹出的月历也不跟页面样式。
+// variant：页面上的月份框写 ghost，弹窗和表单里不写。
 // plain：不带月历按钮，给自己已经摆着月历的地方用（DayPicker）。
-const props = defineProps<{ min?: string, max?: string, month?: boolean, plain?: boolean, size?: 'xs' | 'sm' | 'md' | 'lg' }>()
+const props = defineProps<{ min?: string, max?: string, month?: boolean, plain?: boolean, size?: 'xs' | 'sm' | 'md' | 'lg', variant?: 'outline' | 'ghost' }>()
 const model = defineModel<string>({ default: '' })
 
 const open = ref(false)
@@ -45,12 +46,14 @@ function pick(v: string) {
 </script>
 
 <template>
+  <!-- one-input-exempt: variant 由外面传，页面上的月份框写 ghost -->
   <UInput
     ref="field"
     :model-value="text"
     :min="min"
     :max="max"
     :size="size"
+    :variant="variant"
     :placeholder="month ? '年-月' : '年-月-日'"
     inputmode="numeric"
     autocomplete="off"

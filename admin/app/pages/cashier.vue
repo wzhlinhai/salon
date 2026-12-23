@@ -621,14 +621,14 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
           data-testid="scan-input"
           class="min-w-64 flex-1 lg:max-w-xl"
         />
-        <USelect v-if="canGroupbuy" v-model="platform" :items="couponPlatformItems" size="lg" class="w-32 bg-quiet ring-quiet-line" aria-label="券码平台" :disabled="coupon?.locked" />
-        <UButton type="submit" size="lg" color="neutral" variant="outline">确认</UButton>
+        <USelect v-if="canGroupbuy" v-model="platform" :items="couponPlatformItems" variant="ghost" size="lg" class="w-32" aria-label="券码平台" :disabled="coupon?.locked" />
+        <UButton type="submit" size="lg" color="neutral" variant="ghost">确认</UButton>
         <span v-if="scanLoading" class="text-meta text-muted">搜索中…</span>
         <span v-if="scanKind" data-testid="scan-kind" class="tag bg-tag-gray">识别为{{ scanKind }}</span>
         <div class="ms-auto flex items-center gap-2">
           <span v-if="otherDay" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
           <!-- 没选单时「开单」在右边正中；选着一张单时主角是「结账」，「开单」回到工具条、退成描边。 -->
-          <UButton v-if="!phone && selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
+          <UButton v-if="!phone && selectedOrderID && !picking" color="neutral" variant="ghost" icon="i-lucide-plus" @click="openOrderBegin(null)">开单</UButton>
         </div>
       </form>
 
@@ -639,7 +639,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
           <UButton size="sm" color="neutral" variant="ghost" :loading="checkingOriginal" @click="returnToCounter">{{ returnLabel }}</UButton>
         </div>
         <div class="flex flex-wrap gap-2" data-testid="customer-matches">
-          <UButton v-for="customer in customerMatches" :key="customer.id" color="neutral" variant="outline" @click="pickCustomer(customer)">
+          <UButton v-for="customer in customerMatches" :key="customer.id" color="neutral" variant="ghost" @click="pickCustomer(customer)">
             {{ customerLabel(customer) }} · {{ customer.phone || '无手机号' }}
           </UButton>
         </div>
@@ -647,7 +647,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
       <div v-else-if="newPhone" class="box flex flex-wrap items-center gap-2" data-testid="customer-new-phone">
         <span class="text-meta text-muted">顾客 · 这个号还没有档案</span>
         <UButton v-if="can('customer.edit')" color="neutral" icon="i-lucide-user-plus" @click="createOpen = true">用这个号新建顾客</UButton>
-        <UButton v-if="canGroupbuy" color="neutral" variant="ghost" @click="verifyAsCoupon">当券码验</UButton>
+        <UButton v-if="canGroupbuy" color="neutral" variant="ghost" icon="i-lucide-ticket" @click="verifyAsCoupon">当券码验</UButton>
       </div>
       <!-- empty-state-exempt: 扫码框没认出顾客的一句状态，不是列表空了 -->
       <p v-else-if="customerMissed" class="text-sm text-muted" data-testid="customer-missed">没有找到顾客「{{ customerMissed }}」</p>
@@ -690,7 +690,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
             <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted" aria-hidden="true" />
           </button>
         </div>
-        <UButton v-if="ordersReady" data-pick-action color="neutral" :variant="pickedOpenOrders.length ? 'ghost' : 'outline'" :disabled="checkoutSaving || checkingOriginal" @click="openOrderBegin(pickedCustomer)">
+        <UButton v-if="ordersReady" data-pick-action color="neutral" variant="ghost" icon="i-lucide-plus" :disabled="checkoutSaving || checkingOriginal" @click="openOrderBegin(pickedCustomer)">
           {{ pickedOpenOrders.length ? '另开一单' : '为这位顾客开单' }}
         </UButton>
       </section>
@@ -714,7 +714,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
     <LoadError v-if="initError" title="收银台加载失败" :hint="initError" @retry="init()" />
     <div v-if="!phone && !canCustomer && !canGroupbuy && (otherDay || (selectedOrderID && !picking))" class="flex items-center justify-end gap-2">
       <span v-if="otherDay" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
-      <UButton v-if="selectedOrderID && !picking" color="neutral" variant="outline" @click="openOrderBegin(null)">开单</UButton>
+      <UButton v-if="selectedOrderID && !picking" color="neutral" variant="ghost" icon="i-lucide-plus" @click="openOrderBegin(null)">开单</UButton>
     </div>
 
     <div v-show="!picking" class="grid grid-cols-1 items-start gap-x-8 gap-y-4 lg:grid-cols-[18rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
@@ -775,7 +775,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
         </div>
         <div v-if="canCollect && lastReceipt" class="mt-2 flex items-center gap-2 px-1 text-meta text-muted" data-testid="last-receipt">
           <span>最近一次结账 {{ yuanFixed(lastReceipt.total) }}</span>
-          <UButton size="xs" color="neutral" variant="ghost" class="ms-auto" @click="receipt = lastReceipt">补打小票</UButton>
+          <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-printer" class="ms-auto" @click="receipt = lastReceipt">补打小票</UButton>
         </div>
       </section>
 

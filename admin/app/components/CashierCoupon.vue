@@ -208,7 +208,7 @@ defineExpose({ verify, clear, forget, dropUnredeemed, locked })
 
     <div v-if="couponUnknown || (redemption && redemption.status === 'unknown')" class="flex flex-wrap items-center gap-2">
       <span class="text-sm text-ink-orange">核销结果未知，请先查询状态，不要再次核销。</span>
-      <UButton size="sm" color="neutral" variant="outline" :loading="couponBusy === 'query'" @click="queryRedemption">查询状态</UButton>
+      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-rotate-cw" :loading="couponBusy === 'query'" @click="queryRedemption">查询状态</UButton>
     </div>
 
     <template v-if="redemption && redemption.status === 'redeemed' && !redemption.order_id">
@@ -224,16 +224,16 @@ defineExpose({ verify, clear, forget, dropUnredeemed, locked })
       <p v-else-if="!dealPicked" class="text-sm text-ink-orange" data-testid="coupon-deal-hint">这个平台有 {{ activeDeals.length }} 个团购商品，先选顾客买的是哪个。</p>
       <div class="flex flex-wrap gap-2">
         <UButton size="sm" color="neutral" :disabled="!dealPicked || linking" @click="openOrderFromCoupon">立即开单</UButton>
-        <UButton size="sm" color="neutral" variant="outline" :disabled="!dealPicked || !orderPicked || actionSaving" :loading="linking" @click="linkRedeemed">关联挂单</UButton>
+        <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-link" :disabled="!dealPicked || !orderPicked || actionSaving" :loading="linking" @click="linkRedeemed">关联挂单</UButton>
         <UButton size="sm" color="neutral" variant="ghost" :disabled="linking" @click="clear">暂不开单</UButton>
-        <UButton size="sm" color="error" variant="ghost" class="ms-auto" :loading="actionSaving" :disabled="linking" @click="revokeCoupon(redemption)">撤销核销</UButton>
+        <UButton size="sm" color="error" variant="ghost" icon="i-lucide-undo-2" class="ms-auto" :loading="actionSaving" :disabled="linking" @click="revokeCoupon(redemption)">撤销核销</UButton>
       </div>
     </template>
 
     <div v-if="redemption && redemption.order_id" class="flex flex-wrap items-center gap-2">
       <span class="tag bg-tag-gray">已关联挂单</span>
-      <UButton size="sm" color="neutral" variant="outline" :loading="actionSaving" @click="unlinkCoupon(redemption.id)">解除关联</UButton>
-      <UButton size="sm" color="neutral" variant="ghost" @click="clear">完成</UButton>
+      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-unlink" :loading="actionSaving" @click="unlinkCoupon(redemption.id)">解除关联</UButton>
+      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-check" @click="clear">完成</UButton>
     </div>
 
     <div v-if="redemption && redemption.status === 'revoked'" class="flex items-center gap-2">

@@ -250,7 +250,7 @@ async function save() {
           <p class="text-meta text-muted tabular-nums">{{ orderIdentity(picked) }}</p>
           <p class="text-meta text-muted tabular-nums">{{ orderItemNames(picked) }} · {{ picked.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join(' · ') }}</p>
         </div>
-        <UButton color="neutral" variant="ghost" size="sm" class="text-muted hover:text-default" data-testid="aftersale-change-order" @click="changeOrder">更换原单</UButton>
+        <UButton color="neutral" variant="ghost" icon="i-lucide-repeat" size="sm" class="text-muted hover:text-default" data-testid="aftersale-change-order" @click="changeOrder">更换原单</UButton>
       </div>
       <div v-else class="grid gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
         <UFormField label="原单营业日"><DateInput v-model="date" :min="minDate" :max="businessDate" class="w-full" aria-label="原单营业日" /></UFormField>

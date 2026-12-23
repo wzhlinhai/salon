@@ -402,7 +402,7 @@ onMounted(cardLoad)
   <section data-testid="customer-cards">
     <div class="mb-2 flex h-7 items-center gap-2">
       <h2 class="text-base font-semibold text-default">卡</h2>
-      <UButton v-if="can('card.sell')" size="sm" color="neutral" variant="ghost" class="ms-auto -me-2" @click="cardEdit(null)">开卡</UButton>
+      <UButton v-if="can('card.sell')" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" class="ms-auto -me-2" @click="cardEdit(null)">开卡</UButton>
     </div>
     <ListSkeleton v-if="cardLoading && !cardCards.length" :rows="2" />
     <EmptyState v-else-if="!cardCards.length" title="还没有卡" />
@@ -438,7 +438,7 @@ onMounted(cardLoad)
           </div>
           <div class="mt-2 flex items-center gap-2">
             <span class="text-meta text-toned">有效期 {{ card.expires_on || '不限' }}</span>
-            <UButton v-if="canRecharge(card)" size="sm" color="neutral" variant="outline" class="ms-auto bg-white" @click="cardEdit(card)">充值</UButton>
+            <UButton v-if="canRecharge(card)" size="sm" color="neutral" variant="ghost" icon="i-lucide-credit-card" class="ms-auto" @click="cardEdit(card)">充值</UButton>
           </div>
         </template>
         <template v-else>
@@ -467,7 +467,7 @@ onMounted(cardLoad)
             <p class="ledger-meta">{{ entry.meta }}</p>
           </div>
           <EmptyState v-if="!activeLedger.list.loading.value && !activeLedger.rows.length" :title="activeLedger.empty" />
-          <UButton v-if="activeLedger.list.hasMore.value" :loading="activeLedger.list.loading.value" size="sm" color="neutral" variant="ghost" @click="activeLedger.list.loadMore">加载更多</UButton>
+          <UButton v-if="activeLedger.list.hasMore.value" :loading="activeLedger.list.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" @click="activeLedger.list.loadMore">加载更多</UButton>
         </div>
       </div>
     </template>

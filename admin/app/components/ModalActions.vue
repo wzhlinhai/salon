@@ -14,7 +14,7 @@ const emit = defineEmits<{ cancel: [] }>()
     <!-- 按钮不让左边那句挤窄：放不下一行时按钮整组折到下一行靠右，按钮上的字不竖着排。 -->
     <div class="flex shrink-0 items-center gap-2">
       <slot name="before" />
-      <UButton color="neutral" variant="outline" @click="emit('cancel')">{{ cancelLabel }}</UButton>
+      <UButton color="neutral" variant="ghost" @click="emit('cancel')">{{ cancelLabel }}</UButton>
       <slot />
     </div>
   </div>

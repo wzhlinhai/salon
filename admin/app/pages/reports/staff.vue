@@ -222,7 +222,7 @@ function signed(amount: string, reversal: boolean) {
           </template>
 
           <ListSkeleton v-if="activeList.loading.value && !activeList.items.value.length" :rows="3" />
-          <UButton v-else-if="activeList.hasMore.value" block color="neutral" variant="ghost" :loading="activeList.loading.value" @click="activeList.loadMore()">
+          <UButton v-else-if="activeList.hasMore.value" block color="neutral" variant="ghost" icon="i-lucide-chevron-down" :loading="activeList.loading.value" @click="activeList.loadMore()">
             加载更多 {{ PAGE }} 笔
           </UButton>
         </div>
