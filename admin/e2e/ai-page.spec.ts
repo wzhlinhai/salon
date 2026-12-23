@@ -1,3 +1,4 @@
+import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { mockAiAction, mockSimpleAiChat, sayToAi } from './fixtures/aiMock'
 import { checkoutOrder, createCustomer, openOrder, ownerToken, seedShop } from './fixtures/seed'
@@ -11,8 +12,13 @@ function action(changes: string[]) {
   return mockAiAction({ operation: 'cancel_appointment_block', summary: '已改：取消阿峰 15:00–16:00 的占位', changes })
 }
 
-function mockActions(page: Parameters<typeof mockSimpleAiChat>[0], actions: () => object[]) {
+function mockActions(page: Page, actions: () => object[]) {
   return mockSimpleAiChat(page, { reply: '改好了，今天营业结束前可以撤回。', actions })
+}
+
+// 等这一页自己的首次取数。登录先落在首页，首页也取预约和挂单，不能把首页那次当成这页的。
+function pageLoaded(page: Page, path: string, op: string) {
+  return page.waitForResponse(response => new URL(page.url()).pathname === path && response.url().endsWith(`/api/ops/${op}`))
 }
 
 // 一位顾客的一张挂单，一个 60 元的项目。
@@ -26,7 +32,7 @@ async function seedOpenOrder() {
 test('预约看板上 AI 改了预约，看板自己重新取当天的预约；发话时带上页面和选中的日期', async ({ page }) => {
   const sent = await mockActions(page, () => [action(['appointments'])])
   await loginOwner(page)
-  const loaded = page.waitForResponse(response => response.url().endsWith('/api/ops/list_appointments'))
+  const loaded = pageLoaded(page, '/bookings', 'list_appointments')
   await page.goto('/bookings')
   await loaded
   await expect(shownDay(page)).toBeVisible()
@@ -42,7 +48,7 @@ test('预约看板上 AI 改了预约，看板自己重新取当天的预约；�
 test('收银台只在 AI 改了单时重新取单，改轮牌不取', async ({ page }) => {
   let done = [action(['rotation'])]
   await mockActions(page, () => done)
-  const loaded = page.waitForResponse(response => response.url().endsWith('/api/ops/list_open_orders'))
+  const loaded = pageLoaded(page, '/cashier', 'list_open_orders')
   await loginOwner(page, '/cashier')
   await loaded
 
