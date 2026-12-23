@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { checkoutOrder, getBusinessDate, openOrder, seedShop } from './fixtures/seed'
 import { expectTexts, loginAs, loginOwner, loginRole } from './fixtures/ui'
-import { api, apiLogin, cash, hire, navLabels } from './helpers'
+import { api, apiLogin, cash, hire, navLabels, showDay, shownDay } from './helpers'
 import { addDays } from '../app/utils/datetime'
 
 // 单据页（设计审查 P1-12）：按营业日查已结和已撤的单；能不能换人、撤单直接听后端 actions。
@@ -17,14 +17,6 @@ async function seed() {
     ids.push(order.id)
   }
   return { token, today, yesterday, todayOrder: ids[0]!, yesterdayOrder: ids[1]!, customer: customer.name }
-}
-
-// 换营业日；今天不写进网址，看框里的日子。
-async function showDay(page: Page, day: string) {
-  const date = page.getByLabel('营业日')
-  await date.fill(day)
-  await date.press('Enter')
-  await expect(date).toHaveValue(day)
 }
 
 test('前台：当天的单能换人、不能撤单，昨天的单只能看', async ({ page }) => {
@@ -47,12 +39,14 @@ test('前台：当天的单能换人、不能撤单，昨天的单只能看', as
 
   // 在日期框里一个字一个字地打：打到一半不跳回今天。
   const earlier = addDays(seeded.yesterday, -1)
+  await page.getByTestId('day-picker').click()
   const box = page.getByLabel('营业日')
   await box.click()
   await box.press('ControlOrMeta+a')
   await box.pressSequentially(earlier)
   await box.press('Enter')
-  await expect(box).toHaveValue(earlier)
+  await expect(box).toHaveCount(0)
+  await expect(shownDay(page)).toHaveAttribute('data-day', earlier)
   await expect(page).toHaveURL(new RegExp(`date=${earlier}`))
   await expect(page.getByTestId('orders-day')).toContainText(`${Number(earlier.slice(5, 7))}月${Number(earlier.slice(8))}日`)
 })

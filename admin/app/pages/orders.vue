@@ -143,16 +143,15 @@ const emptyTitle = computed(() => {
   <div class="space-y-4">
     <LoadError v-if="todayFailed" title="营业日没读出来" :hint="todayFailed" @retry="start" />
     <template v-else-if="date">
-      <!-- 换日子照预约页（DESIGN.md「换日子、换月份」）：今天、‹ ›、大日期，后面日期框；再后面是看哪种单。 -->
+      <!-- 换日子照预约页（DESIGN.md「换日子、换月份」）：今天、‹ ›、大日期（点它选日子）；后面是看哪种单。 -->
       <div class="flex flex-wrap items-center gap-2">
         <div class="flex items-center gap-1">
           <UButton color="neutral" variant="outline" size="sm" :disabled="date === today" @click="date = today">今天</UButton>
           <UButton size="sm" icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
           <UButton size="sm" icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" :disabled="date >= today" @click="moveDay(1)" />
         </div>
-        <h2 class="figure" data-testid="orders-day">{{ dayTitle(date) }}</h2>
+        <DayPicker v-model="date" :title="dayTitle(date)" :max="today" label="营业日" data-testid="orders-day" />
         <span v-if="summary" class="ms-1 text-meta text-muted tabular-nums" data-testid="orders-summary">{{ summary }}</span>
-        <DateInput v-model="date" :max="today" size="sm" aria-label="营业日" class="ms-2 w-36" />
         <ViewTabs v-model="status" :items="statusTabs" label="单据状态" class="ms-auto" />
       </div>
 

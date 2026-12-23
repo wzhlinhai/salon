@@ -84,12 +84,12 @@ test('换账号后迟到的 get_me 不覆盖当前身份', async ({ page }) => {
     localStorage.setItem('salon_token', token)
     await (window as unknown as E2EHooks).__salonE2E.loadMe()
   }, tokenB)
-  await expect(page.getByTestId('home-greeting')).toContainText(identityB.staff.name)
+  await expect(page.getByTestId('personal-menu')).toContainText(identityB.staff.name)
   const response = page.waitForResponse(r => r.url().endsWith('/api/ops/get_me'))
   gate.release()
   await (await response).finished()
   expect((await oldLoad)?.staff.id).toBe(identityB.staff.id)
-  await expect(page.getByTestId('home-greeting')).toContainText(identityB.staff.name)
+  await expect(page.getByTestId('personal-menu')).toContainText(identityB.staff.name)
 })
 
 test('修改密码断网后恢复并可重试', async ({ page }) => {

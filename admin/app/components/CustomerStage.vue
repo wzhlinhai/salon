@@ -158,6 +158,7 @@ usePageContext(() => ({
         ref="panel"
         v-model:order-id="orderId"
         v-model:busy="busy"
+        named
         :open-orders="orders.open.value"
         :items="activeItems"
         :staff-items="staffItems"

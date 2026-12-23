@@ -126,7 +126,8 @@ test('员工档案可以设置顾客在小程序预约', async ({ page }) => {
   // 点一行进员工详情。
   await row.click()
   await expect(page).toHaveURL(`/staff/${created.id}`)
-  await expect(page.getByTestId('parent-crumb')).toHaveText('员工')
+  // 顶条上已经有「员工」，标题上面不再放一个。
+  await expect(page.getByTestId('parent-crumb')).toHaveCount(0)
   await profileAction(page, '修改档案')
   const dialog = page.getByRole('dialog', { name: '修改档案', exact: true })
   const checkbox = dialog.getByRole('switch', { name: '顾客可在小程序预约', exact: true })
@@ -135,7 +136,7 @@ test('员工档案可以设置顾客在小程序预约', async ({ page }) => {
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('[data-field="预约"]')).toHaveText('开放小程序预约')
-  await page.getByTestId('parent-crumb').click()
+  await page.getByTestId('page-nav').getByRole('link', { name: '员工', exact: true }).click()
   await expect(staffRow(page, created.name)).toContainText('小程序可约')
 })
 
@@ -163,7 +164,7 @@ test('员工名册默认只列在职，停用的在「已停用」里，可以�
   await profileAction(page, '恢复')
   await expect(page.getByText('已恢复', { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { level: 1 }).getByText('已停用', { exact: true })).toHaveCount(0)
-  await page.getByTestId('parent-crumb').click()
+  await page.getByTestId('page-nav').getByRole('link', { name: '员工', exact: true }).click()
   await expect(page.locator('[data-filter=active]')).toHaveAttribute('aria-pressed', 'true')
   await page.getByLabel('搜索姓名或编号').fill(`停${suffix}`)
   await expect(staffRow(page, gone.name)).toBeVisible()

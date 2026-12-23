@@ -46,8 +46,9 @@ test('店长从报表入口进营业报表：合计等于各行之和，切按�
   const manager = await loginRole(page, '店长')
   await openArea(page, '生意')
   await expect(page).toHaveURL('/reports')
-  // 报表首页先用一段话说本月：刚结的账让实收不是零，每天一根的色柱随之出现。
-  await expect(page.getByTestId('report-brief')).toContainText(/这个月到今天实收 ¥[1-9]/)
+  // 报表首页的大字是本月实收：刚结的账让它不是零；下面一段话说来了几位，不再重复实收。
+  await expect(page.getByTestId('month-total')).toHaveText(/^¥[1-9]/)
+  await expect(page.getByTestId('report-brief')).toContainText(/来了 [1-9]/)
   await expect(page.getByTestId('month-columns')).toBeVisible()
   await page.getByTestId('report-list').getByRole('link', { name: /营业报表/ }).click()
   await expect(page).toHaveURL(/\/reports\/business\?g=day/)

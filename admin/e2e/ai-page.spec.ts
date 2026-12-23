@@ -2,7 +2,7 @@ import { expect, test } from '@playwright/test'
 import { mockAiAction, mockSimpleAiChat, sayToAi } from './fixtures/aiMock'
 import { checkoutOrder, createCustomer, openOrder, ownerToken, seedShop } from './fixtures/seed'
 import { holdOp, loginOwner, pressComposingEnter, stubPrint } from './fixtures/ui'
-import { api, cash, uniqueSuffix } from './helpers'
+import { api, cash, shownDay, uniqueSuffix } from './helpers'
 
 // AI 与页面（工单 #616，ADR-0020）：员工发话时带上所在页面和正在看的对象；AI 直接改了数据，看着这类数据的页面自己重新取数。
 // e2e 环境不开 AI：对话用模拟的；上下文按权限重新查、改动的数据域登记由后端测试管。
@@ -29,8 +29,8 @@ test('预约看板上 AI 改了预约，看板自己重新取当天的预约；�
   const loaded = page.waitForResponse(response => response.url().endsWith('/api/ops/list_appointments'))
   await page.goto('/bookings')
   await loaded
-  await expect(page.getByLabel('营业日')).not.toHaveValue('')
-  const day = await page.getByLabel('营业日').inputValue()
+  await expect(shownDay(page)).toBeVisible()
+  const day = (await shownDay(page).getAttribute('data-day'))!
 
   const reload = page.waitForRequest(request => request.url().endsWith('/api/ops/list_appointments'))
   const panel = await sayToAi(page, '把阿峰下午三点的占位取消')

@@ -1,9 +1,8 @@
 <script setup lang="ts">
 // 日期或月份输入（DESIGN.md 组件约定）：框里是 2026-11-22 / 2026-11，可以直接键入；右边按钮弹出中文月历。
 // 不用浏览器原生 type=date，它按系统语言显示成 11/22/2026，弹出的月历也不跟页面样式。
-import { CalendarDate, parseDate } from '@internationalized/date'
-
-const props = defineProps<{ min?: string, max?: string, month?: boolean, size?: 'xs' | 'sm' | 'md' | 'lg' }>()
+// plain：不带月历按钮，给自己已经摆着月历的地方用（DayPicker）。
+const props = defineProps<{ min?: string, max?: string, month?: boolean, plain?: boolean, size?: 'xs' | 'sm' | 'md' | 'lg' }>()
 const model = defineModel<string>({ default: '' })
 
 const open = ref(false)
@@ -15,20 +14,9 @@ watch(model, (v) => {
   emitted = v
 })
 
-const pattern = computed(() => props.month ? /^\d{4}-\d{2}$/ : /^\d{4}-\d{2}-\d{2}$/)
-
-function toDate(v?: string): CalendarDate | undefined {
-  if (!v) return undefined
-  try {
-    return parseDate(props.month ? `${v}-01` : v)
-  } catch {
-    return undefined
-  }
-}
-
 // 和原生日期框一样：完整、真实的日期才是值，没写完就是空；超出 min/max 的照样写出去，由保存时的校验报错，不悄悄改掉。
 function complete(v: string): boolean {
-  return pattern.value.test(v) && !!toDate(v)
+  return isDay(props.month ? `${v}-01` : v)
 }
 
 const outOfRange = computed(() => {
@@ -48,26 +36,10 @@ function onInput(v: string | number) {
   model.value = emitted
 }
 
-const calendarValue = computed(() => toDate(model.value))
-const minValue = computed(() => toDate(props.min?.slice(0, props.month ? 7 : 10)))
-const maxValue = computed(() => toDate(props.max?.slice(0, props.month ? 7 : 10)))
-
-// 键盘打开月历时焦点落在选中的那天（没选就今天；今天超出可选范围就照弹层默认），方向键直接挪日子。弹层默认聚焦第一个按钮「上个月」，UCalendar 的 initial-focus 被它抢先。
-function focusDay(e: Event) {
-  const root = e.target as HTMLElement
-  const day = '[data-reka-calendar-cell-trigger]:not([data-disabled]):not([data-outside-view])'
-  const cell = root.querySelector<HTMLElement>(`${day}[data-selected]`) ?? root.querySelector<HTMLElement>(`${day}[data-today]`)
-  if (!cell) return
-  e.preventDefault()
-  cell.focus()
-}
-
-function pick(d: unknown) {
-  if (!(d instanceof CalendarDate)) return
-  const iso = d.toString()
-  text.value = props.month ? iso.slice(0, 7) : iso
-  emitted = text.value
-  model.value = text.value
+function pick(v: string) {
+  text.value = v
+  emitted = v
+  model.value = v
   open.value = false
 }
 </script>
@@ -89,8 +61,8 @@ function pick(d: unknown) {
     :aria-invalid="invalid || undefined"
     @update:model-value="onInput"
   >
-    <template #trailing>
-      <UPopover v-model:open="open" :content="{ align: 'end', onOpenAutoFocus: focusDay }">
+    <template v-if="!plain" #trailing>
+      <UPopover v-model:open="open" :content="{ align: 'end', onOpenAutoFocus: focusCalendarDay }">
         <UButton
           icon="i-lucide-calendar"
           color="neutral"
@@ -99,16 +71,7 @@ function pick(d: unknown) {
           :aria-label="month ? '选月份' : '选日期'"
         />
         <template #content>
-          <UCalendar
-            :model-value="calendarValue"
-            :min-value="minValue"
-            :max-value="maxValue"
-            :type="month ? 'month' : undefined"
-            prevent-deselect
-            initial-focus
-            class="p-2"
-            @update:model-value="pick"
-          />
+          <DateCalendar :model-value="model" :min="min" :max="max" :month="month" @pick="pick" />
         </template>
       </UPopover>
     </template>

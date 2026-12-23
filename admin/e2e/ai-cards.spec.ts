@@ -3,6 +3,7 @@ import { expect, test } from '@playwright/test'
 import { mockSimpleAiChat, sayToAi } from './fixtures/aiMock'
 import { seedCheckedOutOrder } from './fixtures/seed'
 import { loginOwner } from './fixtures/ui'
+import { shownDay } from './helpers'
 
 // AI 的结果卡片（工单 #616，ADR-0020）：AI 查了报表或顾客，回答里只带「查了什么」（op 和参数），
 // 卡片由前端用员工自己的权限重新取数来画，所以卡片上的数和报表页上的数是同一份。
@@ -17,8 +18,8 @@ function mockCards(page: Page, cards: Card[]) {
 
 async function businessDay(page: Page) {
   await page.goto('/bookings')
-  await expect(page.getByLabel('营业日')).not.toHaveValue('')
-  return page.getByLabel('营业日').inputValue()
+  await expect(shownDay(page)).toBeVisible()
+  return (await shownDay(page).getAttribute('data-day'))!
 }
 
 // 等一次用这组粒度和起止查营业报表的返回（报表页还会另查一段对比期，用参数分开）。

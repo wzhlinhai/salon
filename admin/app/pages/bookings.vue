@@ -807,14 +807,13 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <UButton size="sm" icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
         <UButton size="sm" icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" @click="moveDay(1)" />
       </div>
-      <h2 class="figure" data-testid="booking-day-title">{{ dayTitle }}</h2>
+      <DayPicker v-if="day" v-model="day" :title="dayTitle" label="营业日" data-testid="booking-day-title" />
       <p class="ms-1 flex items-center gap-2 text-meta text-muted tabular-nums" data-testid="booking-day-summary">
         <template v-if="!dayError">{{ daySummary }}</template>
         <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
       </p>
       <span v-if="!dayError && staffColumns.length > 1" class="text-meta text-dimmed tabular-nums" data-testid="booking-staff-count">共 {{ staffColumns.length }} 位员工</span>
       <div class="flex w-full flex-wrap items-center gap-2 sm:ms-auto sm:w-auto sm:gap-3">
-        <DateInput v-model="day" size="sm" aria-label="营业日" class="w-32 sm:w-36" />
         <div class="ms-auto flex items-center gap-3 sm:ms-0">
           <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="shrink-0" />
           <span class="inline-flex size-4 shrink-0 items-center justify-center text-muted" role="status" aria-live="polite">

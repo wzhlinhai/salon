@@ -188,7 +188,7 @@ export function samePeriodLastMonth(today: string) {
 // 每句只在拿到它的数时出现；数字加粗，涨跌带颜色；figure 给要核对的数起个名字（画成 data-figure）。
 export interface BriefPart { text: string, strong?: boolean, tone?: 'up' | 'down', figure?: string }
 
-// 写一段简报：say 写普通字，bold 写加粗的数，change 写「，比前 7 天多 12%」这类涨跌（上一段是 0 时什么也不写）。
+// 写一段简报：say 写普通字，bold 写加粗的数，change 写「，比前 7 天多 12%」这类涨跌（上一段是 0 时什么也不写；lead 换掉开头的逗号）。
 export function briefWriter() {
   const parts: BriefPart[] = []
   return {
@@ -199,11 +199,11 @@ export function briefWriter() {
     bold(text: string, tone?: 'up' | 'down', figure?: string) {
       parts.push({ text, strong: true, tone, figure })
     },
-    change(current: string | number, previous: string | number | undefined, label: string) {
+    change(current: string | number, previous: string | number | undefined, label: string, lead = '，') {
       const pct = percentChange(current, previous)
       if (pct === null) return
-      if (pct === 0) return void parts.push({ text: `，和${label.replace(/^比/, '')}持平` })
-      parts.push({ text: `，${label}${pct > 0 ? '多' : '少'} ` })
+      if (pct === 0) return void parts.push({ text: `${lead}和${label.replace(/^比/, '')}持平` })
+      parts.push({ text: `${lead}${label}${pct > 0 ? '多' : '少'} ` })
       parts.push({ text: `${Math.abs(pct)}%`, strong: true, tone: pct > 0 ? 'up' : 'down' })
     }
   }
@@ -225,15 +225,14 @@ export interface MonthFigures {
 export function monthBrief(f: MonthFigures): BriefPart[] {
   const { parts, say, bold, change } = briefWriter()
   if (f.revenue !== undefined) {
-    say('这个月到今天实收 ')
-    bold(yuan(f.revenue))
-    change(f.revenue, f.lastRevenue, '比上月同期')
+    // 实收多少就在上面的大字里，这里只说比上月怎么样。
+    change(f.revenue, f.lastRevenue, '比上月同期', '实收')
     if (Number(f.cardSales ?? 0) || Number(f.lastCardSales ?? 0)) {
-      say('；另有办卡充值 ')
+      say(parts.length ? '；另有办卡充值 ' : '另有办卡充值 ')
       bold(yuan(f.cardSales ?? '0'), undefined, 'sales_revenue')
       change(f.cardSales ?? '0', f.lastCardSales, '比上月同期')
     }
-    say('。')
+    if (parts.length) say('。')
   }
   if (f.guests !== undefined) {
     say('来了 ')

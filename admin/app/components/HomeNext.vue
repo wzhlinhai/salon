@@ -148,12 +148,12 @@ const nowIndex = computed(() => {
   return index < 0 ? rows.value.length : index
 })
 
-// 能看报表的写今日做完几位和营业额（DESIGN.md 首页），否则只数已完成的预约。
+// 能看报表的写今日做完几位（营业额页头已经写了），否则只数已完成的预约。
 const done = computed(() => {
   if (totals.value) {
     const guests = Number(totals.value.guest_total)
     if (!guests) return ''
-    return `做完 ${formatGuest(totals.value.guest_total)} 位 · ${yuan(totals.value.service_revenue)}`
+    return `做完 ${formatGuest(totals.value.guest_total)} 位`
   }
   const count = entries.value.filter(entry => entry.kind === 'appointment' && entry.status === 'completed').length
   return count ? `已完成 ${count} 个预约` : ''

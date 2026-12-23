@@ -433,8 +433,7 @@ function saveUnseal() {
         <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-left" aria-label="前一天" :disabled="busy" @click="go(addDays(date, -1))" />
         <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-right" aria-label="后一天" :disabled="busy || date >= yesterday" @click="go(addDays(date, 1))" />
       </div>
-      <h2 class="figure" data-testid="close-date">{{ dayLabel(date) }}</h2>
-      <DateInput :model-value="date" :max="yesterday" size="sm" aria-label="日结日期" class="w-36 sm:ms-2" @update:model-value="pickDate" />
+      <DayPicker :model-value="date" :title="dayLabel(date)" :max="yesterday" label="日结日期" data-testid="close-date" @update:model-value="pickDate" />
     </div>
 
     <LoadError

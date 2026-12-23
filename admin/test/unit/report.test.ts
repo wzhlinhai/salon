@@ -19,9 +19,14 @@ describe('presetOf', () => {
 describe('monthBrief 办卡充值', () => {
   const text = (parts: ReturnType<typeof monthBrief>) => parts.map(p => p.text).join('')
 
-  it('有办卡充值时跟在实收后面说，实收不含它', () => {
+  it('实收多少大字已经写了，这里只说比上月怎么样', () => {
+    expect(text(monthBrief({ revenue: '1200', lastRevenue: '1000', cardSales: '4500' }))).toBe('实收比上月同期多 20%；另有办卡充值 ¥4,500。')
+    expect(text(monthBrief({ revenue: '1200' }))).toBe('')
+  })
+
+  it('有办卡充值时单独说，不算进实收', () => {
     const parts = monthBrief({ revenue: '1200', cardSales: '4500' })
-    expect(text(parts)).toContain('实收 ¥1,200；另有办卡充值 ¥4,500。')
+    expect(text(parts)).toBe('另有办卡充值 ¥4,500。')
     expect(parts.find(p => p.figure === 'sales_revenue')?.text).toBe('¥4,500')
   })
 
