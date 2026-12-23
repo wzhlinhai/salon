@@ -231,12 +231,12 @@ onBeforeUnmount(() => {
           </NuxtLink>
           <!-- 正文里的 h1 只留给读屏，这里是给眼睛看的同一个标题。 -->
           <span v-if="titleInBar" class="min-w-0 flex-1 truncate font-display text-lead font-extrabold" aria-hidden="true" data-testid="phone-title">{{ pageTitle }}</span>
-          <nav v-else-if="siblings.length && !phoneBack" ref="pageNav" class="strip flex min-w-0 flex-1 items-center gap-5 overflow-x-auto max-sm:gap-0" :aria-label="area ? `${area}里的页面` : '页面'" data-testid="page-nav">
+          <nav v-else-if="siblings.length && !phoneBack" ref="pageNav" class="strip flex min-w-0 flex-1 items-center gap-5 overflow-x-auto max-sm:-ms-2 max-sm:gap-0" :aria-label="area ? `${area}里的页面` : '页面'" data-testid="page-nav">
             <NuxtLink
               v-for="item in siblings"
               :key="item.to"
               :to="item.to"
-              class="flex min-h-8 shrink-0 items-center text-sm whitespace-nowrap max-sm:min-h-11 max-sm:px-2 max-sm:first:-ms-2"
+              class="flex min-h-8 shrink-0 items-center text-sm whitespace-nowrap max-sm:min-h-11 max-sm:px-2"
               :class="onNavItem(item.to, route.path) ? 'font-display font-extrabold text-highlighted' : 'text-muted hover:text-default'"
               :aria-current="onNavItem(item.to, route.path) ? 'page' : undefined"
             >

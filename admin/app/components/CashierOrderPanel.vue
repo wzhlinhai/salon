@@ -765,8 +765,8 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :initial-method="initialMethod" :reset-key="paymentResetKey" :issue="paymentIssue" :submitting="busy" />
               <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
                 <div class="flex gap-2">
-                  <UButton size="lg" color="neutral" variant="outline" :disabled="busy" @click="hold">挂起</UButton>
-                  <UButton size="lg" block class="flex-1 tabular-nums" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || (!pricingMismatch && !!paymentIssue)" @click="checkout">结账{{ payBar ? '' : ` ${yuanFixed(expectedCash)}` }}</UButton>
+                  <UButton size="lg" color="neutral" variant="outline" :class="payBar && 'min-h-12'" :disabled="busy" @click="hold">挂起</UButton>
+                  <UButton size="lg" block class="flex-1 tabular-nums" :class="payBar && 'min-h-12'" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || (!pricingMismatch && !!paymentIssue)" @click="checkout">结账{{ payBar ? '' : ` ${yuanFixed(expectedCash)}` }}</UButton>
                 </div>
               </Teleport>
             </template>
