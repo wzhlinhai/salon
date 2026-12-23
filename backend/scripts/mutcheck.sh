@@ -65,18 +65,35 @@ setup_cache() {
     export GOCACHE=$owned_cache
   fi
 }
+# 同一次中断可能送达两次：Ctrl-C 或 killpg 直接发给本进程，heavy_lock.py 又转发一次。
+# 清理一开始就忽略后续信号，否则第二次信号会中止还原，把变异留在文件里。
+owns_slot=false
+cleanup() {
+  local status=$?
+  trap '' INT TERM
+  if $owns_slot; then restore || status=$?; fi
+  cleanup_cache
+  return "$status"
+}
+# 在这里清理完再退出，不靠 EXIT trap：信号若恰好落在 EXIT 清理刚开始时，exit 会跳过剩余清理。
+on_signal() {
+  trap '' INT TERM
+  trap - EXIT
+  cleanup || true
+  exit "$1"
+}
 if [ "${1:-}" = --restore ] && [ $# -eq 1 ]; then
   setup_cache
-  trap cleanup_cache EXIT
-  trap 'exit 130' INT
-  trap 'exit 143' TERM
+  trap cleanup EXIT
+  trap 'on_signal 130' INT
+  trap 'on_signal 143' TERM
   restore
   exit $?
 fi
 setup_cache
-trap cleanup_cache EXIT
-trap 'exit 130' INT
-trap 'exit 143' TERM
+trap cleanup EXIT
+trap 'on_signal 130' INT
+trap 'on_signal 143' TERM
 # 共用测试服务器时先确认可达；连不上按环境失败处理，绝不把超时算成捕获。
 probe_test_server() {
   [ -n "${SALON_TEST_PG_DSN:-}" ] || return 0
@@ -133,13 +150,7 @@ cp "$file" "$slot/original.tmp"
 mv "$slot/original.tmp" "$slot/original"
 regen=false
 case "$file" in "$PWD"/internal/db/queries/*) regen=true ;; esac
-cleanup() {
-  local status=$?
-  restore || status=$?
-  cleanup_cache
-  return "$status"
-}
-trap cleanup EXIT
+owns_slot=true
 
 python3 - "$file" "$old" "$new" <<'PY' || exit 2
 import sys

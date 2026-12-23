@@ -1921,6 +1921,38 @@ class StandaloneCacheTests(unittest.TestCase):
                     os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
 
+    def test_signal_during_cleanup_does_not_abort_restore(self):
+        # The fake cp signals mutcheck.sh while it is restoring, like the copy
+        # heavy_lock.py forwards after a Ctrl-C or killpg already reached the shell.
+        endings = {'finished run': ("echo '--- FAIL: TestGuard (0.00s)'\nexit 1\n", lambda sig: 0),
+                   'interrupted run': ('kill -{sig} "$MUTCHECK_PID"\nexit 1\n', lambda sig: 128 + sig)}
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            for ending, (last_step, expected) in endings.items():
+                with self.subTest(signal=sig, ending=ending), temp_root() as root:
+                    signalled = root / 'signalled'
+                    script, target = setup_shell_fixture(
+                        root,
+                        '#!/bin/bash\n'
+                        'if [[ $* == *"-run ^$"* ]]; then exit 0; fi\n'
+                        # go runs inside $(...), so the script is the grandparent.
+                        'MUTCHECK_PID=$(ps -o ppid= -p "$PPID" | tr -d " ")\n'
+                        + last_step.replace('{sig}', str(int(sig))))
+                    write_exec(root / 'bin/cp',
+                               '#!/bin/bash\n'
+                               f'if [[ $1 == */original ]]; then kill -{int(sig)} "$PPID"; touch "{signalled}"; fi\n'
+                               f'exec {shutil.which("cp")} "$@"\n')
+                    env = env_without('GOCACHE')
+                    env.update(bin_dir_env(root / 'bin', env))
+                    result = subprocess.run(
+                        ['bash', str(script), str(target), 'original', 'mutated', './internal/example'],
+                        env=env, text=True, capture_output=True)
+                    output = result.stdout + result.stderr
+                    self.assertTrue(signalled.exists(), output)
+                    self.assertEqual(result.returncode, expected(sig), output)
+                    self.assertEqual(target.read_text(), 'original')
+                    self.assertFalse((root / '.dev/mutcheck-backup').exists())
+                    self.assertFalse(list((root / '.dev').glob('mutcheck-gocache-standalone.*')))
+
     def test_restore_uses_and_removes_a_temporary_cache(self):
         with temp_root() as root:
             seen = root / 'seen'
