@@ -362,16 +362,15 @@ test('进行中列表写谁做到几点，没有看轮牌权限时只写名字',
   expect(floorCalls).toEqual([])
 })
 
-// 设计审查 P2-20：手机宽度也能开单、收银——顾客那条不挤成一个字，项目行不出框，点了单滚到当前单。
-test('手机宽度开单不出框，点进行中的单滚到当前单', async ({ page }) => {
+// 设计审查 P2-20：手机宽度也能开单、收银——顾客那条不挤成一个字，项目行不出框，点了单占满整屏。
+test('手机宽度开单不出框，点进行中的单占满整屏，返回回到列表', async ({ page }) => {
   const s = await seed()
   const order = await openSeedOrder(s)
-  // 店里同时挂着 8 张单：当前单排在列表下面，不滚就看不见。
+  // 店里同时挂着 8 张单：列表比一屏长，返回时要回到原来的位置。
   for (let i = 0; i < 7; i++) await api(s.token, 'open_order', { gender: 'female', designated: false, items: [{ item_id: s.item.id, staff: [] }] })
   await page.setViewportSize({ width: 320, height: 640 })
   await loginOwner(page)
-  // 开完单后页面还要读一遍没关联的团购券，读完才把光标放回扫码框。CI 慢的时候这一步落在开单框关掉之后：
-  // 框子关掉时会把光标还给扫码框，这一下曾把刚滚到的当前单又拉回页面顶上（时好时坏）。这里故意放慢这一步，让它每次都落在后面。
+  // 开完单后页面还要读一遍没关联的团购券，读完才把光标放回扫码框；CI 慢的时候这一步落在开单框关掉之后，不能把占满整屏的单又拉走。
   let slowUnlinked = false
   await page.route('**/api/ops/list_redemptions', async (route) => {
     if (slowUnlinked) await new Promise(resolve => setTimeout(resolve, 1500))
@@ -390,24 +389,45 @@ test('手机宽度开单不出框，点进行中的单滚到当前单', async ({
   }
   // 按钮上的字一行写完：高度和桌面一样，不竖着排。
   expect((await dialog.getByRole('button', { name: '取消', exact: true }).boundingBox())!.height).toBeLessThan(48)
-  // 滚到了：当前单顶在屏幕上半截，不是露个边；光标回扫码框也不把页面拉回顶上。
-  const panelOnScreen = () => expect(async () => {
-    const top = (await page.getByTestId('selected-order').boundingBox())!.y
-    expect(top).toBeGreaterThanOrEqual(0)
-    expect(top).toBeLessThan(320)
-  }).toPass()
+  // 占满整屏：列表和底栏收起，单子从顶上开始，「待收」和「结账」钉在底部。
+  const panelOnScreen = async () => {
+    await expect(page.getByTestId('phone-back')).toBeVisible()
+    await expect(page.getByTestId('phone-nav')).toBeHidden()
+    await expect(page.locator(`[data-order-id="${order.id}"]`)).toBeHidden()
+    await expect(async () => {
+      const top = (await page.getByTestId('selected-order').boundingBox())!.y
+      expect(top).toBeGreaterThanOrEqual(0)
+      expect(top).toBeLessThan(200)
+    }).toPass()
+    const pay = page.getByTestId('phone-action').getByRole('button', { name: '结账' })
+    await expect(pay).toBeInViewport({ ratio: 1 })
+    const b = (await pay.boundingBox())!
+    expect(b.x + b.width).toBeLessThanOrEqual(320)
+    expect(b.height).toBeGreaterThanOrEqual(44)
+  }
   slowUnlinked = true
   const unlinkedRead = page.waitForResponse('**/api/ops/list_redemptions')
   await dialog.getByRole('button', { name: '开单', exact: true }).click()
   await expect(dialog).toBeHidden()
   await panelOnScreen()
-  // 团购券读完、光标回到扫码框之后，当前单还在眼前。
   await unlinkedRead
-  await expect(page.getByLabel('扫码或输入手机号、券码')).toBeFocused()
   await panelOnScreen()
 
-  await page.locator(`[data-order-id="${order.id}"]`).click()
-  await expect(page.locator(`[data-order-id="${order.id}"]`)).toHaveAttribute('aria-current', 'true')
+  // 顶条返回键回列表，再点开另一张；浏览器的后退也是回列表，列表停在刚才的位置。
+  await page.getByTestId('phone-back').click()
+  await expect(page.getByTestId('phone-nav')).toBeVisible()
+  const row1 = page.locator(`[data-order-id="${order.id}"]`)
+  await row1.scrollIntoViewIfNeeded()
+  const scroller = page.getByTestId('page-scroll')
+  const before = await scroller.evaluate(el => el.scrollTop)
+  await row1.click()
+  await expect(page).toHaveURL(/view=order/)
+  await panelOnScreen()
+  await page.goBack()
+  await expect(row1).toBeVisible()
+  await expect(row1).toHaveAttribute('aria-current', 'true')
+  await expect.poll(() => scroller.evaluate(el => el.scrollTop)).toBe(before)
+  await row1.click()
   await panelOnScreen()
   // 页面不横着滚：量顶条和底栏之间会滚的那层（顶条自己可以横着滑，见 shell.spec.ts）。
   const sideways = await page.getByTestId('page-scroll').evaluate(panel => [panel, ...panel.querySelectorAll('*')].filter((el) => {

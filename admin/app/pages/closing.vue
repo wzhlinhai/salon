@@ -392,7 +392,9 @@ function saveUnseal() {
   <div class="space-y-6">
     <PageActions>
       <UButton v-if="canSealEarly" color="neutral" variant="ghost" :disabled="busy" @click="openSeal">提前封账…</UButton>
-      <UButton v-if="primaryLabel" :loading="closing" :disabled="loading" @click="saveClose">{{ primaryLabel }}</UButton>
+      <PrimaryAction>
+        <UButton v-if="primaryLabel" :loading="closing" :disabled="loading" @click="saveClose">{{ primaryLabel }}</UButton>
+      </PrimaryAction>
     </PageActions>
 
     <div v-if="date" class="flex flex-wrap items-center gap-2">

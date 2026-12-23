@@ -252,7 +252,9 @@ async function confirmRemove() {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <UButton @click="openEditor(null)">新建角色</UButton>
+      <PrimaryAction>
+        <UButton @click="openEditor(null)">新建角色</UButton>
+      </PrimaryAction>
     </PageActions>
 
     <LoadError v-if="loadError && !roles.length" title="角色加载失败" :hint="loadError" @retry="load()" />

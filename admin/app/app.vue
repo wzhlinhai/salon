@@ -50,8 +50,8 @@ const pageFrame = computed(() => {
   if (route.meta.canvas) return 'h-full'
   const width = route.meta.width === 'narrow' ? 'max-w-[864px]' : ''
   // 工作台页顶距更小：首屏要留给排班列和收银单。
-  const top = route.meta.workbench ? 'pt-2' : 'pt-4 sm:pt-8'
-  const bottom = route.path === '/bookings' ? 'pb-2' : 'pb-16'
+  const top = quietHeader.value ? 'pt-2' : 'pt-4 sm:pt-8'
+  const bottom = phone.value ? 'pb-6' : route.path === '/bookings' ? 'pb-2' : 'pb-16'
   return `w-full px-4 sm:px-8 ${top} ${bottom} ${width}`
 })
 const pageDescription = computed(() => String(route.meta.description || ''))
@@ -64,6 +64,23 @@ const parentCrumb = computed(() => {
   if (route.path.startsWith('/staff/')) return { to: '/staff', label: '员工' }
   return null
 })
+
+// 手机（DESIGN.md「手机」）：底栏五格，规则收进右上角头像；二级页和规则下面的页，顶条换成返回键加标题。
+const phone = usePhone()
+const detail = usePhoneDetail()
+const phoneAreas = computed(() => areas.value.filter(entry => entry.area !== '规则'))
+const phoneBack = computed(() => {
+  if (!phone.value) return null
+  const item = visibleNav.value.find(entry => entry.to !== '/' && route.path.startsWith(`${entry.to}/`) && entry.to !== '/settings')
+  if (item) return { to: item.to, label: item.label }
+  return area.value === '规则' && route.path !== RULES_PATH ? { to: RULES_PATH, label: '规则' } : null
+})
+// 正文顶上本来有大标题的页，标题挪进顶条，正文里只留给读屏；顾客、员工详情自己有大名字，顶条只写回哪里。
+const titleInBar = computed(() => phone.value && showPageHeader.value && (!!phoneBack.value || !siblings.value.length))
+const quietHeader = computed(() => Boolean(route.meta.workbench) || titleInBar.value)
+// 底栏五格是等宽的，只有当前这格是墨底。
+const TAB = 'relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-xs'
+const tabClass = (current: boolean) => [TAB, current ? 'bg-inverted font-semibold text-inverted' : 'text-muted']
 
 // 顶条窄了能横着滚：换页后把当前这项滚进来。
 const pageNav = useTemplateRef<HTMLElement>('pageNav')
@@ -204,23 +221,33 @@ onBeforeUnmount(() => {
       <!-- 键盘用户第一下 Tab 落在这里：跳过导航直接到正文；平时看不见，聚焦时左上角出一个深色小条。 -->
       <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-50 focus:bg-inverted focus:px-3 focus:py-2 focus:text-sm focus:text-white" data-testid="skip-link">跳到正文</a>
 
-      <div :inert="stageOpen" class="flex h-12 shrink-0 items-center gap-4 ps-4 pe-2 sm:ps-8 sm:pe-6">
-        <nav v-if="siblings.length" ref="pageNav" class="strip flex min-w-0 flex-1 items-center gap-5 overflow-x-auto" :aria-label="area ? `${area}里的页面` : '页面'" data-testid="page-nav">
-          <NuxtLink
-            v-for="item in siblings"
-            :key="item.to"
-            :to="item.to"
-            class="flex min-h-8 shrink-0 items-center text-sm whitespace-nowrap"
-            :class="onNavItem(item.to, route.path) ? 'font-display font-extrabold text-highlighted' : 'text-muted hover:text-default'"
-            :aria-current="onNavItem(item.to, route.path) ? 'page' : undefined"
-          >
-            <span data-nav-label>{{ item.label }}</span>
+      <div :inert="stageOpen" class="flex h-12 shrink-0 items-center gap-4 ps-4 pe-2 max-sm:gap-0 sm:ps-8 sm:pe-6">
+        <button v-if="phone && detail" type="button" class="-ms-2 flex min-h-11 min-w-0 flex-1 items-center gap-2 px-2 text-left text-sm font-semibold" data-testid="phone-back" @click="detail.back()">
+          <UIcon name="i-lucide-arrow-left" class="size-5 shrink-0" aria-hidden="true" /><span class="truncate">{{ detail.label }}</span>
+        </button>
+        <template v-else>
+          <NuxtLink v-if="phoneBack" :to="phoneBack.to" class="-ms-2 flex min-h-11 min-w-11 shrink-0 items-center gap-2 px-2 text-sm font-semibold" :aria-label="`返回${phoneBack.label}`" data-testid="parent-crumb">
+            <UIcon name="i-lucide-arrow-left" class="size-5 shrink-0" aria-hidden="true" /><span v-if="!titleInBar">{{ phoneBack.label }}</span>
           </NuxtLink>
-        </nav>
-        <div v-if="!siblings.length" class="flex-1" />
+          <!-- 正文里的 h1 只留给读屏，这里是给眼睛看的同一个标题。 -->
+          <span v-if="titleInBar" class="min-w-0 flex-1 truncate font-display text-lead font-extrabold" aria-hidden="true" data-testid="phone-title">{{ pageTitle }}</span>
+          <nav v-else-if="siblings.length && !phoneBack" ref="pageNav" class="strip flex min-w-0 flex-1 items-center gap-5 overflow-x-auto max-sm:gap-0" :aria-label="area ? `${area}里的页面` : '页面'" data-testid="page-nav">
+            <NuxtLink
+              v-for="item in siblings"
+              :key="item.to"
+              :to="item.to"
+              class="flex min-h-8 shrink-0 items-center text-sm whitespace-nowrap max-sm:min-h-11 max-sm:px-2 max-sm:first:-ms-2"
+              :class="onNavItem(item.to, route.path) ? 'font-display font-extrabold text-highlighted' : 'text-muted hover:text-default'"
+              :aria-current="onNavItem(item.to, route.path) ? 'page' : undefined"
+            >
+              <span data-nav-label>{{ item.label }}</span>
+            </NuxtLink>
+          </nav>
+          <div v-else class="flex-1" />
+        </template>
         <span data-testid="store-name" class="max-w-48 shrink-0 truncate text-meta text-muted max-md:hidden">{{ storeName }}</span>
-        <button type="button" class="flex min-h-8 shrink-0 items-center gap-2 text-sm text-muted hover:text-default" data-testid="search-button" @click="openSearch">
-          <UIcon name="i-lucide-search" class="size-4" aria-hidden="true" />
+        <button type="button" class="flex min-h-8 shrink-0 items-center gap-2 text-sm text-muted hover:text-default max-sm:size-11 max-sm:justify-center" data-testid="search-button" @click="openSearch">
+          <UIcon name="i-lucide-search" class="size-4 max-sm:size-5" aria-hidden="true" />
           <span class="max-sm:sr-only">搜索</span>
           <!-- 手机、平板上没有键盘，不提快捷键。 -->
           <kbd class="font-sans text-xs text-dimmed max-lg:hidden pointer-coarse:hidden">Ctrl K</kbd>
@@ -246,7 +273,7 @@ onBeforeUnmount(() => {
             </UButton>
             <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="关闭提醒" data-testid="urgent-inbox-dismiss" @click="dismissNotice" />
           </div>
-          <p v-if="parentCrumb && !route.meta.canvas" class="mb-2 text-sm text-muted">
+          <p v-if="parentCrumb && !phoneBack && !route.meta.canvas" class="mb-2 text-sm text-muted">
             <NuxtLink :to="parentCrumb.to" class="tap-area inline-flex items-center gap-1 hover:text-default hover:underline" data-testid="parent-crumb"><UIcon name="i-lucide-arrow-left" class="size-4" aria-hidden="true" />{{ parentCrumb.label }}</NuxtLink>
           </p>
           <!-- 页头：标题一行，主操作靠右；工作台页（收银、预约、轮牌）的大标题只留给读屏（顶条已经写了是哪页），首屏让给下面的列。 -->
@@ -254,15 +281,15 @@ onBeforeUnmount(() => {
           <!-- 用 v-show 不用 v-if：切到首页时路由先变、旧页面后卸，v-if 会先拆掉 #title-actions、#page-description，旧页面传送过去的按钮再更新就找不到节点（Vue 报 nextSibling / emitsOptions 为 null）。 -->
           <header
             v-show="showPageHeader"
-            :class="route.meta.workbench ? 'mb-0 has-[#title-actions:not(:empty)]:mb-3 has-[#page-description:not(:empty)]:mb-3' : 'mb-6'"
+            :class="quietHeader ? 'mb-0 has-[#title-actions:not(:empty)]:mb-3 has-[#page-description:not(:empty)]:mb-3' : 'mb-6'"
             data-testid="page-header"
           >
             <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
-              <h1 v-if="showPageHeader && route.meta.workbench" class="sr-only">{{ pageTitle }}</h1>
+              <h1 v-if="showPageHeader && quietHeader" class="sr-only">{{ pageTitle }}</h1>
               <div v-else-if="showPageHeader" class="flex min-w-0 flex-1 basis-80 items-center gap-2">
                 <h1 class="text-title text-balance">{{ pageTitle }}</h1>
               </div>
-              <div id="title-actions" class="flex items-center gap-2 empty:hidden" :class="route.meta.workbench && 'ms-auto'" />
+              <div id="title-actions" class="flex items-center gap-2 empty:hidden" :class="quietHeader && 'ms-auto'" />
             </div>
             <p id="page-description" class="mt-1 text-muted text-pretty empty:hidden" data-testid="page-description"><span v-if="pageDescription">{{ pageDescription }}</span></p>
           </header>
@@ -270,7 +297,32 @@ onBeforeUnmount(() => {
         </main>
       </div>
 
-      <footer class="z-40 flex h-16 shrink-0 items-center gap-4 bg-page px-4 sm:h-20 sm:gap-8 sm:px-8">
+      <!-- 手机上每页的主按钮都在这一条（<PrimaryAction>），收银的「待收」和「结账」也在这里；空着就不占地方。 -->
+      <div id="phone-action" class="phone-action flex shrink-0 items-center gap-3 bg-page px-4 py-2 empty:hidden sm:hidden" data-testid="phone-action" />
+
+      <nav v-if="phone" v-show="!detail" class="z-40 flex h-16 shrink-0 border-t border-default bg-page" aria-label="区域" data-testid="phone-nav">
+        <template v-for="(entry, index) in phoneAreas" :key="entry.area">
+          <!-- 问 AI 在正中；区域少的人（看不到顾客、生意）它跟着往前。 -->
+          <button v-if="index === Math.ceil(phoneAreas.length / 2)" type="button" :class="[tabClass(false), aiOpen && aiReady && 'invisible']" aria-label="问 AI" data-testid="ai-fab" @click="openAi">
+            <AiMark class="size-6" />问 AI
+          </button>
+          <NuxtLink :to="entry.to" :class="tabClass(entry.area === area)" :aria-current="entry.area === area ? 'true' : undefined">
+            <UIcon :name="AREA_ICONS[entry.area]" class="size-6" aria-hidden="true" />{{ entry.area }}
+          </NuxtLink>
+        </template>
+        <button v-if="phoneAreas.length < 2" type="button" :class="[tabClass(false), aiOpen && aiReady && 'invisible']" aria-label="问 AI" data-testid="ai-fab" @click="openAi">
+          <AiMark class="size-6" />问 AI
+        </button>
+        <NuxtLink to="/inbox" data-testid="inbox-nav" :class="tabClass(route.path === '/inbox')" :aria-current="route.path === '/inbox' ? 'page' : undefined">
+          <span class="relative">
+            <UIcon :name="INBOX_ICON" class="block size-6" aria-hidden="true" />
+            <span v-if="inboxGroups.count" data-testid="inbox-count" class="absolute -top-1 left-4 grid h-4 min-w-4 place-items-center bg-dye px-1 text-xs leading-none font-semibold text-ink tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
+          </span>
+          待处理
+        </NuxtLink>
+      </nav>
+
+      <footer v-else class="z-40 flex h-16 shrink-0 items-center gap-4 bg-page px-4 sm:h-20 sm:gap-8 sm:px-8">
         <form class="flex min-w-0 items-center gap-2 md:flex-1" @submit.prevent="say">
           <!-- 只隐藏不卸载，关掉问 AI 时焦点能回到原处。 -->
           <button
@@ -325,5 +377,13 @@ onBeforeUnmount(() => {
 }
 .strip::-webkit-scrollbar {
   display: none;
+}
+
+/* 手机主按钮：够高，铺满一条；一条里有两个时平分。 */
+.phone-action > :deep(:is(a, button)) {
+  flex: 1;
+  justify-content: center;
+  min-height: 3rem;
+  font-size: 1rem;
 }
 </style>

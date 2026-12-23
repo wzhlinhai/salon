@@ -97,6 +97,7 @@ onMounted(() => {
   covered.value = true
   window.addEventListener('keydown', onKeydown)
 })
+const phone = usePhone()
 onBeforeUnmount(() => {
   covered.value = false
   window.removeEventListener('keydown', onKeydown)
@@ -159,6 +160,7 @@ usePageContext(() => ({
         v-model:order-id="orderId"
         v-model:busy="busy"
         named
+        :pay-bar="phone ? '#stage-action' : undefined"
         :open-orders="orders.open.value"
         :items="activeItems"
         :staff-items="staffItems"
@@ -171,6 +173,7 @@ usePageContext(() => ({
         @checked-out="id => emit('checked-out', id)"
       />
     </div>
+    <div v-if="collecting" id="stage-action" class="sticky bottom-0 z-10 flex shrink-0 items-center gap-3 bg-page px-4 py-2 empty:hidden sm:hidden" />
   </div>
 </template>
 

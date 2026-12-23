@@ -15,6 +15,8 @@ export interface NavItem {
 
 // 四个区域（底栏）。今天是站着用的，生意是店长每天看的，规则是偶尔改一次的；点区域到它的第一页，规则到目录页。
 export const NAV_AREAS: NavArea[] = ['今天', '顾客', '生意', '规则']
+// 手机底栏每格一个图标；规则不在手机底栏上，用在头像菜单里。
+export const AREA_ICONS: Record<NavArea, string> = { 今天: 'i-lucide-calendar-clock', 顾客: 'i-lucide-user', 生意: 'i-lucide-chart-column', 规则: 'i-lucide-sliders-horizontal' }
 export const RULES_PATH = '/rules'
 
 // 导航项。permission 为空表示登录即可见。同一区域的排在一起，顶上那条按这个顺序列。

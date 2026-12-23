@@ -192,7 +192,7 @@ onMounted(retrySettings)
 <template>
   <div class="flex w-full flex-col" :class="view === 'blocks' && 'h-full'">
     <header :inert="!!picked" class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2 sm:px-8">
-      <h1 data-testid="home-greeting" class="font-sans text-sm font-normal text-muted">{{ greeting }}</h1>
+      <h1 data-testid="home-greeting" class="font-sans text-sm font-normal text-muted max-sm:sr-only">{{ greeting }}</h1>
       <div v-if="canDraw" role="group" aria-label="怎么看今天" class="flex items-center gap-4 text-sm">
         <NuxtLink
           v-for="option in views"
@@ -215,7 +215,9 @@ onMounted(retrySettings)
           <span>{{ formatGuest(totals.guest_total) }} 位客</span>
           <span class="font-semibold">{{ yuan(totals.service_revenue) }}</span>
         </NuxtLink>
-        <UButton v-if="can('order.create')" :to="{ path: '/cashier', query: { open: 'walkin' } }" size="sm" data-testid="walk-in">来了一位</UButton>
+        <PrimaryAction>
+          <UButton v-if="can('order.create')" :to="{ path: '/cashier', query: { open: 'walkin' } }" size="sm" data-testid="walk-in">来了一位</UButton>
+        </PrimaryAction>
       </div>
     </header>
 

@@ -925,7 +925,8 @@ test.describe('手机顾客名册', () => {
       )
       expect(overflow).toBe(false)
     }
-    for (const next of [filter, more, createBtn, all]) {
+    // 新建在底栏上面那条，Tab 从搜索往后直接到分组。
+    for (const next of [filter, more, all]) {
       await page.keyboard.press('Tab')
       await expect(next).toBeFocused()
     }
@@ -962,7 +963,7 @@ test.describe('手机顾客档案', () => {
       await page.evaluate(() => document.fonts.ready)
       expect(await heading.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
       expect(await more.evaluate(el => el.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44)
-      await expect(profile.getByRole('link', { name: '开单', exact: true })).toBeInViewport()
+      await expect(page.getByTestId('phone-action').getByRole('link', { name: '开单', exact: true })).toBeInViewport({ ratio: 1 })
       await more.tap()
       await expect(page.getByRole('menuitem', { name: '合并重复顾客' })).toBeVisible()
       await page.keyboard.press('Escape')

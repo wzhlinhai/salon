@@ -261,7 +261,9 @@ function changeSource(o: OverrideForm) {
   <div class="space-y-4">
     <PageActions>
       <!-- 还没有方案时按钮写「新建方案」，和下面的空状态说的对得上（设计审查 A）。 -->
-      <UButton :disabled="!today" @click="edit">{{ noScheme ? '新建方案' : '修改方案' }}</UButton>
+      <PrimaryAction>
+        <UButton :disabled="!today" @click="edit">{{ noScheme ? '新建方案' : '修改方案' }}</UButton>
+      </PrimaryAction>
     </PageActions>
     <PageDescriptionTail v-if="today">今天是营业日 {{ today }}。</PageDescriptionTail>
     <LoadError v-if="loadError" title="提成方案加载失败" :hint="loadError" @retry="reload()" />
