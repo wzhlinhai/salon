@@ -7,10 +7,10 @@ type Schema = components['schemas']
 
 const api = useApi()
 const toast = useToast()
-const tab = ref('monthly')
+const tab = ref<'monthly' | 'shifts'>('monthly')
 const tabs = [
-  { label: '月度考勤', value: 'monthly' },
-  { label: '班次', value: 'shifts' }
+  { key: 'monthly' as const, label: '月度考勤' },
+  { key: 'shifts' as const, label: '班次' }
 ]
 
 // 营业日没读出来时，月份和班次都定不下来：原地给「重试」，别留一片空白。
@@ -250,7 +250,7 @@ onMounted(start)
 
 <template>
   <div class="space-y-4">
-    <UTabs v-model="tab" :items="tabs" :content="false" variant="link" color="neutral" class="w-fit" />
+    <ViewTabs v-model="tab" :items="tabs" label="考勤视图" />
 
     <LoadError v-if="dayError && !today" title="考勤加载失败" :hint="dayError" @retry="start()" />
     <section v-else-if="tab === 'monthly'" class="space-y-4">

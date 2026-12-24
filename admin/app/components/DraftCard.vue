@@ -6,7 +6,8 @@ import type { Draft, DraftView } from '~/composables/useDrafts'
 // 状态取收件箱里的最新一份。草稿在别处被改过时不让在这张旧卡片上确认，免得确认了没见过的内容。
 // compact：放在「问 AI」对话里。上面的话已经说明了是谁说的，卡片只画要确认的东西：
 // 一句摘要和「草稿」签，下面一项一行（项目、做的人、价钱），主按钮写这一步要做的事（「确认开单」），旁边「改」「不要」。
-const props = defineProps<{ draft: Draft | DraftView, compact?: boolean }>()
+// solid：确认画成实心。只给一屏就看这一张的地方（草稿详情）；待处理里一屏好几张，都用浅的。对话里的一直是实心。
+const props = defineProps<{ draft: Draft | DraftView, compact?: boolean, solid?: boolean }>()
 const emit = defineEmits<{ open: [id: string] }>()
 
 const { drafts, load, staffName } = useDrafts()
@@ -85,6 +86,7 @@ const confirmLabel = computed(() => {
   return props.compact ? confirmLabels[props.draft.operation] ?? '确认' : '确认'
 })
 
+const filled = computed(() => props.compact || props.solid)
 const confirming = computed(() => decision.isBusy(props.draft.id))
 
 async function confirm() {
@@ -192,8 +194,8 @@ async function saveReject() {
     <p v-if="stale" class="mt-auto text-meta text-ink-yellow" data-testid="draft-stale">
       这张草稿已经改过，<ULink to="/inbox" class="underline">到待处理里看最新内容</ULink>。
     </p>
-    <footer v-else-if="isPending" class="mt-auto flex items-center gap-2 pt-1">
-      <UButton v-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" @click="confirm">{{ confirmLabel }}</UButton>
+    <footer v-else-if="isPending" class="mt-auto flex items-center gap-2 pt-1" :class="!filled && canConfirm && '-ms-3'">
+      <UButton v-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" :variant="filled ? 'solid' : 'ghost'" :icon="filled ? undefined : 'i-lucide-check'" @click="confirm">{{ confirmLabel }}</UButton>
       <span v-else class="flex-1 text-meta text-muted text-pretty">你目前不能确认这张草稿。</span>
       <UButton v-if="!isGroup" color="neutral" variant="ghost" icon="i-lucide-pencil" data-testid="draft-modify" class="min-h-8 px-3" @click="modify">修改</UButton>
       <UButton color="neutral" variant="ghost" icon="i-lucide-x" data-testid="draft-reject" class="min-h-8 px-3" @click="beginReject">拒绝</UButton>

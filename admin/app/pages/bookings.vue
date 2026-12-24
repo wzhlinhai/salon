@@ -1067,17 +1067,13 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       </div>
       <UFormField label="项目">
         <div v-if="bookableItems.length" class="space-y-3">
-          <div class="flex flex-wrap gap-0.5 pointer-coarse:gap-y-3">
-            <button v-for="item in shownItems" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-picked text-picked-text' : 'text-default hover:bg-hover'" @click="toggleItem(item.id, !itemChecked(item.id))">
-              <UIcon v-if="itemChecked(item.id)" name="i-lucide-check" class="me-1 size-4" aria-hidden="true" />{{ item.name }}<span v-if="item.duration_minutes" class="ms-1 text-muted tabular-nums">{{ item.duration_minutes }} 分钟</span>
-            </button>
+          <div class="-mx-3 space-y-0.5">
+            <BookingItemOption v-for="item in shownItems" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
           </div>
           <template v-if="bookableItems.length > shownItems.length || itemQuery">
             <UInput v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
-            <div v-if="itemMatches.length" class="flex flex-wrap gap-0.5 pointer-coarse:gap-y-3">
-              <button v-for="item in itemMatches" :key="item.id" type="button" role="checkbox" :aria-checked="itemChecked(item.id)" class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors pointer-coarse:min-h-11" :class="itemChecked(item.id) ? 'bg-picked text-picked-text' : 'text-default hover:bg-hover'" @click="toggleItem(item.id, !itemChecked(item.id))">
-                <UIcon v-if="itemChecked(item.id)" name="i-lucide-check" class="me-1 size-4" aria-hidden="true" />{{ item.name }}<span v-if="item.duration_minutes" class="ms-1 text-muted tabular-nums">{{ item.duration_minutes }} 分钟</span>
-              </button>
+            <div v-if="itemMatches.length" class="-mx-3 space-y-0.5">
+              <BookingItemOption v-for="item in itemMatches" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
             </div>
             <EmptyState v-else-if="itemQuery.trim()" title="没有这个项目" />
           </template>
@@ -1085,7 +1081,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <EmptyState v-else title="没有可预约的服务项目" />
       </UFormField>
       <UFormField label="顾客">
-        <div v-if="selectedCustomer" class="flex items-center gap-3 rounded-card bg-elevated px-3 py-2">
+        <div v-if="selectedCustomer" class="flex items-center gap-3 rounded-card bg-side px-3 py-2">
           <p class="min-w-0 flex-1 truncate text-sm"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums"> · {{ selectedCustomer.phone }}</span></p>
           <UButton color="neutral" variant="ghost" icon="i-lucide-repeat" size="sm" class="text-muted hover:text-default" @click="selectedCustomer = null">换一位</UButton>
         </div>

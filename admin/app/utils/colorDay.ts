@@ -113,6 +113,12 @@ export function segmentsOf(items: { kind: ItemKind, minutes: number }[]) {
 
 const liveItems = (order: Order) => order.items.filter(item => !item.removed_at)
 
+// 单上归这个人做的项目；单上没写做的人时按整张单算。
+export function staffItems(order: Order, staffId: string) {
+  const own = liveItems(order).filter(item => item.positions.some(position => position.staff_id === staffId))
+  return own.length ? own : liveItems(order)
+}
+
 export function colorDay(input: ColorDayInput): ColorDay {
   const { day, now, entries, walkIns, durations, kinds } = input
   // 钟点按营业日那天的 0 点起算；做到后半夜的算 24 点以后，不折回到最上面。
@@ -125,12 +131,10 @@ export function colorDay(input: ColorDayInput): ColorDay {
   const booked = new Set(entries.filter(entry => entry.order_id).map(entry => `${entry.staff.id}:${entry.order_id}`))
   const names = new Map(input.staff.map(person => [person.id, person.name]))
 
-  // 单上归这个人做的项目；单上没写做的人（或看不到单）时按整张单算。
   const orderItems = (orderId: string | null, staffId: string) => {
     const order = orderId ? orders.get(orderId) : undefined
     if (!order) return null
-    const own = liveItems(order).filter(item => item.positions.some(position => position.staff_id === staffId))
-    return (own.length ? own : liveItems(order)).map(item => ({ name: item.item_name, kind: kindOf(kinds, item.item_id), minutes: durations[item.item_id] ?? 0 }))
+    return staffItems(order, staffId).map(item => ({ name: item.item_name, kind: kindOf(kinds, item.item_id), minutes: durations[item.item_id] ?? 0 }))
   }
   const amountOf = (orderId: string | null) => {
     const order = orderId ? orders.get(orderId) : undefined

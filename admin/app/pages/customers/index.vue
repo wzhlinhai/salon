@@ -192,10 +192,10 @@ watch(responsible, () => {
 onBeforeUnmount(() => clearTimeout(timer))
 
 onMounted(async () => {
-  await Promise.all([load(), loadSegments(), loadOptions()])
+  await Promise.all([load(), loadSegments(), loadOptions(), loadItemIds()])
 })
 
-// 行内显示：名字下面一句话写平时多久一次、上次做了什么、谁负责；右边大字写下次预约或已结订单数，小字写卡里还有什么。
+// 行内显示：名字下面一句话写平时多久一次、上次做了什么、谁负责；右边大字写下次预约或已结订单数，小字写卡里还有什么，没有就不写。
 function displayName(c: Overview['customer']) {
   return c.name || '未填写姓名'
 }
@@ -227,7 +227,21 @@ function rowCards(row: Overview) {
     Number(row.stored_balance) > 0 ? `卡余 ${yuan(row.stored_balance)}` : '',
     row.count_remaining ? `次卡剩 ${row.count_remaining} 次` : ''
   ]
-  return parts.filter(Boolean).join(' · ') || '没有卡'
+  return parts.filter(Boolean).join(' · ')
+}
+
+// 行首的色块：上次做了什么。名册只给项目名，拿项目表按全名对出 id；对不上的（改过名）不画，这一页都没有就不留位置。
+const itemIds = ref<Record<string, string>>({})
+const marks = computed(() => Object.fromEntries(items.value.map(row => [
+  row.customer.id,
+  row.last_visit_items.map(name => itemIds.value[name]).filter(id => id !== undefined)
+])))
+const hasMarks = computed(() => Object.values(marks.value).some(ids => ids.length))
+
+// 读不到就不画色块，项目名照样写在名字下面。
+async function loadItemIds() {
+  const { data } = await api.POST('/api/ops/list_items', { body: {} })
+  if (data) itemIds.value = Object.fromEntries(data.items.map(item => [item.name, item.id]))
 }
 
 // 该回来了按晚了几天排时分两段：晚了一周以上的先打。其余情况不分段。
@@ -420,6 +434,9 @@ async function handover() {
                 @update:model-value="v => toggle(row.customer.id, v)"
               />
             </span>
+            <span v-if="hasMarks" class="flex w-7 shrink-0 justify-center">
+              <ItemMark v-if="marks[row.customer.id]?.length" :ids="marks[row.customer.id]!" :scale="1.5" data-testid="customer-mark" />
+            </span>
             <div class="min-w-0 flex-1">
               <p class="flex flex-wrap items-center gap-2">
                 <button type="button" class="min-w-0 text-start font-medium break-all hover:underline" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
@@ -439,7 +456,7 @@ async function handover() {
                 <span v-if="row.overdue_days" class="tag bg-tag-yellow">逾期 {{ span(row.overdue_days) }}</span>
                 <span class="min-w-0 wrap-anywhere">{{ rowStatus(row) }}</span>
               </p>
-              <p class="text-meta text-muted tabular-nums wrap-anywhere">{{ rowCards(row) }}</p>
+              <p v-if="rowCards(row)" class="text-meta text-muted tabular-nums wrap-anywhere">{{ rowCards(row) }}</p>
             </div>
           </div>
         </div>

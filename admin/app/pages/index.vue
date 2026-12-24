@@ -119,7 +119,11 @@ const nothingYet = computed(() => drawn.value && blocks.value.columns.every(colu
 const noStylist = computed(() => !!floor.floor.value && !blocks.value.columns.length)
 
 async function refresh() {
-  if (view.value !== 'blocks' || !businessDate.value) return
+  if (!businessDate.value) return
+  if (view.value !== 'blocks') {
+    if (canDraw.value) await orders.loadOpen()
+    return
+  }
   await Promise.all([orders.load(), floor.load()])
   drawn.value = true
 }
@@ -251,6 +255,7 @@ onMounted(retrySettings)
           v-if="businessDate && can('booking.manage')"
           :staff-id="wholeStore ? undefined : me?.staff.id"
           :day="day"
+          :open-orders="orders.open.value"
         />
       </div>
 
@@ -258,22 +263,18 @@ onMounted(retrySettings)
         <HomeInbox />
         <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
         <HomeFloor v-if="can('queue.view') && me" :staff-id="wholeStore ? undefined : me.staff.id" :serving="day.serving.value" />
-        <section
+        <HomeWidget
           v-if="can('queue.operate') && (rotationState === 'none' || rotationState === 'empty')"
+          title="在岗"
+          to="/rotation"
+          link-label="打开轮牌"
           data-testid="home-rotation-hint"
-          class="min-w-0"
         >
-          <header class="mb-2 flex items-baseline gap-2">
-            <h2 class="text-base font-semibold">在岗</h2>
-            <NuxtLink to="/rotation" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:text-default">
-              打开轮牌<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
-            </NuxtLink>
-          </header>
           <EmptyState
             :title="rotationState === 'empty' ? '今天还没有人到岗' : '轮牌未开启'"
             :hint="rotationState === 'empty' ? '在轮牌页为上班员工点「到岗」' : '在轮牌页建好队列，这里会显示在岗顺序'"
           />
-        </section>
+        </HomeWidget>
         <HomeMyDay v-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />
       </aside>
     </div>

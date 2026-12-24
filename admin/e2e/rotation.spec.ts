@@ -46,7 +46,7 @@ test('前台按到岗、轮牌接客、点客、撤销、跳过和休息走完�
 
   await onDuty(page, c!.name).getByRole('button', { name: '点客' }).click()
   await expect(onDuty(page, c!.name)).toContainText('服务中 · 点客')
-  await onDuty(page, c!.name).getByRole('button', { name: '撤销接客' }).click()
+  await rowMenu(page, c!.name, '撤销接客')
   await expect(onDuty(page, c!.name)).toHaveAttribute('data-status', 'waiting')
 
   await rowMenu(page, b!.name, '跳过…')
@@ -251,7 +251,7 @@ test('首单换人后只数仍在做的点客，撤销这段服务不抹掉上�
   await expect(row).toContainText('今天 2 位 · 轮 1 · 点 1')
   await expect(row).not.toContainText('另有')
   await expect(rounds).toHaveCount(2)
-  await row.getByRole('button', { name: '撤销接客' }).click()
+  await rowMenu(page, a!.name, '撤销接客')
   await expect(row).toHaveAttribute('data-status', 'waiting')
   await expect(rounds).toHaveCount(1)
   await expect(row).toContainText('今天 1 位 · 轮 1')
@@ -276,7 +276,7 @@ test('在做的人也能接点他的客：位置不动、记另有几位点客�
   await expect(page.getByTestId('next-up')).toHaveText(b!.name)
   await expect(page.getByTestId('rotation-events')).toContainText(`${a!.name} 服务中又接了一位点客`)
 
-  await onDuty(page, a!.name).getByRole('button', { name: '撤销接客' }).click()
+  await rowMenu(page, a!.name, '撤销接客')
   await expect(page.getByText(`已撤销 ${a!.name} 这段服务（含另 1 位点客），不算一轮`, { exact: true })).toBeVisible()
   await expect(onDuty(page, a!.name)).toHaveAttribute('data-status', 'waiting')
   await expect(onDuty(page, a!.name)).toContainText('今日未接客')

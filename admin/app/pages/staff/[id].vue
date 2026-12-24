@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 员工详情：和顾客档案同一副骨架。页头名字，下面一张资料表；下面一栏写「这个月」「考勤」「最近做的」，不分右栏。
+// 员工详情：和顾客档案同一副骨架。页头名字，左边写「本月」「考勤」「最近服务」，右边是资料表。
 // 外壳只在顶栏写「员工 / 名字」。业绩要 performance.view，班次和考勤要 attendance.manage，没权限的那块不出现。
-definePageMeta({ permission: 'staff.manage', title: '员工', bare: true, width: 'narrow' })
+definePageMeta({ permission: 'staff.manage', title: '员工', bare: true })
 
 type Staff = components['schemas']['Staff']
 type Entry = components['schemas']['PerformanceEntry']
@@ -25,6 +25,8 @@ const attendance = ref<components['schemas']['AttendanceSummary'] | null>(null)
 const guard = useRequestGuard()
 const factsGuard = useRequestGuard()
 
+// 业绩和考勤都没权限看时只剩资料，不分两栏。
+const hasFacts = computed(() => can('performance.view') || can('attendance.manage'))
 const monthFrom = computed(() => today.value ? monthStart(today.value) : '')
 
 async function load() {
@@ -169,15 +171,19 @@ const moreItems = computed(() => {
           </div>
         </header>
 
-        <div class="mt-8">
-          <div class="min-w-0 space-y-8">
-            <dl class="grid grid-cols-[6rem_minmax(0,1fr)] gap-y-3 text-sm" data-testid="staff-fields">
+        <div class="mt-8 grid gap-10" :class="hasFacts && 'lg:grid-cols-[minmax(0,1fr)_20rem]'">
+          <!-- 折成一列时资料在上面，宽屏挪到右边。 -->
+          <aside :class="hasFacts && 'lg:order-last'">
+            <h2 class="sec mt-0!">资料</h2>
+            <dl class="grid grid-cols-[4rem_minmax(0,1fr)] gap-y-3 text-sm" data-testid="staff-fields">
               <template v-for="field in fields" :key="field.label">
                 <dt class="text-muted">{{ field.label }}</dt>
                 <dd :data-field="field.label">{{ field.value }}</dd>
               </template>
             </dl>
+          </aside>
 
+          <div v-if="hasFacts" class="min-w-0 space-y-8">
             <section v-if="report" data-testid="staff-month">
               <div class="flex items-center">
                 <h2 class="sec mt-0!">本月</h2>
@@ -195,7 +201,7 @@ const moreItems = computed(() => {
             </section>
 
             <section v-if="can('performance.view')" data-testid="staff-recent">
-              <h2 class="sec">最近服务</h2>
+              <h2 class="sec mt-0!">最近服务</h2>
               <EmptyState v-if="!recent.length" title="本月还没有服务记录" />
               <div v-else class="divide-y divide-default text-sm">
                 <div v-for="entry in recent" :key="entry.id" class="grid grid-cols-[4rem_minmax(0,1fr)_auto] gap-3 py-2">

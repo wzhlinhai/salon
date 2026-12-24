@@ -4,7 +4,7 @@ import { digestLabel } from '~/composables/useMyReminders'
 import { reminderLatest, reminderUnread } from '~/utils/inbox'
 
 // 首页的「待处理」（工单 #424）：要你确认的草稿在前，再是没看过的提醒，最后是我起草、等店长确认的；
-// 一条一张浅灰小卡，最多 5 条，点开到待处理页。非高风险草稿支持安静的行内一键确认，未读提醒支持行内标已读。
+// 一条一行、细线分开，最多 5 条，点开到待处理页。非高风险草稿支持安静的行内一键确认，未读提醒支持行内标已读。
 // 标题旁的数和底栏同一口径（不含等别人确认的）。都没有时整块不出。
 const { groups } = useInbox()
 const { staffName } = useDrafts()
@@ -68,20 +68,13 @@ const shown = computed(() => rows.value.slice(0, 5))
 </script>
 
 <template>
-  <section v-if="rows.length" data-testid="home-inbox" class="min-w-0">
-    <header class="mb-2 flex items-baseline gap-2">
-      <h2 class="text-base font-semibold">待处理</h2>
-      <span v-if="groups.count" class="text-meta text-dimmed tabular-nums">{{ groups.count }}</span>
-      <NuxtLink to="/inbox" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:text-default">
-        全部<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
-      </NuxtLink>
-    </header>
-    <ul class="flex flex-col gap-2">
-      <li v-for="row in shown" :key="row.id" class="flex items-center gap-2 rounded-card bg-elevated px-4 py-3 hover:bg-accented">
-        <NuxtLink to="/inbox" class="flex min-w-0 flex-1 gap-2">
+  <HomeWidget v-if="rows.length" title="待处理" :count="groups.count" to="/inbox" link-label="全部" data-testid="home-inbox">
+    <ul class="divide-y divide-default">
+      <li v-for="row in shown" :key="row.id" class="flex items-center gap-2 py-3">
+        <NuxtLink to="/inbox" class="group flex min-w-0 flex-1 gap-2">
           <AiMark class="mt-0.5 size-4 shrink-0" />
           <span class="min-w-0">
-            <span class="block text-sm text-pretty">{{ row.text }}</span>
+            <span class="block text-sm text-pretty underline-offset-4 group-hover:underline">{{ row.text }}</span>
             <span class="flex flex-wrap items-center gap-x-2 text-meta text-muted tabular-nums">
               <span v-if="row.tag" class="tag" :class="row.tag.tone">{{ row.tag.label }}</span>
               <span>{{ row.meta }}</span>
@@ -116,5 +109,5 @@ const shown = computed(() => rows.value.slice(0, 5))
         </UButton>
       </li>
     </ul>
-  </section>
+  </HomeWidget>
 </template>

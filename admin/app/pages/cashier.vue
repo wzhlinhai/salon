@@ -653,7 +653,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
       <p v-else-if="customerMissed" class="text-sm text-muted" data-testid="customer-missed">没有找到顾客「{{ customerMissed }}」</p>
 
       <section v-if="pickedCustomer && canCustomer" ref="pickedBox" class="space-y-2 lg:w-3/4" data-testid="picked-customer" aria-label="选择挂单或开单">
-        <div class="flex flex-wrap items-center justify-between gap-2 rounded-card bg-elevated px-3 py-2">
+        <div class="flex flex-wrap items-center justify-between gap-2 rounded-card bg-side px-3 py-2">
           <div class="flex min-w-0 flex-wrap items-center gap-2">
             <h2 class="break-all text-base font-semibold">{{ customerLabel(pickedCustomer) }}</h2>
             <span v-if="visiblePhoneTail(pickedCustomer)" class="text-meta text-muted tabular-nums">尾号 {{ visiblePhoneTail(pickedCustomer) }}</span>

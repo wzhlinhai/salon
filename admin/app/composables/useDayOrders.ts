@@ -57,7 +57,15 @@ export function useDayOrders(date: () => string, staffId: () => string | undefin
     if (paidOrders) settled.value = paidOrders
   }
 
-  return { open, settled, items, durations, identified, customerName, resolveNames, staff, load }
+  // 清单只要知道在做的单上是什么项目，不取已结的单、项目表和名册。
+  async function loadOpen() {
+    if (!date() || !can('order.create')) return
+    const current = guard.next()
+    const { data } = await api.POST('/api/ops/list_open_orders', { body: { include_actions: true } })
+    if (current() && data) open.value = data.items
+  }
+
+  return { open, settled, items, durations, identified, customerName, resolveNames, staff, load, loadOpen }
 }
 
 export type DayOrders = ReturnType<typeof useDayOrders>

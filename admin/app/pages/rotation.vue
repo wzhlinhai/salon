@@ -291,7 +291,9 @@ function rowActions(t: Turn): DropdownMenuItem[][] {
       { label: '调整顺序…', icon: 'i-lucide-arrow-up-down', onSelect: () => askMove(t) }
     )
   }
-  if (t.status !== 'serving') items.push({ label: '离岗', icon: 'i-lucide-log-out', onSelect: () => leave(t) })
+  // 撤销是补救用的，不和「点客」并排：窄卡片里两个放不下。
+  if (t.status === 'serving') items.push({ label: '撤销接客', icon: 'i-lucide-undo-2', onSelect: () => release(t) })
+  else items.push({ label: '离岗', icon: 'i-lucide-log-out', onSelect: () => leave(t) })
   return [items]
 }
 
@@ -620,11 +622,7 @@ function onMembersSaved() {
                   <UButton size="lg" class="flex-1 justify-center whitespace-nowrap" :disabled="busy" data-testid="assign-next" @click="assignNext">接散客</UButton>
                   <UButton size="lg" color="neutral" variant="ghost" icon="i-lucide-skip-forward" class="whitespace-nowrap" :disabled="busy" @click="askSkip(t)">跳过…</UButton>
                 </template>
-                <UButton v-else-if="t.status === 'waiting'" color="neutral" variant="ghost" icon="i-lucide-user-check" :disabled="busy" @click="designate(t)">点客</UButton>
-                <template v-else-if="t.status === 'serving'">
-                  <UButton color="neutral" variant="ghost" icon="i-lucide-user-check" :disabled="busy" @click="designate(t)">点客</UButton>
-                  <UButton color="neutral" variant="ghost" icon="i-lucide-undo-2" :disabled="busy" @click="release(t)">撤销接客</UButton>
-                </template>
+                <UButton v-else-if="t.status === 'waiting' || t.status === 'serving'" color="neutral" variant="ghost" icon="i-lucide-user-check" :disabled="busy" @click="designate(t)">点客</UButton>
                 <UButton v-else-if="t.status === 'resting'" color="neutral" variant="ghost" icon="i-lucide-play" :disabled="busy" @click="endRest(t)">结束休息</UButton>
                 <UButton v-else-if="t.status === 'covered'" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" :disabled="busy" @click="uncover(t)">取消盖牌</UButton>
               </div>

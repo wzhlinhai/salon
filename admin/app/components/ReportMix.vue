@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// 构成条（DESIGN.md 简报）：一根分段横条代替饼图，下面图例写名称和占比。颜色按顺序取染发色卡色，最多五段。
-const props = defineProps<{ parts: { label: string, value: number }[] }>()
+// 构成条（DESIGN.md 简报）：一根分段横条代替饼图，下面图例写名称和占比。颜色按顺序取图表色，最多五段；这一段就是某类项目时由外面传项目色。
+const props = defineProps<{ parts: { label: string, value: number, color?: string }[] }>()
 
 const colors = ['var(--color-chart-1)', 'var(--color-chart-2)', 'var(--color-chart-3)', 'var(--color-chart-4)', 'var(--color-chart-5)']
 const total = computed(() => props.parts.reduce((s, p) => s + Math.max(p.value, 0), 0))
@@ -12,7 +12,7 @@ const shown = computed(() => {
   const order = raw.map((r, i) => i).sort((a, b) => (raw[b]! - pct[b]!) - (raw[a]! - pct[a]!))
   const missing = 100 - pct.reduce((s, n) => s + n, 0)
   for (let k = 0; k < Math.min(missing, order.length); k++) pct[order[k]!]!++
-  return parts.map((p, i) => ({ ...p, color: colors[i]!, pct: pct[i]! }))
+  return parts.map((p, i) => ({ ...p, color: p.color ?? colors[i]!, pct: pct[i]! }))
 })
 </script>
 

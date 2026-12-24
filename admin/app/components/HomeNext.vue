@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import type { StoreDay } from '~/composables/useStoreDay'
 import type { components } from '~/utils/api'
+import { staffItems } from '~/utils/colorDay'
 import { servingText } from '~/utils/staffFloor'
 
 // 首页的「接下来」：一条竖着的时间线，只回答接下来两个小时。
-// 做完的收成一行，正在做的实心点，现在一条墨线，两小时以后的也收成一行。
+// 行首是项目色块：正在做的填实，还没开始的只描边；看不到做什么项目的（占位、没有开单权限时的散客）退回圆点。
+// 做完的收成一行，现在一条墨线，两小时以后的也收成一行。
 // 传 staffId 时只列这个人的（个人首页），不写做的人。
-const props = defineProps<{ staffId?: string, day: StoreDay }>()
+const props = defineProps<{ staffId?: string, day: StoreDay, openOrders: components['schemas']['Order'][] }>()
 
 type Appointment = components['schemas']['Appointment']
 
@@ -50,7 +52,8 @@ interface Row {
   time: string
   title: string
   items: string
-  // serving 实心点，late 黄签，hold 私约占位。
+  itemIds: string[]
+  // serving 填实，late 黄签，hold 私约占位。
   state: 'serving' | 'late' | 'waiting' | 'hold'
   tag: string
   // 撞单：会晚几分、撞的是哪一条；只有到店开的单有。
@@ -68,13 +71,22 @@ function serving(who: string, endsAt: string) {
   return servingText(props.staffId ? '' : who, endsAt, now.value)
 }
 
+// 开了单的照单上归这个人的项目写（中途可能加过、换过）；读不到单时返回 null。
+function orderItems(orderId: string | null, staffId: string) {
+  const order = props.openOrders.find(row => row.id === orderId)
+  const items = order && staffItems(order, staffId)
+  return items?.length ? items.map(item => ({ item_id: item.item_id, name: item.item_name })) : null
+}
+
 function appointmentRow(entry: Appointment): Row {
+  const items = orderItems(entry.order_id, entry.staff.id) ?? entry.items
   const base = {
     key: entry.id,
     at: new Date(entry.starts_at).getTime(),
     iso: entry.starts_at,
     time: clock(entry.starts_at),
-    items: entry.items.map(item => item.name).join(' · '),
+    items: items.map(item => item.name).join(' · '),
+    itemIds: items.map(item => item.item_id),
     customerId: entry.customer?.id ?? null,
     note: entry.note ?? '',
     byline: props.staffId ? '' : `约了${entry.staff.name}`,
@@ -108,6 +120,7 @@ const rows = computed<Row[]>(() => {
       // 看不到这位顾客时和收银一样写「顾客」：不是没留姓名，是这里看不到。
       who: c.kind === 'block' ? '私约' : byID.get(c.appointment_id)?.customer?.name || '顾客'
     })))
+    const items = orderItems(walk.order_id, walk.staff.id) ?? []
     list.push({
       // 同一张单可能几个人做、中途加项分几段，一段一行。
       key: `walk-${walk.order_id}-${walk.staff.id}-${walk.starts_at}`,
@@ -116,7 +129,8 @@ const rows = computed<Row[]>(() => {
       time: clock(walk.starts_at),
       // 单上认出了老顾客就写名字、取配方；没认出的才是散客。
       title: walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : '散客',
-      items: '',
+      items: items.map(item => item.name).join(' · '),
+      itemIds: items.map(item => item.item_id),
       state: 'serving',
       tag: '',
       clash,
@@ -185,14 +199,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
 </script>
 
 <template>
-  <section data-testid="home-next" class="min-w-0">
-    <header class="mb-3 flex items-baseline gap-2">
-      <h2 class="text-base font-semibold">{{ timelineTitle }}</h2>
-      <NuxtLink v-if="can('booking.manage')" to="/bookings" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:text-default">
-        打开预约<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
-      </NuxtLink>
-    </header>
-
+  <HomeWidget :title="timelineTitle" :to="can('booking.manage') ? '/bookings' : undefined" link-label="打开预约" data-testid="home-next">
     <LoadError v-if="failed" :title="`${timelineTitle}加载失败`" :hint="failed" @retry="load()" />
     <EmptyState v-else-if="empty" title="今天还没有预约或进行中的服务。">
       <UButton v-if="can('order.create')" to="/cashier" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus">去开单</UButton>
@@ -214,7 +221,10 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
         </li>
         <li class="row" data-testid="next-row" :data-state="row.state">
           <span class="time"><time :datetime="row.iso">{{ row.time }}</time></span>
-          <span class="rail"><i class="dot" :class="row.state === 'serving' && 'dot-on'" /></span>
+          <span class="rail">
+            <ItemMark v-if="row.itemIds.length" class="mark" :ids="row.itemIds" :hollow="row.state !== 'serving'" />
+            <i v-else class="dot" :class="row.state === 'serving' && 'dot-on'" />
+          </span>
           <div class="body min-w-0">
             <p class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm" :class="row.state === 'hold' && 'text-muted'">
               <span v-if="row.state === 'serving'" class="sr-only">服务中：</span>
@@ -256,7 +266,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
         <span class="body text-sm text-muted">{{ later }}</span>
       </li>
     </ol>
-  </section>
+  </HomeWidget>
 </template>
 
 <style scoped>
@@ -300,6 +310,11 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
   border-radius: 999px;
   background: var(--color-white);
   box-shadow: inset 0 0 0 1px var(--ui-border-accented);
+}
+.mark {
+  position: relative;
+  display: block;
+  margin: 3px auto 0;
 }
 .dot-on {
   background: var(--color-ink);

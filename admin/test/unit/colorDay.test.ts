@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { components } from '../../app/utils/api'
-import { blockPath, colorDay, kindOf, segmentsOf, serviceProgress, type ColorDayInput, moneyByKind } from '../../app/utils/colorDay'
+import { blockPath, colorDay, kindOf, segmentsOf, serviceProgress, staffItems, type ColorDayInput, moneyByKind } from '../../app/utils/colorDay'
 
 type Appointment = components['schemas']['Appointment']
 type Walkin = components['schemas']['WalkinOccupancyView']
@@ -138,6 +138,15 @@ describe('blockPath', () => {
         }
       }
     }
+  })
+})
+
+describe('staffItems', () => {
+  it('只取这个人做的、没移除的；单上没写他时取整张单', () => {
+    const row = (id: string, staff: string, removed: string | null = null) => ({ item_id: id, item_name: id, removed_at: removed, positions: [{ staff_id: staff }] })
+    const shared = order({ items: [row('i1', 's1'), row('i2', 's2'), row('i3', 's1', at('11:05'))] as Order['items'] })
+    expect(staffItems(shared, 's1').map(item => item.item_id)).toEqual(['i1'])
+    expect(staffItems(shared, 's9').map(item => item.item_id)).toEqual(['i1', 'i2'])
   })
 })
 

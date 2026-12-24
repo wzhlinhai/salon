@@ -144,7 +144,7 @@ onMounted(() => load())
     <USlideover v-model:open="detailOpen" :modal="false" side="right" title="草稿详情" :ui="{ content: 'max-w-md' }">
       <template #body>
         <div v-if="detail" class="space-y-6" data-testid="draft-detail">
-          <DraftCard :draft="detail" />
+          <DraftCard :draft="detail" solid />
           <section class="space-y-2">
             <h3 class="text-sm font-medium text-muted">记录</h3>
             <ul class="divide-y divide-default border-y border-default text-sm">

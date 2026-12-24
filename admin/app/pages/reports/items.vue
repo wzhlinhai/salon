@@ -2,6 +2,7 @@
 // 项目报表（DESIGN.md 报表页）：先一段话说结论，构成条看钱从哪来；一段营业日里每个服务、卖品一行，按实收从高到低；撤单在撤单那天冲回。
 // 可以只看服务或只看卖品。看全部时合计行用接口的 totals；只看一类时合计是这一类各行相加（按分算）。
 import type { components } from '~/utils/api'
+import { MONEY_KIND_LABELS, moneyByKind } from '~/utils/colorDay'
 
 definePageMeta({ permission: 'report.view', title: '项目报表', description: '每个服务、卖品做了几次、收了多少；实收是折后价，撤单在撤单那天冲回。' })
 
@@ -12,6 +13,7 @@ type Kind = 'all' | Row['item_kind']
 const api = useApi()
 const { today, range, report, loading, failed, retry } = useDayReport<ItemReport>((from, to) => api.POST('/api/ops/get_item_report', { body: { from, to } }))
 
+const { kinds: itemKinds } = useItemKinds()
 const kind = ref<Kind>('all')
 const kinds: { label: string, key: Kind }[] = [{ label: '全部', key: 'all' }, { label: '服务', key: 'service' }, { label: '卖品', key: 'goods' }]
 const rows = computed(() => (report.value?.rows ?? []).filter(r => kind.value === 'all' || r.item_kind === kind.value))
@@ -60,15 +62,8 @@ const brief = computed(() => {
   return parts
 })
 
-// 构成条（DESIGN.md 报表页）：实收前四的项目各一段，其余合成「其他」（接口已按实收从高到低排）。全部的数以下面的表为准。
-const MIX_TOP = 4
-const mix = computed(() => {
-  const paid = rows.value.filter(r => Number(r.paid) > 0)
-  const parts = paid.slice(0, MIX_TOP).map(r => ({ label: r.item_name, value: Number(r.paid) }))
-  const rest = paid.slice(MIX_TOP).reduce((s, r) => s + Number(r.paid), 0)
-  if (rest > 0) parts.push({ label: '其他', value: rest })
-  return parts
-})
+// 构成条（DESIGN.md 报表页）：按项目类别分段，颜色就是项目色，和「今天」、月度报表一致。每个项目的数看下面的表。
+const mix = computed(() => moneyByKind(rows.value, itemKinds.value).map(part => ({ label: MONEY_KIND_LABELS[part.kind], value: part.value, color: `var(--color-${part.kind})` })))
 </script>
 
 <template>
@@ -84,7 +79,7 @@ const mix = computed(() => {
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="mix.length > 1">
-        <h2 class="sec">收入构成<span class="font-normal text-muted">项目实收前 {{ MIX_TOP }} 名</span></h2>
+        <h2 class="sec">收入构成<span class="font-normal text-muted">按项目类别</span></h2>
         <ReportMix :parts="mix" />
       </section>
 
@@ -104,7 +99,7 @@ const mix = computed(() => {
             <tbody>
               <tr v-for="row in rows" :key="row.item_id" class="border-t border-default" :data-item="row.item_name">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">
-                  {{ row.item_name }}<span v-if="row.item_kind === 'goods'" class="tag ms-2 bg-tag-gray">卖品</span>
+                  <ItemMark :ids="[row.item_id]" :goods="row.item_kind === 'goods'" class="me-2 inline-block align-text-bottom" />{{ row.item_name }}<span v-if="row.item_kind === 'goods'" class="tag ms-2 bg-tag-gray">卖品</span>
                 </th>
                 <td class="px-3 text-right" :class="dimZero(row.times)" data-col="times">{{ row.times }}</td>
                 <td class="px-3 text-right" :class="dimZero(row.designated)" data-col="designated">{{ row.designated }}</td>
