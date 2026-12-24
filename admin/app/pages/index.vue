@@ -236,9 +236,9 @@ onMounted(retrySettings)
       <LoadError v-if="settingsError || day.failed.value" class="mx-4 sm:mx-8" title="今日安排加载失败" :hint="settingsError || day.failed.value" @retry="settingsError ? retrySettings() : day.load()" />
       <ListSkeleton v-else-if="!day.loaded.value" :rows="6" class="mx-4 sm:mx-8" />
       <DayCanvas v-else :inert="!!picked" class="min-h-0 flex-1" :day="blocks" :status-of="id => floor.statusOf(id)" @open="openBlock">
-        <!-- 一块都没有时（还没人约、没人来，或没有选好岗位的发型师），浮一张纸条说清楚、给下一步；底下的人名和钟点照样看得到。 -->
-        <EmptyState v-if="nothingYet" :title="noStylist ? '还没有选好岗位的发型师，今天也没有客人' : wholeStore ? '今天还没有预约，也没有客人在店' : '我今天还没有预约，手上也没有客人'" :hint="noStylist ? '到「员工」添加发型师，给每人选好岗位' : '开了单或约了人，这里就有色块'" class="rounded-card bg-page px-5 py-4 shadow-lift">
-          <UButton v-if="noStylist && can('staff.manage')" to="/staff" color="neutral" variant="ghost" icon="i-lucide-users" class="-ms-3">去员工页</UButton>
+        <!-- 一块都没有时（还没人约、没人来，或还没有员工设岗位），浮一张纸条说清楚、给下一步；底下的人名和钟点照样看得到。 -->
+        <EmptyState v-if="nothingYet" :title="noStylist ? '还没有员工设岗位' : wholeStore ? '今天还没有预约，也没有客人在店' : '我今天还没有预约，手上也没有客人'" :hint="noStylist ? '给员工选好岗位，这里就会按人列出今天的安排' : '开了单或约了人，这里就有色块'" class="rounded-card bg-page px-5 py-4 shadow-lift">
+          <UButton v-if="noStylist && can('staff.manage')" to="/staff" color="neutral" variant="ghost" icon="i-lucide-users" class="-ms-3">去设岗位</UButton>
           <UButton v-if="!noStylist" to="/bookings" color="neutral" variant="ghost" icon="i-lucide-calendar-days" class="-ms-3">去预约</UButton>
           <UButton v-if="!noStylist && can('queue.operate')" to="/rotation" color="neutral" variant="ghost" icon="i-lucide-arrow-right">去轮牌</UButton>
         </EmptyState>
