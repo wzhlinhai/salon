@@ -1247,6 +1247,9 @@ test('开单弹窗里认出顾客：搜不到当场建档，搜到就换上这�
   // 「来了一位」先问是谁：找顾客的输入框直接露着，光标就在里面。
   const finder = dialog.getByLabel('认出顾客')
   await expect(finder).toBeFocused()
+  // 不认也能开单：没认出人时搜索框一直在，没有收起它的按钮。
+  const collapse = dialog.getByRole('button', { name: '收起', exact: true })
+  await expect(collapse).toHaveCount(0)
   const newcomer = uniquePhone()
   await finder.fill(newcomer)
   await finder.press('Enter')
@@ -1259,7 +1262,11 @@ test('开单弹窗里认出顾客：搜不到当场建档，搜到就换上这�
   await expect(form).toBeHidden()
   await expect(who).toContainText(newName)
 
-  // 认错了换人：搜名字，只有一位就直接换上。
+  // 认错了换人：不想换可以收起，还能再打开；搜名字，只有一位就直接换上。
+  await dialog.getByTestId('open-order-find-customer').click()
+  await collapse.click()
+  await expect(finder).toHaveCount(0)
+  await expect(who).toContainText(newName)
   await dialog.getByTestId('open-order-find-customer').click()
   await finder.fill(customer.name)
   await finder.press('Enter')

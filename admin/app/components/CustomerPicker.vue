@@ -5,9 +5,10 @@ import { scanIntent, scanQuery } from '~/utils/scanInput'
 
 // 顾客搜索与选择：
 // - mode="identify"（默认，开单弹窗）：搜名字、手机号或尾号，只找到一位直接选上，找不到当场建档。
+//   不认也能开单，所以搜索框平时没有收起按钮；closable（换人、团购开单）才给「收起」。
 // - mode="list"（约时间弹窗）：按姓名/手机号列出候选人，点击选中；没有这位就点「新顾客」（create，带上刚才找的字）。
 type Customer = components['schemas']['Customer']
-const props = withDefaults(defineProps<{ mode?: 'identify' | 'list' }>(), { mode: 'identify' })
+const props = withDefaults(defineProps<{ mode?: 'identify' | 'list', closable?: boolean }>(), { mode: 'identify' })
 const emit = defineEmits<{ picked: [customer: Customer], cancel: [], create: [query: string] }>()
 
 const api = useApi()
@@ -87,9 +88,9 @@ defineExpose({ query, reset })
   </div>
   <div v-else class="space-y-2" data-testid="customer-picker">
     <form class="flex items-center gap-2" @submit.prevent="search">
-      <UInput v-model="query" autofocus data-first-field autocomplete="off" icon="i-lucide-search" placeholder="姓名、手机号或尾号" aria-label="认出顾客" class="min-w-0 flex-1" />
+      <UInput v-model="query" autofocus data-first-field autocomplete="off" placeholder="姓名、手机号或尾号" aria-label="认出顾客" class="min-w-0 flex-1" />
       <UButton type="submit" color="neutral" variant="ghost" :loading="loading" icon="i-lucide-search">查找</UButton>
-      <UButton color="neutral" variant="ghost" @click="emit('cancel')">不认了</UButton>
+      <UButton v-if="closable" color="neutral" variant="ghost" @click="emit('cancel')">收起</UButton>
     </form>
     <div v-if="matches.length > 1" class="flex flex-wrap gap-2" data-testid="customer-picker-matches">
       <span class="w-full text-meta text-muted">找到 {{ matches.length }} 位，点一位：</span>
