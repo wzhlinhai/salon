@@ -647,7 +647,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
   <section data-testid="selected-order" class="@container">
     <ListSkeleton v-if="orderLoading && !order" :rows="3" />
     <!-- 没选单时正中一个大「开单」：收银台空着时主角就是开下一张单。顶栏这时不放「开单」，一页只一个。 -->
-    <div v-else-if="!order" class="flex min-h-80 flex-col items-center justify-center gap-4 rounded-card bg-side text-center" data-testid="blank-receipt">
+    <div v-else-if="!order" class="flex min-h-80 flex-col items-center justify-center gap-4 text-center" data-testid="blank-receipt">
       <UButton size="lg" class="min-w-40 justify-center" @click="emit('open')">开单</UButton>
       <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或选择一张进行中的订单' : '带团购券的，先在上面扫券' }}</p>
     </div>

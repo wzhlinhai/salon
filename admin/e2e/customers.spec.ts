@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { checkoutOrder, createCustomer, createRoleUser, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
-import { type HoldOpOptions, abortOnce, deferred, expectTexts, holdOp, loginAs, loginOwner, pressComposingEnter, pushRoute, recordOp, releaseStale, trackRequests } from './fixtures/ui'
+import { type HoldOpOptions, abortOnce, addDays, deferred, expectTexts, holdOp, loginAs, loginOwner, pressComposingEnter, pushRoute, recordOp, releaseStale, trackRequests } from './fixtures/ui'
 import { api, apiLogin, cash, customerAction, hire, login, uniquePhone, uniqueSuffix } from './helpers'
 
 async function search(page: Page, query: string) {
@@ -883,6 +883,24 @@ test('顾客档案只数已结订单：挂单不算，同日两单也不推断�
   await expect(dialog.getByRole('option').filter({ hasText: number })).toContainText('已结 2 单')
 })
 
+test('名册行首画上次做的项目，没来过的不画；没有卡不写', async ({ page }) => {
+  const { token, customer, item, staff } = await seedShop('名册色块', { required: false })
+  const order = await openOrder(token, { customerId: customer.id, itemId: item.id, staffId: staff.id })
+  await checkoutOrder(token, order.id, cash(order.net))
+  const newcomer = `名册新客${uniqueSuffix()}`
+  await phoneCustomer(token, newcomer)
+  await loginOwner(page, '/customers')
+  await search(page, customer.name)
+  const row = page.getByTestId('customer-row').filter({ hasText: customer.name })
+  await expect(row).toContainText(item.name)
+  await expect(row.getByTestId('customer-mark')).toBeVisible()
+  await expect(row).not.toContainText('没有卡')
+  await search(page, newcomer)
+  const fresh = page.getByTestId('customer-row').filter({ hasText: newcomer })
+  await expect(fresh).toContainText('暂无已结订单')
+  await expect(fresh.getByTestId('customer-mark')).toHaveCount(0)
+})
+
 test.describe('手机顾客名册', () => {
   test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
 
@@ -1050,4 +1068,26 @@ test('修改资料里加别名，档案页显示「也叫」，按别名能搜�
   await page.goto('/customers')
   expect((await search(page, alias)).items).toHaveLength(1)
   await expect(page.getByTestId('customer-row').filter({ hasText: customer.name })).toBeVisible()
+})
+
+test('来过几次就有几个色块：默认看最近一次，点前一次看那次的项目，按那次开单', async ({ page }) => {
+  const s = await seedShop('来店色块', { price: '100.00', required: false })
+  const today = await getBusinessDate(s.token)
+  const earlier = await openOrder(s.token, { customerId: s.customer.id, itemId: s.item.id, staffId: s.staff.id, paper_date: addDays(today, -1) })
+  await checkoutOrder(s.token, earlier.id, cash('100.00'))
+  const latest = await openOrder(s.token, { customerId: s.customer.id, itemId: s.item.id, staffId: s.staff.id })
+  await checkoutOrder(s.token, latest.id, cash('100.00'))
+  const dayText = (day: string) => `${Number(day.slice(5, 7))}月${Number(day.slice(8))}日`
+
+  await loginOwner(page, `/customers/${s.customer.id}`)
+  const last = page.getByTestId('customer-last')
+  const visits = last.getByTestId('customer-visit')
+  const open = last.getByTestId('customer-open-visit')
+  await expect(visits).toHaveCount(2)
+  await expect(visits.nth(0)).toHaveAttribute('aria-pressed', 'true')
+  await expect(open).toContainText(dayText(today))
+  await visits.nth(1).click()
+  await expect(visits.nth(1)).toHaveAttribute('aria-pressed', 'true')
+  await expectTexts(open, dayText(addDays(today, -1)), s.item.name)
+  await expect(open.getByRole('link', { name: '按此开单' })).toHaveAttribute('href', new RegExp(`items=${s.item.id}$`))
 })

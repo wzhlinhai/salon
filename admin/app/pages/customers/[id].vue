@@ -57,7 +57,7 @@ const sourceItems = computed(() => [
 ])
 const detailGuard = useRequestGuard()
 
-// withHistory=false：只改了顾客资料（记住的事、负责人），做过的头发不用重取，免得「上次」闪一下、「更早」退回第一页。
+// withHistory=false：只改了顾客资料（记住的事、负责人），做过的头发不用重取，免得「上次」闪一下、前面点开的那次退回最近一次。
 // 做过的头发等读到顾客再取：已合并的顾客，记录都转到了保留的那位，后端按不存在回 404。
 // 清了记录就欠一次重取：被后一次 load(false) 顶掉或断网，由当前这次在 finally 里还上，不会一直停在加载骨架。
 let historyOwed = false
@@ -215,7 +215,7 @@ async function loadOverview() {
   if (current() && data) overview.value = data.items.find(row => row.customer.id === props.id) ?? null
 }
 
-// 做过的头发：按单分组，第一张单是「上次」，其余是「更早」。
+// 做过的头发：按单分组，一次来店一个色块，新的在前；点一块，下面写那次做了什么。
 const HISTORY_PAGE = 20
 const historyAction = useGuardedAction()
 const historyItems = ref<HistoryItem[]>([])
@@ -249,7 +249,15 @@ const visits = computed(() => {
   for (const visit of list) visit.staff = [...new Set(visit.items.flatMap(item => item.staff.map(s => s.name)))].join('、')
   return list
 })
-const lastVisit = computed(() => visits.value[0] ?? null)
+const openVisitID = ref('')
+// 没点过、或点的那次不在名单里时，看最近一次。
+const openVisit = computed(() => visits.value.find(visit => visit.orderID === openVisitID.value) ?? visits.value[0] ?? null)
+
+function pickVisit(visit: Visit) {
+  if (visit === openVisit.value) return
+  openVisitID.value = visit.orderID
+  recordEditing.value = null
+}
 
 // 就地记配方：同一时间只开一处。从收银「记配方」「改配方」来时网址带 ?record=项目行，读到这一行就直接打开并滚过去。
 const recordEditing = ref<string | null>(null)
@@ -268,15 +276,17 @@ function recordSaved(item: HistoryItem, record: components['schemas']['ServiceRe
 }
 
 watch(() => [route.query.record, historyItems.value] as const, async ([target]) => {
-  if (typeof target !== 'string' || !historyItems.value.some(item => item.order_item_id === target)) return
+  const found = historyItems.value.find(item => item.order_item_id === target)
+  if (typeof target !== 'string' || !found) return
+  openVisitID.value = found.order_id
   recordEditing.value = target
   router.replace({ query: { ...route.query, record: undefined } })
   await nextTick()
   document.querySelector(`[data-record-form="${target}"]`)?.scrollIntoView({ block: 'center' })
 })
 const feedbackNames: Record<string, string> = { satisfied: '满意', neutral: '一般', unsatisfied: '不满意' }
-const againLink = computed(() => lastVisit.value
-  ? `/cashier?open=customer&customer=${props.id}&items=${[...new Set(lastVisit.value.items.map(item => item.item.id))].join(',')}`
+const againLink = computed(() => openVisit.value
+  ? `/cashier?open=customer&customer=${props.id}&items=${[...new Set(openVisit.value.items.map(item => item.item.id))].join(',')}`
   : '')
 
 // 已结订单按单计数，平均间隔按不同营业日算。
@@ -617,7 +627,7 @@ onBeforeUnmount(() => {
           </div>
           <div v-if="!customer.merged_into" class="flex items-center gap-2">
             <PrimaryAction>
-              <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`" :color="lastVisit && !onPhone ? 'neutral' : 'primary'" :variant="lastVisit && !onPhone ? 'ghost' : 'solid'" icon="i-lucide-plus">开单</UButton>
+              <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`" :color="openVisit && !onPhone ? 'neutral' : 'primary'" :variant="openVisit && !onPhone ? 'ghost' : 'solid'" icon="i-lucide-plus">开单</UButton>
             </PrimaryAction>
             <UDropdownMenu v-if="moreItems.length" :items="moreItems" :content="{ align: 'end' }">
               <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="顾客操作" />
@@ -635,47 +645,51 @@ onBeforeUnmount(() => {
           <div class="min-w-0 space-y-8">
             <template v-if="!customer.merged_into">
               <section data-testid="customer-last">
-                <h2 class="sec mt-0!">最近服务</h2>
+                <h2 class="sec mt-0!">做过的项目</h2>
                 <ListSkeleton v-if="historyLoading && !visits.length" :rows="2" />
-                <EmptyState v-else-if="!lastVisit" title="还没有服务记录" />
-                <div v-else class="box space-y-3">
-                  <p class="text-meta text-muted tabular-nums">{{ shortDate(lastVisit.date) }} · {{ weekdayOf(lastVisit.date) }}<template v-if="lastVisit.staff"> · {{ lastVisit.staff }}</template></p>
-                  <p class="figure flex items-center gap-2"><ItemMark :ids="lastVisit.items.map(item => item.item.id)" />{{ lastVisit.items.map(item => item.item.name).join(' · ') }}</p>
-                  <div v-for="item in lastVisit.items" :key="item.order_item_id" class="space-y-2" :data-record-item="item.order_item_id">
-                    <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
-                    <template v-else>
-                      <div v-if="item.record?.formula" class="rounded-card bg-tag-gray px-3 py-2 text-sm">
-                        <p class="text-meta text-toned">{{ item.item.name }} · {{ isFormulaService(item) ? '配方' : '发型/记录' }}</p>
-                        <p class="whitespace-pre-wrap tabular-nums">{{ item.record.formula }}</p>
+                <EmptyState v-else-if="!openVisit" title="还没有服务记录" />
+                <template v-else>
+                  <!-- 一次来店一块，新的在左边；多了往右滑。只来过一次就不用挑，直接写在下面。 -->
+                  <div v-if="visits.length > 1" class="-mx-3 mb-6 flex gap-1 overflow-x-auto p-1" role="group" aria-label="来店日期">
+                    <button
+                      v-for="visit in visits"
+                      :key="visit.orderID"
+                      type="button"
+                      data-testid="customer-visit"
+                      class="flex w-24 shrink-0 flex-col items-start gap-1 rounded-card p-2 text-start transition-colors focus-visible:outline-2 focus-visible:outline-primary"
+                      :class="visit === openVisit ? 'bg-picked' : 'hover:bg-hover'"
+                      :aria-pressed="visit === openVisit"
+                      :title="visit.items.map(item => item.item.name).join(' · ')"
+                      @click="pickVisit(visit)"
+                    >
+                      <ItemMark :ids="visit.items.map(item => item.item.id)" :scale="3" />
+                      <span class="text-meta tabular-nums" :class="visit === openVisit ? 'font-semibold text-picked-text' : 'text-default'">{{ shortDate(visit.date) }}</span>
+                      <span class="w-full truncate text-xs text-muted">{{ visit.items.map(item => item.item.name).join(' · ') }}</span>
+                    </button>
+                    <UButton v-if="historyHasMore" :loading="historyLoading" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-right" class="shrink-0 self-center" @click="fetchHistory(historyItems.length)">加载更多</UButton>
+                  </div>
+                  <div class="space-y-4" data-testid="customer-open-visit">
+                    <div class="flex flex-wrap items-start gap-x-4 gap-y-2">
+                      <div class="min-w-0 flex-1 basis-60 space-y-1">
+                        <p class="text-meta text-muted tabular-nums">{{ shortDate(openVisit.date) }} · {{ weekdayOf(openVisit.date) }}<template v-if="openVisit.staff"> · {{ openVisit.staff }}</template></p>
+                        <p class="figure flex items-center gap-2"><ItemMark v-if="visits.length === 1" :ids="openVisit.items.map(item => item.item.id)" :scale="1.5" />{{ openVisit.items.map(item => item.item.name).join(' · ') }}</p>
                       </div>
-                      <p v-if="item.record?.result" class="text-sm"><span class="me-2 text-meta text-muted">效果</span>{{ item.record.result }}</p>
-                      <p v-if="item.record?.feedback" class="text-sm"><span class="me-2 text-meta text-muted">顾客评价</span>{{ feedbackNames[item.record.feedback] }}</p>
-                      <UButton size="xs" color="neutral" variant="ghost" class="-ms-2" @click="recordEditing = item.order_item_id">{{ recordLabel(item) }}</UButton>
-                    </template>
-                  </div>
-                  <div v-if="can('order.create')" class="flex justify-end">
-                    <UButton :to="againLink" :color="onPhone ? 'neutral' : 'primary'" :variant="onPhone ? 'ghost' : 'solid'" icon="i-lucide-plus">按此开单</UButton>
-                  </div>
-                </div>
-              </section>
-              <section v-if="visits.length > 1" data-testid="customer-earlier">
-                <h2 class="sec">更早</h2>
-                <div class="divide-y divide-default">
-                  <div v-for="visit in visits.slice(1)" :key="visit.orderID" data-testid="customer-visit" class="group/row grid grid-cols-[5rem_minmax(0,1fr)] gap-3 py-2 text-sm">
-                    <span class="text-meta text-muted tabular-nums">{{ shortDate(visit.date) }}</span>
-                    <div class="min-w-0 space-y-1">
-                      <p class="flex items-center gap-2"><ItemMark :ids="visit.items.map(item => item.item.id)" /><span>{{ visit.items.map(item => item.item.name).join(' · ') }}<span v-if="visit.staff" class="text-muted"> · {{ visit.staff }}</span></span></p>
-                      <p v-for="item in visit.items.filter(i => i.record?.formula)" :key="item.order_item_id" class="truncate text-meta text-muted" :title="item.record!.formula!">{{ isFormulaService(item) ? '配方' : '记录' }} {{ item.record!.formula }}</p>
-                      <template v-for="item in visit.items" :key="item.order_item_id">
-                        <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" class="mt-2" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
+                      <UButton v-if="can('order.create')" :to="againLink" :color="onPhone ? 'neutral' : 'primary'" :variant="onPhone ? 'ghost' : 'solid'" icon="i-lucide-plus" :class="onPhone && '-ms-3'">按此开单</UButton>
+                    </div>
+                    <div v-for="item in openVisit.items" :key="item.order_item_id" class="space-y-2" :data-record-item="item.order_item_id">
+                      <CustomerServiceRecord v-if="recordEditing === item.order_item_id" :item="item" @saved="recordSaved(item, $event)" @cancel="recordEditing = null" />
+                      <template v-else>
+                        <div v-if="item.record?.formula" class="text-sm">
+                          <p class="text-meta text-muted">{{ item.item.name }} · {{ isFormulaService(item) ? '配方' : '发型/记录' }}</p>
+                          <p class="mt-1 text-base whitespace-pre-wrap tabular-nums">{{ item.record.formula }}</p>
+                        </div>
+                        <p v-if="item.record?.result" class="text-sm"><span class="me-2 text-meta text-muted">效果</span>{{ item.record.result }}</p>
+                        <p v-if="item.record?.feedback" class="text-sm"><span class="me-2 text-meta text-muted">顾客评价</span>{{ feedbackNames[item.record.feedback] }}</p>
+                        <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" class="-ms-2" @click="recordEditing = item.order_item_id">{{ recordLabel(item) }}</UButton>
                       </template>
-                      <div class="flex flex-wrap gap-x-1 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100">
-                        <UButton v-for="item in visit.items.filter(i => recordEditing !== i.order_item_id)" :key="item.order_item_id" size="xs" color="neutral" variant="ghost" class="-ms-2" :aria-label="`${shortDate(visit.date)} ${recordLabel(item)}`" @click="recordEditing = item.order_item_id">{{ recordLabel(item) }}</UButton>
-                      </div>
                     </div>
                   </div>
-                </div>
-                <UButton v-if="historyHasMore" :loading="historyLoading" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" @click="fetchHistory(historyItems.length)">加载更多</UButton>
+                </template>
               </section>
             </template>
           </div>

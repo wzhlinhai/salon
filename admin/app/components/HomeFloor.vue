@@ -72,11 +72,7 @@ function status(turn: Turn): StaffStatus {
 </script>
 
 <template>
-  <section v-if="rotation && turns.length" data-testid="home-floor" class="min-w-0">
-    <header class="mb-2 flex items-baseline gap-2">
-      <h2 class="text-base font-semibold">在岗</h2>
-      <NuxtLink :to="`/rotation?queue=${rotation.queue.id}`" class="tap-area inline-flex items-center text-meta text-muted hover:text-default">轮牌顺序</NuxtLink>
-    </header>
+  <HomeWidget v-if="rotation && turns.length" title="在岗" :to="`/rotation?queue=${rotation.queue.id}`" link-label="轮牌顺序" data-testid="home-floor">
     <ul class="divide-y divide-default">
       <li
         v-for="turn in turns"
@@ -88,5 +84,5 @@ function status(turn: Turn): StaffStatus {
         <span class="ms-auto shrink-0 tabular-nums"><StaffStatusLabel :status="status(turn)" /></span>
       </li>
     </ul>
-  </section>
+  </HomeWidget>
 </template>

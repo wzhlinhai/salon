@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import type { DropdownMenuItem } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
 // 首页的「今日回访」：门店 AI 每天早上挑出卡里还有余量、或好久没来的顾客，交给负责的员工，每位附一句话术。
-// 员工复制话术发给顾客，发完点「已回访」再选顾客的反应，不打算联系点「跳过」；处理过的收起来，只在标题旁计数。
+// 员工复制话术发给顾客，发完点「已回访」再选顾客的反应，不打算联系的在 ··· 里点「跳过」；处理过的收起来，只在标题旁计数。
 // 今天没有分到回访时整块不出。
 type MyRevisit = components['schemas']['MyRevisit']
 type Mark = 'done' | 'skipped'
@@ -48,6 +49,12 @@ onDataChanged(['appointments'], () => {
 function helpBook(item: MyRevisit) {
   aiInput.value = `预约：${item.customer_name} `
   aiOpen.value = true
+}
+
+// 常用的「复制话术」「已回访」露在外面，其余收进 ···。
+function moreActions(item: MyRevisit): DropdownMenuItem[] {
+  const skip = { label: '跳过', icon: 'i-lucide-skip-forward', onSelect: () => void mark(item, 'skipped') }
+  return can('booking.manage') ? [{ label: '帮约', icon: 'i-lucide-calendar-plus', onSelect: () => helpBook(item) }, skip] : [skip]
 }
 
 const open = computed(() => items.value.filter(item => item.status === 'open'))
@@ -97,15 +104,11 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
 </script>
 
 <template>
-  <section v-if="items.length" data-testid="home-revisits" class="min-w-0">
-    <header class="mb-2 flex items-baseline gap-2">
-      <h2 class="text-base font-semibold">今日回访</h2>
-      <span v-if="open.length" class="text-meta text-dimmed tabular-nums">{{ open.length }}</span>
-      <span v-if="handled" class="ms-auto text-meta text-dimmed tabular-nums">已处理 {{ handled }}</span>
-    </header>
+  <HomeWidget v-if="items.length" title="今日回访" :count="open.length" data-testid="home-revisits">
+    <template v-if="handled" #aside>已处理 {{ handled }}</template>
     <EmptyState v-if="!open.length" title="今天的回访都处理完了" />
-    <ul v-else class="flex flex-col gap-2">
-      <li v-for="item in open" :key="item.id" class="rounded-card bg-elevated px-4 py-3" :data-revisit="item.id">
+    <ul v-else class="divide-y divide-default">
+      <li v-for="item in open" :key="item.id" class="py-3" :data-revisit="item.id">
         <p class="flex flex-wrap items-baseline gap-x-2 text-sm">
           <NuxtLink :to="`/customers/${item.customer_id}`" class="tap-area font-medium underline-offset-4 hover:underline">{{ item.customer_name }}</NuxtLink>
           <span class="text-meta text-muted tabular-nums">{{ fact(item) }}</span>
@@ -114,7 +117,7 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
           <AiMark class="mt-0.5 size-4 shrink-0" />
           <span class="min-w-0" data-testid="revisit-script">{{ item.script }}</span>
         </p>
-        <div class="mt-2 flex flex-wrap items-center gap-1">
+        <div class="-ms-2 mt-1 flex items-center gap-1">
           <UButton
             size="sm"
             color="neutral"
@@ -124,20 +127,11 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
           >
             {{ copied === item.id ? '已复制' : '复制话术' }}
           </UButton>
-          <UButton
-            v-if="can('booking.manage')"
-            size="sm"
-            color="neutral"
-            variant="ghost"
-            icon="i-lucide-calendar-plus"
-            data-testid="revisit-book"
-            @click="helpBook(item)"
-          >
-            帮约
-          </UButton>
           <template v-if="choosing !== item.id">
-            <UButton class="ms-auto" size="sm" color="neutral" variant="ghost" icon="i-lucide-skip-forward" :disabled="!!marking[item.id]" :loading="marking[item.id] === 'skipped'" @click="mark(item, 'skipped')">跳过</UButton>
             <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-check" :disabled="!!marking[item.id]" @click="choosing = item.id">已回访</UButton>
+            <UDropdownMenu :items="moreActions(item)" :content="{ align: 'end' }">
+              <UButton class="ms-auto" size="sm" color="neutral" variant="ghost" icon="i-lucide-ellipsis" :aria-label="`${item.customer_name} 的回访操作`" :loading="marking[item.id] === 'skipped'" :disabled="!!marking[item.id]" />
+            </UDropdownMenu>
           </template>
         </div>
         <div v-if="choosing === item.id" class="mt-2 flex flex-wrap items-center gap-1" data-testid="revisit-reactions">
@@ -157,5 +151,5 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
         </div>
       </li>
     </ul>
-  </section>
+  </HomeWidget>
 </template>

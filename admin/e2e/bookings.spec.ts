@@ -235,7 +235,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   await expect(endInput).toHaveValue('25:00')
   await endInput.fill(end)
   await expect(booking.getByText('写成 14:30 这样的钟点')).toBeHidden()
-  // 新建的项目不在常用胶囊里，要先搜出来；项目少到全摆出来时没有搜索框。
+  // 新建的项目不在常用的几个里，要先搜出来；项目少到全摆出来时没有搜索框。
   const itemSearch = booking.getByLabel('搜索项目', { exact: true })
   if (await itemSearch.isVisible()) await itemSearch.fill(item.name)
   await booking.getByRole('checkbox', { name: item.name }).click()

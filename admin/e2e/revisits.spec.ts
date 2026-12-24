@@ -9,6 +9,12 @@ const ids = {
   stored: '00000000-0000-4000-8000-000000000003'
 }
 
+// 「帮约」「跳过」收在这条的 ··· 里。
+async function more(page: Page, name: string, action: string) {
+  await page.getByRole('button', { name: `${name} 的回访操作` }).click()
+  await page.getByRole('menuitem', { name: action }).click()
+}
+
 function revisits() {
   return [
     { id: ids.card, customer_id: '00000000-0000-4000-8000-0000000000c1', customer_name: '王女士', reason: 'card_balance', script: '王女士，您卡里还有 3 次护理，这周来做一次吧？', status: 'open', days_since_last_visit: 20, remaining_count: 3, remaining_amount: null },
@@ -58,7 +64,7 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
   await expect(card.locator('[data-revisit]')).toHaveCount(2)
   await expect(card).toContainText('已处理 1')
 
-  await card.locator(`[data-revisit="${ids.lapsed}"]`).getByRole('button', { name: '跳过' }).click()
+  await more(page, '李先生', '跳过')
   const stored = card.locator(`[data-revisit="${ids.stored}"]`)
   await stored.getByRole('button', { name: '已回访' }).click()
   await stored.getByRole('button', { name: '未接通' }).click()
@@ -82,7 +88,7 @@ test('别处已经处理过的回访：提示原因，照服务端收起来', as
 
   await loginOwner(page, '/?view=list')
   const card = page.getByTestId('home-revisits')
-  await card.locator(`[data-revisit="${ids.card}"]`).getByRole('button', { name: '跳过' }).click()
+  await more(page, '王女士', '跳过')
   await expect(page.getByText('这条回访已经处理过', { exact: true })).toBeVisible()
   await expect(card.locator(`[data-revisit="${ids.card}"]`)).toHaveCount(0)
   await expect(card).toContainText('已处理 1')

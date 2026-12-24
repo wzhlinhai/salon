@@ -221,3 +221,21 @@ test('日结已保存但详情没读到，重试只核对，不重复日结也�
   await expect(page.getByRole('button', { name: '提前封账…', exact: true })).toBeVisible()
   expect(writes).toEqual(['close_day'])
 })
+
+test('没日结的日子只写还有几天，点开才列出来，点一天跳过去', async ({ page }) => {
+  const today = await getBusinessDate(await ownerToken())
+  const days = [-5, -4, -3, -2].map(offset => addDays(today, offset))
+  await page.route('**/api/ops/list_day_closes', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), items: [], business_days: days, sealed_through: null } })
+  })
+  await loginOwner(page, '/closing')
+  const pending = page.getByTestId('pending-days')
+  const target = pending.getByRole('button', { name: days[0]!.slice(5), exact: true })
+  await expect(pending).toContainText('还有 4 天没日结')
+  await expect(target).toBeHidden()
+  await pending.getByText('还有 4 天没日结').click()
+  await target.click()
+  await expect(page).toHaveURL(new RegExp(`date=${days[0]}`))
+  await expect(pending).toContainText('还有 3 天没日结')
+})

@@ -29,6 +29,7 @@ const date = ref('')
 const sealedThrough = ref<string | null>(null)
 const autoSeal = ref<AutoSeal | null>(null)
 const pendingDays = ref<string[]>([])
+const otherPending = computed(() => pendingDays.value.filter(day => day !== date.value))
 const business = ref(false)
 const preview = ref<SystemFigures | null>(null)
 const detail = ref<DayCloseDetail | null>(null)
@@ -423,10 +424,13 @@ function saveUnseal() {
         <span v-if="date === yesterday" data-testid="today-later">今天（{{ shortDate(today) }}）的账，营业日结束后再来日结</span>
         <button v-if="sealedThrough && sealedThrough !== date && can('closing.unseal')" type="button" class="inline-flex items-center hover:underline" :disabled="busy" @click="go(sealedThrough)">去 {{ sealedThrough.slice(5) }} 撤销封账<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></button>
         <UButton v-if="canUnseal" size="xs" color="neutral" variant="ghost" @click="openUnseal">撤销封账…</UButton>
-        <span v-if="pendingDays.filter(d => d !== date).length" data-testid="pending-days">
-          还没日结：
-          <template v-for="(d, i) in pendingDays.filter(x => x !== date)" :key="d">{{ i ? '、' : '' }}<button type="button" class="hover:underline" :disabled="busy" @click="go(d)">{{ d.slice(5) }}</button></template>
-        </span>
+        <!-- 只写还有几天，点开才列日子：一个月没结时手机上要占半屏。 -->
+        <details v-if="otherPending.length" class="group open:basis-full" data-testid="pending-days">
+          <summary class="tap-area inline-flex cursor-pointer list-none items-center hover:underline [&::-webkit-details-marker]:hidden">还有 {{ otherPending.length }} 天没日结<UIcon name="i-lucide-chevron-right" class="size-4 transition-transform group-open:rotate-90" aria-hidden="true" /></summary>
+          <div class="-mx-2 mt-1 flex flex-wrap">
+            <UButton v-for="d in otherPending" :key="d" size="sm" color="neutral" variant="ghost" class="tabular-nums" :disabled="busy" @click="go(d)">{{ d.slice(5) }}</UButton>
+          </div>
+        </details>
       </div>
 
       <section>

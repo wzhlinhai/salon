@@ -30,7 +30,7 @@ async function confirmDialog(page: Page, name: string, button: string, opts: { t
 }
 
 async function openShifts(page: Page) {
-  await page.getByRole('tab', { name: '班次', exact: true }).click()
+  await page.getByRole('button', { name: '班次', exact: true }).click()
   await expect(page.getByTestId('shifts-table')).toBeVisible()
 }
 
@@ -190,14 +190,14 @@ test('迟到按班次的上班时间计算', async ({ page }) => {
   const shiftName = `全天${uniqueSuffix()}`
   await openShifts(page)
   await createShift(page, shiftName, '00:00', '23:59')
-  await page.getByRole('tab', { name: '月度考勤', exact: true }).click()
+  await page.getByRole('button', { name: '月度考勤', exact: true }).click()
   // 上海时区 00:01 在午夜后的前两分钟可能还是未来；这个用例假定不在那两分钟内运行。
   await addPunch(page, staff.name, today, '00:01', '早到打卡', shanghaiCalendarDate())
   const row = tableRow(page, 'attendance-table', staff.name)
   await expect(row.locator('td').nth(2)).toHaveText('')
   await openShifts(page)
   await assignShift(page, staff.name, `${shiftName} 00:00–23:59`, today, today)
-  await page.getByRole('tab', { name: '月度考勤', exact: true }).click()
+  await page.getByRole('button', { name: '月度考勤', exact: true }).click()
   await expect(row.locator('td').nth(2)).toHaveText('1 次 / 1 分钟')
   await row.click()
   await expect(page.getByTestId('attendance-detail').locator(`[data-testid="attendance-day"][data-date="${today}"]`)).toContainText('迟到 1 分钟')

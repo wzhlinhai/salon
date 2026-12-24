@@ -73,6 +73,8 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
   await expect(rows.filter({ hasText: customer.name })).toHaveCount(1)
   await expect(rows.filter({ hasText: '散客' })).toHaveCount(1)
   for (const row of await rows.all()) await expect(row).toHaveAttribute('data-state', 'serving')
+  // 单上做的项目写出来，散客也写。
+  for (const row of await rows.all()) await expect(row).toContainText(item.name)
   // 自己的首页写做到几点，不写自己的名字。
   await expect(rows.filter({ hasText: '散客' })).toContainText(/做到 \d{2}:\d{2}/)
   await expect(rows.filter({ hasText: '散客' })).not.toContainText(stylist.name)
