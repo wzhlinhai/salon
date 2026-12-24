@@ -1,7 +1,7 @@
 import { expect, test } from '@playwright/test'
 import { createRoleUser, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
 import { loginAs, loginOwner } from './fixtures/ui'
-import { api, uniqueSuffix } from './helpers'
+import { api, showMonth, uniqueSuffix } from './helpers'
 import { yuan } from '../app/utils/money'
 
 async function seed() {
@@ -34,7 +34,7 @@ test('团购对账显示核销分类并录入结算 @groupbuy-month', async ({ p
     unlinked_no_deal: number
   }>(token, 'get_groupbuy_month', { platform: 'meituan', month })
   await loginOwner(page, '/groupbuy-month')
-  await page.getByLabel('结算月').fill(month)
+  await showMonth(page, month)
   await expect(page.getByTestId('redeemed-count')).toHaveText(String(expected.redeemed_count))
   await expect(page.getByTestId('purchase-total')).toHaveText(yuan(expected.purchase_total))
   await expect(page.getByTestId('linked-open')).toContainText(`${expected.linked_open.count} 张`)

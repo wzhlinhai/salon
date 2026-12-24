@@ -52,11 +52,11 @@ function setTo(value: string) {
         <UPopover v-model:open="open" :content="{ align: 'start', sideOffset: 4 }">
           <button
             type="button"
-            class="inline-flex h-8 max-w-full items-center gap-2 rounded-md px-3 text-sm transition-colors hover:bg-hover data-[state=open]:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
+            class="inline-flex h-8 max-w-full items-center gap-2 rounded-md px-3 text-sm transition-colors max-sm:px-2 hover:bg-hover data-[state=open]:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
             aria-label="统计区间"
             data-testid="range-trigger"
           >
-            <UIcon name="i-lucide-calendar" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+            <UIcon name="i-lucide-calendar" class="size-4 shrink-0 text-muted max-sm:hidden" aria-hidden="true" />
             <span v-if="preset" class="font-medium">{{ preset }}</span>
             <span class="truncate tabular-nums" :class="preset ? 'text-muted' : 'font-medium'">{{ span }}</span>
             <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted" aria-hidden="true" />

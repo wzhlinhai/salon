@@ -11,7 +11,7 @@ const api = useApi()
 const toast = useToast()
 const { can } = useMe()
 const platformTabs: { key: Platform, label: string }[] = [{ key: 'meituan', label: '美团' }, { key: 'douyin', label: '抖音' }]
-const platform = ref<Platform>('meituan')
+const platform = useQueryChoice<Platform>('platform', platformTabs.map(t => t.key), 'meituan')
 const month = ref('')
 const data = ref<GroupbuyMonth | null>(null)
 
@@ -77,14 +77,14 @@ async function saveSettlement() {
 <template>
   <div class="space-y-4">
     <PageActions>
-      <DateInput v-model="month" month variant="ghost" aria-label="结算月" class="w-36" />
+      <MonthPicker v-model="month" label="结算月" />
       <PrimaryAction>
         <UButton v-if="can('closing.daily')" @click="openSettlement">录入结算</UButton>
       </PrimaryAction>
     </PageActions>
     <ViewTabs v-model="platform" :items="platformTabs" label="平台" />
 
-    <LoadError v-if="loadError" :title="`${month} 的对账加载失败`" :hint="loadError" @retry="load()" />
+    <LoadError v-if="loadError" :title="`${monthLabel(month)}的对账加载失败`" :hint="loadError" @retry="load()" />
     <EmptyState v-else-if="empty" :title="`这个月${platformTabs.find(p => p.key === platform)?.label}没有核销的券`" hint="也还没录入结算" />
     <template v-else-if="data">
       <!-- 左边灰字属性名，右边值，一行 34px。 -->

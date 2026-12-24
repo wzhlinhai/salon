@@ -11,7 +11,7 @@ type Row = components['schemas']['ItemReportRow']
 type Kind = 'all' | Row['item_kind']
 
 const api = useApi()
-const { today, range, report, loading, failed, retry } = useDayReport<ItemReport>((from, to) => api.POST('/api/ops/get_item_report', { body: { from, to } }))
+const { today, range, report, loading, pending, failed, retry } = useDayReport<ItemReport>((from, to) => api.POST('/api/ops/get_item_report', { body: { from, to } }))
 
 const { kinds: itemKinds } = useItemKinds()
 const kind = ref<Kind>('all')
@@ -74,6 +74,7 @@ const mix = computed(() => moneyByKind(rows.value, itemKinds.value).map(part => 
     </div>
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
+    <ListSkeleton v-else-if="pending" />
 
     <template v-if="report && totals">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />

@@ -156,6 +156,7 @@ body {
   h2 {
     font-family: var(--font-display);
     font-weight: 700;
+    overflow-wrap: break-word;
   }
 }
 
@@ -341,6 +342,18 @@ input[type="tel"] {
 /* 正文里的单独操作链接在桌面也留够 24px 命中高度，触屏下再由 ::after 扩到 44px。 */
 .tap-area {
   min-height: 24px;
+}
+/* 开关画出来只有 16–20px 高：外观不变，用一层看不见的点击区补到 24px。 */
+button[role="switch"] {
+  position: relative;
+}
+button[role="switch"]::after {
+  content: "";
+  position: absolute;
+  inset: 50% auto auto 50%;
+  width: 100%;
+  height: max(100%, 24px);
+  transform: translate(-50%, -50%);
 }
 
 /* 店里常用平板和触屏电脑，主要操作区域至少 44px。 */

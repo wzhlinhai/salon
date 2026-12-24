@@ -21,8 +21,8 @@ const total = ref(0)
 const segments = ref<Segments | null>(null)
 const staff = ref<components['schemas']['StaffOption'][]>([])
 const query = ref('')
-const segment = ref<SegmentKey>('all')
-const sort = ref<SortKey>('last_visit')
+const segment = useQueryChoice<SegmentKey>('segment', ['all', 'today', 'due', 'balance', 'new', 'sleeping'], 'all')
+const sort = ref<SortKey>(segment.value === 'due' ? 'overdue' : 'last_visit')
 const responsible = ref(NONE)
 const offset = ref(0)
 const selected = ref<string[]>([])
@@ -388,7 +388,7 @@ async function handover() {
             aria-label="搜索顾客"
             aria-description="可输入姓名、手机号或后四位"
             :placeholder="compact ? '姓名或手机尾号' : query || searchFocused ? '手机号、后四位或姓名' : '搜索顾客'"
-            :class="compact ? 'min-w-0 flex-1' : query ? 'w-56 transition-[width]' : 'w-40 transition-[width] focus-within:w-56'"
+            :class="compact ? 'min-w-0 flex-1' : 'w-56'"
             @focus="searchFocused = true"
             @blur="searchFocused = false"
             @keydown.enter="!isImeKey($event) && search()"
@@ -439,7 +439,7 @@ async function handover() {
             </span>
             <div class="min-w-0 flex-1">
               <p class="flex flex-wrap items-center gap-2">
-                <button type="button" class="min-w-0 text-start font-medium break-all hover:underline" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
+                <button type="button" class="tap-area min-w-0 text-start font-medium break-all hover:underline" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
                 <span v-for="label in row.customer.active_safety_labels" :key="label.id" class="tag bg-tag-red">{{ labelNames[label.kind] || '安全标签' }}</span>
               </p>
               <div class="mt-0.5 flex flex-col gap-0.5 text-meta text-muted sm:block sm:truncate" :title="rowTitle(row)">

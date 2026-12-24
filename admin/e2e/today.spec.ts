@@ -1,9 +1,21 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { checkoutOrder, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
 import { loginOwner, payWith, stubPrint } from './fixtures/ui'
 import { api, cash } from './helpers'
 
 // 今天的色块、一位客人、这个月：三个铺满的画面。库里可能还有别的用例的客人，所以都按本用例的顾客名找。
+
+// 库里有别的用例的单和预约：读回来的清单一律换成空的。
+async function noGuests(page: Page) {
+  for (const op of ['list_orders', 'list_open_orders', 'list_appointments', 'list_walk_ins']) {
+    await page.route(`**/api/ops/${op}`, async (route) => {
+      const response = await route.fetch()
+      const json = await response.json()
+      for (const key of Object.keys(json)) if (Array.isArray(json[key])) json[key] = []
+      await route.fulfill({ response, json })
+    })
+  }
+}
 
 test('今天：点一位客人铺满全屏，就地收款，收完回到今天、色块变成已结', async ({ page }) => {
   const shop = await seedShop('今天', { price: '88.00' })
@@ -97,15 +109,7 @@ test('今天：没人约也没人来时，画布上写明白并给去预约的�
   const { token, staff, position } = await seedShop('空档')
   // 首页只给选了岗位的员工画列。
   await api(token, 'update_staff', { staff_id: staff.id, name: staff.name, number: staff.name.slice('发型师'.length), position_id: position.id })
-  // 库里有别的用例的单和预约，读回来的清单一律换成空的。
-  for (const op of ['list_orders', 'list_open_orders', 'list_appointments', 'list_walk_ins']) {
-    await page.route(`**/api/ops/${op}`, async (route) => {
-      const response = await route.fetch()
-      const json = await response.json()
-      for (const key of Object.keys(json)) if (Array.isArray(json[key])) json[key] = []
-      await route.fulfill({ response, json })
-    })
-  }
+  await noGuests(page)
   await loginOwner(page, '/?view=blocks')
   const empty = page.getByTestId('day-canvas').locator('..').getByTestId('empty-state')
   await expect(empty).toContainText('今天还没有预约，也没有客人在店')
@@ -128,18 +132,36 @@ test('今天：没人约也没人来时，画布上写明白并给去预约的�
   await expect(empty).toContainText('今天还没有预约，也没有客人在店')
 })
 
+test('今天：发型师多到一屏放不下时写「还有几位」，点了滚过去，看到最后一位就不写了', async ({ page }) => {
+  const { token, staff, position } = await seedShop('人多')
+  await api(token, 'update_staff', { staff_id: staff.id, name: staff.name, number: staff.name.slice('发型师'.length), position_id: position.id })
+  await page.route('**/api/ops/get_staff_floor', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    const one = json.staff.find((s: { staff: { id: string } }) => s.staff.id === staff.id)
+    await route.fulfill({ response, json: { ...json, staff: Array.from({ length: 12 }, (_, i) => ({ ...one, staff: { id: `many-${i}`, name: `第${i + 1}位` } })) } })
+  })
+  await noGuests(page)
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await loginOwner(page, '/?view=blocks')
+  const more = page.getByTestId('day-more')
+  const last = page.getByTestId('day-heads').getByRole('heading', { name: '第12位', exact: true })
+  await expect(more).toHaveText(/^还有 \d+ 位$/)
+  await expect(last).not.toBeInViewport()
+  for (let i = 0; i < 5 && await more.count(); i++) {
+    const before = await more.textContent()
+    await more.click()
+    await expect(more.filter({ hasText: before! })).toHaveCount(0)
+  }
+  await expect(more).toHaveCount(0)
+  await expect(last).toBeInViewport()
+})
+
 test('今天：刚过整点、画布又从这个整点画起时，大时钟整个露在人名条下面，也不和钟点叠在一起', async ({ page }) => {
   await loginOwner(page)
   const day = await getBusinessDate(await ownerToken())
-  // 开门前一小时画布从现在这个整点画起；清单换成空的，不受库里别的单影响。
-  for (const op of ['list_orders', 'list_open_orders', 'list_appointments', 'list_walk_ins']) {
-    await page.route(`**/api/ops/${op}`, async (route) => {
-      const response = await route.fetch()
-      const json = await response.json()
-      for (const key of Object.keys(json)) if (Array.isArray(json[key])) json[key] = []
-      await route.fulfill({ response, json })
-    })
-  }
+  // 开门前一小时画布从现在这个整点画起。
+  await noGuests(page)
   for (const time of ['07:00', '07:07', '07:16', '07:18', '07:40']) {
     await page.clock.setFixedTime(new Date(`${day}T${time}:00+08:00`))
     await page.goto('/?view=blocks')

@@ -155,9 +155,9 @@ async function saveReject() {
       <li v-for="step in steps" :key="step.seq" data-testid="draft-step" class="flex gap-2">
         <span class="w-4 shrink-0 text-dimmed tabular-nums">{{ step.seq }}</span>
         <div class="min-w-0 flex-1 space-y-1">
-          <p class="flex items-baseline gap-2">
+          <p class="flex flex-wrap items-baseline gap-x-2">
             <span data-testid="draft-step-title" class="min-w-0 text-pretty text-default">{{ step.title }}</span>
-            <span v-if="step.detail" class="min-w-0 truncate text-muted">{{ step.detail }}</span>
+            <span v-if="step.detail" class="min-w-0 text-pretty text-muted">{{ step.detail }}</span>
             <span v-if="step.highRisk" data-testid="draft-step-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
             <UIcon v-if="step.done" name="i-lucide-check" class="ms-auto size-3.5 shrink-0 self-center text-muted" aria-label="已办成" />
           </p>

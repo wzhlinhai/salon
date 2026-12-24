@@ -156,7 +156,7 @@ async function save() {
   )
 }
 
-const kindFilter = ref<'all' | 'stored_value' | 'count' | 'package'>('all')
+const kindFilter = useQueryChoice('kind', ['all', 'stored_value', 'count', 'package'], 'all')
 const search = ref('')
 const filterTabs = computed(() => [
   { key: 'all' as const, label: '全部', count: items.value.length || undefined },
@@ -246,7 +246,7 @@ async function saveRule() {
               <span class="min-w-40 flex-1">名称</span>
               <span class="w-24">折扣</span>
               <span class="w-36">有效期</span>
-              <span class="w-12" />
+              <span class="w-20 shrink-0" />
             </div>
             <div
               v-for="item in shownItems"
@@ -257,7 +257,7 @@ async function saveRule() {
               @click="edit(item)"
             >
               <div class="flex min-w-40 flex-1 items-center gap-2">
-                <button type="button" class="text-start font-medium hover:underline" @click.stop="edit(item)">{{ item.name }}</button>
+                <button type="button" class="tap-area text-start font-medium hover:underline" @click.stop="edit(item)">{{ item.name }}</button>
                 <span class="tag bg-tag-gray">{{ kindItems.find(k => k.value === item.kind)?.label }}</span>
                 <span v-if="!item.active" class="tag bg-tag-gray">停用</span>
               </div>

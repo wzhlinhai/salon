@@ -64,10 +64,14 @@ test('手机底栏五格等宽，店面的五页一屏放得下，靠后的页�
 
   await tabs.filter({ hasText: '生意' }).click()
   await expect(page).toHaveURL(/\/reports$/)
+  // 右边还有页时末尾淡出，滚到最后一页就不淡。
+  const fade = () => page.getByTestId('page-nav').evaluate(el => getComputedStyle(el).getPropertyValue('--strip-fade'))
+  await expect.poll(fade).toBe('24px')
   await page.goto('/payroll')
   const current = page.getByTestId('page-nav').locator('[aria-current="page"]')
   await expect(current).toHaveText('工资表')
   await expect(current).toBeInViewport({ ratio: 0.9 })
+  await expect.poll(fade).toBe('0px')
   // 整页不横着滚。
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })

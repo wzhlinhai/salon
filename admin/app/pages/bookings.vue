@@ -879,7 +879,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       </div>
       <DayPicker v-if="day" v-model="day" :title="dayTitle" label="营业日" data-testid="booking-day-title" />
       <p class="flex items-center gap-2 text-meta text-muted tabular-nums sm:ms-1" :class="dayEmpty && 'max-sm:hidden'" data-testid="booking-day-summary">
-        <template v-if="!dayError">{{ daySummary }}</template>
+        <template v-if="appointments && !dayError">{{ daySummary }}</template>
         <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
       </p>
       <span v-if="!phone && !dayError && staffColumns.length > 1" class="text-meta text-dimmed tabular-nums" data-testid="booking-staff-count">共 {{ staffColumns.length }} 位员工</span>
@@ -915,8 +915,9 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 
     <LoadError v-if="optionsError" title="预约页加载失败" :hint="optionsError" @retry="loadOptions()" />
     <LoadError v-else-if="dayError" title="当日预约加载失败" :hint="dayError" @retry="loadDay()" />
+    <ListSkeleton v-else-if="!businessDate" :rows="8" />
     <template v-else-if="businessDate && phone">
-      <ListSkeleton v-if="loading && !appointments" :rows="5" />
+      <ListSkeleton v-if="!appointments" :rows="5" />
       <EmptyState v-else-if="!staffColumns.length" title="还没有在职员工" />
       <template v-else>
         <!-- empty-state-exempt: 下面还有空档可以点，这里只说一句这天没人约 -->

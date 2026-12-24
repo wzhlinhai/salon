@@ -9,7 +9,7 @@ type CardReport = components['schemas']['CardReport']
 type Row = components['schemas']['CardReportRow']
 
 const api = useApi()
-const { today, range, report, loading, failed, retry } = useDayReport<CardReport>((from, to) => api.POST('/api/ops/get_card_report', { body: { from, to } }))
+const { today, range, report, loading, pending, failed, retry } = useDayReport<CardReport>((from, to) => api.POST('/api/ops/get_card_report', { body: { from, to } }))
 
 // 卡类型的种类、折扣、停售：只用来写每行名字下面那句，取不到就只写名字。
 const types = ref(new Map<string, components['schemas']['CardType']>())
@@ -120,12 +120,13 @@ const brief = computed(() => {
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
+    <ListSkeleton v-else-if="pending" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section>
-        <h2 class="sec">按卡类型<span class="font-normal text-dimmed">收入 · 消耗 · 结余</span></h2>
+        <h2 class="sec">按卡类型</h2>
         <EmptyState v-if="!rows.length" title="还没有卡类型" />
         <EmptyState v-else-if="idle" title="这段时间没有卡的进出" />
         <template v-else>
@@ -135,12 +136,12 @@ const brief = computed(() => {
             </li>
           </ul>
           <div class="divide-y divide-default border-b border-default" data-testid="card-rows">
-            <div v-for="c in cardRows" :key="c.id" class="grid grid-cols-[9rem_minmax(0,1fr)_10rem] items-start gap-6 py-3" :data-card-row="c.name">
+            <div v-for="c in cardRows" :key="c.id" class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-6 gap-y-2 py-3 sm:grid-cols-[9rem_minmax(0,1fr)_10rem]" :data-card-row="c.name">
               <div class="min-w-0">
-                <p class="truncate">{{ c.name }}</p>
+                <p>{{ c.name }}</p>
                 <p v-if="c.meta" class="text-meta text-muted">{{ c.meta }}</p>
               </div>
-              <div class="pt-2">
+              <div class="order-last col-span-2 sm:order-none sm:col-span-1 sm:pt-2">
                 <div class="flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-tag-gray" aria-hidden="true">
                   <i v-for="seg in c.bar" :key="seg.key" :class="barColor[seg.key]" :style="{ flexGrow: Math.max(seg.value, 0), flexBasis: 0 }" />
                 </div>

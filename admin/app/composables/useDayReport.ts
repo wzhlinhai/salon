@@ -22,6 +22,9 @@ export function useRangeReport<T, P = undefined>(options: RangeReportOptions<T, 
   const failed = ref(false)
   const guard = useRequestGuard()
 
+  // 第一次的数还没到：营业日在读、范围刚定或请求在路上。页面据此画骨架，不留一片空白。
+  const pending = computed(() => !report.value && !failed.value && !(today.value && rangeProblem(range.value, dayOnly)))
+
   function fromQuery(): ReportRange | null {
     const { g, from, to } = route.query
     const granularity = !dayOnly && g === 'month' ? 'month' : 'day'
@@ -77,11 +80,12 @@ export function useRangeReport<T, P = undefined>(options: RangeReportOptions<T, 
   onMounted(start)
 
   watch(() => [range.value.granularity, range.value.from, range.value.to] as const, ([g, from, to]) => {
-    void router.replace({ query: dayOnly ? { from, to } : { g, from, to } })
+    // 网址里其余的参数（正在看哪一项）留着。
+    void router.replace({ query: { ...route.query, ...(dayOnly ? {} : { g }), from, to } })
     void load()
   })
 
-  return { today, range, report, previous, loading, failed, retry }
+  return { today, range, report, previous, loading, pending, failed, retry }
 }
 
 // 只按营业日查的报表页（员工业绩、项目、卡项、储值余额、新客来源、使用指标）简写。

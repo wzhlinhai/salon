@@ -7,7 +7,7 @@ type Schema = components['schemas']
 
 const api = useApi()
 const toast = useToast()
-const tab = ref<'monthly' | 'shifts'>('monthly')
+const tab = useQueryChoice('tab', ['monthly', 'shifts'], 'monthly')
 const tabs = [
   { key: 'monthly' as const, label: '月度考勤' },
   { key: 'shifts' as const, label: '班次' }
@@ -256,7 +256,7 @@ onMounted(start)
     <section v-else-if="tab === 'monthly'" class="space-y-4">
       <p class="text-sm text-muted">点一行看这个人每天的打卡</p>
       <PageActions>
-        <DateInput v-model="month" month variant="ghost" :max="currentMonth" aria-label="月份" class="w-36" />
+        <MonthPicker v-model="month" label="月份" :max="currentMonth" />
         <PrimaryAction>
           <UButton @click="openAddPunch()">补卡</UButton>
         </PrimaryAction>
@@ -277,12 +277,12 @@ onMounted(start)
               <span v-if="!row.original.active" class="text-muted">（离职）</span>
             </span>
           </template>
-          <!-- 0 次留空；外层 span 要一直在，插槽空了表格会改显示原始数字。 -->
-          <template #attendance_days-cell="{ row }"><span><template v-if="row.original.attendance_days">{{ row.original.attendance_days }}</template></span></template>
-          <template #late_count-cell="{ row }"><span class="text-ink-red"><template v-if="row.original.late_count">{{ row.original.late_count }} 次 / {{ row.original.late_minutes }} 分钟</template></span></template>
-          <template #early_count-cell="{ row }"><span class="text-ink-orange"><template v-if="row.original.early_count">{{ row.original.early_count }} 次 / {{ row.original.early_minutes }} 分钟</template></span></template>
-          <template #missing_count-cell="{ row }"><span class="text-ink-red"><template v-if="row.original.missing_count">{{ row.original.missing_count }} 次</template></span></template>
-          <template #approved_count-cell="{ row }"><span><template v-if="row.original.approved_count">{{ row.original.approved_count }} 次</template></span></template>
+          <!-- 0 写淡色「—」，和别的表一样。 -->
+          <template #attendance_days-cell="{ row }"><span v-if="row.original.attendance_days">{{ row.original.attendance_days }}</span><span v-else class="text-dimmed">—</span></template>
+          <template #late_count-cell="{ row }"><span v-if="row.original.late_count" class="text-ink-red">{{ row.original.late_count }} 次 / {{ row.original.late_minutes }} 分钟</span><span v-else class="text-dimmed">—</span></template>
+          <template #early_count-cell="{ row }"><span v-if="row.original.early_count" class="text-ink-orange">{{ row.original.early_count }} 次 / {{ row.original.early_minutes }} 分钟</span><span v-else class="text-dimmed">—</span></template>
+          <template #missing_count-cell="{ row }"><span v-if="row.original.missing_count" class="text-ink-red">{{ row.original.missing_count }} 次</span><span v-else class="text-dimmed">—</span></template>
+          <template #approved_count-cell="{ row }"><span v-if="row.original.approved_count">{{ row.original.approved_count }} 次</span><span v-else class="text-dimmed">—</span></template>
           <template #empty><EmptyState v-if="!summaryLoading" title="本月还没有考勤记录" /></template>
           <template #loading>
             <ListSkeleton />
@@ -336,6 +336,7 @@ onMounted(start)
               <div v-for="upcoming in row.original.upcoming" :key="`${upcoming.effective_from}:${upcoming.shift?.id ?? 'none'}`" class="text-sm">
                 {{ shortDate(upcoming.effective_from) }}起 {{ shiftText(upcoming.shift) }}
               </div>
+              <span v-if="!row.original.upcoming.length" class="text-dimmed">—</span>
             </template>
             <template #actions-cell="{ row }">
               <UButton v-if="row.original.active" size="sm" color="neutral" variant="ghost" icon="i-lucide-calendar" @click="askAssign(row.original)">指定班次</UButton>

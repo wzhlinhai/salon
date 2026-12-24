@@ -105,6 +105,7 @@ const rows = computed(() => summary.value
 <template>
   <div class="space-y-4">
     <LoadError v-if="failed && !summary" title="欠款加载失败" @retry="load" />
+    <ListSkeleton v-else-if="!summary" />
 
     <template v-if="summary">
       <ReportBrief :parts="brief" />

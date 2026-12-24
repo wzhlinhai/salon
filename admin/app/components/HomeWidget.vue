@@ -8,7 +8,7 @@ defineProps<{ title: string, count?: number, to?: string, linkLabel?: string }>(
     <header class="mb-2 flex items-baseline gap-2">
       <h2 class="text-base font-semibold">{{ title }}</h2>
       <span v-if="count" class="text-meta text-dimmed tabular-nums">{{ count }}</span>
-      <NuxtLink v-if="to" :to="to" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:text-default">
+      <NuxtLink v-if="to" :to="to" class="tap-area relative z-1 ms-auto inline-flex items-center text-meta text-muted hover:text-default">
         {{ linkLabel }}<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
       </NuxtLink>
       <span v-else-if="$slots.aside" class="ms-auto text-meta text-dimmed tabular-nums">

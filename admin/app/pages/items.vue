@@ -149,7 +149,6 @@ async function save() {
 }
 
 // 名册：页签是类别，按类别分组，类别按设置里的顺序，未归类放最后；停用的收在最底下一行。
-const tab = ref('all')
 const search = ref('')
 const showInactive = ref(false)
 const levelNames = computed(() => new Map(levels.value.map(l => [l.id, l.name])))
@@ -185,9 +184,7 @@ const tabs = computed(() => {
     ...[...used].sort((a, b) => (order.get(a[0]) ?? Number.MAX_SAFE_INTEGER) - (order.get(b[0]) ?? Number.MAX_SAFE_INTEGER)).map(([key, label]) => ({ key, label }))
   ]
 })
-watch(tabs, (list) => {
-  if (!list.some(t => t.key === tab.value)) tab.value = 'all'
-})
+const tab = useQueryChoice('tab', () => tabs.value.map(t => t.key), 'all')
 
 // 名字下一句话：时长、各级别价、卖品和不常见的设置、本月做了几次。
 function itemMeta(item: Item) {

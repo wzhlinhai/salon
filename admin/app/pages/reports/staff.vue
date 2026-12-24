@@ -13,7 +13,7 @@ type Commission = components['schemas']['Commission']
 
 const api = useApi()
 const { grant } = useMe()
-const { today, range, report, loading, failed, retry } = useDayReport<StaffReport>((from, to) => api.POST('/api/ops/get_staff_report', { body: { from, to } }))
+const { today, range, report, loading, pending, failed, retry } = useDayReport<StaffReport>((from, to) => api.POST('/api/ops/get_staff_report', { body: { from, to } }))
 const self = computed(() => grant('performance.view')?.scope === 'self')
 
 const rows = computed(() => report.value?.rows ?? [])
@@ -114,7 +114,7 @@ function signed(amount: string, reversal: boolean) {
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
 
-    <ListSkeleton v-if="loading" :rows="5" />
+    <ListSkeleton v-if="loading || pending" :rows="5" />
     <template v-else-if="report && !rangeProblem(range, true)">
       <p v-if="self" class="text-meta text-muted">只显示你自己的业绩。</p>
 
@@ -149,7 +149,7 @@ function signed(amount: string, reversal: boolean) {
                 @click="openDetail(row)"
               >
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">
-                  <button v-if="row.staff" type="button" class="font-medium hover:underline" @click.stop="openDetail(row)">{{ row.staff.name }}</button>
+                  <button v-if="row.staff" type="button" class="tap-area font-medium hover:underline" @click.stop="openDetail(row)">{{ row.staff.name }}</button>
                   <span v-else class="text-muted" title="结账时没记到员工的业绩，没有个人明细">未分配</span>
                 </th>
                 <td v-for="c in shownMoneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="dimZero(row[c.key])" :data-col="c.key">{{ yuanCell(row[c.key]) }}</td>

@@ -9,7 +9,7 @@ type Metrics = components['schemas']['UsageMetrics']
 type RunKind = components['schemas']['ModelUsageKind']['run_kind']
 
 const api = useApi()
-const { today, range, report, loading, failed, retry } = useDayReport<Metrics>((from, to) => api.POST('/api/ops/get_usage_metrics', { body: { from, to } }))
+const { today, range, report, loading, pending, failed, retry } = useDayReport<Metrics>((from, to) => api.POST('/api/ops/get_usage_metrics', { body: { from, to } }))
 
 const runKindNames: Record<RunKind, string> = {
   chat: '员工对话', store: '门店运行', staff: '员工运行', digest: '简报', classifier: '分类', compaction: '压缩历史', memory: '记忆', delegate: '子任务', online_eval: '在线评测'
@@ -118,6 +118,7 @@ const modelColumns = [
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
     <LoadError v-if="failed && !report" title="使用指标加载失败" @retry="retry" />
+    <ListSkeleton v-else-if="pending" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
