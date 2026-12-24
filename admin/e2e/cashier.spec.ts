@@ -583,7 +583,7 @@ test('老顾客开单照上次的项目预填，可以改；散客开着认出�
   await expect(rows).toHaveCount(0)
   // 名字带随机后缀，只认出她一位，直接选上。
   await dialog.getByRole('textbox', { name: '认出顾客' }).fill(s.customer.name)
-  await dialog.getByRole('button', { name: '查找', exact: true }).click()
+  await dialog.getByRole('textbox', { name: '认出顾客' }).press('Enter')
   await expect(dialog.getByTestId('open-order-customer')).toContainText(s.customer.name)
   await expect(rows).toHaveCount(2)
   await expect(dialog.getByTestId('open-order-last')).toBeVisible()
@@ -1262,14 +1262,18 @@ test('开单弹窗里认出顾客：搜不到当场建档，搜到就换上这�
   await expect(form).toBeHidden()
   await expect(who).toContainText(newName)
 
-  // 认错了换人：不想换可以收起，还能再打开；搜名字，只有一位就直接换上。
+  // 认错了换人：不想换可以收起，还能再打开；搜名字，点列出来的那位换上。
   await dialog.getByTestId('open-order-find-customer').click()
   await collapse.click()
   await expect(finder).toHaveCount(0)
   await expect(who).toContainText(newName)
   await dialog.getByTestId('open-order-find-customer').click()
+  // 不按回车也会列出来，但不替人选，点了才换。
   await finder.fill(customer.name)
-  await finder.press('Enter')
+  const found = dialog.locator('[data-customer-results]').getByRole('button', { name: new RegExp(customer.name) })
+  await expect(found).toBeVisible()
+  await expect(who).toContainText(newName)
+  await found.click()
   await expect(who).toContainText(customer.name)
 
   await chooseItem(page, item.name, staff.name)

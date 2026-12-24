@@ -3,14 +3,16 @@ import type { components } from '~/utils/api'
 import { isImeKey } from '~/utils/ime'
 import { scanIntent, scanQuery } from '~/utils/scanInput'
 
-// 顾客搜索与选择：
-// - mode="identify"（默认，开单弹窗）：搜名字、手机号或尾号，只找到一位直接选上，找不到当场建档。
+// 顾客搜索与选择，边输入边列出候选人，点一位选中；按回车马上找，不等停顿：
+// - mode="identify"（默认，开单弹窗）：按回车时只找到一位就直接选上，找不到当场建档。
+//   边输入时只列出来不替人选，免得名字没打完就认成别人。
 //   不认也能开单，所以搜索框平时没有收起按钮；closable（换人、团购开单）才给「收起」。
-// - mode="list"（约时间弹窗）：按姓名/手机号列出候选人，点击选中；没有这位就点「新顾客」（create，带上刚才找的字）。
+// - mode="list"（约时间弹窗）：没有这位就点「新顾客」（create，带上刚才找的字）。
 type Customer = components['schemas']['Customer']
 const props = withDefaults(defineProps<{ mode?: 'identify' | 'list', closable?: boolean }>(), { mode: 'identify' })
 const emit = defineEmits<{ picked: [customer: Customer], cancel: [], create: [query: string] }>()
 
+const LIMIT = 8
 const api = useApi()
 const { can } = useMe()
 const query = ref('')
@@ -20,42 +22,56 @@ const searchAction = useGuardedAction()
 const { busy: loading } = searchAction
 const createOpen = ref(false)
 const createPhone = ref('')
+let timer: ReturnType<typeof setTimeout> | undefined
+// 拼音还没选字时框里是字母，不拿去找。
+let composing = false
 
-function reset() {
+// 换了词就清掉上一词的结果，免得点到上一个词搜出来的人。
+function clear() {
+  clearTimeout(timer)
   searchAction.invalidate()
-  query.value = ''
   matches.value = []
   searched.value = ''
 }
 
-watch(query, () => {
-  searchAction.invalidate()
-  matches.value = []
-  searched.value = ''
-})
+function reset() {
+  query.value = ''
+  clear()
+}
+
+function schedule() {
+  clear()
+  if (!composing && query.value.trim()) timer = setTimeout(search, 300)
+}
+
+function onCompositionEnd() {
+  composing = false
+  schedule()
+}
+
+watch(query, schedule)
+onBeforeUnmount(() => clearTimeout(timer))
 
 async function search() {
-  if (props.mode === 'list') {
-    await searchAction.post(
-      () => api.POST('/api/ops/search_customers', { body: { query: query.value, limit: 10 } }),
-      (data) => {
-        searched.value = query.value.trim()
-        matches.value = data.items
-      }
-    )
-    return
-  }
+  clearTimeout(timer)
   const value = query.value.trim()
   if (!value) return
   await searchAction.post(
-    () => api.POST('/api/ops/search_customers', { body: { query: scanQuery(value), include_unidentified: false, limit: 20 } }),
+    () => api.POST('/api/ops/search_customers', { body: { query: scanQuery(value), include_unidentified: false, limit: LIMIT } }),
     (data) => {
       searched.value = value
       matches.value = data.items
-      const only = data.items.length === 1 ? data.items[0] : undefined
-      if (only) emit('picked', only)
     }
   )
+}
+
+async function onEnter(event: KeyboardEvent) {
+  if (isImeKey(event)) return
+  event.preventDefault()
+  const value = query.value.trim()
+  await search()
+  const only = matches.value.length === 1 ? matches.value[0] : undefined
+  if (props.mode === 'identify' && only && searched.value === value) emit('picked', only)
 }
 
 const phone = computed(() => scanIntent(searched.value) === 'phone' ? scanQuery(searched.value) : '')
@@ -69,40 +85,37 @@ defineExpose({ query, reset })
 </script>
 
 <template>
-  <div v-if="mode === 'list'" class="space-y-2">
-    <div class="flex gap-2">
-      <UInput v-model="query" aria-label="搜索顾客" placeholder="姓名或手机号" class="flex-1" @keydown.enter="!isImeKey($event) && search()" />
-      <UButton :loading="loading" color="neutral" variant="ghost" icon="i-lucide-search" @click="search">查找</UButton>
+  <div class="space-y-2" data-testid="customer-picker">
+    <div class="flex items-center gap-2">
+      <UInput
+        v-model="query"
+        :autofocus="mode === 'identify'"
+        :data-first-field="mode === 'identify' ? '' : undefined"
+        autocomplete="off"
+        icon="i-lucide-search"
+        :loading="loading"
+        placeholder="姓名、手机号或尾号"
+        :aria-label="mode === 'identify' ? '认出顾客' : '搜索顾客'"
+        class="min-w-0 flex-1"
+        @compositionstart="composing = true"
+        @compositionend="onCompositionEnd"
+        @keydown.enter="onEnter"
+      />
+      <UButton v-if="closable" color="neutral" variant="ghost" @click="emit('cancel')">收起</UButton>
     </div>
     <div v-if="matches.length" class="-mx-2" data-customer-results>
       <button v-for="customer in matches" :key="customer.id" type="button" class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary" @click="emit('picked', customer)">
         <span class="min-w-0 flex-1 truncate">{{ customerLabel(customer) }}</span>
-        <span v-if="customer.phone" class="shrink-0 text-muted tabular-nums">{{ customer.phone }}</span>
+        <span class="shrink-0 text-muted tabular-nums">{{ customer.phone || '无手机号' }}</span>
       </button>
+      <p v-if="matches.length === LIMIT" class="px-2 pt-1 text-meta text-muted">先列出 {{ LIMIT }} 位，没有要找的就多输几个字</p>
     </div>
-    <div class="flex flex-wrap items-center gap-2">
+    <div v-if="mode === 'list' || (searched && !matches.length)" class="flex flex-wrap items-center gap-2">
       <!-- empty-state-exempt: 搜索没对上的一句状态，旁边紧跟新顾客 -->
       <span v-if="searched && !matches.length" class="text-meta text-muted">没有找到「{{ searched }}」</span>
-      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" @click="emit('create', query.trim())">新顾客</UButton>
+      <UButton v-if="mode === 'list'" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" @click="emit('create', query.trim())">新顾客</UButton>
+      <UButton v-else-if="can('customer.edit')" size="sm" color="neutral" variant="ghost" icon="i-lucide-user-plus" data-testid="customer-picker-create" @click="create">{{ phone ? '用这个号新建顾客' : '新建顾客' }}</UButton>
     </div>
-  </div>
-  <div v-else class="space-y-2" data-testid="customer-picker">
-    <form class="flex items-center gap-2" @submit.prevent="search">
-      <UInput v-model="query" autofocus data-first-field autocomplete="off" placeholder="姓名、手机号或尾号" aria-label="认出顾客" class="min-w-0 flex-1" />
-      <UButton type="submit" color="neutral" variant="ghost" :loading="loading" icon="i-lucide-search">查找</UButton>
-      <UButton v-if="closable" color="neutral" variant="ghost" @click="emit('cancel')">收起</UButton>
-    </form>
-    <div v-if="matches.length > 1" class="flex flex-wrap gap-2" data-testid="customer-picker-matches">
-      <span class="w-full text-meta text-muted">找到 {{ matches.length }} 位，点一位：</span>
-      <UButton v-for="c in matches" :key="c.id" color="neutral" variant="ghost" @click="emit('picked', c)">
-        {{ customerLabel(c) }} · {{ c.phone || '无手机号' }}
-      </UButton>
-    </div>
-    <div v-else-if="searched && !matches.length" class="flex flex-wrap items-center gap-2">
-      <!-- empty-state-exempt: 搜索没对上的一句状态，旁边紧跟新建顾客 -->
-      <span class="text-meta text-muted">没有找到「{{ searched }}」</span>
-      <UButton v-if="can('customer.edit')" size="sm" color="neutral" variant="ghost" icon="i-lucide-user-plus" data-testid="customer-picker-create" @click="create">{{ phone ? '用这个号新建顾客' : '新建顾客' }}</UButton>
-    </div>
-    <NewCustomerModal v-model:open="createOpen" :phone="createPhone" pick @created="c => emit('picked', c)" />
+    <NewCustomerModal v-if="mode === 'identify'" v-model:open="createOpen" :phone="createPhone" pick @created="c => emit('picked', c)" />
   </div>
 </template>

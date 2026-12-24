@@ -241,7 +241,6 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   await booking.getByRole('checkbox', { name: item.name }).click()
   await expect(booking.getByRole('checkbox', { name: item.name })).toBeChecked()
   await booking.getByLabel('搜索顾客').fill(customer.name)
-  await booking.getByRole('button', { name: '查找', exact: true }).click()
   await booking.locator('[data-customer-results]').getByRole('button', { name: new RegExp(customer.name) }).click()
   const reload = waitListAppointments(page, tomorrow)
   await booking.getByRole('button', { name: '约上', exact: true }).click()
@@ -390,10 +389,8 @@ test('重新打开代约窗口丢弃上一次顾客搜索的迟到结果', async
 
   await openSlot(page, staff.id, start, '代约')
   const first = page.getByRole('dialog', { name: '代约', exact: true })
-  await first.getByLabel('搜索顾客').fill(customer.name)
-
   await withHeldOp(page, 'search_customers', undefined, async (ready, releaseAndWait) => {
-    await first.getByRole('button', { name: '查找', exact: true }).click()
+    await first.getByLabel('搜索顾客').fill(customer.name)
     await ready
     await dismissDialog(page, first)
 
@@ -405,16 +402,22 @@ test('重新打开代约窗口丢弃上一次顾客搜索的迟到结果', async
   })
 })
 
-test('代约窗口搜顾客时拼音选字按回车不搜索，选完再按才搜', async ({ page }) => {
+test('代约窗口搜顾客时拼音没选字时不搜索，选完字才搜', async ({ page }) => {
   const { staff, customer, today, tomorrow, hours } = await seedTomorrow()
   await openBookingsDay(page, tomorrow, today)
   await openSlot(page, staff.id, clockAt(hours, 60), '代约')
   const booking = page.getByRole('dialog', { name: '代约', exact: true })
   const input = booking.getByLabel('搜索顾客')
   const searched = recordOp(page, 'search_customers')
+  await page.clock.install()
+  await input.dispatchEvent('compositionstart')
   await input.fill('gu')
   await pressComposingEnter(input)
+  // 停得比自动搜索的间隔久，仍不拿拼音去搜。
+  await page.clock.runFor(1000)
+  expect(searched).toEqual([])
   await input.fill(customer.name)
+  await input.dispatchEvent('compositionend')
   await input.press('Enter')
   await expect(booking.locator('[data-customer-results]')).toContainText(customer.name)
   expect(searched.map(body => body.query)).toEqual([customer.name])
@@ -427,7 +430,6 @@ test('代约窗口改了搜索词，上一次搜到的顾客跟着清掉', async
   await openSlot(page, staff.id, clockAt(hours, 60), '代约')
   const booking = page.getByRole('dialog', { name: '代约', exact: true })
   await booking.getByLabel('搜索顾客').fill(customer.name)
-  await booking.getByRole('button', { name: '查找', exact: true }).click()
   await expect(booking.locator('[data-customer-results]')).toContainText(customer.name)
   // 改了搜索词还没搜：旧结果不留着，免得点到上一个词搜出来的人（外部审查报的问题）。
   await booking.getByLabel('搜索顾客').fill(`别人${suffix}`)
@@ -442,7 +444,6 @@ test('新建预约先找老顾客：没找到时不能约上，点「新顾客�
   const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   const submit = booking.getByRole('button', { name: '约上', exact: true })
   await booking.getByLabel('搜索顾客').fill(name)
-  await booking.getByRole('button', { name: '查找', exact: true }).click()
   await expect(booking).toContainText(`没有找到「${name}」`)
   await expect(submit).toBeDisabled()
   await booking.getByRole('button', { name: '新顾客', exact: true }).click()
