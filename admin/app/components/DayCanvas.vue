@@ -16,23 +16,46 @@ const CORNER = 14
 // 还没做的那部分填多浅；待确认更浅，另外描一圈虚线。
 const TINT: Record<DayBlock['state'], number> = { hold: 0, done: 0.2, serving: 0.42, waiting: 0.42, late: 0.42, pending: 0.2, missed: 0.14 }
 const COLUMN_MIN = 148
+// 这天没有客人的那位只要写得下名字；空出来的地方先给有客人的，每列最多多给这么多，再有剩的大家平分。
+const EMPTY_MIN = 112
+const BUSY_EXTRA = 96
 const LANE_MIN = 112
+// 只差一点就放得下时，每一块可以收到这么窄（写得下四个字的名字）；收了还放不下就不收，横着滚。
+const LANE_TIGHT = 88
 
 const box = useTemplateRef<HTMLElement>('box')
 const width = ref(0)
 const left = computed(() => Math.min(196, Math.max(92, width.value * 0.135)))
-// 同一时间客人多的那位占宽一点，并排的每一块都写得下名字；剩下的地方大家平分。
+// 同一时间客人多的那位占宽一点，并排的每一块都写得下名字。
 const places = computed(() => {
-  const mins = props.day.columns.map(({ blocks }) => Math.max(COLUMN_MIN, LANE_MIN * Math.max(1, ...blocks.map(block => block.lanes))))
-  const spare = Math.max(0, width.value - left.value - 16 - mins.reduce((sum, value) => sum + value, 0)) / Math.max(1, mins.length)
+  const roomy = props.day.columns.map(({ blocks }) => !blocks.length ? EMPTY_MIN : Math.max(COLUMN_MIN, LANE_MIN * Math.max(1, ...blocks.map(block => block.lanes))))
+  const tight = props.day.columns.map(({ blocks }, index) => Math.min(roomy[index]!, Math.max(EMPTY_MIN, LANE_TIGHT * Math.max(1, ...blocks.map(block => block.lanes)))))
+  const sum = (values: number[]) => values.reduce((all, value) => all + value, 0)
+  const room = width.value - left.value - 16
+  const short = sum(roomy) - room
+  const give = short > 0 && sum(tight) <= room ? short / (sum(roomy) - sum(tight)) : 0
+  const mins = roomy.map((value, index) => value - (value - tight[index]!) * give)
+  const spare = Math.max(0, room - sum(mins))
+  const busy = props.day.columns.filter(({ blocks }) => blocks.length).length
+  const extra = busy ? Math.min(BUSY_EXTRA, spare / busy) : 0
+  const rest = (spare - extra * busy) / Math.max(1, mins.length)
   let x = left.value
-  return mins.map((min) => {
-    const place = { x, w: min + spare }
+  return mins.map((min, index) => {
+    const place = { x, w: min + rest + (props.day.columns[index]!.blocks.length ? extra : 0) }
     x += place.w
     return place
   })
 })
 const total = computed(() => Math.max(width.value, (places.value.at(-1)?.x ?? 0) + (places.value.at(-1)?.w ?? 0) + 16))
+// 右边还有几位没露全：滚动条平时看不见，得写出来。
+const scrolled = ref(0)
+const hiddenRight = computed(() => width.value ? places.value.filter(place => place.x + place.w - GAP > scrolled.value + width.value + 1) : [])
+
+function showRight() {
+  const next = hiddenRight.value[0]
+  if (next) box.value?.scrollTo({ left: next.x - left.value })
+}
+
 const height = computed(() => (props.day.to - props.day.from) * PX)
 const nowTop = computed(() => props.day.now === null ? null : (props.day.now - props.day.from) * PX)
 // 大时钟写在「现在」那条线上面；线离人名那条太近、上面放不下时写到线下面，不被人名条盖住半截。
@@ -130,7 +153,7 @@ onBeforeUnmount(() => observer?.disconnect())
     <div v-if="$slots.default" class="pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4 *:pointer-events-auto" :style="{ top: `${TOP + 24}px`, paddingLeft: `${left}px` }">
       <slot />
     </div>
-    <section ref="box" class="peer relative h-full overflow-auto outline-none" aria-label="今天的客人，一位发型师一列" data-testid="day-canvas" tabindex="0">
+    <section ref="box" class="peer relative h-full overflow-auto outline-none" aria-label="今天的客人，一位发型师一列" data-testid="day-canvas" tabindex="0" @scroll.passive="scrolled = box?.scrollLeft ?? 0">
       <div v-if="width" class="relative" :style="{ width: `${total}px`, height: `${TOP + height + 24}px` }">
         <!-- 发型师：停在顶上 -->
         <div data-testid="day-heads" class="sticky top-0 z-20 flex bg-page" :style="{ height: `${HEAD}px`, paddingLeft: `${left}px` }">
@@ -200,14 +223,18 @@ onBeforeUnmount(() => observer?.disconnect())
                 {{ item.block.title }}<span v-if="item.size === 'small' && item.lines.length" class="ms-2 font-sans text-meta font-normal">{{ item.lines.at(-1)!.text }}</span>
               </p>
               <template v-if="item.size !== 'small'">
-                <p v-for="(line, i) in item.lines" v-show="line.text && item.h > 60 + i * 22" :key="i" class="text-sm" :class="[line.strong && 'font-semibold', 'truncate']">{{ line.text }}</p>
+                <!-- 窄块里时间那行折行，不截断：几点、超了多久是要看的。 -->
+                <p v-for="(line, i) in item.lines" v-show="line.text && item.h > 60 + i * 22" :key="i" class="text-sm" :class="[line.strong && 'font-semibold', item.size === 'narrow' && i > 0 ? 'text-balance' : 'truncate']">{{ line.text }}</p>
               </template>
             </div>
-            <button type="button" class="absolute inset-0 z-2 w-full cursor-pointer focus-visible:-outline-offset-2" :aria-label="item.label" :data-block="item.block.key" @click="open(item.block, $event)" />
+            <button type="button" class="absolute inset-0 z-2 w-full cursor-pointer focus-visible:-outline-offset-2" :aria-label="item.label" :title="item.label" :data-block="item.block.key" @click="open(item.block, $event)" />
           </div>
         </div>
       </div>
     </section>
+    <div v-if="hiddenRight.length" class="absolute end-0 top-0 z-20 bg-page ps-2 pe-4 pt-2 sm:pe-8">
+      <UButton color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-right" :label="`还有 ${hiddenRight.length} 位`" :aria-label="`右边还有 ${hiddenRight.length} 位发型师，滚过去看`" data-testid="day-more" @click="showRight" />
+    </div>
     <!-- 键盘焦点框画在最上层：画在滚动区自己身上，会被钟点栏和人名条盖掉半圈。 -->
     <div class="pointer-events-none absolute inset-1 z-30 hidden rounded-card border border-inverted peer-focus-visible:block" aria-hidden="true" />
   </div>

@@ -4,7 +4,7 @@ import type { components } from '../app/utils/api'
 import { yuanFixed } from '../app/utils/money'
 import { createStaff, getBusinessDate, ownerToken } from './fixtures/seed'
 import { abortOnce, choose, deferred, expectTexts, holdOp, loginOwner, loginRole, previousMonth } from './fixtures/ui'
-import { api, menuAction, navLabels, uniqueSuffix } from './helpers'
+import { api, menuAction, navLabels, showMonth, shownMonth, uniqueSuffix } from './helpers'
 import preparePayroll from './payroll.setup'
 
 type Schema = components['schemas']
@@ -34,8 +34,9 @@ function label(month: string) {
   return `${y}年${Number(m)}月`
 }
 
-function selectMonth(page: Page, month: string, locked = false) {
-  return choose(page, page, '结算月', `${label(month)}${locked ? '（已锁定）' : ''}`)
+async function selectMonth(page: Page, month: string, locked = false) {
+  await showMonth(page, month)
+  await expect(shownMonth(page)).toHaveText(`${label(month)}${locked ? '（已锁定）' : ''}`)
 }
 
 // 设置底薪、添加加减项、提前锁定收在顶栏的 ··· 菜单里。
@@ -449,7 +450,8 @@ async function lockScenario(page: Page, hasOpenBackfill = false) {
   await loginOwner(page)
   const staff = { id: 'synthetic-staff', name: '小林' }
   const period = { month: '2026-11', locked: false, auto_lock_date: '2026-12-15', locked_at: null, locked_by: null, auto_locked: false }
-  const next = { ...period, month: '2026-12', auto_lock_date: '2027-01-15' }
+  // 后端从新到旧列月份，默认看第一个。
+  const older = { ...period, month: '2026-10', auto_lock_date: '2026-11-15' }
   const totals = {
     applied_amount: '3000.00', base_pay: '3000.00', item_commission: '0.00', consume_commission: '0.00',
     labor_commission: '0.00', sale_commission: '0.00', commission_total: '0.00', guarantee_top_up: '0.00',
@@ -457,13 +459,13 @@ async function lockScenario(page: Page, hasOpenBackfill = false) {
   }
   const locks: string[] = []
   const stub = (op: string, json: object) => page.route(`**/api/ops/${op}`, r => r.fulfill({ json }))
-  await stub('list_payroll_months', { entries: [{ ...period, lockable: !hasOpenBackfill, has_open_backfill: hasOpenBackfill }, { ...next, lockable: false }] })
+  await stub('list_payroll_months', { entries: [{ ...period, lockable: !hasOpenBackfill, has_open_backfill: hasOpenBackfill }, { ...older, lockable: false }] })
   await stub('list_base_salaries', { entries: [{ staff, active: true, base_salary: null }] })
   await stub('list_attendance_summary', { entries: [] })
   await page.route('**/api/ops/get_payroll', (r) => {
-    const isNext = r.request().postDataJSON().month === next.month
-    const amounts = isNext ? { ...totals, applied_amount: '4000.00', base_pay: '4000.00', total: '4000.00' } : totals
-    return r.fulfill({ json: { ...(isNext ? next : period), totals: amounts, lines: [{ ...amounts, staff, active: true, mode: 'base' }] } })
+    const isOlder = r.request().postDataJSON().month === older.month
+    const amounts = isOlder ? { ...totals, applied_amount: '4000.00', base_pay: '4000.00', total: '4000.00' } : totals
+    return r.fulfill({ json: { ...(isOlder ? older : period), totals: amounts, lines: [{ ...amounts, staff, active: true, mode: 'base' }] } })
   })
   await page.route('**/api/ops/add_payroll_adjustment', async (r) => {
     expect(r.request().postDataJSON()).toMatchObject({ month: period.month, staff_id: staff.id, amount: '200' })
@@ -552,7 +554,7 @@ test('工资锁定核对：核对中取消并换月，旧响应不锁月也不�
   await delayed.ready
   await expect(lock).toBeDisabled()
   await dialog.getByRole('button', { name: '取消', exact: true }).click()
-  await selectMonth(page, '2026-12')
+  await selectMonth(page, '2026-10')
   await expect(pay(page, staff.name)).toHaveText('¥4,000.00')
   await finishOp(page, 'get_payroll', delayed.release, { discard: true })
   await expect(pay(page, staff.name)).toHaveText('¥4,000.00')

@@ -99,6 +99,18 @@ export async function showDay(page: Page, day: string) {
   await expect(box).toHaveCount(0)
 }
 
+// 看一个月的页（考勤、工资表、团购对账）：点标题行的月份打一个新的。
+export const shownMonth = (page: Page) => page.getByTestId('month-picker')
+
+export async function showMonth(page: Page, month: string) {
+  await shownMonth(page).click()
+  const box = page.getByRole('textbox', { name: /^(月份|结算月)$/ })
+  await box.fill(month)
+  await box.press('Enter')
+  await expect(shownMonth(page)).toHaveAttribute('data-month', month)
+  await expect(box).toHaveCount(0)
+}
+
 export function cash(amount: string) {
   return [{ method: 'cash', amount }]
 }

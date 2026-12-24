@@ -19,10 +19,10 @@ const loadAction = useGuardedAction()
 const { busy: loading } = loadAction
 const failed = ref(false)
 
-const kind = ref<Kind>('all')
 const kinds: { key: Kind, label: string }[] = [{ key: 'all', label: '所有卡' }, { key: 'stored_value', label: '储值卡' }, { key: 'count', label: '次卡' }, { key: 'package', label: '套餐' }]
-const within = ref<Within>('all')
+const kind = useQueryChoice<Kind>('kind', kinds.map(k => k.key), 'all')
 const withins: { key: Within, label: string }[] = [{ key: 'all', label: '不限到期' }, { key: '90', label: '90 天内到期' }, { key: '30', label: '30 天内到期' }]
+const within = useQueryChoice<Within>('within', withins.map(w => w.key), 'all')
 const kindLabels: Record<Row['card_type']['kind'], string> = { stored_value: '储值卡', count: '次卡', package: '套餐' }
 
 // 到期 30 天内（含已过期）标红。
@@ -128,6 +128,7 @@ function moneyText(row: Row) {
 
     <EmptyState v-if="!canCustomers" title="要能看顾客才能列出是谁的卡" hint="请店长在角色里加上「看顾客」" />
     <LoadError v-else-if="failed && !report" title="报表加载失败" @retry="load" />
+    <ListSkeleton v-else-if="!report" />
 
     <template v-else-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
@@ -145,7 +146,7 @@ function moneyText(row: Row) {
           >
             <div class="min-w-0 flex-1">
               <p class="font-medium">{{ row.customer.name || UNNAMED_CUSTOMER }}</p>
-              <p class="truncate text-meta text-muted">{{ rowMeta(row) }}</p>
+              <p class="text-meta text-muted text-pretty">{{ rowMeta(row) }}</p>
             </div>
             <div class="shrink-0 text-right">
               <p class="tabular-nums font-medium" data-col="remaining_value">{{ yuan(row.remaining_value) }}</p>

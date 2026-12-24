@@ -12,7 +12,7 @@ const api = useApi()
 const fetchReport = (body: { granularity: 'day' | 'month', from: string, to: string }) =>
   api.POST('/api/ops/get_business_report', { body })
 // 上一段可能超出本人能查的时间窗口，查不到就不比。
-const { today, range, report, previous, loading, failed, retry } = useRangeReport<BusinessReport, BusinessReport>({
+const { today, range, report, previous, loading, pending, failed, retry } = useRangeReport<BusinessReport, BusinessReport>({
   fetch: fetchReport,
   fetchPrevious: fetchReport
 })
@@ -133,6 +133,7 @@ const chart = computed(() => ({
     <ReportRangeBar v-if="today" v-model="range" :today="today" />
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
+    <ListSkeleton v-else-if="pending" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />

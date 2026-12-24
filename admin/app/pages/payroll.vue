@@ -17,11 +17,11 @@ const salaries = ref<Schema['StaffBaseSalary'][]>([])
 const loadAction = useGuardedAction()
 const { busy: loading } = loadAction
 const monthsAction = useGuardedAction()
+const monthsRead = ref(false)
 const selected = ref<Schema['Ref']>()
 const detailOpen = ref(false)
 const detail = useTemplateRef('detail')
 
-const monthItems = computed(() => months.value.map(m => ({ value: m.month, label: monthLabel(m.month) + (m.locked ? '（已锁定）' : '') })))
 const status = computed(() => months.value.find(m => m.month === month.value))
 const staffItems = computed(() => salaries.value.map(s => ({ value: s.staff.id, label: s.staff.name + (s.active ? '' : '（离职）') })))
 // 金额列：底薪、项目提成、销售提成、实发总在；耗卡、手工费、保底补差、加减项这个月有人有数才出现。
@@ -91,11 +91,19 @@ function openLine(line: Line) {
 }
 
 async function reloadMonths() {
+  if (!month.value) loadError.value = ''
   await monthsAction.post(
     () => api.POST('/api/ops/list_payroll_months', { body: {} }),
     (data) => {
       months.value = data.entries
+      monthsRead.value = true
       if (!month.value) month.value = data.entries[0]?.month ?? ''
+    },
+    {
+      // 一个月份都没读到时，页面上没有别的东西可看，原地给「重试」。
+      onError: (error) => {
+        if (!month.value) loadError.value = errorText(error)
+      }
     }
   )
 }
@@ -274,7 +282,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="space-y-6">
     <PageActions>
-      <USelect v-model="month" variant="ghost" icon="i-lucide-calendar" aria-label="结算月" :items="monthItems" class="min-w-36" />
+      <MonthPicker v-model="month" label="结算月" :min="months.at(-1)?.month" :max="months[0]?.month" :note="status?.locked ? '（已锁定）' : undefined" />
       <UDropdownMenu v-if="payroll && !payroll.locked" :items="moreItems" :content="{ align: 'end' }">
         <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="更多操作" />
       </UDropdownMenu>
@@ -296,7 +304,7 @@ onBeforeUnmount(() => {
 
     <section data-testid="payroll-table" :aria-busy="loading">
       <h2 class="sec">明细<span class="font-normal text-dimmed">点一行看每笔提成从哪来</span></h2>
-      <ListView :loading="loading" :error="loadError" :empty="!payroll || !payroll.lines.length" :error-title="`${month} 的工资表加载失败`" :empty-title="payroll ? '本月还没有员工工资' : undefined" @retry="reload()">
+      <ListView :loading="loading || (!loadError && (!monthsRead || (!!month && !payroll)))" :error="loadError" :empty="!payroll || !payroll.lines.length" :error-title="month ? `${monthLabel(month)}的工资表加载失败` : '工资表加载失败'" :empty-title="payroll ? '本月还没有员工工资' : '还没有工资表'" @retry="month ? reload() : reloadMonths()">
         <div v-if="payroll" class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead>
@@ -316,7 +324,7 @@ onBeforeUnmount(() => {
               >
                 <td class="px-3 py-2">
                   <div class="flex items-center gap-2">
-                    <button type="button" class="text-start font-medium" @click.stop="openLine(line)">{{ line.staff.name }}</button>
+                    <button type="button" class="tap-area text-start font-medium" @click.stop="openLine(line)">{{ line.staff.name }}</button>
                     <span v-if="!line.active" class="tag bg-tag-gray">离职</span>
                     <span v-if="attendance.has(line.staff.id)" class="tag bg-tag-red">缺卡 {{ attendance.get(line.staff.id) }} 次</span>
                   </div>

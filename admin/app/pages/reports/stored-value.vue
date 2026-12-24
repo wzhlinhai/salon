@@ -13,10 +13,10 @@ type Part = 'all' | 'principal' | 'bonus'
 type Flow = 'opening' | 'added' | 'upgrade' | 'consumed' | 'refunded' | 'adjusted' | 'closing'
 
 const api = useApi()
-const { today, range, report, loading, failed, retry } = useDayReport<Report>((from, to) => api.POST('/api/ops/get_stored_value_report', { body: { from, to } }))
+const { today, range, report, loading, pending, failed, retry } = useDayReport<Report>((from, to) => api.POST('/api/ops/get_stored_value_report', { body: { from, to } }))
 
-const part = ref<Part>('all')
 const parts: { key: Part, label: string }[] = [{ key: 'all', label: '本金加赠送' }, { key: 'principal', label: '只看本金' }, { key: 'bonus', label: '只看赠送' }]
+const part = useQueryChoice<Part>('part', parts.map(p => p.key), 'all')
 
 // 一列的数：按选的看法取本金、赠送或两样相加（按分加）。
 function value(row: Day | Totals, flow: Flow) {
@@ -91,6 +91,7 @@ const cellText = (amount: number) => yuanCell(money(amount))
     </div>
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
+    <ListSkeleton v-else-if="pending" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />

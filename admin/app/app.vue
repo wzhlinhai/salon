@@ -81,7 +81,7 @@ const phoneBack = computed(() => {
 // 正文顶上本来有大标题的页，标题挪进顶条，正文里只留给读屏；顾客、员工详情自己有大名字，顶条只写回哪里。
 const titleInBar = computed(() => phone.value && showPageHeader.value && (!!phoneBack.value || !siblings.value.length))
 const quietHeader = computed(() => Boolean(route.meta.workbench) || titleInBar.value)
-// 底栏五格是等宽的，只有当前这格是墨底。
+// 底栏五格是等宽的，只有当前这格是浅灰底、加粗。
 const TAB = 'relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-xs'
 const tabClass = (current: boolean) => [TAB, 'm-1 rounded-card', current ? 'bg-picked font-semibold text-picked-text' : 'text-muted']
 
@@ -317,7 +317,7 @@ onBeforeUnmount(() => {
         <NuxtLink to="/inbox" data-testid="inbox-nav" :class="tabClass(route.path === '/inbox')" :aria-current="route.path === '/inbox' ? 'page' : undefined">
           <span class="relative">
             <UIcon :name="INBOX_ICON" class="block size-6" aria-hidden="true" />
-            <span v-if="inboxGroups.count" data-testid="inbox-count" class="absolute -top-1 left-4 grid h-4 min-w-4 place-items-center rounded-tick bg-dye px-1 text-xs leading-none font-semibold text-ink tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
+            <span v-if="inboxGroups.count" data-testid="inbox-count" class="absolute -top-1 left-4 grid h-4 min-w-4 place-items-center rounded-tick bg-inverted px-1 text-xs leading-none font-semibold text-inverted tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
           </span>
           待处理
         </NuxtLink>
@@ -372,9 +372,23 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 顶条能横着滚，但不露滚动条。 */
+/* 顶条能横着滚，但不露滚动条：右边还有页时末尾淡出，滚到头就不淡；一屏放得下时时间线不动，也不淡。
+   停靠时让开淡出的那一段，当前这项不会落在里面。 */
+@property --strip-fade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
 .strip {
   scrollbar-width: none;
+  scroll-padding-inline-end: 24px;
+  mask-image: linear-gradient(to left, transparent, black var(--strip-fade));
+  animation: strip-fade linear;
+  animation-timeline: scroll(self inline);
+}
+@keyframes strip-fade {
+  0%, 80% { --strip-fade: 24px; }
+  100% { --strip-fade: 0px; }
 }
 .strip::-webkit-scrollbar {
   display: none;

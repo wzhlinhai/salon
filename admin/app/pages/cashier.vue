@@ -719,9 +719,10 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
 
     <div v-show="!picking" class="grid grid-cols-1 items-start gap-x-8 gap-y-4 lg:grid-cols-[18rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
       <section v-show="!orderShown" class="min-w-0 lg:col-start-1 lg:row-start-1">
-        <h2 class="sec mt-0!">进行中<span class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
+        <h2 class="sec mt-0!">进行中<span v-if="ordersReady || openOrders.length" class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
         <div class="space-y-1" data-testid="open-orders">
-          <ListSkeleton v-if="ordersLoading && !openOrders.length" :rows="3" />
+          <!-- 营业日还没读到时也算加载中，不能先说「没有进行中的订单」。 -->
+          <ListSkeleton v-if="!openOrders.length && !ordersReady && !ordersError && !initError" :rows="3" />
           <LoadError v-else-if="ordersError && !openOrders.length" title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />
           <EmptyState v-else-if="!openOrders.length && !initError" title="没有进行中的订单" />
           <!-- 一行一位：行首的项目色块点开顾客小卡片，其余整行点了选这张单；两个按钮并排，不嵌套。 -->

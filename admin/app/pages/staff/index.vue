@@ -51,7 +51,7 @@ onMounted(() => {
 })
 
 // 视图页签：在职（默认）、已停用。
-const filterKey = ref<'active' | 'inactive'>('active')
+const filterKey = useQueryChoice('status', ['active', 'inactive'], 'active')
 const search = ref('')
 const filterTabs = computed(() => [
   { key: 'active' as const, label: '在职', count: loading.value && !staff.value.length ? undefined : staff.value.filter(s => s.active).length },
@@ -128,7 +128,7 @@ function shiftText(s: Staff) {
                   <span class="font-medium" data-staff-name>{{ s.name }}</span>
                   <span v-if="!s.active" class="tag bg-tag-gray">已停用</span>
                 </p>
-                <p class="truncate text-meta text-muted">{{ rowMeta(s) || '未设级别和角色' }}</p>
+                <p class="text-meta text-muted text-pretty">{{ rowMeta(s) || '未设级别和角色' }}</p>
               </div>
               <div class="shrink-0 text-right">
                 <p v-if="performance && s.active" class="tabular-nums" :class="zeroText(performance.get(s.id) ?? 0) && 'text-dimmed'" data-testid="staff-performance">{{ yuan(performance.get(s.id) ?? 0) }}</p>

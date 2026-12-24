@@ -1,7 +1,8 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { getBusinessDate, ownerToken } from './fixtures/seed'
 import { addDays, choose, expectTexts, holdOp, loginOwner, loginRole, previousMonth, releaseStale } from './fixtures/ui'
-import { api, apiLogin, hire, navLabels, uniqueSuffix } from './helpers'
+import { addMonths } from '../app/utils/report'
+import { api, apiLogin, hire, navLabels, showMonth, shownMonth, uniqueSuffix } from './helpers'
 
 // 考勤用例只改自己创建的员工、班次和指定，不影响其他 spec 读取门店级数据，放在默认项目运行。
 function shortDate(date: string) {
@@ -37,9 +38,7 @@ async function openShifts(page: Page) {
 async function showMonthOf(page: Page, date: string, currentMonth: string) {
   const targetMonth = date.slice(0, 7)
   if (targetMonth === currentMonth) return
-  const input = page.getByLabel('月份', { exact: true })
-  await input.fill(targetMonth)
-  await expect(input).toHaveValue(targetMonth)
+  await showMonth(page, targetMonth)
 }
 
 async function createShift(page: Page, name: string, start: string, end: string) {
@@ -143,7 +142,6 @@ test('班次可以新建、指定和停用', async ({ page }) => {
 test('补卡、核准、撤销和作废后统计更新', async ({ page }) => {
   const { today, month, staff } = await openWithStylist(page)
   const yesterday = addDays(today, -1)
-  await expect(page.getByLabel('月份', { exact: true })).toHaveAttribute('max', today.slice(0, 7))
   await showMonthOf(page, yesterday, month)
 
   await addPunch(page, staff.name, yesterday, '10:00', '忘记打卡', shanghaiCalendarDate())
@@ -159,21 +157,21 @@ test('补卡、核准、撤销和作废后统计更新', async ({ page }) => {
   await expect(approveBtn).toBeVisible()
   await approveBtn.click()
   await confirmDialog(page, '核准', '核准', { texts: [yesterday, '缺卡'], fill: ['原因', '确认补卡有效'] })
-  await expectCells(row, [[4, ''], [5, '1 次']])
+  await expectCells(row, [[4, '—'], [5, '1 次']])
   await expect(day).toContainText('已核准 · 确认补卡有效')
   await expect(approveBtn).toHaveCount(0)
   await expect(revokeBtn).toBeVisible()
 
   await revokeBtn.click()
   await confirmDialog(page, '撤销核准', '撤销', { texts: [`撤销 ${yesterday} 的核准？`] })
-  await expectCells(row, [[4, '1 次'], [5, '']])
+  await expectCells(row, [[4, '1 次'], [5, '—']])
   await expect(revokeBtn).toHaveCount(0)
   await expect(approveBtn).toBeVisible()
 
   await addPunch(page, staff.name, yesterday, '19:00', '补下班卡')
   await expect(day.getByText('缺卡', { exact: true })).toHaveCount(0)
   await expect(day).toContainText('下班：19:00')
-  await expect(row.locator('td').nth(4)).toHaveText('')
+  await expect(row.locator('td').nth(4)).toHaveText('—')
   await expect(approveBtn).toHaveCount(0)
   const closingPunch = detail.getByTestId('attendance-punch').filter({ hasText: '19:00' })
   await expect(closingPunch).toContainText('补卡 · 补下班卡')
@@ -194,7 +192,7 @@ test('迟到按班次的上班时间计算', async ({ page }) => {
   // 上海时区 00:01 在午夜后的前两分钟可能还是未来；这个用例假定不在那两分钟内运行。
   await addPunch(page, staff.name, today, '00:01', '早到打卡', shanghaiCalendarDate())
   const row = tableRow(page, 'attendance-table', staff.name)
-  await expect(row.locator('td').nth(2)).toHaveText('')
+  await expect(row.locator('td').nth(2)).toHaveText('—')
   await openShifts(page)
   await assignShift(page, staff.name, `${shiftName} 00:00–23:59`, today, today)
   await page.getByRole('button', { name: '月度考勤', exact: true }).click()
@@ -229,34 +227,23 @@ test('发型师没有考勤权限', async ({ page }) => {
   await expect(page).toHaveURL('/forbidden')
 })
 
-test('清空月份后重新选择会重新加载统计', async ({ page }) => {
+test('月份打到一半或晚于本月时不动页面', async ({ page }) => {
   const { month, staff } = await openWithStylist(page)
-  const input = page.getByLabel('月份', { exact: true })
   const row = tableRow(page, 'attendance-table', staff.name)
   await expect(row).toBeVisible()
-  await input.fill('')
-  await expect(input).toHaveValue('')
-  await expect(row).toHaveCount(0)
-  await expect(page.getByTestId('attendance-table')).toHaveAttribute('aria-busy', 'false')
-  await input.fill(month)
+  await shownMonth(page).click()
+  const box = page.getByRole('textbox', { name: '月份', exact: true })
+  await expect(box).toHaveAttribute('max', month)
+  for (const typed of ['', '2026-', addMonths(month, 1)]) {
+    await box.fill(typed)
+    await box.press('Enter')
+    await expect(box).toBeVisible()
+    await expect(shownMonth(page)).toHaveAttribute('data-month', month)
+    await expect(row).toBeVisible()
+  }
+  await page.keyboard.press('Escape')
+  await expect(box).toHaveCount(0)
   await expect(row).toBeVisible()
-})
-
-test('清空月份后丢弃迟到的旧统计', async ({ page }) => {
-  const { month, staff } = await openWithStylist(page)
-  const previous = previousMonth(month)
-  const input = page.getByLabel('月份', { exact: true })
-  const row = tableRow(page, 'attendance-table', staff.name)
-  await expect(row).toBeVisible()
-
-  const held = await holdOp(page, 'list_attendance_summary', { match: b => b.month === previous })
-  await input.fill(previous)
-  await held.ready
-  await input.fill('')
-  await expect(input).toHaveValue('')
-  await expect(row).toHaveCount(0)
-  await releaseStale(page, 'list_attendance_summary', held, b => b.month === previous)
-  await expect(row).toHaveCount(0)
 })
 
 test('考勤明细切换员工后丢弃迟到的旧详情', async ({ page }) => {
@@ -332,7 +319,7 @@ test('员工班次列表迟到的旧响应不覆盖新指定', async ({ page }) 
 })
 
 test('考勤统计切月后丢弃迟到的旧统计', async ({ page }) => {
-  const { today, month } = await businessDate()
+  const { month } = await businessDate()
   const previous = previousMonth(month)
   const staff = await hire('发型师')
   await api(await apiLogin(staff.account, staff.password), 'clock_in', {})
@@ -341,16 +328,13 @@ test('考勤统计切月后丢弃迟到的旧统计', async ({ page }) => {
   await expect(row.locator('td').nth(1)).toHaveText('1')
 
   const held = await holdOp(page, 'list_attendance_summary', { match: b => b.month === previous })
-  const input = page.getByLabel('月份', { exact: true })
-  await expect(input).toHaveAttribute('max', month)
-  await input.fill(previous)
+  await showMonth(page, previous)
   await held.ready
-  await input.fill(month)
+  await showMonth(page, month)
   await expect(row.locator('td').nth(1)).toHaveText('1')
   await releaseStale(page, 'list_attendance_summary', held, b => b.month === previous)
   await expect(row.locator('td').nth(1)).toHaveText('1')
-  await expect(input).toHaveValue(month)
-  await expect(input).toHaveAttribute('max', today.slice(0, 7))
+  await expect(shownMonth(page)).toHaveAttribute('data-month', month)
 })
 
 test('考勤页营业日没读出来时原地给重试，重试后正常显示', async ({ page }) => {

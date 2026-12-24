@@ -436,7 +436,7 @@ function saveUnseal() {
       <section>
         <h2 class="sec">
           按收款方式核对
-          <span class="font-normal text-dimmed">{{ idleDay ? '无营业收款，已自动填 0，不用核对' : '系统金额 · 实点金额 · 差额' }}</span>
+          <span v-if="idleDay" class="font-normal text-muted">无营业收款，已自动填 0，不用核对</span>
         </h2>
         <div class="overflow-x-auto">
           <table ref="closeTable" class="w-full text-sm" data-testid="close-form">

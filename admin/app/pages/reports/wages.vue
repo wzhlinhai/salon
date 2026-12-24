@@ -29,8 +29,9 @@ const perf = ref<Schema['StaffReport']>()
 const loadAction = useGuardedAction()
 const { busy: loading } = loadAction
 const failed = ref('')
+// 月份列表读到过了：在那之前不能说「还没有工资表」。
+const booted = ref(false)
 
-const monthItems = computed(() => months.value.map(m => ({ value: m.month, label: `${monthLabel(m.month)}${m.locked ? '（已锁定）' : ''}` })))
 const status = computed(() => months.value.find(m => m.month === month.value))
 
 function monthEnd(value: string) {
@@ -45,6 +46,7 @@ async function boot() {
     return
   }
   months.value = m.data.entries
+  booted.value = true
   if (!months.value.some(e => e.month === month.value)) month.value = months.value[0]?.month ?? ''
 }
 
@@ -163,14 +165,15 @@ const ranked = computed(() => rows.value.filter(r => r.performance > 0).slice(0,
 <template>
   <div class="space-y-4">
     <PageActions>
-      <USelect v-if="monthItems.length" v-model="month" variant="ghost" icon="i-lucide-calendar" aria-label="月份" :items="monthItems" class="min-w-36" data-testid="wages-month" />
+      <MonthPicker v-if="months.length" v-model="month" label="月份" :min="months.at(-1)?.month" :max="months[0]?.month" :note="status?.locked ? '（已锁定）' : undefined" />
     </PageActions>
 
     <EmptyState v-if="!canPerformance" title="要能看全店员工的业绩才能对照" hint="请店长在角色里给「看业绩」选全店、不限天数" />
     <LoadError v-else-if="failed && !payroll" title="报表加载失败" @retry="retry" />
-    <EmptyState v-else-if="today && !months.length" title="还没有工资表" />
+    <EmptyState v-else-if="booted && !months.length" title="还没有工资表" />
+    <ListSkeleton v-else-if="!payroll || !perf" />
 
-    <template v-else-if="payroll && perf">
+    <template v-else>
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="ranked.length > 1">

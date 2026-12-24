@@ -9,7 +9,7 @@ type SourceReport = components['schemas']['CustomerSourceReport']
 type Row = components['schemas']['CustomerSourceReportRow']
 
 const api = useApi()
-const { today, range, report, loading, failed, retry } = useDayReport<SourceReport>((from, to) => api.POST('/api/ops/get_customer_source_report', { body: { from, to } }))
+const { today, range, report, loading, pending, failed, retry } = useDayReport<SourceReport>((from, to) => api.POST('/api/ops/get_customer_source_report', { body: { from, to } }))
 
 const rows = computed(() => report.value?.rows ?? [])
 const nameOf = (row: Row) => row.source_name ?? '未填来源'
@@ -52,6 +52,7 @@ const brief = computed(() => {
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
+    <ListSkeleton v-else-if="pending" />
 
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />

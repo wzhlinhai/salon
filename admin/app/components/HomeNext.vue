@@ -208,7 +208,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
     <ol v-else-if="loaded" class="next tabular-nums">
       <li v-if="done" class="row" data-testid="next-done">
         <span class="time">之前</span>
-        <span class="rail"><i class="dot" /></span>
+        <span class="rail"><i class="dot" aria-hidden="true" /></span>
         <NuxtLink v-if="totals" to="/reports/business" class="tap-area body inline-flex items-center text-sm text-muted hover:text-default">
           {{ done }}<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" />
         </NuxtLink>
@@ -223,7 +223,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
           <span class="time"><time :datetime="row.iso">{{ row.time }}</time></span>
           <span class="rail">
             <ItemMark v-if="row.itemIds.length" class="mark" :ids="row.itemIds" :hollow="row.state !== 'serving'" />
-            <i v-else class="dot" :class="row.state === 'serving' && 'dot-on'" />
+            <i v-else aria-hidden="true" class="dot" :class="row.state === 'serving' && 'dot-on'" />
           </span>
           <div class="body min-w-0">
             <p class="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-sm" :class="row.state === 'hold' && 'text-muted'">
@@ -250,7 +250,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
       <!-- 只剩「之前」「之后」时，现在这条线下面明说两小时内是空的，并给轻量快捷入口，不让人对着一行「之前」猜。 -->
       <li v-if="!rows.length" class="row" data-testid="next-none">
         <span class="time" />
-        <span class="rail"><i class="dot" /></span>
+        <span class="rail"><i class="dot" aria-hidden="true" /></span>
         <div class="body flex flex-wrap items-center gap-x-3 gap-y-2">
           <!-- empty-state-exempt: 时间轴上的一行状态，左边还有时间和圆点，不是列表空了 -->
           <span class="text-sm text-muted">两小时内没有预约，也没有服务中的顾客</span>
@@ -262,7 +262,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
       </li>
       <li v-if="later" class="row" data-testid="next-later">
         <span class="time">之后</span>
-        <span class="rail"><i class="dot" /></span>
+        <span class="rail"><i class="dot" aria-hidden="true" /></span>
         <span class="body text-sm text-muted">{{ later }}</span>
       </li>
     </ol>
@@ -314,7 +314,7 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
 .mark {
   position: relative;
   display: block;
-  margin: 3px auto 0;
+  margin: 4px auto 0;
 }
 .dot-on {
   background: var(--color-ink);
