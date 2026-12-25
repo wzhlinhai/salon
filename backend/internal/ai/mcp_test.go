@@ -587,19 +587,15 @@ func TestMCPGuardATimeoutMeansUnreachableAndTheServerIsDownForTheRestOfTheRun(t 
 			t.Fatalf("result = %q, want unreachable", r)
 		}
 	}
-	// 第二次调用没有再发请求：服务端只看到列表那次之后的 0 次调用请求（超时的那次请求被取消、没有走到工具）。
+	// 服务恢复、时限放宽后再调：没有「连不上」的记录，这次就会走到工具。
+	// 不数 HTTP 请求：超时后 SDK 在后台补发一条取消通知，什么时候到不一定。
 	f.set(func() { f.delay = 0 })
-	f.mu.Lock()
-	before := len(f.headers)
-	f.mu.Unlock()
+	ai.SetMCPTimeouts(m, time.Second, 10*time.Second)
 	runMCPLoop(t, run, script(mcpCall("c3", "mcp__fake__hair_trends", `{"topic":"c"}`), assistant("好")), []ai.Message{
 		{Role: ai.RoleUser, Content: "再来"}, searchCall("s9", "mcp__fake__hair_trends"), {Role: ai.RoleTool, ToolCallID: "s9", Content: "定义"}, {Role: ai.RoleUser, Content: "继续"},
 	})
-	f.mu.Lock()
-	after := len(f.headers)
-	f.mu.Unlock()
-	if after != before {
-		t.Fatalf("the down server got %d more requests in the same run", after-before)
+	if _, calls := f.counts(); calls != 0 {
+		t.Fatalf("the down server got %d tool calls in the same run", calls)
 	}
 }
 
