@@ -59,9 +59,9 @@ const pageFrame = computed(() => {
 })
 const pageDescription = computed(() => String(route.meta.description || ''))
 
-// 二级页（各张报表、顾客档案、员工详情）在标题上面放上一级的链接，点了回入口；顶条上已经有上一级时不再放。
+// 二级页（各张报表、顾客档案、员工详情）在标题上面放上一级的链接，点了回入口。
+// 顶条上有上一级时也放：那一项加粗，看着像「就在这页」，看不出能点回去。
 const parentCrumb = computed(() => {
-  if (siblings.value.length) return null
   if (route.path.startsWith('/reports/')) return { to: '/reports', label: '报表' }
   if (route.path.startsWith('/customers/')) return { to: '/customers', label: '顾客' }
   if (route.path.startsWith('/staff/')) return { to: '/staff', label: '员工' }

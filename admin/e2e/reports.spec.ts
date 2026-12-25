@@ -167,7 +167,7 @@ test('店长看员工业绩：每人一行、合计等于各行之和，点一�
   await expect(page.getByTestId('range-problem')).toHaveText('最多查 92 天')
 })
 
-test('发型师从报表入口只看得到员工业绩，表里只有自己，顶栏「报表」点回入口，营业报表进不去', async ({ page }) => {
+test('发型师从报表入口只看得到员工业绩，表里只有自己，标题上面的「报表」点回入口，营业报表进不去', async ({ page }) => {
   const { stylist, itemName } = await seedCheckout()
   await login(page, stylist.account, stylist.password)
   await openArea(page, '生意')

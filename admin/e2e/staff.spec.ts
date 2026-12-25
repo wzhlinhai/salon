@@ -126,8 +126,11 @@ test('员工档案可以设置顾客在小程序预约', async ({ page }) => {
   // 点一行进员工详情。
   await row.click()
   await expect(page).toHaveURL(`/staff/${created.id}`)
-  // 顶条上已经有「员工」，标题上面不再放一个。
-  await expect(page.getByTestId('parent-crumb')).toHaveCount(0)
+  // 标题上面有返回，点了回员工列表。
+  await page.getByTestId('parent-crumb').click()
+  await expect(page).toHaveURL('/staff')
+  await row.click()
+  await expect(page).toHaveURL(`/staff/${created.id}`)
   await profileAction(page, '修改档案')
   const dialog = page.getByRole('dialog', { name: '修改档案', exact: true })
   const checkbox = dialog.getByRole('switch', { name: '顾客可在小程序预约', exact: true })
