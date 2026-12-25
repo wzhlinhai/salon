@@ -4,9 +4,9 @@ import type { CustomerGlance } from '~/composables/useCustomerGlance'
 import type { DayOrders } from '~/composables/useDayOrders'
 import { BLOCK_STATE_LABELS, type DayBlock } from '~/utils/colorDay'
 
-// 一位客人：从「今天」的色块展开，铺满顶条到底栏之间。左边是颜色和名字，右边白纸上收款（用收银台同一个「当前单」）。
-// 底栏留着，随时能去别处。
-const props = defineProps<{ block: DayBlock, from: DOMRect | null, staffName: string, now: number, orders: DayOrders, businessDate: string }>()
+// 一位客人的单子：上面是名字和要知道的事，中间改单收款（用收银台同一个「当前单」），待收和结账钉在底下。
+// 屏幕够宽时停在台面右边（docked），台面照样能点别的客人；窄屏从色块展开，铺满顶条到底栏之间。
+const props = defineProps<{ block: DayBlock, from: DOMRect | null, docked: boolean, staffName: string, now: number, orders: DayOrders, businessDate: string }>()
 const emit = defineEmits<{ 'close': [], 'changed': [], 'checked-out': [checkoutId: string | null | undefined] }>()
 type Order = components['schemas']['Order']
 
@@ -15,19 +15,19 @@ const root = useTemplateRef<HTMLElement>('root')
 const closeButton = useTemplateRef<HTMLButtonElement>('closeButton')
 const panel = useTemplateRef('panel')
 const orderId = ref('')
-const busy = ref(false)
+// 正在提交结账：页面这时不让换到别的客人。
+const busy = defineModel<boolean>('busy', { default: false })
 
 const order = computed<Order | undefined>(() => [...props.orders.open.value, ...props.orders.settled.value].find(row => row.id === props.block.orderId))
 const collecting = computed(() => props.block.state === 'serving' && order.value?.status === 'open')
 const activeItems = computed(() => props.orders.items.value.filter(item => item.active))
 const staffItems = computed(() => props.orders.staff.list.value.map(person => ({ label: person.name, value: person.id })))
 
-const small = useMediaQuery('(width < 64rem)')
-// 名字越长字越小，一行放得下；最大那档给两三个字的名字。
-const nameSize = computed(() => {
-  const length = Math.max(2, [...props.block.title].reduce((sum, char) => sum + (/[ -~]/.test(char) ? 0.6 : 1), 0))
-  return collecting.value ? `clamp(3rem, min(${small.value ? 76 / length : 40 / length}vw, 20vh), 11rem)` : `clamp(3rem, min(${76 / length}vw, 24vh), 13rem)`
-})
+// 项目多、带团购券的单子在大屏上加宽，项目和收款分两栏，不用上下翻（小屏加宽会把台面挤没，照旧上下翻，结账总在底下）；加宽后不缩回去，免得改到一半版面跳。
+const roomy = ref(false)
+watch(() => collecting.value && !!order.value && (order.value.items.length > 3 || order.value.groupbuy.length > 0), (many) => {
+  if (many) roomy.value = true
+}, { immediate: true })
 
 const time = computed(() => {
   const start = storeTime(props.block.startsAt)
@@ -69,7 +69,7 @@ function clipOf(rect: DOMRect) {
 }
 
 onMounted(() => {
-  if (props.from && !calm()) {
+  if (props.from && !props.docked && !calm()) {
     root.value?.animate([{ clipPath: clipOf(props.from) }, { clipPath: 'inset(0)' }], { duration: 420, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' })
   }
   closeButton.value?.focus({ preventScroll: true })
@@ -78,7 +78,7 @@ onMounted(() => {
 async function close() {
   // 正在提交结账：等结果回来，别让人以为没收成。
   if (busy.value) return
-  if (props.from && !calm()) {
+  if (props.from && !props.docked && !calm()) {
     await root.value?.animate([{ clipPath: 'inset(0)' }, { clipPath: clipOf(props.from) }], { duration: 240, easing: 'cubic-bezier(0.3, 0, 0.8, 0.15)', fill: 'forwards' }).finished
   }
   emit('close')
@@ -86,18 +86,22 @@ async function close() {
 
 function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
+  // 停在右边时别处也能打字：只有焦点在单子或台面上，Esc 才是放回去。
+  const target = event.target as HTMLElement
+  if (props.docked && target !== document.body && !target.closest('[data-testid="customer-stage"], [data-testid="day-canvas"]')) return
   // 上面还开着弹窗、菜单时，Esc 先关它们。
   if ([...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')].some(el => el !== root.value)) return
   void close()
 }
 
-// 顶条被盖住了，键盘也别走到底下去（app.vue 看这个）。
+// 铺满时顶条被盖住了，键盘也别走到底下去（app.vue 看这个）。
 const covered = useState('stage-open', () => false)
+watch(() => props.docked, (docked) => {
+  covered.value = !docked
+}, { immediate: true })
 onMounted(() => {
-  covered.value = true
   window.addEventListener('keydown', onKeydown)
 })
-const phone = usePhone()
 onBeforeUnmount(() => {
   covered.value = false
   window.removeEventListener('keydown', onKeydown)
@@ -111,56 +115,56 @@ usePageContext(() => ({
 </script>
 
 <template>
-  <div
+  <section
     ref="root"
-    role="dialog"
+    :role="docked ? 'region' : 'dialog'"
     :aria-label="block.title"
     data-testid="customer-stage"
-    class="fixed inset-x-0 top-0 bottom-16 z-30 flex flex-col overflow-y-auto sm:bottom-20 lg:flex-row lg:overflow-hidden"
-    :style="{ background: `color-mix(in srgb, var(--color-${block.kind}) 45%, var(--color-page))` }"
+    class="flex min-w-0 flex-col bg-page"
+    :class="docked ? [roomy ? 'w-90 xl:w-[min(51.25rem,60vw)]' : 'w-90 xl:w-104', 'h-full shrink-0'] : 'fixed inset-x-0 top-0 bottom-16 z-30 sm:bottom-20'"
   >
-    <div class="flex min-w-0 flex-1 flex-col gap-6 p-4 sm:p-8 lg:overflow-y-auto">
-      <button ref="closeButton" type="button" class="-ms-2 flex min-h-8 items-center gap-2 self-start rounded-md px-2 text-sm font-semibold hover:underline" data-testid="stage-close" :disabled="busy" @click="close">
-        <UIcon name="i-lucide-arrow-left" class="size-4" aria-hidden="true" />放回今天
-      </button>
-      <h1 class="name font-display font-thin" :style="{ fontSize: nameSize }">{{ block.title }}</h1>
-      <div class="space-y-1 text-lead">
-        <p class="font-display font-extrabold">{{ block.items.join('、') || '还没加项目' }}</p>
-        <p class="tabular-nums">{{ staffName }}，{{ time }}</p>
-        <p class="font-semibold tabular-nums">{{ progress }}</p>
+    <header class="flex shrink-0 items-start gap-2 py-3 ps-4 pe-2 text-ink sm:ps-6 sm:pe-4" :style="{ background: `color-mix(in srgb, var(--color-${block.kind}) 45%, var(--color-page))` }">
+      <div class="min-w-0 flex-1">
+        <h1 class="mb-1 truncate text-title" :title="block.title">{{ block.title }}</h1>
+        <p class="text-sm text-pretty"><span class="font-semibold">{{ block.items.join('、') || '还没加项目' }}</span>，{{ staffName }}</p>
+        <p class="text-sm tabular-nums">{{ time }}，<span class="font-semibold">{{ progress }}</span></p>
       </div>
+      <button ref="closeButton" type="button" class="flex min-h-9 shrink-0 items-center gap-2 rounded-md px-2 text-sm font-semibold hover:bg-hover pointer-coarse:min-h-11" data-testid="stage-close" :disabled="busy" @click="close">
+        <UIcon name="i-lucide-x" class="size-4" aria-hidden="true" />放回今天
+      </button>
+    </header>
 
-      <dl v-if="glance && (glance.formula || glance.balance || glance.counts || glance.last)" class="grid max-w-xl gap-x-8 gap-y-3 border-t border-accented pt-4 text-sm sm:grid-cols-2">
-        <div v-if="glance.formula" class="sm:col-span-2">
+    <div class="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-4 py-4 sm:px-6">
+      <dl v-if="glance && (glance.formula || glance.balance || glance.counts || glance.last)" class="grid gap-x-6 gap-y-2 text-sm" :class="roomy && 'xl:grid-cols-2'">
+        <div v-if="glance.formula" :class="roomy && 'xl:col-span-2'">
           <dt class="font-semibold">{{ monthDay(glance.formula.date) }} {{ glance.formula.item }}的配方</dt>
           <dd class="text-pretty">{{ glance.formula.formula }}</dd>
         </div>
-        <div v-if="glance.last">
-          <dt class="font-semibold">上次来</dt>
+        <div v-if="glance.last" class="flex gap-3">
+          <dt class="shrink-0 text-muted">上次来</dt>
           <dd>{{ monthDay(glance.last.date) }}，{{ [glance.last.staff, glance.last.items].filter(Boolean).join('做') }}</dd>
         </div>
-        <div v-if="glance.balance || glance.counts">
-          <dt class="font-semibold">卡里</dt>
-          <dd class="tabular-nums">{{ [glance.balance && yuan(money(glance.balance)), glance.counts && `${glance.counts} 次`].filter(Boolean).join('，') }}</dd>
+        <div v-if="glance.balance || glance.counts" class="flex gap-3">
+          <dt class="shrink-0 text-muted">卡里</dt>
+          <dd class="font-semibold tabular-nums">{{ [glance.balance && yuan(money(glance.balance)), glance.counts && `${glance.counts} 次`].filter(Boolean).join('，') }}</dd>
         </div>
       </dl>
 
-      <div class="mt-auto flex flex-wrap items-end gap-x-6 gap-y-3">
-        <p v-if="block.amount && !(collecting && can('order.create'))" class="me-auto font-display text-amount font-thin tabular-nums" data-testid="stage-amount">{{ yuan(block.amount) }}</p>
+      <p v-if="block.amount && !(collecting && can('order.create'))" class="font-display text-amount font-thin tabular-nums" data-testid="stage-amount">{{ yuan(block.amount) }}</p>
+      <div class="flex flex-wrap items-center gap-x-6 gap-y-2 empty:hidden">
         <UButton v-if="canArrive" size="lg" :to="{ path: '/cashier', query: { open: 'appointment', appointment: block.appointmentId } }" data-testid="stage-arrive">到店，开单</UButton>
-        <NuxtLink v-if="block.appointmentId && block.state !== 'done' && block.state !== 'serving'" :to="{ path: '/bookings', query: { appointment: block.appointmentId } }" class="flex min-h-10 items-center text-sm font-semibold underline underline-offset-4">改约、取消</NuxtLink>
-        <NuxtLink v-if="block.customerId && can('customer.view') && glance?.customer" :to="`/customers/${block.customerId}`" class="flex min-h-10 items-center text-sm font-semibold underline underline-offset-4">看档案</NuxtLink>
-        <NuxtLink v-if="block.state === 'done' && can('order.create')" to="/orders" class="flex min-h-10 items-center text-sm font-semibold underline underline-offset-4">去单据里看</NuxtLink>
+        <NuxtLink v-if="block.appointmentId && block.state !== 'done' && block.state !== 'serving'" :to="{ path: '/bookings', query: { appointment: block.appointmentId } }" class="flex min-h-9 items-center text-sm font-semibold underline underline-offset-4">改约、取消</NuxtLink>
+        <NuxtLink v-if="block.customerId && can('customer.view') && glance?.customer" :to="`/customers/${block.customerId}`" class="flex min-h-9 items-center text-sm font-semibold underline underline-offset-4">看档案</NuxtLink>
+        <NuxtLink v-if="block.state === 'done' && can('order.create')" to="/orders" class="flex min-h-9 items-center text-sm font-semibold underline underline-offset-4">去单据里看</NuxtLink>
       </div>
-    </div>
 
-    <div v-if="collecting" class="bg-page p-4 sm:p-8 lg:w-1/2 lg:max-w-3xl lg:min-w-0 lg:overflow-y-auto" data-testid="stage-receipt">
       <CashierOrderPanel
+        v-if="collecting"
         ref="panel"
         v-model:order-id="orderId"
         v-model:busy="busy"
         named
-        :pay-bar="phone ? '#stage-action' : undefined"
+        pay-bar="#stage-action"
         :open-orders="orders.open.value"
         :items="activeItems"
         :staff-items="staffItems"
@@ -173,15 +177,6 @@ usePageContext(() => ({
         @checked-out="id => emit('checked-out', id)"
       />
     </div>
-    <div v-if="collecting" id="stage-action" class="sticky bottom-0 z-10 flex shrink-0 items-center gap-3 bg-page px-4 py-2 empty:hidden sm:hidden" />
-  </div>
+    <div v-if="collecting" id="stage-action" class="flex shrink-0 flex-wrap items-center gap-x-3 border-t border-default px-4 py-2 empty:hidden sm:px-6" />
+  </section>
 </template>
-
-<style scoped>
-.name {
-  line-height: 1.05;
-  letter-spacing: -0.045em;
-  text-wrap: balance;
-  overflow-wrap: anywhere;
-}
-</style>

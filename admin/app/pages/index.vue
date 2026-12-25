@@ -2,7 +2,7 @@
 import { colorDay, type DayBlock } from '~/utils/colorDay'
 import type { components } from '~/utils/api'
 
-// 今天：打开就是整店的色块（一位发型师一列，时间往下走），点一位客人铺满全屏、就地收款。
+// 今天：打开就是整店的台面（一位发型师一行，时间往右走），右边是单子：没点人时是接下来和待处理，点一位客人就地收款。
 // 另一种看法是清单：接下来两小时、待处理、该回访的、在岗的人；手机和只看自己的员工默认看清单。
 // 管店、收银、派轮牌的人看全店；其余员工看自己的，加上今天的业绩提成。有打卡权限的没打卡时最上面提醒一句。
 definePageMeta({ title: '今天', canvas: true })
@@ -73,13 +73,16 @@ async function loadAttendance() {
 
 // —— 两种看法 ——
 const small = useMediaQuery('(width < 48rem)')
+// 够宽才在台面右边停一张单子，窄屏单子铺满。
+const wide = useMediaQuery('(width >= 64rem)')
+const docked = computed(() => view.value === 'blocks' && wide.value)
 const canDraw = computed(() => can('booking.manage'))
 const view = computed<'blocks' | 'list'>(() => {
   if (!canDraw.value) return 'list'
   if (route.query.view === 'list' || route.query.view === 'blocks') return route.query.view
   return wholeStore.value && !small.value ? 'blocks' : 'list'
 })
-const views = [{ key: 'blocks', label: '色块', icon: 'i-lucide-columns-3' }, { key: 'list', label: '清单', icon: 'i-lucide-list' }] as const
+const views = [{ key: 'blocks', label: '色块', icon: 'i-lucide-chart-no-axes-gantt' }, { key: 'list', label: '清单', icon: 'i-lucide-list' }] as const
 
 // —— 色块 ——
 const orders = useDayOrders(() => businessDate.value, onlyStaff)
@@ -150,16 +153,21 @@ const picked = shallowRef<DayBlock | null>(null)
 const pickedKey = ref('')
 const pickedFrom = shallowRef<DOMRect | null>(null)
 let pushed = false
+// 单子正在提交结账时，台面先不让点。
+const paying = ref(false)
 
 function openBlock(block: DayBlock, el: HTMLElement) {
   pickedKey.value = block.key
   pickedFrom.value = el.getBoundingClientRect()
+  const to = { query: { ...route.query, order: block.orderId ?? undefined, appointment: block.orderId ? undefined : block.appointmentId ?? undefined } }
+  // 从一位直接换到另一位只换网址，返回键仍是放回去，不用一位一位往回退。
+  if (picked.value) return void router.replace(to)
   pushed = true
-  void router.push({ query: { ...route.query, order: block.orderId ?? undefined, appointment: block.orderId ? undefined : block.appointmentId ?? undefined } })
+  void router.push(to)
 }
 
 // 网址里要看的那位；重读时那一块暂时不在了（正在结账、刚被合并）就留着手上这份，不把填了一半的收款关掉。
-watch([() => route.query.order, () => route.query.appointment, blocks], ([order, appointment]) => {
+watch([() => route.query.order, () => route.query.appointment, blocks, pickedKey], ([order, appointment]) => {
   if (!order && !appointment) {
     picked.value = null
     return
@@ -201,89 +209,105 @@ onMounted(retrySettings)
 </script>
 
 <template>
-  <div class="flex w-full flex-col" :class="view === 'blocks' && 'h-full'">
-    <!-- 页头：左边是哪一天、今天做了多少，右边是怎么看和「来了一位」。 -->
-    <header :inert="!!picked" class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-2 pb-3 sm:px-8 sm:pt-5">
-      <div class="flex min-w-0 flex-wrap items-baseline gap-x-5 max-sm:flex-col">
-        <h1 data-testid="home-greeting" class="text-title whitespace-nowrap max-sm:text-lead">{{ dayTitle }}</h1>
-        <p class="flex items-baseline gap-4 text-base text-muted tabular-nums max-sm:text-meta">
-          <NuxtLink v-if="totals" to="/reports/business" class="tap-area hover:underline" data-testid="home-today">
-            <template v-if="Number(totals.guest_total) || Number(totals.service_revenue)">结了 {{ formatGuest(totals.guest_total) }} 位，实收 <span class="font-semibold text-default">{{ yuan(totals.service_revenue) }}</span></template>
-            <template v-else>还没有结账</template>
-          </NuxtLink>
-          <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
-          <span v-if="!wholeStore && todayClockIn" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
-          <NuxtLink v-if="view === 'blocks' && revisitsLeft" :to="{ query: { view: 'list' } }" class="tap-area font-semibold text-default hover:underline" data-testid="home-revisits-left">{{ revisitsLeft }} 位要回访</NuxtLink>
-        </p>
-      </div>
-      <div class="ms-auto flex items-center gap-3">
-        <UButton v-if="can('attendance.clock') && (punchKnown || attendanceTried) && !todayClockIn" data-testid="home-punch" color="neutral" variant="ghost" icon="i-lucide-clock" :loading="punching" @click="punch">上班打卡</UButton>
-        <!-- 和 ViewTabs 一个样子；换看法要写进网址，所以用链接。 -->
-        <div v-if="canDraw" role="group" aria-label="怎么看今天" class="flex items-center gap-0.5 text-sm font-medium">
-          <NuxtLink
-            v-for="option in views"
-            :key="option.key"
-            :to="{ query: { view: option.key } }"
-            replace
-            class="inline-flex min-h-9 items-center gap-2 rounded-md px-3 transition-colors pointer-coarse:min-h-11"
-            :class="view === option.key ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
-            :aria-current="view === option.key ? 'true' : undefined"
-          ><UIcon :name="option.icon" class="size-5 shrink-0" aria-hidden="true" />{{ option.label }}</NuxtLink>
+  <div class="flex w-full" :class="view === 'blocks' ? 'h-full' : 'flex-col'">
+    <div class="flex min-w-0 flex-1 flex-col" :class="view === 'blocks' && 'bg-lane'" :inert="docked ? paying : !!picked">
+      <!-- 页头：左边是哪一天、今天做了多少，右边是怎么看和「来了一位」。 -->
+      <header class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-2 pb-3 sm:px-8 sm:pt-5">
+        <div class="flex min-w-0 flex-wrap items-baseline gap-x-5 max-sm:flex-col">
+          <h1 data-testid="home-greeting" class="text-title whitespace-nowrap max-sm:text-lead">{{ dayTitle }}</h1>
+          <p class="flex items-baseline gap-4 text-base text-muted tabular-nums max-sm:text-meta">
+            <NuxtLink v-if="totals" to="/reports/business" class="tap-area hover:underline" data-testid="home-today">
+              <template v-if="Number(totals.guest_total) || Number(totals.service_revenue)">结了 {{ formatGuest(totals.guest_total) }} 位，实收 <span class="font-semibold text-default">{{ yuan(totals.service_revenue) }}</span></template>
+              <template v-else>还没有结账</template>
+            </NuxtLink>
+            <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
+            <span v-if="!wholeStore && todayClockIn" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
+            <NuxtLink v-if="view === 'blocks' && !wide && revisitsLeft" :to="{ query: { view: 'list' } }" class="tap-area font-semibold text-default hover:underline" data-testid="home-revisits-left">{{ revisitsLeft }} 位要回访</NuxtLink>
+          </p>
         </div>
-        <PrimaryAction>
-          <UButton v-if="can('order.create')" :to="{ path: '/cashier', query: { open: 'walkin' } }" data-testid="walk-in">来了一位</UButton>
-        </PrimaryAction>
-      </div>
-    </header>
+        <div class="ms-auto flex flex-wrap items-center gap-3 whitespace-nowrap">
+          <UButton v-if="can('attendance.clock') && (punchKnown || attendanceTried) && !todayClockIn" data-testid="home-punch" color="neutral" variant="ghost" icon="i-lucide-clock" :loading="punching" @click="punch">上班打卡</UButton>
+          <!-- 和 ViewTabs 一个样子；换看法要写进网址，所以用链接。 -->
+          <div v-if="canDraw" role="group" aria-label="怎么看今天" class="flex items-center gap-0.5 text-sm font-medium">
+            <NuxtLink
+              v-for="option in views"
+              :key="option.key"
+              :to="{ query: { view: option.key } }"
+              replace
+              class="inline-flex min-h-9 items-center gap-2 rounded-md px-3 transition-colors pointer-coarse:min-h-11"
+              :class="view === option.key ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
+              :aria-current="view === option.key ? 'true' : undefined"
+            ><UIcon :name="option.icon" class="size-5 shrink-0" aria-hidden="true" />{{ option.label }}</NuxtLink>
+          </div>
+          <PrimaryAction>
+            <UButton v-if="can('order.create')" :to="{ path: '/cashier', query: { open: 'walkin' } }" data-testid="walk-in">来了一位</UButton>
+          </PrimaryAction>
+        </div>
+      </header>
 
-    <template v-if="view === 'blocks'">
-      <LoadError v-if="settingsError || day.failed.value" class="mx-4 sm:mx-8" title="今日安排加载失败" :hint="settingsError || day.failed.value" @retry="settingsError ? retrySettings() : day.load()" />
-      <ListSkeleton v-else-if="!day.loaded.value" :rows="6" class="mx-4 sm:mx-8" />
-      <DayCanvas v-else :inert="!!picked" class="min-h-0 flex-1" :day="blocks" :status-of="id => floor.statusOf(id)" @open="openBlock">
-        <!-- 一块都没有时（还没人约、没人来，或还没有员工设岗位），浮一张纸条说清楚、给下一步；底下的人名和钟点照样看得到。 -->
-        <EmptyState v-if="nothingYet" :title="noStylist ? '还没有员工设岗位' : wholeStore ? '今天还没有预约，也没有客人在店' : '我今天还没有预约，手上也没有客人'" :hint="noStylist ? '给员工选好岗位，这里就会按人列出今天的安排' : '开了单或约了人，这里就有色块'" class="rounded-card bg-page px-5 py-4 shadow-lift">
-          <UButton v-if="noStylist && can('staff.manage')" to="/staff" color="neutral" variant="ghost" icon="i-lucide-users" class="-ms-3">去设岗位</UButton>
-          <UButton v-if="!noStylist" to="/bookings" color="neutral" variant="ghost" icon="i-lucide-calendar-days" class="-ms-3">去预约</UButton>
-          <UButton v-if="!noStylist && can('queue.operate')" to="/rotation" color="neutral" variant="ghost" icon="i-lucide-arrow-right">去轮牌</UButton>
-        </EmptyState>
-      </DayCanvas>
-    </template>
-    <div v-else :inert="!!picked" class="grid gap-10 px-4 pt-6 pb-16 sm:px-8 lg:has-[>aside>*]:grid-cols-[minmax(0,1fr)_20rem]">
-      <div class="flex min-w-0 flex-col gap-8">
-        <LoadError v-if="settingsError" title="今日安排加载失败" :hint="settingsError" @retry="retrySettings()" />
-        <HomeNext
-          v-if="businessDate && can('booking.manage')"
-          :staff-id="wholeStore ? undefined : me?.staff.id"
-          :day="day"
-          :open-orders="orders.open.value"
-        />
-      </div>
-
-      <aside class="flex min-w-0 flex-col gap-8 empty:hidden">
-        <HomeInbox />
-        <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
-        <HomeFloor v-if="can('queue.view') && me" :staff-id="wholeStore ? undefined : me.staff.id" :serving="day.serving.value" />
-        <HomeWidget
-          v-if="can('queue.operate') && (rotationState === 'none' || rotationState === 'empty')"
-          title="在岗"
-          to="/rotation"
-          link-label="打开轮牌"
-          data-testid="home-rotation-hint"
-        >
-          <EmptyState
-            :title="rotationState === 'empty' ? '今天还没有人到岗' : '轮牌未开启'"
-            :hint="rotationState === 'empty' ? '在轮牌页为上班员工点「到岗」' : '在轮牌页建好队列，这里会显示在岗顺序'"
+      <template v-if="view === 'blocks'">
+        <LoadError v-if="settingsError || day.failed.value" class="mx-4 sm:mx-8" title="今日安排加载失败" :hint="settingsError || day.failed.value" @retry="settingsError ? retrySettings() : day.load()" />
+        <ListSkeleton v-else-if="!day.loaded.value" :rows="6" class="mx-4 sm:mx-8" />
+        <DayBoard v-else class="min-h-0 flex-1" :day="blocks" :status-of="id => floor.statusOf(id)" :picked="picked" @open="openBlock">
+          <!-- 一块都没有时（还没人约、没人来，或还没有员工设岗位），浮一张纸条说清楚、给下一步；底下的人名和钟点照样看得到。 -->
+          <EmptyState v-if="nothingYet" :title="noStylist ? '还没有员工设岗位' : wholeStore ? '今天还没有预约，也没有客人在店' : '我今天还没有预约，手上也没有客人'" :hint="noStylist ? '给员工选好岗位，这里就会按人列出今天的安排' : '开了单或约了人，这里就有色块'" class="rounded-card bg-page px-5 py-4">
+            <UButton v-if="noStylist && can('staff.manage')" to="/staff" color="neutral" variant="ghost" icon="i-lucide-users" class="-ms-3">去设岗位</UButton>
+            <UButton v-if="!noStylist" to="/bookings" color="neutral" variant="ghost" icon="i-lucide-calendar-days" class="-ms-3">去预约</UButton>
+            <UButton v-if="!noStylist && can('queue.operate')" to="/rotation" color="neutral" variant="ghost" icon="i-lucide-arrow-right">去轮牌</UButton>
+          </EmptyState>
+        </DayBoard>
+      </template>
+      <div v-else class="grid gap-10 px-4 pt-6 pb-16 sm:px-8 lg:has-[>aside>*]:grid-cols-[minmax(0,1fr)_20rem]">
+        <div class="flex min-w-0 flex-col gap-8">
+          <LoadError v-if="settingsError" title="今日安排加载失败" :hint="settingsError" @retry="retrySettings()" />
+          <HomeNext
+            v-if="businessDate && can('booking.manage')"
+            :staff-id="wholeStore ? undefined : me?.staff.id"
+            :day="day"
+            :open-orders="orders.open.value"
           />
-        </HomeWidget>
-        <HomeMyDay v-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />
-      </aside>
+        </div>
+
+        <aside class="flex min-w-0 flex-col gap-8 empty:hidden">
+          <HomeInbox />
+          <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
+          <HomeFloor v-if="can('queue.view') && me" :staff-id="wholeStore ? undefined : me.staff.id" :serving="day.serving.value" />
+          <HomeWidget
+            v-if="can('queue.operate') && (rotationState === 'none' || rotationState === 'empty')"
+            title="在岗"
+            to="/rotation"
+            link-label="打开轮牌"
+            data-testid="home-rotation-hint"
+          >
+            <EmptyState
+              :title="rotationState === 'empty' ? '今天还没有人到岗' : '轮牌未开启'"
+              :hint="rotationState === 'empty' ? '在轮牌页为上班员工点「到岗」' : '在轮牌页建好队列，这里会显示在岗顺序'"
+            />
+          </HomeWidget>
+          <HomeMyDay v-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />
+        </aside>
+      </div>
     </div>
+
+    <!-- 台面右边：没点人时是接下来谁要来、等你定的事、该回访的。 -->
+    <aside v-if="docked" v-show="!picked" class="flex h-full w-90 shrink-0 flex-col gap-8 overflow-y-auto px-6 py-5 xl:w-104" aria-label="接下来和待处理" data-testid="home-side">
+      <HomeNext
+        v-if="businessDate"
+        :staff-id="wholeStore ? undefined : me?.staff.id"
+        :day="day"
+        :open-orders="orders.open.value"
+      />
+      <HomeInbox />
+      <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
+    </aside>
 
     <CustomerStage
       v-if="picked && businessDate"
-      :key="picked.key"
+      :key="picked.orderId ?? picked.key"
+      v-model:busy="paying"
       :block="picked"
       :from="pickedFrom"
+      :docked="docked"
       :staff-name="pickedStaff"
       :now="day.now.value"
       :orders="orders"

@@ -299,7 +299,7 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- 手机上每页的主按钮都在这一条（<PrimaryAction>），收银的「待收」和「结账」也在这里；空着就不占地方。 -->
-      <div id="phone-action" class="phone-action flex shrink-0 items-center gap-3 bg-page px-4 py-2 empty:hidden sm:hidden" data-testid="phone-action" />
+      <div id="phone-action" class="phone-action flex shrink-0 flex-wrap items-center gap-x-3 bg-page px-4 py-2 empty:hidden sm:hidden" data-testid="phone-action" />
 
       <nav v-if="phone" v-show="!detail" class="z-40 flex h-16 shrink-0 border-t border-default bg-page" aria-label="区域" data-testid="phone-nav">
         <template v-for="(entry, index) in phoneAreas" :key="entry.area">

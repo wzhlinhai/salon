@@ -757,7 +757,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
             </template>
             <p v-if="preview && (discountTotal || groupbuyTotal || countTotal)" class="text-meta text-muted tabular-nums">原价 {{ yuanFixed(order.receivable) }} · 折后 {{ yuanFixed(preview.net) }}</p>
             <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
-              <div class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'min-w-0 flex-1' : 'pt-2'">
+              <div class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'flex-1' : 'pt-2'">
                 <span class="text-sm font-medium">待收</span>
                 <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
                 <span v-if="preview" class="font-display font-medium tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
@@ -768,7 +768,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <p v-if="groupbuyTotal" class="text-meta text-muted">团购支付由系统按关联的团购券生成，不需要在这里填写。</p>
               <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :initial-method="initialMethod" :reset-key="paymentResetKey" :issue="paymentIssue" :submitting="busy" />
               <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
-                <div class="flex gap-2">
+                <div class="flex gap-2" :class="payBar && 'ms-auto'">
                   <UButton size="lg" color="neutral" variant="ghost" icon="i-lucide-pause" :class="payBar && 'min-h-12'" :disabled="busy" @click="hold">挂起</UButton>
                   <UButton size="lg" block class="flex-1 tabular-nums" :class="payBar && 'min-h-12'" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || (!pricingMismatch && !!paymentIssue)" @click="checkout">{{ checkoutText }}</UButton>
                 </div>

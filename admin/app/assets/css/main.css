@@ -18,6 +18,12 @@
   --color-dye: #ff7f5c;
   --color-perm: #38c495;
   --color-care: #ffcd45;
+  /* 同样的颜色深一档，只用来在浅底上描边：对白底和泳道都 ≥ 3:1。 */
+  --color-cut-edge: #5b7cf0;
+  --color-dye-edge: #e8552e;
+  --color-perm-edge: #1f9d74;
+  --color-care-edge: #ad820e;
+  --color-goods-edge: #7c7e88;
   /* 主按钮悬停、按下。 */
   --color-ink-soft: #3c3e45;
 
