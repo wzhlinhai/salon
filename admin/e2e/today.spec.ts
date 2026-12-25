@@ -71,6 +71,41 @@ test('今天：Esc 放回去，焦点回到那块；带着网址刷新仍是这�
   await expect(page.getByTestId('day-canvas')).toBeVisible()
 })
 
+test('今天：放回去时网址还没退回来台面就刷新了，单子不会又打开，焦点留在那块上', async ({ page }) => {
+  const shop = await seedShop('晚退', { price: '88.00' })
+  await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id })
+  // 扣住浏览器的后退，由用例决定什么时候放行。
+  await page.addInitScript(() => {
+    const go = history.go.bind(history)
+    history.go = delta => void Object.assign(window, { releaseBack: () => go(delta) })
+  })
+  await page.clock.install()
+  await loginOwner(page)
+
+  const open = page.getByTestId('day-block').filter({ hasText: shop.customer.name }).getByRole('button')
+  const stage = page.getByTestId('customer-stage')
+  await open.press('Enter')
+  await expect(page.getByTestId('stage-close')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(stage).toHaveCount(0)
+  await expect(page).toHaveURL(/order=/)
+
+  // 过一分钟，台面自己重读一遍。
+  const reread = page.waitForResponse('**/api/ops/list_open_orders')
+  await page.clock.runFor(61_000)
+  await reread
+  await expect(stage).toHaveCount(0)
+  await expect(open).toBeFocused()
+
+  await page.evaluate(() => (window as unknown as { releaseBack: () => void }).releaseBack())
+  await expect(page).not.toHaveURL(/order=/)
+  await expect(open).toBeFocused()
+
+  // 放回去以后还能再点开同一位。
+  await open.press('Enter')
+  await expect(stage).toBeVisible()
+})
+
 test('今天：单子开着时台面照样能点，直接换到另一位；返回键一次就放回去', async ({ page }) => {
   const shop = await seedShop('换人', { price: '88.00' })
   const other = await createCustomer(shop.token, `换到${shop.customer.name}`, { phone: uniquePhone() })
