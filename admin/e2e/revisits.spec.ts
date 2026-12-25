@@ -40,8 +40,11 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
     return route.fulfill({ json: body })
   })
 
-  // 看色块时页头写着还有几位，点了到清单。
+  // 大屏的台面右边就列着；窄屏没有右栏，页头写着还有几位，点了到清单。
   await loginOwner(page, '/')
+  await expect(page.getByTestId('home-side').getByTestId('home-revisits').locator('[data-revisit]')).toHaveCount(3)
+  await expect(page.getByTestId('home-revisits-left')).toHaveCount(0)
+  await page.setViewportSize({ width: 820, height: 900 })
   await page.getByTestId('home-revisits-left').filter({ hasText: '3 位要回访' }).click()
   const card = page.getByTestId('home-revisits')
   await expect(card.locator('[data-revisit]')).toHaveCount(3)
@@ -101,6 +104,8 @@ test('今天没有分到回访时，今天里不出这一块', async ({ page }) 
   await page.goto('/')
   await listed
   await expect(page.getByTestId('home-greeting')).toBeVisible()
+  await expect(page.getByTestId('home-revisits')).toHaveCount(0)
+  await page.setViewportSize({ width: 820, height: 900 })
   await expect(page.getByTestId('home-revisits-left')).toHaveCount(0)
   await page.goto('/?view=list')
   await expect(page.getByTestId('home-greeting')).toBeVisible()

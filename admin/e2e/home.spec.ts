@@ -154,12 +154,12 @@ test('前台首页的接下来按时间排：正在做的写配方、谁做到�
   await expect(rows.filter({ hasText: '新客' })).toContainText('待确认')
   await expect(next.getByTestId('next-later')).toHaveText('之后还有 1 位 · 18:30 张女士')
 
-  // 换到色块：占位是浅灰块，和没填上颜色时 SVG 默认的纯黑区分开（2026-12-23 修过一次黑底黑字）。
+  // 换到色块：占位是斜纹块，没有项目色条。
   await page.goto('/')
   const hold = page.locator('[data-testid="day-block"][data-state="hold"]')
   await expect(hold).toContainText('午休')
-  await expect(hold.locator('svg rect').first()).toHaveCSS('fill', 'rgb(237, 237, 241)')
-  // 键盘停在色块上看得到焦点框：外层裁掉块外的东西，所以框画在块里面。
+  await expect(hold.locator('.hatch')).toHaveCSS('background-image', /repeating-linear-gradient/)
+  // 键盘停在色块上看得到焦点框：框画在块里面，不和选中的外圈混在一起。
   const block = hold.getByRole('button')
   await page.keyboard.press('Tab')
   await block.focus()

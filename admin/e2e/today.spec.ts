@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { checkoutOrder, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
+import { checkoutOrder, createCustomer, getBusinessDate, openOrder, ownerToken, seedShop } from './fixtures/seed'
 import { loginOwner, payWith, stubPrint } from './fixtures/ui'
-import { api, cash } from './helpers'
+import { api, cash, uniquePhone } from './helpers'
 
 // 今天的色块、一位客人、这个月：三个铺满的画面。库里可能还有别的用例的客人，所以都按本用例的顾客名找。
 
@@ -17,7 +17,7 @@ async function noGuests(page: Page) {
   }
 }
 
-test('今天：点一位客人铺满全屏，就地收款，收完回到今天、色块变成已结', async ({ page }) => {
+test('今天：点一位客人在右边的单子里收款，收完回到今天、色块变成已结', async ({ page }) => {
   const shop = await seedShop('今天', { price: '88.00' })
   const order = await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id })
   await stubPrint(page)
@@ -30,10 +30,10 @@ test('今天：点一位客人铺满全屏，就地收款，收完回到今天�
   const stage = page.getByTestId('customer-stage')
   await expect(stage.getByRole('heading', { level: 1 })).toHaveText(shop.customer.name)
   await expect(stage).toContainText(shop.item.name)
-  // 名字只写左边那个大的，收款那半边不再写一遍。
+  // 名字只写单子顶上那个，收款那块不再写一遍。
   await expect(stage.getByText(shop.customer.name, { exact: true })).toHaveCount(1)
   await expect(stage).toContainText(shop.staff.name)
-  await payWith(stage.getByTestId('stage-receipt'))
+  await payWith(stage)
 
   const receipt = page.getByTestId('receipt')
   await expect(receipt).toBeVisible()
@@ -69,6 +69,43 @@ test('今天：Esc 放回去，焦点回到那块；带着网址刷新仍是这�
   await page.goBack()
   await expect(stage).toHaveCount(0)
   await expect(page.getByTestId('day-canvas')).toBeVisible()
+})
+
+test('今天：单子开着时台面照样能点，直接换到另一位；返回键一次就放回去', async ({ page }) => {
+  const shop = await seedShop('换人', { price: '88.00' })
+  const other = await createCustomer(shop.token, `换到${shop.customer.name}`, { phone: uniquePhone() })
+  const [first, second] = [
+    await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id }),
+    await openOrder(shop.token, { customerId: other.id, itemId: shop.item.id, staffId: shop.staff.id })
+  ]
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await loginOwner(page)
+  const blocks = page.getByTestId('day-block')
+  const stage = page.getByTestId('customer-stage')
+  const heading = stage.getByRole('heading', { level: 1 })
+  // 没点人时右边是接下来的安排。
+  await expect(page.getByTestId('home-side').getByTestId('home-next')).toBeVisible()
+
+  await blocks.filter({ has: page.getByRole('button', { name: new RegExp(`^${shop.customer.name}，`) }) }).getByRole('button').click()
+  await expect(heading).toHaveText(shop.customer.name)
+  await expect(page.getByTestId('home-side')).toBeHidden()
+  await expect(stage.getByTestId('checkout')).toBeInViewport({ ratio: 1 })
+  const next = blocks.filter({ hasText: other.name }).getByRole('button')
+  await next.click()
+  await expect(heading).toHaveText(other.name)
+  await expect(page).toHaveURL(new RegExp(`order=${second.id}`))
+  await expect(next).toHaveAttribute('aria-current', 'true')
+  await page.goBack()
+  await expect(stage).toHaveCount(0)
+  await expect(page).not.toHaveURL(new RegExp(`${first.id}|${second.id}`))
+
+  // 窄屏放不下两边：单子铺满，顶条不再接键盘。
+  await page.setViewportSize({ width: 820, height: 900 })
+  await next.click()
+  await expect(stage).toHaveRole('dialog')
+  expect((await stage.boundingBox())!.width).toBe(820)
+  await page.keyboard.press('Escape')
+  await expect(stage).toHaveCount(0)
 })
 
 test('今天：电脑上默认色块、手机上默认清单，都能换', async ({ page }) => {
@@ -139,13 +176,13 @@ test('今天：发型师多到一屏放不下时写「还有几位」，点了�
     const response = await route.fetch()
     const json = await response.json()
     const one = json.staff.find((s: { staff: { id: string } }) => s.staff.id === staff.id)
-    await route.fulfill({ response, json: { ...json, staff: Array.from({ length: 12 }, (_, i) => ({ ...one, staff: { id: `many-${i}`, name: `第${i + 1}位` } })) } })
+    await route.fulfill({ response, json: { ...json, staff: Array.from({ length: 24 }, (_, i) => ({ ...one, staff: { id: `many-${i}`, name: `第${i + 1}位` } })) } })
   })
   await noGuests(page)
   await page.setViewportSize({ width: 1024, height: 768 })
   await loginOwner(page, '/?view=blocks')
   const more = page.getByTestId('day-more')
-  const last = page.getByTestId('day-heads').getByRole('heading', { name: '第12位', exact: true })
+  const last = page.getByTestId('day-heads').getByRole('heading', { name: '第24位', exact: true })
   await expect(more).toHaveText(/^还有 \d+ 位$/)
   await expect(last).not.toBeInViewport()
   for (let i = 0; i < 5 && await more.count(); i++) {
@@ -157,7 +194,7 @@ test('今天：发型师多到一屏放不下时写「还有几位」，点了�
   await expect(last).toBeInViewport()
 })
 
-test('今天：刚过整点、画布又从这个整点画起时，大时钟整个露在人名条下面，也不和钟点叠在一起', async ({ page }) => {
+test('今天：刚过整点、台面又从这个整点画起时，现在几点整个露在人名右边，也不和钟点叠在一起', async ({ page }) => {
   await loginOwner(page)
   const day = await getBusinessDate(await ownerToken())
   // 开门前一小时画布从现在这个整点画起。
@@ -169,10 +206,10 @@ test('今天：刚过整点、画布又从这个整点画起时，大时钟整�
     await expect(clock).toContainText(time)
     const box = (await clock.boundingBox())!
     const heads = (await page.getByTestId('day-heads').boundingBox())!
-    expect(box.y, time).toBeGreaterThanOrEqual(heads.y + heads.height)
+    expect(box.x, time).toBeGreaterThanOrEqual(heads.x + heads.width - 1)
     for (const label of await page.getByTestId('day-hour').filter({ visible: true }).all()) {
       const hour = (await label.boundingBox())!
-      expect(hour.y + hour.height <= box.y || hour.y >= box.y + box.height, `${time} 和 ${await label.textContent()}`).toBe(true)
+      expect(hour.x + hour.width <= box.x || hour.x >= box.x + box.width, `${time} 和 ${await label.textContent()}`).toBe(true)
     }
   }
 })

@@ -73,4 +73,14 @@ describe('灰字对比度', () => {
     const onSide = composite(rgbaToken('color-selected'), token('color-side'))
     expect(ratio(token('ui-text-toned'), onSide)).toBeGreaterThanOrEqual(4.5)
   })
+
+  it('描边用的项目色在白底和泳道上 ≥ 3:1', () => {
+    for (const kind of ['cut', 'dye', 'perm', 'care', 'goods']) {
+      for (const surface of ['color-page', 'color-lane']) expect(ratio(token(`color-${kind}-edge`), token(surface))).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('四种项目色上墨字 ≥ 4.5:1', () => {
+    for (const kind of ['color-cut', 'color-dye', 'color-perm', 'color-care']) expect(ratio(token('color-ink'), token(kind))).toBeGreaterThanOrEqual(4.5)
+  })
 })
