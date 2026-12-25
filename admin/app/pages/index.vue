@@ -153,10 +153,13 @@ const picked = shallowRef<DayBlock | null>(null)
 const pickedKey = ref('')
 const pickedFrom = shallowRef<DOMRect | null>(null)
 let pushed = false
+// 刚放回去的那位：网址要过一会儿才退回来，这中间台面刷新了也别照旧网址又打开。
+let closed = ''
 // 单子正在提交结账时，台面先不让点。
 const paying = ref(false)
 
 function openBlock(block: DayBlock, el: HTMLElement) {
+  closed = ''
   pickedKey.value = block.key
   pickedFrom.value = el.getBoundingClientRect()
   const to = { query: { ...route.query, order: block.orderId ?? undefined, appointment: block.orderId ? undefined : block.appointmentId ?? undefined } }
@@ -168,6 +171,8 @@ function openBlock(block: DayBlock, el: HTMLElement) {
 
 // 网址里要看的那位；重读时那一块暂时不在了（正在结账、刚被合并）就留着手上这份，不把填了一半的收款关掉。
 watch([() => route.query.order, () => route.query.appointment, blocks, pickedKey], ([order, appointment]) => {
+  if (closed && closed === (order || appointment)) return
+  closed = ''
   if (!order && !appointment) {
     picked.value = null
     return
@@ -180,6 +185,7 @@ const pickedStaff = computed(() => blocks.value.columns.find(column => column.st
 
 async function closeStage() {
   const key = picked.value?.key
+  closed = String(route.query.order || route.query.appointment || '')
   if (pushed) router.back()
   else await router.replace({ query: { ...route.query, order: undefined, appointment: undefined } })
   pushed = false
