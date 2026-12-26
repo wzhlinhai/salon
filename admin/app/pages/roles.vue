@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import { RED_LINES, groupPermissions, limitText, roleSentence } from '~/utils/roles'
 
-definePageMeta({ permission: 'role.manage', title: '角色与权限', description: '一个员工可以有几个角色，能做的事是这几个角色的合并。', width: 'table' })
+definePageMeta({ permission: 'role.manage', title: '角色与权限', width: 'table' })
 
 type Role = components['schemas']['Role']
 type Def = components['schemas']['Def']
@@ -85,7 +85,7 @@ watch(view, (v) => {
 const viewItems = computed(() => {
   const items: { key: View, label: string, count: number }[] = [{ key: 'all', label: '全部权限', count: catalogue.value.length }, { key: 'diff', label: '仅显示差异', count: diffCount.value }]
   const line = RED_LINES.find(l => l.key === redLine.value)
-  if (line) items.push({ key: 'line', label: `只看${line.label}`, count: line.permissions.length })
+  if (line) items.push({ key: 'line', label: `仅${line.label}`, count: line.permissions.length })
   return items
 })
 const redLines = computed(() => RED_LINES.map(l => ({
@@ -203,7 +203,7 @@ async function save() {
   }
   await editor.save(async (current) => {
     const permissions = draftGrants.value
-    const verb = editing.value ? '已改好' : '已新建'
+    const verb = editing.value ? '已更新' : '已新建'
     const res = editing.value
       ? await api.POST('/api/ops/update_role', { body: { role_id: editing.value.id, name: saved, permissions } })
       : await api.POST('/api/ops/create_role', { body: { name: saved, permissions } })
@@ -272,7 +272,7 @@ async function confirmRemove() {
           @click="toggleRedLine(l.key)"
         >
           <span class="flex items-center gap-2 text-meta text-muted"><span class="size-1.5 rounded-full bg-ink-red" aria-hidden="true" />{{ l.label }} · {{ l.hint }}</span>
-          <span class="mt-1 block text-figure font-semibold underline-offset-4" :class="[l.holders.length ? '' : 'text-muted', redLine === l.key ? 'underline decoration-2' : 'group-hover/line:underline group-hover/line:decoration-dimmed']">{{ l.holders.length ? l.holders.join('、') : '只有老板' }}</span>
+          <span class="mt-1 block text-figure font-semibold underline-offset-4" :class="[l.holders.length ? '' : 'text-muted', redLine === l.key ? 'underline decoration-2' : 'group-hover/line:underline group-hover/line:decoration-dimmed']">{{ l.holders.length ? l.holders.join('、') : '仅老板' }}</span>
         </button>
       </div>
 
@@ -309,7 +309,6 @@ async function confirmRemove() {
             <tr>
               <td class="sticky left-0 bg-page pt-6 pb-2 pe-3">
                 <span class="font-semibold">{{ g.label }}</span>
-                <span v-if="g.hint" class="ms-2 text-meta text-muted max-sm:hidden">{{ g.hint }}</span>
               </td>
               <td v-for="r in columns" :key="r.id" class="pt-6 pb-2 text-center text-meta tabular-nums text-muted">
                 {{ g.defs.filter(d => grantOf(r, d.name)).length }}/{{ g.defs.length }}
@@ -337,7 +336,7 @@ async function confirmRemove() {
       <p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted">
         <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-ink forced-colors:border forced-colors:border-current forced-colors:bg-[CanvasText]" aria-hidden="true" />允许</span>
         <span class="flex items-center gap-2"><span class="tag bg-tag-yellow">本人·当天</span>允许，仅限本人当天的数据</span>
-        <span>空白表示不允许。点击格子或角色名修改。</span>
+        <span>空白为不允许</span>
       </p>
     </template>
 
@@ -366,7 +365,6 @@ async function confirmRemove() {
         <section v-for="g in groups" :key="g.key">
           <div class="flex items-baseline gap-2 border-b border-default pb-2">
             <span class="font-semibold">{{ g.label }}</span>
-            <span class="text-meta text-muted max-sm:hidden">{{ g.hint }}</span>
             <span class="ms-auto text-meta tabular-nums text-muted">{{ onCount(g.defs) }}/{{ g.defs.length }}</span>
             <button type="button" class="text-meta text-muted underline-offset-2 hover:text-default hover:underline" @click="toggleGroup(g.defs)">
               {{ g.defs.filter(d => mine(d.name)).every(d => rows[d.name]?.on) ? '全不选' : '全选' }}
@@ -416,25 +414,25 @@ async function confirmRemove() {
             </li>
           </ul>
         </section>
-        <p class="text-meta text-muted">天数填 0 表示只能处理当天的单，不填表示不限。灰掉的开关是你自己没有的权限，不能授予。</p>
+        <p class="text-meta text-muted">天数为 0 仅限当日单据，留空不限；本人未持有的权限不可授予。</p>
       </template>
       <template #footer>
         <ModalActions @cancel="open = false">
           <template v-if="editing" #leading>
-            <UButton color="error" variant="ghost" icon="i-lucide-trash-2" :loading="removingId === editing.id" @click="askRemove(editing)">删除这个角色</UButton>
+            <UButton color="error" variant="ghost" icon="i-lucide-trash-2" :loading="removingId === editing.id" @click="askRemove(editing)">删除角色</UButton>
           </template>
           <UButton :loading="saving" @click="save">保存</UButton>
         </ModalActions>
       </template>
     </USlideover>
     <FormModal v-model:open="removeOpen" :title="`删除角色「${removeTarget?.name ?? ''}」？`" body-class="" cancel-label="取消" submit-label="删除角色" submit-color="error" :loading="!!removeTarget && removingId === removeTarget.id" @submit="confirmRemove">
-      <p class="text-sm">删了以后：</p>
+      <p class="text-sm">删除后：</p>
       <ul class="mt-2 list-disc space-y-1 ps-5 text-sm text-muted">
-        <li>有这个角色的员工失去它带的 {{ removeTarget?.permissions.length ?? 0 }} 项权限，别的角色不受影响</li>
-        <li>员工本人、账号和以前的记录都还在</li>
+        <li>持有该角色的员工失去 {{ removeTarget?.permissions.length ?? 0 }} 项权限，其他角色不受影响</li>
+        <li>员工资料、账号和历史记录保留</li>
       </ul>
       <template #leading>
-        <span class="text-meta text-muted">删了不能恢复</span>
+        <span class="text-meta text-muted">删除后不可恢复</span>
       </template>
     </FormModal>
   </div>

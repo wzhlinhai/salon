@@ -75,8 +75,8 @@ const zoomOpen = computed({
       <div class="mt-2 space-y-2 ps-4.5">
         <p class="text-meta text-muted">分析代码</p>
         <pre class="max-h-80 overflow-auto rounded-md bg-elevated p-2 font-mono text-xs whitespace-pre" data-testid="ai-analysis-code">{{ analysis.code }}</pre>
-        <p class="text-meta text-muted">运行结果<template v-if="analysis.truncated">（太长，只留了前面一段）</template></p>
-        <pre class="max-h-80 overflow-auto rounded-md bg-elevated p-2 font-mono text-xs whitespace-pre-wrap break-words" data-testid="ai-analysis-output">{{ analysis.output || '（没有输出）' }}</pre>
+        <p class="text-meta text-muted">运行结果<template v-if="analysis.truncated">（内容过长，已截断）</template></p>
+        <pre class="max-h-80 overflow-auto rounded-md bg-elevated p-2 font-mono text-xs whitespace-pre-wrap break-words" data-testid="ai-analysis-output">{{ analysis.output || '（无输出）' }}</pre>
       </div>
     </details>
     <UModal v-model:open="zoomOpen" :title="zoomed?.title ?? ''" :ui="{ content: 'sm:max-w-4xl' }">

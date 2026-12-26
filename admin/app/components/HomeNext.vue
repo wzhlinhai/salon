@@ -58,7 +58,7 @@ interface Row {
   tag: string
   // 撞单：会晚几分、撞的是哪一条；只有到店开的单有。
   clash?: string
-  // 谁做、到几点（设计审查 P1-13）：正在做的写「阿杰做到 15:50 · 还要 50 分钟」，等着的写「约了阿杰」；自己的首页不写人。
+  // 谁做、到几点（设计审查 P1-13）：正在做的写「阿杰 预计 15:50 完成 · 剩余 50 分钟」，等着的写「约了阿杰」；自己的首页不写人。
   byline: string
   customerId: string | null
   note: string
@@ -89,11 +89,11 @@ function appointmentRow(entry: Appointment): Row {
     itemIds: items.map(item => item.item_id),
     customerId: entry.customer?.id ?? null,
     note: entry.note ?? '',
-    byline: props.staffId ? '' : `约了${entry.staff.name}`,
+    byline: props.staffId ? '' : `预约${entry.staff.name}`,
     tag: '',
     near: false
   }
-  if (entry.kind === 'block') return { ...base, title: entry.note || '私约占位', note: '', customerId: null, state: 'hold', byline: props.staffId ? '' : `${entry.staff.name}占着` }
+  if (entry.kind === 'block') return { ...base, title: entry.note || '私约占位', note: '', customerId: null, state: 'hold', byline: props.staffId ? '' : `${entry.staff.name} 占用` }
   const title = entry.customer?.name || UNNAMED_CUSTOMER
   if (entry.order_id) return { ...base, title, state: 'serving', byline: serving(entry.staff.name, entry.ends_at) }
   // 到点没来的口径在 utils/storeClock.ts，和预约页共用；多半不来了的已在 rows 里滤掉。
@@ -167,7 +167,7 @@ const done = computed(() => {
   if (totals.value) {
     const guests = Number(totals.value.guest_total)
     if (!guests) return ''
-    return `做完 ${formatGuest(totals.value.guest_total)} 位`
+    return `已完成 ${formatGuest(totals.value.guest_total)} 位`
   }
   const count = entries.value.filter(entry => entry.kind === 'appointment' && entry.status === 'completed').length
   return count ? `已完成 ${count} 个预约` : ''
@@ -201,8 +201,8 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
 <template>
   <HomeWidget :title="timelineTitle" :to="can('booking.manage') ? '/bookings' : undefined" link-label="打开预约" data-testid="home-next">
     <LoadError v-if="failed" :title="`${timelineTitle}加载失败`" :hint="failed" @retry="load()" />
-    <EmptyState v-else-if="empty" title="今天还没有预约或进行中的服务。">
-      <UButton v-if="can('order.create')" to="/cashier" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus">去开单</UButton>
+    <EmptyState v-else-if="empty" title="今日暂无预约和进行中的服务">
+      <UButton v-if="can('order.create')" to="/cashier" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus">开单</UButton>
       <UButton v-if="can('booking.manage')" to="/bookings" size="sm" color="neutral" variant="ghost" icon="i-lucide-calendar-plus">新建预约</UButton>
     </EmptyState>
     <ol v-else-if="loaded" class="next tabular-nums">
@@ -253,9 +253,9 @@ const empty = computed(() => loaded.value && !rows.value.length && !done.value &
         <span class="rail"><i class="dot" aria-hidden="true" /></span>
         <div class="body flex flex-wrap items-center gap-x-3 gap-y-2">
           <!-- empty-state-exempt: 时间轴上的一行状态，左边还有时间和圆点，不是列表空了 -->
-          <span class="text-sm text-muted">两小时内没有预约，也没有服务中的顾客</span>
+          <span class="text-sm text-muted">两小时内无预约和服务中的顾客</span>
           <span v-if="can('order.create') || can('booking.manage')" class="inline-flex flex-wrap items-center gap-2">
-            <UButton v-if="can('order.create')" to="/cashier" size="xs" color="neutral" variant="ghost" icon="i-lucide-plus">去开单</UButton>
+            <UButton v-if="can('order.create')" to="/cashier" size="xs" color="neutral" variant="ghost" icon="i-lucide-plus">开单</UButton>
             <UButton v-if="can('booking.manage')" to="/bookings" size="xs" color="neutral" variant="ghost" icon="i-lucide-calendar-plus">新建预约</UButton>
           </span>
         </div>

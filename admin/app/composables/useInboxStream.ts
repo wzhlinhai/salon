@@ -68,7 +68,7 @@ export function useInboxStream() {
         id: target.id,
         body: latest.body,
         to: link?.to ?? '/inbox',
-        actionLabel: link?.label ?? '去查看'
+        actionLabel: link?.label ?? '查看'
       }
     }
   }

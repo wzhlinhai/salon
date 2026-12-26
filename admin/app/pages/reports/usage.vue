@@ -3,7 +3,7 @@
 // AI 草稿的结果、开单到结账用了多久、员工问 AI 时多快有回答和模型用了多少。只有次数和时间，不列顾客。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '使用指标', description: '草稿按起草的营业日算；开单到结账只算现场结账的单，补录和撤单不算。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '使用指标', description: '草稿按起草营业日统计；开单到结账时长仅统计现场结账，不含补录和撤单。', width: 'table' })
 
 type Metrics = components['schemas']['UsageMetrics']
 type RunKind = components['schemas']['ModelUsageKind']['run_kind']
@@ -51,40 +51,39 @@ const brief = computed(() => {
   const { parts, say, bold } = briefWriter()
   const d = report.value.drafts.total
   if (d.total) {
-    say('这段时间 AI 起草了 ')
+    say('所选期间 AI 起草 ')
     bold(count(d.total), undefined, 'total')
     say(' 张草稿，')
     bold(percent(d.confirmed + d.confirmed_modified, d.total))
-    say(' 被确认（其中改过再确认的 ')
+    say(' 被确认（其中修改后确认 ')
     bold(count(d.confirmed_modified))
     say(' 张），拒绝 ')
     bold(count(d.rejected))
     say(' 张，过期未处理 ')
     bold(count(d.expired))
     say(' 张。')
-  } else say('这段时间 AI 没有起草草稿。')
+  } else say('所选期间 AI 未起草草稿。')
   const c = report.value.checkout_durations.total
   if (c.orders) {
-    say('开单到结账一般 ')
+    say('开单到结账用时中位数 ')
     bold(minutes(c.median_seconds))
-    say('，九成的单在 ')
+    say('，90% 的订单不超过 ')
     bold(minutes(c.p90_seconds))
-    say(' 以内。')
+    say('。')
   }
   const t = report.value.ai.chat
   if (t.turns) {
-    say('员工问了 AI ')
+    say('员工向 AI 提问 ')
     bold(count(t.turns))
     say(' 次')
     if (t.first_reply_median_ms !== null) {
-      say('，一般 ')
+      say('，首次响应中位数 ')
       bold(seconds(t.first_reply_median_ms))
-      say(' 开始回答')
     }
     if (t.failures) {
       say('，')
       bold(count(t.failures), 'down')
-      say(' 次没答出来')
+      say(' 次未完成回答')
     }
     say('。')
   }
@@ -93,7 +92,7 @@ const brief = computed(() => {
 
 const draftColumns = [
   { key: 'confirmed', label: '直接确认', dim: true },
-  { key: 'confirmed_modified', label: '改过再确认', dim: true },
+  { key: 'confirmed_modified', label: '修改后确认', dim: true },
   { key: 'rejected', label: '拒绝', dim: true },
   { key: 'expired', label: '过期', dim: true },
   { key: 'pending', label: '待确认', dim: true },
@@ -124,8 +123,8 @@ const modelColumns = [
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section>
-        <h2 class="sec">AI 草稿处理结果<span class="font-normal text-dimmed">按任务类型</span></h2>
-        <EmptyState v-if="!drafts?.rows.length" title="这段时间没有草稿" />
+        <h2 class="sec">AI 草稿处理结果</h2>
+        <EmptyState v-if="!drafts?.rows.length" title="所选期间暂无草稿" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-drafts">
             <thead class="border-b border-default text-sm text-muted">
@@ -151,8 +150,8 @@ const modelColumns = [
       </section>
 
       <section>
-        <h2 class="sec">开单到结账时长<span class="font-normal text-dimmed">每日中位数和 90% 以内</span></h2>
-        <EmptyState v-if="!checkoutDays.length" title="这段时间没有结账的单" />
+        <h2 class="sec">开单到结账时长</h2>
+        <EmptyState v-if="!checkoutDays.length" title="所选期间暂无结账订单" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-checkout">
             <thead class="border-b border-default text-sm text-muted">
@@ -184,19 +183,19 @@ const modelColumns = [
       </section>
 
       <section>
-        <h2 class="sec">AI 提问<span class="font-normal text-dimmed">按提问次数统计</span></h2>
-        <EmptyState v-if="!chat?.turns" title="这段时间没人问 AI" />
+        <h2 class="sec">AI 提问</h2>
+        <EmptyState v-if="!chat?.turns" title="所选期间暂无 AI 提问" />
         <dl v-else class="grid grid-cols-2 gap-x-12 gap-y-2 text-sm tabular-nums sm:grid-cols-3" data-testid="usage-chat">
-          <div><dt class="text-muted">提问</dt><dd>{{ count(chat.turns) }} 次<span v-if="chat.failures" class="text-muted">，{{ count(chat.failures) }} 次没答出来</span></dd></div>
+          <div><dt class="text-muted">提问</dt><dd>{{ count(chat.turns) }} 次<span v-if="chat.failures" class="text-muted">，{{ count(chat.failures) }} 次未完成回答</span></dd></div>
           <div><dt class="text-muted">首次响应（中位数 / 90% 以内）</dt><dd>{{ seconds(chat.first_reply_median_ms) }} / {{ seconds(chat.first_reply_p90_ms) }}</dd></div>
           <div><dt class="text-muted">完整响应（中位数 / 90% 以内）</dt><dd>{{ seconds(chat.total_median_ms) }} / {{ seconds(chat.total_p90_ms) }}</dd></div>
-          <div><dt class="text-muted">每问一次调模型</dt><dd>一般 {{ chat.model_calls_median ?? '—' }} 次，共 {{ count(chat.model_calls) }} 次</dd></div>
+          <div><dt class="text-muted">单次提问模型调用</dt><dd>中位数 {{ chat.model_calls_median ?? '—' }} 次，共 {{ count(chat.model_calls) }} 次</dd></div>
         </dl>
       </section>
 
       <section>
-        <h2 class="sec">模型用量<span class="font-normal text-dimmed">所有 AI 运行，单位 token</span></h2>
-        <EmptyState v-if="!usage?.by_run_kind.length" title="这段时间没有调用模型" />
+        <h2 class="sec">模型用量<span class="font-normal text-dimmed">token</span></h2>
+        <EmptyState v-if="!usage?.by_run_kind.length" title="所选期间无模型调用" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="usage-model">
             <thead class="border-b border-default text-sm text-muted">

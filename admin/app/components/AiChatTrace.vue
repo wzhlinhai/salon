@@ -22,7 +22,7 @@ const detailErrors = ref<Record<string, string>>({})
 
 const stepLabels: Record<Step['kind'], string> = {
   user: '员工',
-  event: '系统转来',
+  event: '系统转入',
   notice: '系统提示',
   reply: 'AI 回复',
   tool_call: '工具'
@@ -90,11 +90,11 @@ function turnFacts(turn: Turn): string {
     data-testid="ai-trace-open"
     @click="open = true"
   />
-  <USlideover v-model:open="open" side="right" title="调用过程" description="这段对话每一轮 AI 怎么办的，保留 7 天" :ui="{ content: 'max-w-2xl' }">
+  <USlideover v-model:open="open" side="right" title="调用过程" description="保留 7 天" :ui="{ content: 'max-w-2xl' }">
     <template #body>
       <p v-if="loadError" class="text-sm text-muted" data-testid="ai-trace-error">{{ loadError }}</p>
       <ListSkeleton v-else-if="loading" :rows="3" />
-      <EmptyState v-else-if="!turns.length" title="这段对话还没有调用过程。" data-testid="ai-trace-empty" />
+      <EmptyState v-else-if="!turns.length" title="暂无调用过程" data-testid="ai-trace-empty" />
       <ol v-else class="divide-y divide-default border-y border-default text-sm" data-testid="ai-trace-turns">
         <li v-for="turn in turns" :key="turn.id" class="py-2" data-testid="ai-trace-turn">
           <details @toggle="onToggle($event, turn)">
@@ -111,20 +111,20 @@ function turnFacts(turn: Turn): string {
               <ListSkeleton v-else-if="!details[turn.id]" :rows="2" />
               <p v-else-if="details[turn.id]!.expired" class="text-muted" data-testid="ai-trace-expired">调用过程已过期（只保留 7 天）。</p>
               <template v-else>
-                <p v-if="details[turn.id]!.turn.failure" class="text-error">出错：{{ details[turn.id]!.turn.failure }}</p>
+                <p v-if="details[turn.id]!.turn.failure" class="text-error">错误：{{ details[turn.id]!.turn.failure }}</p>
                 <ol class="space-y-3" data-testid="ai-trace-steps">
                   <li v-for="(step, index) in details[turn.id]!.steps" :key="index" :data-step-kind="step.kind">
                     <template v-if="step.kind === 'tool_call'">
                       <details data-testid="ai-trace-call">
                         <summary class="cursor-pointer text-muted">
-                          用了 <span class="font-mono">{{ step.tool_name }}</span>
+                          调用 <span class="font-mono">{{ step.tool_name }}</span>
                           <span v-if="step.failed" class="tag bg-tag-red ms-2" data-testid="ai-trace-call-failed">失败</span>
                           <span v-else-if="!step.finished" class="ms-2 text-meta">超时</span>
                         </summary>
                         <p class="mt-2 text-meta text-muted">参数</p>
                         <pre class="mt-1 whitespace-pre-wrap break-all rounded-md bg-elevated p-2 font-mono text-meta">{{ prettyArguments(step.arguments) }}</pre>
                         <template v-if="step.finished">
-                          <p class="mt-2 text-meta text-muted">结果<template v-if="step.result_truncated">（太长，只存了开头一段）</template></p>
+                          <p class="mt-2 text-meta text-muted">结果<template v-if="step.result_truncated">（内容过长，已截断）</template></p>
                           <pre class="mt-1 whitespace-pre-wrap break-all rounded-md bg-elevated p-2 font-mono text-meta" :class="step.failed ? 'text-error' : ''">{{ step.result }}</pre>
                         </template>
                       </details>

@@ -37,9 +37,8 @@ function cost(f: Figures): string {
 
 <template>
   <section data-setting="ai_usage">
-    <h2 class="sec">AI 用量</h2>
-    <p class="mb-2 text-meta text-muted text-pretty">近 7 个营业日 AI 调用模型的次数和 token；没返回用量的调用只计次数。</p>
-    <LoadError v-if="error" title="AI 用量没有读出来" :hint="error" @retry="load()" />
+    <h2 class="sec">AI 用量（近 7 个营业日）</h2>
+    <LoadError v-if="error" title="AI 用量加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="loading" :rows="3" />
     <div v-else-if="summary" class="overflow-x-auto">
       <table class="data-table">

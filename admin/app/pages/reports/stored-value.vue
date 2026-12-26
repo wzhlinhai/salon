@@ -1,10 +1,10 @@
 <script setup lang="ts">
 // 储值余额日报（DESIGN.md 报表页）：一段营业日里卡内余额每天怎么变的。先一段话说期初到期末，走势图看余额，下面每天一行。
 // 口径取 get_stored_value_report：本店所有卡的钱（本金、赠送金分开），期末 = 期初 + 充入 + 升级 − 耗卡 − 退卡 + 调整；
-// 撤单、售后退回卡里的钱算负的耗卡。可以只看本金、只看赠送或两样合起来；合计行取接口的 totals，只是按选的那样加起来。
+// 撤单、售后退回卡里的钱算负的耗卡。可以仅本金、仅赠送或两样合起来；合计行取接口的 totals，只是按选的那样加起来。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '储值余额', description: '卡里的钱每天进多少、用多少、还剩多少；撤单和售后退回卡里的钱算负的耗卡。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '储值余额', description: '撤单和售后退回卡内的金额计为负耗卡。', width: 'table' })
 
 type Report = components['schemas']['StoredValueReport']
 type Day = components['schemas']['StoredValueDay']
@@ -15,7 +15,7 @@ type Flow = 'opening' | 'added' | 'upgrade' | 'consumed' | 'refunded' | 'adjuste
 const api = useApi()
 const { today, range, report, loading, pending, failed, retry } = useDayReport<Report>((from, to) => api.POST('/api/ops/get_stored_value_report', { body: { from, to } }))
 
-const parts: { key: Part, label: string }[] = [{ key: 'all', label: '本金加赠送' }, { key: 'principal', label: '只看本金' }, { key: 'bonus', label: '只看赠送' }]
+const parts: { key: Part, label: string }[] = [{ key: 'all', label: '本金加赠送' }, { key: 'principal', label: '仅本金' }, { key: 'bonus', label: '仅赠送' }]
 const part = useQueryChoice<Part>('part', parts.map(p => p.key), 'all')
 
 // 一列的数：按选的看法取本金、赠送或两样相加（按分加）。
@@ -53,9 +53,9 @@ const brief = computed(() => {
   const { parts: out, say, bold } = briefWriter()
   const open = cents(t.opening_principal) + cents(t.opening_bonus)
   const close = cents(t.closing_principal) + cents(t.closing_bonus)
-  say('卡里的钱从 ')
+  say('卡内余额由 ')
   bold(yuan(money(open)))
-  say(' 变成 ')
+  say(' 变为 ')
   bold(yuan(money(close)), undefined, 'closing')
   if (Number(t.closing_bonus)) say(`（本金 ${yuan(t.closing_principal)}，赠送 ${yuan(t.closing_bonus)}）`)
   const added = cents(t.added_principal) + cents(t.added_bonus) + cents(t.upgrade_principal) + cents(t.upgrade_bonus)
@@ -64,10 +64,10 @@ const brief = computed(() => {
   if (added) bits.push(`充入 ${yuan(money(added))}`)
   if (used) bits.push(`耗卡 ${yuan(money(used))}`)
   const refunded = cents(t.refunded_principal) + cents(t.refunded_bonus)
-  if (refunded) bits.push(`退卡清掉 ${yuan(money(refunded))}`)
+  if (refunded) bits.push(`退卡扣减 ${yuan(money(refunded))}`)
   const adjusted = cents(t.adjusted_principal) + cents(t.adjusted_bonus)
   if (adjusted) bits.push(`调整 ${adjusted < 0 ? '−' : ''}${yuan(money(Math.abs(adjusted)))}`)
-  say(bits.length ? `；这段时间${bits.join('，')}。` : '，这段时间没有进出。')
+  say(bits.length ? `；所选期间${bits.join('，')}。` : '，所选期间无变动。')
   return out
 })
 
@@ -97,7 +97,7 @@ const cellText = (amount: number) => yuanCell(money(amount))
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="report.rows.length > 1">
-        <ReportChart :label="`${range.from} 至 ${range.to} 每天的卡内余额，数字见下方明细表`" :categories="chart.categories" :series="chart.series" />
+        <ReportChart :label="`${range.from} 至 ${range.to} 的每日卡内余额`" :categories="chart.categories" :series="chart.series" />
       </section>
 
       <section>
@@ -115,7 +115,7 @@ const cellText = (amount: number) => yuanCell(money(amount))
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ row.business_date.slice(5) }} {{ weekdayOf(row.business_date) }}</th>
                 <template v-if="idle(row)">
                   <td class="px-3 text-right whitespace-nowrap" :class="dimZero(value(row, 'opening'))" data-col="opening">{{ cellText(value(row, 'opening')) }}</td>
-                  <td :colspan="shownFlows.length - 2" class="px-3 text-dimmed">没有进出</td>
+                  <td :colspan="shownFlows.length - 2" class="px-3 text-dimmed">无变动</td>
                   <td class="px-3 text-right font-medium whitespace-nowrap" :class="dimZero(value(row, 'closing'))" data-col="closing">{{ cellText(value(row, 'closing')) }}</td>
                 </template>
                 <template v-else>

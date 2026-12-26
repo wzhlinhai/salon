@@ -109,7 +109,7 @@ const saveRevoke = () => submitDetailModal(
         <p data-testid="attendance-summary-line" class="text-sm">{{ summaryText(attendance.summary) }}</p>
         <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-clock" @click="emit('add-punch', attendance.summary)">给该员工补卡</UButton>
       </div>
-      <EmptyState v-if="!days.length && !loading" title="本月还没有考勤明细" />
+      <EmptyState v-if="!days.length && !loading" title="本月暂无考勤明细" />
       <div v-else class="box overflow-hidden p-0">
         <div v-for="day in days" :key="day.business_date" data-testid="attendance-day" :data-date="day.business_date" class="space-y-1 border-t border-default px-3 py-2 text-sm first:border-t-0">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -158,7 +158,7 @@ const saveRevoke = () => submitDetailModal(
     </FormModal>
 
     <FormModal v-model:open="revokeOpen" title="撤销核准" body-class="" submit-label="撤销" submit-color="error" :loading="revokeSaving" @submit="saveRevoke">
-      <p>撤销 {{ revokeTarget?.business_date }} 的核准？撤销后这一天的异常重新计入统计。</p>
+      <p>撤销 {{ revokeTarget?.business_date }} 的核准？撤销后当日异常重新计入统计。</p>
     </FormModal>
   </div>
 </template>

@@ -33,7 +33,7 @@ watch(open, async (value) => {
   const current = sourcesGuard.next()
   const res = await api.POST('/api/ops/list_customer_sources', { body: {} })
   if (!current() || !open.value) return
-  if (!res.data) toast.add({ title: '来源加载失败', description: '可先不选来源，稍后在档案中补充', color: 'warning' })
+  if (!res.data) toast.add({ title: '来源加载失败', description: '可暂不选择来源，后续在档案中补充', color: 'warning' })
   sources.value = res.data?.items.filter(s => s.active) ?? []
 }, { immediate: true })
 
@@ -65,7 +65,7 @@ async function save(thenOrder: boolean) {
     }),
     async (data) => {
       // 已有档案时后端不改原档案，填的称呼、来源没用上，要说清楚。
-      if (data.existed) toast.add({ title: '这个手机号已有档案', description: '打开的是原来那位，称呼、来源没有改', color: 'info' })
+      if (data.existed) toast.add({ title: '该手机号已有档案', description: '已打开现有档案，称呼、来源未变更', color: 'info' })
       open.value = false
       if (props.pick) {
         emit('created', data.customer)
@@ -89,7 +89,7 @@ async function save(thenOrder: boolean) {
             <UInput v-model="phoneInput" type="tel" class="w-full" :ui="{ base: 'tabular-nums' }" />
           </UFormField>
           <UFormField label="称呼">
-            <UInput v-model="name" placeholder="比如：陈小姐" class="w-full" :autofocus="fromSearch" />
+            <UInput v-model="name" placeholder="例如：陈小姐" class="w-full" :autofocus="fromSearch" />
           </UFormField>
         </div>
         <div v-if="sources.length">

@@ -41,7 +41,7 @@ async function load() {
     crumbTitle.value = found.name
     return
   }
-  const message = res.data ? '没有这位员工' : errorText(res.error)
+  const message = res.data ? '员工不存在' : errorText(res.error)
   // 已经显示着这位员工时（保存后刷新）出错，页面不换成错误，弹一条提示，免得旧状态被当成新的。
   if (staff.value) toast.add({ title: message, color: 'error' })
   else loadError.value = message
@@ -116,7 +116,7 @@ const monthSentence = computed(() => {
   const designated = Number(r.guest_designated)
   return [
     `项目业绩 ${yuan(r.item_performance)}`,
-    guests ? `，服务 ${guests} 位` : '，本月还没有服务',
+    guests ? `，服务 ${guests} 位` : '，本月暂无服务',
     designated ? `，其中指定 ${designated} 位` : '',
     '。',
     Number(r.commission_total) ? `提成预计 ${yuan(r.commission_total)}。` : ''
@@ -202,7 +202,7 @@ const moreItems = computed(() => {
 
             <section v-if="can('performance.view')" data-testid="staff-recent">
               <h2 class="sec mt-0!">最近服务</h2>
-              <EmptyState v-if="!recent.length" title="本月还没有服务记录" />
+              <EmptyState v-if="!recent.length" title="本月暂无服务记录" />
               <div v-else class="divide-y divide-default text-sm">
                 <div v-for="entry in recent" :key="entry.id" class="grid grid-cols-[4rem_minmax(0,1fr)_auto] gap-3 py-2">
                   <span class="text-meta text-muted tabular-nums">{{ dayText(entry.business_date) }}</span>

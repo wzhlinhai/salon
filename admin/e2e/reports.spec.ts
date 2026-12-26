@@ -48,7 +48,7 @@ test('店长从报表入口进营业报表：合计等于各行之和，切按�
   await expect(page).toHaveURL('/reports')
   // 报表首页的大字是本月实收：刚结的账让它不是零；下面一段话说来了几位，不再重复实收。
   await expect(page.getByTestId('month-total')).toHaveText(/^¥[1-9]/)
-  await expect(page.getByTestId('report-brief')).toContainText(/来了 [1-9]/)
+  await expect(page.getByTestId('report-brief')).toContainText(/客数 [1-9]/)
   await expect(page.getByTestId('month-columns')).toBeVisible()
   await page.getByTestId('report-list').getByRole('link', { name: /营业报表/ }).click()
   await expect(page).toHaveURL(/\/reports\/business\?g=day/)
@@ -91,7 +91,7 @@ test('店长从报表入口进营业报表：合计等于各行之和，切按�
   await page.getByRole('group', { name: '按日或按月' }).getByRole('button', { name: '按日', exact: true }).click()
   await page.getByTestId('range-trigger').click()
   await page.getByLabel('开始').fill('2020-01-01')
-  await expect(page.getByTestId('range-problem')).toHaveText('按日最多查 92 天，长了请切到按月')
+  await expect(page.getByTestId('range-problem')).toHaveText('按日最多查询 92 天，更长区间请按月查询')
 })
 
 test('营业报表：只退卡的日子和月份显示负数，跨期抵消也不藏收款列', async ({ page }) => {
@@ -164,7 +164,7 @@ test('店长看员工业绩：每人一行、合计等于各行之和，点一�
   await expect(detail).toHaveCount(0)
   await page.getByTestId('range-trigger').click()
   await page.getByLabel('开始').fill('2020-01-01')
-  await expect(page.getByTestId('range-problem')).toHaveText('最多查 92 天')
+  await expect(page.getByTestId('range-problem')).toHaveText('最多查询 92 天')
 })
 
 test('发型师从报表入口只看得到员工业绩，表里只有自己，标题上面的「报表」点回入口，营业报表进不去', async ({ page }) => {
@@ -179,7 +179,7 @@ test('发型师从报表入口只看得到员工业绩，表里只有自己，�
   const rows = page.getByTestId('staff-table').locator('tbody tr')
   await expect(rows).toHaveCount(1)
   await expect(rows.first()).toHaveAttribute('data-staff', stylist.name)
-  await expect(page.getByText('只显示你自己的业绩。')).toBeVisible()
+  await expect(page.getByText('仅显示本人业绩')).toBeVisible()
   await rows.first().getByRole('button', { name: stylist.name }).click()
   await expect(page.getByTestId('staff-performance-list')).toContainText(itemName)
   await page.keyboard.press('Escape')
@@ -303,10 +303,10 @@ test('店长看储值余额：今天开的储值卡算进充入，每天期末�
 
   const all = await total('closing')
   await page.getByTestId('stored-value-part-principal').click()
-  await expect(page.getByTestId('stored-value-heading')).toContainText('只看本金')
+  await expect(page.getByTestId('stored-value-heading')).toContainText('仅本金')
   const principal = await total('closing')
   await page.getByTestId('stored-value-part-bonus').click()
-  await expect(page.getByTestId('stored-value-heading')).toContainText('只看赠送')
+  await expect(page.getByTestId('stored-value-heading')).toContainText('仅赠送')
   const bonus = await total('closing')
   expect(bonus).toBeGreaterThanOrEqual(3000)
   expect(principal + bonus).toBe(all)
@@ -354,7 +354,7 @@ test('店长看使用指标：今天现场结的单算进开单到结账用时�
   const checkout = page.getByTestId('usage-checkout')
   await expect(checkout.locator(`tbody tr[data-day="${today}"] td[data-col="orders"]`)).not.toHaveText('0')
   await expectTotalsAreSums(checkout, 'usage-checkout-total', 1)
-  await expect(page.getByTestId('report-brief')).toContainText('开单到结账一般')
+  await expect(page.getByTestId('report-brief')).toContainText('开单到结账用时中位数')
   // 草稿和模型用量取决于这套库里 AI 跑过没有；有表时合计照样要等于各行之和。
   const drafts = page.getByTestId('usage-drafts')
   if (await drafts.count()) {

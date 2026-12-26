@@ -47,9 +47,9 @@ const summary = computed(() => {
   if (loading.value && !orders.value.length) return '今日已结订单…'
   const paid = orders.value.filter(order => order.status === 'paid')
   if (loadError.value) return '今日已结订单加载失败'
-  if (!total.value) return '今天还没有结账'
+  if (!total.value) return '今日暂无结账'
   // total 含撤掉的单，所以这里说「张单」不说「结了」。
-  if (total.value > orders.value.length) return `今天 ${total.value} 张单`
+  if (total.value > orders.value.length) return `今日 ${total.value} 单`
   return `今日已结 ${paid.length} 单 · ${yuan(money(paid.reduce((sum, order) => sum + cents(order.net), 0)))}`
 })
 onMounted(load)
@@ -77,7 +77,7 @@ async function onVoided(order: Order) {
       </button>
     </div>
     <div v-show="expanded" id="settled-list" class="mt-1 border-y border-default">
-      <ListView :loading="loading" :error="loadError" :empty="!orders.length" :rows="3" error-title="今日已结订单没读出来" empty-class="px-3" empty-title="今天还没有结账的单。" empty-hint="结过账的单会列在这里，结错了可以撤单。" @retry="load()">
+      <ListView :loading="loading" :error="loadError" :empty="!orders.length" :rows="3" error-title="今日已结订单加载失败" empty-class="px-3" empty-title="今日暂无已结账订单" @retry="load()">
         <SettledOrders
           :orders="orders"
           :customer-name="customerName"

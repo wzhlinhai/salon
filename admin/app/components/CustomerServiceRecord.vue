@@ -43,7 +43,7 @@ async function save() {
       }
     }),
     (data) => {
-      toast.add({ title: '已记下', color: 'success' })
+      toast.add({ title: '已记录', color: 'success' })
       emit('saved', data)
     },
     'hold'

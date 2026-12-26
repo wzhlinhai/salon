@@ -11,8 +11,8 @@ const { can } = useMe()
 const canManageSettings = computed(() => can('settings.manage'))
 
 const kinds = [
-  { key: 'level', title: '级别', hint: '例如首席、总监，可用于按级别定价', list: '/api/ops/list_levels', create: '/api/ops/create_level', update: '/api/ops/update_level' },
-  { key: 'position', title: '岗位', hint: '例如大工、助理，用于计算提成', list: '/api/ops/list_positions', create: '/api/ops/create_position', update: '/api/ops/update_position' }
+  { key: 'level', title: '级别', list: '/api/ops/list_levels', create: '/api/ops/create_level', update: '/api/ops/update_level' },
+  { key: 'position', title: '岗位', list: '/api/ops/list_positions', create: '/api/ops/create_position', update: '/api/ops/update_position' }
 ] as const
 
 const items = reactive<Record<string, LevelOrPosition[]>>({ level: [], position: [] })
@@ -124,7 +124,6 @@ function saveCategory(category: ItemCategory) {
     <div class="grid gap-6 md:grid-cols-2">
       <section v-for="k in kinds" :key="k.key">
         <h2 class="sec">{{ k.title }}<span class="ms-2 font-normal text-muted">{{ items[k.key]?.length ?? 0 }}</span></h2>
-        <p class="mb-2 text-xs text-muted">{{ k.hint }}</p>
         <div class="overflow-x-auto">
           <div v-for="o in items[k.key]" :key="o.id" class="flex items-center gap-2 border-b border-default px-2 py-2 hover:bg-hover">
             <UInput v-model="o.name" variant="ghost" :aria-label="`${k.title}名称`" :disabled="saving[o.id]" class="min-w-0 flex-1" :ui="{ base: o.active ? '' : 'text-muted' }" @change="save(k, o)" />
@@ -139,7 +138,6 @@ function saveCategory(category: ItemCategory) {
     </div>
     <section data-category="item_categories">
       <h2 class="sec">项目类别<span class="ms-2 font-normal text-muted">{{ categories.length }}</span></h2>
-      <p class="mb-2 text-xs text-muted">门店自己维护的类别，例如剪发、烫染、护理；每个类别有一个 0–100 的业绩比例</p>
       <div class="overflow-x-auto">
         <ListSkeleton v-if="categoryLoading" :rows="3" />
         <div v-for="category in categories" :key="category.id" data-category-row :data-category-name="category.name" class="flex flex-wrap items-center gap-2 border-b border-default px-2 py-2 hover:bg-hover">

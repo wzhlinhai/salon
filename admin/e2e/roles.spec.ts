@@ -97,13 +97,13 @@ test('删除角色先弹确认，不删了就留着', async ({ page }) => {
 
   const ask = page.getByRole('dialog', { name: `删除角色「${name}」？`, exact: true })
   await column.click()
-  await opened.getByRole('button', { name: '删除这个角色', exact: true }).click()
-  await expect(ask).toContainText('删了不能恢复')
+  await opened.getByRole('button', { name: '删除角色', exact: true }).click()
+  await expect(ask).toContainText('删除后不可恢复')
   await ask.getByRole('button', { name: '取消', exact: true }).click()
   await expect(ask).toHaveCount(0)
   await expect(column).toBeVisible()
 
-  await opened.getByRole('button', { name: '删除这个角色', exact: true }).click()
+  await opened.getByRole('button', { name: '删除角色', exact: true }).click()
   await ask.getByRole('button', { name: '删除角色', exact: true }).click()
   await expect(ask).toHaveCount(0)
   await expect(opened).toHaveCount(0)

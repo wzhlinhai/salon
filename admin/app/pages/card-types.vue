@@ -182,8 +182,8 @@ const ruleFrom = ref('')
 const ruleTo = ref('')
 // 按钮为什么点不了（DESIGN.md 按钮），写在按钮栏左边。
 const ruleBlocked = computed(() => {
-  if (!ruleFrom.value) return '先选原卡类型'
-  if (!ruleTo.value) return '先选目标卡类型'
+  if (!ruleFrom.value) return '请选择原卡类型'
+  if (!ruleTo.value) return '请选择目标卡类型'
   return ''
 })
 const ruleCondition = ref<'single_recharge' | 'total_recharge'>('single_recharge')
@@ -239,8 +239,8 @@ async function saveRule() {
         <UInput v-model="search" variant="ghost" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '搜索卡名'" aria-label="搜索卡类型" class="ms-auto w-40" />
       </div>
       <div class="overflow-x-auto">
-        <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="3" error-title="卡类型加载失败" empty-title="还没有卡类型" @retry="load()">
-          <EmptyState v-if="!shownItems.length" title="没有符合条件的卡类型" />
+        <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="3" error-title="卡类型加载失败" empty-title="暂无卡类型" @retry="load()">
+          <EmptyState v-if="!shownItems.length" title="暂无符合条件的卡类型" />
           <template v-else>
             <div class="hidden items-center gap-x-4 border-b border-default px-3 py-2 text-sm text-muted sm:flex">
               <span class="min-w-40 flex-1">名称</span>
@@ -261,7 +261,7 @@ async function saveRule() {
                 <span class="tag bg-tag-gray">{{ kindItems.find(k => k.value === item.kind)?.label }}</span>
                 <span v-if="!item.active" class="tag bg-tag-gray">停用</span>
               </div>
-              <span class="w-24" :class="item.discount_percent ? 'text-muted' : 'text-dimmed'">{{ item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : '不打折' }}</span>
+              <span class="w-24" :class="item.discount_percent ? 'text-muted' : 'text-dimmed'">{{ item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : '无折扣' }}</span>
               <span class="w-36" :class="item.validity_kind === 'none' ? 'text-dimmed' : 'text-muted'">{{ validityText(item) }}</span>
               <div class="flex w-20 shrink-0 justify-end">
                 <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click.stop="edit(item)">编辑</UButton>
@@ -277,7 +277,7 @@ async function saveRule() {
         <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" class="ms-auto" @click="editRule(null)">新建升级规则</UButton>
       </div>
       <div class="overflow-x-auto">
-        <EmptyState v-if="!loading && !upgradeRules.length" class="px-3" title="还没有升级规则。" hint="储值卡累计充值或消费到门槛后，可以自动升到更高的卡。" />
+        <EmptyState v-if="!loading && !upgradeRules.length" class="px-3" title="暂无升级规则" hint="累计充值或消费达到门槛后自动升级。" />
         <div
           v-for="rule in upgradeRules"
           :key="rule.id"
@@ -311,7 +311,7 @@ async function saveRule() {
         <UFormField label="卡类型名称" :error="fieldErrors.name" data-field="name"><UInput v-model="name" class="w-full" @update:model-value="cardValidation.clear('name')" /></UFormField>
         <div class="grid grid-cols-2 gap-4">
           <UFormField label="种类"><USelect v-model="kind" :items="kindItems" class="w-full" /></UFormField>
-          <UFormField v-if="kind !== 'count'" label="折扣率" :error="fieldErrors.discount" data-field="discount"><UInput v-model="discount" type="number" :min="0.1" :max="9.9" :step="0.1" placeholder="比如 8.8，空着不打折" class="w-full" @update:model-value="cardValidation.clear('discount')" /></UFormField>
+          <UFormField v-if="kind !== 'count'" label="折扣率" :error="fieldErrors.discount" data-field="discount"><UInput v-model="discount" type="number" :min="0.1" :max="9.9" :step="0.1" placeholder="例如 8.8，留空无折扣" class="w-full" @update:model-value="cardValidation.clear('discount')" /></UFormField>
         </div>
         <div v-if="kind !== 'stored_value'" class="space-y-3">
           <div v-for="(row, index) in definition" :key="row._key" data-testid="card-type-item" class="space-y-2 rounded-card bg-side p-3">
@@ -327,7 +327,7 @@ async function saveRule() {
             <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="definition.length >= 20" variant="ghost" icon="i-lucide-plus" @click="addDefinitionRow">添加项目</UButton>
             <p v-if="fieldErrors.items" role="alert" class="mt-1 text-meta text-error">{{ fieldErrors.items }}</p>
           </div>
-          <p class="text-meta text-muted">次数售价 {{ countsPrice.toFixed(2) }}。编辑项目只影响以后开卡，已开卡保留原次数和单次金额。</p>
+          <p class="text-meta text-muted">次数售价 {{ countsPrice.toFixed(2) }}。修改仅影响后续开卡。</p>
         </div>
         <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <UFormField label="有效期"><USelect v-model="validity" :items="validityItems" class="w-full" /></UFormField>

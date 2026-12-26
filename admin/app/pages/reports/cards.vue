@@ -3,7 +3,7 @@
 // 一段营业日里：开卡、充值、补差价收进来多少，耗卡、扣次用掉多少，退卡退了多少，以及结束那天的余额和剩余次数。升级过的卡按升级后的卡类型算。合计行用接口的 totals。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '卡项报表', description: '各类卡的收入和消耗；余额和剩余次数是结束那天营业结束时的。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '卡项报表', description: '余额和剩余次数为期末营业日结束时的数。', width: 'table' })
 
 type CardReport = components['schemas']['CardReport']
 type Row = components['schemas']['CardReportRow']
@@ -71,13 +71,13 @@ const cardRows = computed(() => rows.value.filter(r => Object.entries(r).some(([
     id: r.card_type.id,
     name: r.card_type.name,
     meta,
-    activity: activity || '这段时间没有开卡和充值',
+    activity: activity || '所选期间暂无开卡和充值',
     bar: counted
       ? [{ key: 'used', value: r.count_used }, { key: 'left', value: r.ending_counts }]
       : [{ key: 'in', value: sold }, { key: 'used', value: used }, { key: 'left', value: Number(r.ending_balance) }],
     left: counted ? `剩 ${r.ending_counts} 次` : `剩 ${yuan(r.ending_balance)}`,
     sub: counted
-      ? (r.count_used ? `扣 ${r.count_used} 次 · 折 ${yuan(r.count_amount)}` : '这段时间没扣次')
+      ? (r.count_used ? `扣 ${r.count_used} 次 · 折 ${yuan(r.count_amount)}` : '所选期间未扣次')
       : `收 ${yuan(sold)} · 用 ${yuan(used)}`
   }
 }))
@@ -94,23 +94,22 @@ const brief = computed(() => {
   const used = (cents(t.consumed_principal) + cents(t.consumed_bonus)) / 100
   // 每句只在有数时说，不写「扣次 0 次折 ¥0」这种零。
   if (sold || t.open_count) {
-    say(t.open_count ? `这段时间开卡 ${t.open_count} 张，储值收进 ` : '这段时间储值收进 ')
+    say(t.open_count ? `所选期间开卡 ${t.open_count} 张，储值收款 ` : '所选期间储值收款 ')
     bold(yuan(sold))
-  } else say('这段时间没有开卡、充值')
+  } else say('所选期间暂无开卡、充值')
   const out = [
-    used ? `用掉 ${yuan(used)}` : '',
+    used ? `已使用 ${yuan(used)}` : '',
     t.count_used ? `扣次 ${t.count_used} 次` : '',
     t.refund_count ? `退卡 ${t.refund_count} 张共 ${yuan(t.refund_amount)}` : ''
   ].filter(Boolean)
   say(out.length ? `，${out.join('，')}。` : '。')
-  say('卡里还有 ')
+  say('卡内余额 ')
   bold(yuan(t.ending_balance), undefined, 'ending_balance')
-  say(' 没用')
-  if (t.ending_counts) say(`，另有 ${t.ending_counts} 次没扣`)
+  if (t.ending_counts) say(`，剩余次数 ${t.ending_counts} 次`)
   // 卡里剩的钱是收进的几倍：收进太少时倍数没意义，不说。
   const ratio = sold >= 100 ? Number(t.ending_balance) / sold : 0
-  say(ratio >= 1.5 ? `，是这段时间收进的 ${ratio.toFixed(1)} 倍。` : '。')
-  say('次卡卖价不算在收进里。')
+  say(ratio >= 1.5 ? `，是所选期间储值收款的 ${ratio.toFixed(1)} 倍。` : '。')
+  say('次卡售价不计入储值收款。')
   return parts
 })
 </script>
@@ -127,8 +126,8 @@ const brief = computed(() => {
 
       <section>
         <h2 class="sec">按卡类型</h2>
-        <EmptyState v-if="!rows.length" title="还没有卡类型" />
-        <EmptyState v-else-if="idle" title="这段时间没有卡的进出" />
+        <EmptyState v-if="!rows.length" title="暂无卡类型" />
+        <EmptyState v-else-if="idle" title="所选期间无卡项变动" />
         <template v-else>
           <ul class="mb-2 flex gap-4 text-meta text-muted" aria-hidden="true">
             <li v-for="l in [{ key: 'in', label: '收入' }, { key: 'used', label: '消耗' }, { key: 'left', label: '结余' }]" :key="l.key" class="flex items-center gap-2">
@@ -157,7 +156,7 @@ const brief = computed(() => {
       </section>
 
       <details v-if="rows.length && !idle" class="border-t border-default pt-3" data-testid="card-details">
-        <summary class="cursor-pointer text-sm text-muted">逐列明细（开卡、充值、升级、耗卡、扣次、退卡，本金和赠送分开）· 对账时展开</summary>
+        <summary class="cursor-pointer text-sm text-muted">对账明细</summary>
         <div class="mt-3 overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="card-table">
             <thead class="border-b border-default text-sm text-muted">

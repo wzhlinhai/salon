@@ -52,7 +52,7 @@ const locked = computed(() => couponBusy.value !== '' || !!verifyResult.value ||
 
 async function verify(code: string) {
   if (!canGroupbuy.value) {
-    toast.add({ title: '没有团购核销权限', color: 'error' })
+    toast.add({ title: '无团购核销权限', color: 'error' })
     return
   }
   couponCode.value = code.trim()
@@ -207,7 +207,7 @@ defineExpose({ verify, clear, forget, dropUnredeemed, locked })
     </div>
 
     <div v-if="couponUnknown || (redemption && redemption.status === 'unknown')" class="flex flex-wrap items-center gap-2">
-      <span class="text-sm text-ink-orange">核销结果未知，请先查询状态，不要再次核销。</span>
+      <span class="text-sm text-ink-orange">核销结果未知，请查询状态，勿重复核销。</span>
       <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-rotate-cw" :loading="couponBusy === 'query'" @click="queryRedemption">查询状态</UButton>
     </div>
 
@@ -220,8 +220,8 @@ defineExpose({ verify, clear, forget, dropUnredeemed, locked })
           <CashierCouponOrderSelect v-model="linkOrderID" :options="orderOptions" :disabled="linking" aria-label="关联挂单" />
         </UFormField>
       </div>
-      <p v-if="!activeDeals.length" class="text-sm text-ink-orange">这个平台还没有启用的团购商品，请先到“团购商品”登记。</p>
-      <p v-else-if="!dealPicked" class="text-sm text-ink-orange" data-testid="coupon-deal-hint">这个平台有 {{ activeDeals.length }} 个团购商品，先选顾客买的是哪个。</p>
+      <p v-if="!activeDeals.length" class="text-sm text-ink-orange">该平台暂无启用的团购商品，请在「团购商品」中登记。</p>
+      <p v-else-if="!dealPicked" class="text-sm text-ink-orange" data-testid="coupon-deal-hint">该平台有 {{ activeDeals.length }} 个团购商品，请选择顾客购买的商品。</p>
       <div class="flex flex-wrap gap-2">
         <UButton size="sm" color="neutral" :disabled="!dealPicked || linking" @click="openOrderFromCoupon">立即开单</UButton>
         <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-link" :disabled="!dealPicked || !orderPicked || actionSaving" :loading="linking" @click="linkRedeemed">关联挂单</UButton>

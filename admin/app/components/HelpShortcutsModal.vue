@@ -3,23 +3,23 @@
 const open = defineModel<boolean>('open', { required: true })
 
 const shortcuts = [
-  { keys: ['Ctrl / ⌘', 'K'], label: '全局搜索', detail: '找顾客、员工、设置、页面，或直接问 AI' },
-  { keys: ['Alt', 'N'], label: '收银开单', detail: '在收银页快速打开开单弹窗' },
-  { keys: ['[', ']'], label: '切换日期', detail: '在预约页切到前一天或后一天', separator: '/' },
-  { keys: ['T'], label: '回到今天', detail: '在预约页跳回当前营业日' }
+  { keys: ['Ctrl / ⌘', 'K'], label: '全局搜索', detail: '搜索顾客、员工、设置和页面' },
+  { keys: ['Alt', 'N'], label: '收银开单', detail: '收银页' },
+  { keys: ['[', ']'], label: '切换日期', detail: '预约页', separator: '/' },
+  { keys: ['T'], label: '回到今天', detail: '预约页' }
 ]
 
 const glossary = [
-  { term: '盖牌', detail: '员工保留轮牌队列位置但暂时不接散客，取消盖牌后恢复等待。' },
-  { term: '记半轮', detail: '一次小项目只算半轮，首次仅做标记不挪位，满两次半轮才排到队尾。' },
-  { term: '计价卡', detail: '单上第一笔卡余额支付所用的卡，整单会员价和持卡折扣都按它算。' },
-  { term: '保底补差', detail: '保底计薪员工当月提成低于保底金额时，系统自动补足的差额。' },
-  { term: '封账', detail: '营业日过完几天后自动锁住当天及之前的账务，不能再改价、撤单或补录，退款需走售后。' }
+  { term: '盖牌', detail: '保留轮牌位置，暂不接散客；取消盖牌后恢复等待。' },
+  { term: '记半轮', detail: '计半轮的服务首次仅标记，满两次排到队尾。' },
+  { term: '计价卡', detail: '本单第一笔卡余额支付所用的卡，决定整单会员价和持卡折扣。' },
+  { term: '保底补差', detail: '当月提成低于保底金额时补足的差额。' },
+  { term: '封账', detail: '锁定该营业日及以前的账务，不可改价、撤单、补录，退款须走售后。' }
 ]
 </script>
 
 <template>
-  <UModal v-model:open="open" title="使用说明与快捷键" description="工作台快捷键与门店术语速查">
+  <UModal v-model:open="open" title="使用说明与快捷键">
     <template #body>
       <div class="space-y-6" data-testid="help-shortcuts-modal">
         <section>

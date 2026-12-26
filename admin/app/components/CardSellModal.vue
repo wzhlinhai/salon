@@ -32,7 +32,7 @@ const openingExpected = computed(() => {
 // 按钮为什么点不了（DESIGN.md 按钮）：按表单从上到下说第一个没填的，写在按钮栏左边。
 const cardBlocked = computed(() => {
   if (cardOptionsLoading.value) return '卡类型和员工加载中'
-  if (!cardTarget.value && !cardCardType.value) return '先选卡类型'
+  if (!cardTarget.value && !cardCardType.value) return '请选择卡类型'
   if (!cardSales.value.length) return '选业绩归属人'
   return ''
 })

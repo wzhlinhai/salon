@@ -225,24 +225,24 @@ onMounted(retrySettings)
 <template>
   <div class="flex w-full" :class="view === 'blocks' ? 'h-full' : 'flex-col'">
     <div class="flex min-w-0 flex-1 flex-col" :class="view === 'blocks' && 'bg-lane'" :inert="docked ? paying : !!picked">
-      <!-- 页头：左边是哪一天、今天做了多少，右边是怎么看和「来了一位」。 -->
+      <!-- 页头：左边是哪一天、今天做了多少，右边是怎么看和「开单」。 -->
       <header class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-2 pb-3 sm:px-8 sm:pt-5">
         <div class="flex min-w-0 flex-wrap items-baseline gap-x-5 max-sm:flex-col">
           <h1 data-testid="home-greeting" class="text-title whitespace-nowrap max-sm:text-lead">{{ dayTitle }}</h1>
           <p class="flex items-baseline gap-4 text-base text-muted tabular-nums max-sm:text-meta">
             <NuxtLink v-if="totals" to="/reports/business" class="tap-area hover:underline" data-testid="home-today">
-              <template v-if="Number(totals.guest_total) || Number(totals.service_revenue)">结了 {{ formatGuest(totals.guest_total) }} 位，实收 <span class="font-semibold text-default">{{ yuan(totals.service_revenue) }}</span></template>
-              <template v-else>还没有结账</template>
+              <template v-if="Number(totals.guest_total) || Number(totals.service_revenue)">已结账 {{ formatGuest(totals.guest_total) }} 位，实收 <span class="font-semibold text-default">{{ yuan(totals.service_revenue) }}</span></template>
+              <template v-else>暂无结账</template>
             </NuxtLink>
             <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
             <span v-if="!wholeStore && todayClockIn" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
-            <NuxtLink v-if="view === 'blocks' && !wide && revisitsLeft" :to="{ query: { view: 'list' } }" class="tap-area font-semibold text-default hover:underline" data-testid="home-revisits-left">{{ revisitsLeft }} 位要回访</NuxtLink>
+            <NuxtLink v-if="view === 'blocks' && !wide && revisitsLeft" :to="{ query: { view: 'list' } }" class="tap-area font-semibold text-default hover:underline" data-testid="home-revisits-left">待回访 {{ revisitsLeft }} 位</NuxtLink>
           </p>
         </div>
         <div class="ms-auto flex flex-wrap items-center gap-3 whitespace-nowrap">
           <UButton v-if="can('attendance.clock') && (punchKnown || attendanceTried) && !todayClockIn" data-testid="home-punch" color="neutral" variant="ghost" icon="i-lucide-clock" :loading="punching" @click="punch">上班打卡</UButton>
           <!-- 和 ViewTabs 一个样子；换看法要写进网址，所以用链接。 -->
-          <div v-if="canDraw" role="group" aria-label="怎么看今天" class="flex items-center gap-0.5 text-sm font-medium">
+          <div v-if="canDraw" role="group" aria-label="今日视图" class="flex items-center gap-0.5 text-sm font-medium">
             <NuxtLink
               v-for="option in views"
               :key="option.key"
@@ -254,7 +254,7 @@ onMounted(retrySettings)
             ><UIcon :name="option.icon" class="size-5 shrink-0" aria-hidden="true" />{{ option.label }}</NuxtLink>
           </div>
           <PrimaryAction>
-            <UButton v-if="can('order.create')" :to="{ path: '/cashier', query: { open: 'walkin' } }" data-testid="walk-in">来了一位</UButton>
+            <UButton v-if="can('order.create')" :to="{ path: '/cashier', query: { open: 'walkin' } }" data-testid="walk-in">开单</UButton>
           </PrimaryAction>
         </div>
       </header>
@@ -264,10 +264,10 @@ onMounted(retrySettings)
         <ListSkeleton v-else-if="!day.loaded.value" :rows="6" class="mx-4 sm:mx-8" />
         <DayBoard v-else class="min-h-0 flex-1" :day="blocks" :status-of="id => floor.statusOf(id)" :picked="picked" @open="openBlock">
           <!-- 一块都没有时（还没人约、没人来，或还没有员工设岗位），浮一张纸条说清楚、给下一步；底下的人名和钟点照样看得到。 -->
-          <EmptyState v-if="nothingYet" :title="noStylist ? '还没有员工设岗位' : wholeStore ? '今天还没有预约，也没有客人在店' : '我今天还没有预约，手上也没有客人'" :hint="noStylist ? '给员工选好岗位，这里就会按人列出今天的安排' : '开了单或约了人，这里就有色块'" class="rounded-card bg-page px-5 py-4">
-            <UButton v-if="noStylist && can('staff.manage')" to="/staff" color="neutral" variant="ghost" icon="i-lucide-users" class="-ms-3">去设岗位</UButton>
-            <UButton v-if="!noStylist" to="/bookings" color="neutral" variant="ghost" icon="i-lucide-calendar-days" class="-ms-3">去预约</UButton>
-            <UButton v-if="!noStylist && can('queue.operate')" to="/rotation" color="neutral" variant="ghost" icon="i-lucide-arrow-right">去轮牌</UButton>
+          <EmptyState v-if="nothingYet" :title="noStylist ? '未设置员工岗位' : wholeStore ? '今日暂无预约和在店顾客' : '本人今日暂无预约和在店顾客'" class="rounded-card bg-page px-5 py-4">
+            <UButton v-if="noStylist && can('staff.manage')" to="/staff" color="neutral" variant="ghost" icon="i-lucide-users" class="-ms-3">设置岗位</UButton>
+            <UButton v-if="!noStylist" to="/bookings" color="neutral" variant="ghost" icon="i-lucide-calendar-days" class="-ms-3">打开预约</UButton>
+            <UButton v-if="!noStylist && can('queue.operate')" to="/rotation" color="neutral" variant="ghost" icon="i-lucide-arrow-right">打开轮牌</UButton>
           </EmptyState>
         </DayBoard>
       </template>
@@ -294,8 +294,7 @@ onMounted(retrySettings)
             data-testid="home-rotation-hint"
           >
             <EmptyState
-              :title="rotationState === 'empty' ? '今天还没有人到岗' : '轮牌未开启'"
-              :hint="rotationState === 'empty' ? '在轮牌页为上班员工点「到岗」' : '在轮牌页建好队列，这里会显示在岗顺序'"
+              :title="rotationState === 'empty' ? '今日暂无到岗员工' : '轮牌未开启'"
             />
           </HomeWidget>
           <HomeMyDay v-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />

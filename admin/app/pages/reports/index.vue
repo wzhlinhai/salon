@@ -3,7 +3,7 @@ import type { MonthDay } from '~/components/MonthColumns.vue'
 import { moneyByKind } from '~/utils/colorDay'
 import type { MonthFigures } from '~/utils/report'
 
-// 这个月（DESIGN.md 三个景别）：一个大数，下面每天一根柱，颜色是做了什么；再用一段话说这个月怎么样、谁做得多，
+// 这个月（DESIGN.md 三个景别）：一个大数，下面每天一根柱，颜色是做了什么；再用一段话说这个月怎么样、员工业绩排行，
 // 最后是各张报表的子页面链接。每块只在当前员工有权限、数也取到时出现；取不到不挡进入下面的报表。
 definePageMeta({ permission: REPORT_PERMISSIONS, title: '报表', workbench: true })
 
@@ -38,7 +38,7 @@ const figures = ref<Partial<MonthFigures>>({})
 const linkFigures = ref<Record<string, string>>({})
 const days = ref<MonthDay[]>([])
 const picked = ref('')
-const monthLabel = computed(() => days.value.length ? `${Number(days.value[0]!.day.slice(5, 7))} 月到今天的实收` : '')
+const monthLabel = computed(() => days.value.length ? `${Number(days.value[0]!.day.slice(5, 7))} 月累计实收` : '')
 const daysInMonth = computed(() => days.value.length ? Number(addDays(`${addMonths(days.value[0]!.day.slice(0, 7), 1)}-01`, -1).slice(8)) : 0)
 const rank = ref<{ key: string, name: string, value: number, display: string }[]>([])
 const brief = computed(() => monthBrief(figures.value))
@@ -151,7 +151,7 @@ onMounted(() => {
     <div v-if="ready" class="grid gap-x-16 lg:grid-cols-2" :class="{ 'mt-10': days.length }">
       <ReportBrief :parts="brief" class="text-lead!" />
       <section v-if="rank.length > 1">
-        <h2 class="font-display text-lead font-extrabold">谁做得多</h2>
+        <h2 class="font-display text-lead font-extrabold">员工业绩排行</h2>
         <ReportRank :rows="rank" class="mt-2" />
       </section>
     </div>
@@ -167,13 +167,12 @@ onMounted(() => {
               :key="r.key"
               :to="`/reports/${r.key}`"
               :label="r.label"
-              :description="r.description"
               :figure="linkFigures[r.key]"
             />
           </div>
         </div>
       </nav>
     </section>
-    <EmptyState v-else title="没有可看的报表" hint="看报表要相应的权限，找老板开通" />
+    <EmptyState v-else title="暂无可查看的报表" hint="请联系老板授予报表权限" />
   </div>
 </template>

@@ -86,11 +86,11 @@ function lines(block: DayBlock, w: number) {
   if (block.state === 'hold') return []
   if (block.state === 'serving') {
     const rest = -Math.floor(now - (block.start + (Date.parse(block.endsAt) - Date.parse(block.startsAt)) / 60_000))
-    return [items, { text: rest > 0 ? `还要 ${rest} 分钟` : rest < 0 ? `超了 ${-rest} 分钟` : '时间到了', strong: true }]
+    return [items, { text: rest > 0 ? `剩余 ${rest} 分钟` : rest < 0 ? `超时 ${-rest} 分钟` : '已到时', strong: true }]
   }
   const time = storeTime(block.startsAt)
-  if (block.state === 'late') return [items, { text: `晚了 ${now - block.start} 分钟${w < 180 ? '' : `，约的 ${time}`}`, strong: true }]
-  if (block.state === 'missed') return [items, { text: `${time} 没来`, strong: false }]
+  if (block.state === 'late') return [items, { text: `迟到 ${now - block.start} 分钟${w < 180 ? '' : `，预约 ${time}`}`, strong: true }]
+  if (block.state === 'missed') return [items, { text: `${time} 爽约`, strong: false }]
   return [items, { text: block.state === 'pending' ? `${time}，待确认` : time, strong: false }]
 }
 
@@ -99,7 +99,7 @@ function open(block: DayBlock, event: MouseEvent) {
   emit('open', block, (event.currentTarget as HTMLElement).parentElement!)
 }
 
-// 下面还有几位没露全：滚动条平时看不见，得写出来。
+// 下方还有几位没露全：滚动条平时看不见，得写出来。
 const scrolled = ref(0)
 const scrolledX = ref(0)
 const hiddenBelow = computed(() => boxHeight.value ? rows.value.filter(row => row.top + row.height > scrolled.value + boxHeight.value + 1) : [])
@@ -186,7 +186,7 @@ onBeforeUnmount(() => observer?.disconnect())
     <div v-if="$slots.default" class="pointer-events-none absolute inset-x-0 z-30 flex justify-center *:pointer-events-auto" :style="{ top: `${AXIS + 24}px`, paddingLeft: `${noteEdges.left + 16}px`, paddingRight: `${noteEdges.right + 16}px` }">
       <slot />
     </div>
-    <section ref="box" class="peer relative h-full overflow-auto outline-none" :aria-label="`今天的客人，一位发型师一行${day.now === null ? '' : `，现在 ${clockOf(day.now)}`}`" data-testid="day-canvas" tabindex="0" @scroll.passive="onScroll" @wheel="onWheel">
+    <section ref="box" class="peer relative h-full overflow-auto outline-none" :aria-label="`今日安排，每位发型师一行${day.now === null ? '' : `，现在 ${clockOf(day.now)}`}`" data-testid="day-canvas" tabindex="0" @scroll.passive="onScroll" @wheel="onWheel">
       <div v-if="width" class="relative min-h-full" :style="{ width: `${total}px`, height: `${height}px` }">
         <!-- 钟点：停在顶上 -->
         <div class="sticky top-0 z-20 border-b border-default bg-lane" :style="{ height: `${AXIS}px` }" aria-hidden="true">
@@ -245,7 +245,7 @@ onBeforeUnmount(() => observer?.disconnect())
         </template>
       </div>
     </section>
-    <UButton v-if="hiddenBelow.length" size="xs" color="neutral" variant="ghost" :trailing-icon="names > 100 ? 'i-lucide-chevron-down' : undefined" class="absolute start-2 top-1 z-20" :class="names > 100 && 'sm:start-6'" :label="`还有 ${hiddenBelow.length} 位`" :aria-label="`下面还有 ${hiddenBelow.length} 位发型师，滚过去看`" data-testid="day-more" @click="showBelow" />
+    <UButton v-if="hiddenBelow.length" size="xs" color="neutral" variant="ghost" :trailing-icon="names > 100 ? 'i-lucide-chevron-down' : undefined" class="absolute start-2 top-1 z-20" :class="names > 100 && 'sm:start-6'" :label="`还有 ${hiddenBelow.length} 位`" :aria-label="`下方还有 ${hiddenBelow.length} 位发型师，滚动查看`" data-testid="day-more" @click="showBelow" />
     <!-- 键盘焦点框画在最上层：画在滚动区自己身上，会被钟点和人名盖掉半圈。 -->
     <div class="pointer-events-none absolute inset-1 z-30 hidden rounded-card border border-ink peer-focus-visible:block" aria-hidden="true" />
   </div>

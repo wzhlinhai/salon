@@ -9,8 +9,8 @@ import { contextualStarters, type QuickStarter } from '~/utils/pageContext'
 const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, syncing, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
 const route = useRoute()
-const intro = '查询和分析不用确认。部分更改直接执行，草稿需确认。'
-const rewindLabel = '撤回这条及之后的消息，不撤销更改'
+const intro = '查询直接返回；部分更改直接执行，草稿须确认。'
+const rewindLabel = '撤回本条及之后的消息，已执行的更改不撤销'
 const scroller = ref<HTMLElement | null>(null)
 const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
 
@@ -244,14 +244,14 @@ watch(sending, (now, prev) => {
           <div v-else-if="centered" class="flex flex-1 flex-col items-center justify-end gap-6 pb-4 text-center">
             <span class="grid size-20 place-items-center rounded-full bg-white shadow-lift"><AiMark class="size-14" /></span>
             <div class="space-y-2">
-              <p class="text-title font-semibold text-highlighted">店里的事，跟我说。</p>
+              <p class="text-title font-semibold text-highlighted">门店 AI 助手</p>
               <p class="text-sm text-muted text-balance">{{ intro }}</p>
             </div>
           </div>
           <!-- 侧栏还没说话时，形象和一句招呼落在底部，挨着输入框。 -->
           <div v-else-if="!entries.length" class="flex flex-1 flex-col justify-end gap-3 pb-2">
             <span class="grid size-16 place-items-center rounded-full bg-white shadow-lift"><AiMark class="size-11" /></span>
-            <p class="text-base font-semibold text-highlighted">店里的事，跟我说。</p>
+            <p class="text-base font-semibold text-highlighted">门店 AI 助手</p>
             <p class="text-sm text-muted text-balance">{{ intro }}</p>
             <!-- 正在改一张草稿时不列：这时发的话都算在改那张草稿上。 -->
             <ul v-if="quick.length && !editing" class="-mx-2" data-testid="ai-quick">
@@ -352,7 +352,7 @@ watch(sending, (now, prev) => {
           </section>
           <p v-if="sending" role="status" aria-live="polite" class="flex items-center gap-2 text-sm text-muted" data-testid="ai-thinking">
             <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
-            {{ streaming?.tool ? `正在${streaming.tool}…` : '正在想…' }}
+            {{ streaming?.tool ? `正在${streaming.tool}…` : '处理中…' }}
           </p>
           <p role="status" aria-live="polite" class="sr-only">{{ replyStatus }}</p>
         </div>
@@ -381,8 +381,8 @@ watch(sending, (now, prev) => {
             autoresize
             :maxrows="8"
             :maxlength="MAX_MESSAGE"
-            :placeholder="editing ? '说说要怎么改' : '说一句，比如「明天下午谁有空」'"
-            :aria-label="editing ? '说说要怎么改' : '跟 AI 说'"
+            :placeholder="editing ? '请输入修改要求' : '输入问题或指令，例如「明天下午的空闲员工」'"
+            :aria-label="editing ? '请输入修改要求' : '向 AI 发送指令'"
             class="w-full"
             :ui="{ base: 'px-4 pt-3 pb-1 text-sm' }"
             data-testid="ai-input"

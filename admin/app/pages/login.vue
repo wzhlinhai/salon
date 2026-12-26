@@ -22,13 +22,13 @@ async function submit() {
   })
 }
 
-// 一句问候：按钟点换，早上是开门。
+// 一句问候：按钟点换。
 const greeting = (() => {
   const hour = Math.floor(storeClock(new Date()).minutes / 60)
-  if (hour < 5) return '夜深了，辛苦了'
-  if (hour < 12) return '早上好，开门啦'
+  if (hour < 5) return '晚上好'
+  if (hour < 12) return '早上好'
   if (hour < 18) return '下午好'
-  return '晚上好，辛苦了'
+  return '晚上好'
 })()
 </script>
 
@@ -46,7 +46,6 @@ const greeting = (() => {
           <UAlert v-if="error" role="alert" color="error" variant="subtle" :title="error" />
           <UButton type="submit" size="lg" block :loading="loading" class="mt-2">登录</UButton>
         </form>
-        <p class="mt-6 text-meta text-pretty text-muted">用店里给你开的账号登录，忘了密码请找店长重置</p>
       </div>
     </div>
   </main>

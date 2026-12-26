@@ -38,7 +38,7 @@ test('待处理：草稿卡写清发起人、原话和 AI 理解的结果，确�
   await loginOwner(page)
   const before = await pendingCount(token)
   const nav = page.getByTestId('inbox-nav')
-  await expect(nav.getByTestId('inbox-count')).toHaveText(`${before} 件要处理`)
+  await expect(nav.getByTestId('inbox-count')).toHaveText(`${before} 件待处理`)
 
   await nav.click()
   await expect(page).toHaveURL(/\/inbox$/)
@@ -50,7 +50,7 @@ test('待处理：草稿卡写清发起人、原话和 AI 理解的结果，确�
   await row.getByTestId('draft-confirm').click()
   await expect(page.getByText('已确认').filter({ visible: true }).first()).toBeVisible()
   await expect(row).toHaveCount(0)
-  if (before > 1) await expect(nav.getByTestId('inbox-count')).toHaveText(`${before - 1} 件要处理`)
+  if (before > 1) await expect(nav.getByTestId('inbox-count')).toHaveText(`${before - 1} 件待处理`)
   else await expect(nav.getByTestId('inbox-count')).toHaveCount(0)
 
   const { items: categories } = await api<{ items: { name: string }[] }>(token, 'list_item_categories', {})
@@ -78,13 +78,16 @@ test('高风险草稿：卡片标出高风险，详情以代码算的标题和�
   await loginOwner(page, '/inbox')
   const row = page.getByTestId('inbox-confirm').locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]`)
   await expect(row.getByTestId('draft-high-risk')).toHaveText('高风险')
-  await row.getByTestId('draft-summary').click()
+  // 列表里不能直接确认高风险草稿，先核对详情。
+  await expect(row.getByTestId('draft-confirm')).toHaveCount(0)
+  await row.getByTestId('draft-review').click()
 
   const detail = page.getByTestId('draft-detail').getByTestId('draft-card')
   await expect(detail.getByTestId('draft-summary')).toContainText('充值本金 ¥50.00')
   await expect(detail.getByTestId('draft-ai-summary')).toHaveText('AI 摘要：给顾客充值')
   await expect(detail.getByTestId('draft-preview-row').filter({ hasText: '本金' }).first()).toContainText('¥100.00 → ¥150.00')
   await expect(detail.getByTestId('draft-high-risk')).toBeVisible()
+  await expect(detail.getByTestId('draft-confirm')).toBeVisible()
 })
 
 test('草稿组：按步列出要办的事，不能改；整组确认后每步都办成并打勾', async ({ page }) => {
@@ -109,7 +112,7 @@ test('草稿组：按步列出要办的事，不能改；整组确认后每步�
   await expect(row.getByTestId('draft-step-title')).toHaveText(['新建项目类别并设置业绩比例', '新建项目'])
   await expect(steps.nth(0)).toContainText(category)
   await expect(steps.nth(1)).toContainText(item)
-  await expect(row.getByLabel('已办成')).toHaveCount(0)
+  await expect(row.getByLabel('已执行')).toHaveCount(0)
   await expect(row.getByTestId('draft-modify')).toHaveCount(0)
   await expect(row.getByTestId('draft-confirm')).toHaveText('整组确认')
 
@@ -117,10 +120,10 @@ test('草稿组：按步列出要办的事，不能改；整组确认后每步�
   await row.getByTestId('draft-summary').click()
   const detail = page.getByTestId('draft-detail')
   await detail.getByTestId('draft-confirm').click()
-  await expect(detail.getByLabel('已办成')).toHaveCount(2)
+  await expect(detail.getByLabel('已执行')).toHaveCount(2)
   await page.keyboard.press('Escape')
   await page.getByTestId('inbox-done').locator('summary').click()
-  await expect(card(page, draft.id).getByLabel('已办成')).toHaveCount(2)
+  await expect(card(page, draft.id).getByLabel('已执行')).toHaveCount(2)
 
   const { items: categories } = await api<{ items: { id: string, name: string }[] }>(token, 'list_item_categories', {})
   const made = categories.find(c => c.name === category)
@@ -212,7 +215,7 @@ test('修改：在面板里说怎么改，发给 AI 的话带上草稿编号；�
     draftID = body.draft_id ?? ''
     if (++calls === 1) return { status: 503, detail: 'AI 未启用' }
     if (calls === 2) return { reply: 'AI 响应超时，请重试', failed: true }
-    return { reply: '已改好。' }
+    return { reply: '改好了。' }
   })
   await loginOwner(page, '/inbox')
   await card(page, draft.id).getByTestId('draft-modify').click()
@@ -226,7 +229,7 @@ test('修改：在面板里说怎么改，发给 AI 的话带上草稿编号；�
     await expect(panel.getByTestId('ai-editing')).toContainText(draft.summary)
   }
   await sayToAi(page, '业绩算八成')
-  await expect(panel.getByText('已改好。')).toBeVisible()
+  await expect(panel.getByText('改好了。')).toBeVisible()
   expect(calls).toBe(3)
   expect(sent).toContain(draft.id)
   expect(sent).toContain('业绩算八成')
@@ -303,7 +306,7 @@ test('修改开单草稿：表单带出顾客、项目和各岗位的人，只�
 test('Ctrl K：输入页面名回车仍打开页面，点「问 AI」才交给 AI', async ({ page }) => {
   await mockAiChat(page, () => ({ reply: '收到。' }))
   await loginOwner(page)
-  const input = page.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
+  const input = page.getByPlaceholder('搜索顾客、员工、设置、页面，或向 AI 发送指令')
 
   await page.keyboard.press('Control+k')
   await input.fill('收银')
@@ -380,7 +383,7 @@ test('AI 还在回上一句时说的话放进输入框；开新对话后迟到�
   // 关掉面板，从 Ctrl K 又交给 AI 一句：上一句还没回完，这句放进面板输入框，不丢。
   await page.keyboard.press('Escape')
   await page.keyboard.press('Control+k')
-  const search = page.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
+  const search = page.getByPlaceholder('搜索顾客、员工、设置、页面，或向 AI 发送指令')
   await search.fill('第二句')
   await page.getByRole('button', { name: /^问 AI：第二句/ }).click()
   await expect(panel.getByTestId('ai-input')).toHaveValue('第二句')
@@ -408,7 +411,7 @@ test('面板空着时列常用的事：开单先填开头和提示，补完再�
   await page.getByTestId('ai-fab').click()
   const panel = aiPanel(page)
   const quick = panel.getByTestId('ai-quick')
-  await expect(quick.getByRole('button')).toHaveText(['开单', '预约', '会员卡充值', '今天收了多少'])
+  await expect(quick.getByRole('button')).toHaveText(['开单', '预约', '会员卡充值', '今日实收'])
 
   // 输入框里已经打了字：点「开单」不覆盖，把开头加在前面。
   const input = panel.getByTestId('ai-input')
@@ -419,7 +422,7 @@ test('面板空着时列常用的事：开单先填开头和提示，补完再�
   await quick.getByRole('button', { name: '开单' }).click()
   await expect(input).toHaveValue('开单：')
   await expect(input).toBeFocused()
-  await expect(panel.getByTestId('ai-starter')).toContainText('说顾客、项目和做的人')
+  await expect(panel.getByTestId('ai-starter')).toContainText('输入顾客、项目和服务人员')
   await input.pressSequentially('陈女士 剪发')
   await input.press('Enter')
   await expect(panel.getByText('收到。')).toBeVisible()
@@ -427,9 +430,9 @@ test('面板空着时列常用的事：开单先填开头和提示，补完再�
   await expect(panel.getByTestId('ai-starter')).toHaveCount(0)
 
   await panel.getByRole('button', { name: '新对话' }).click()
-  await quick.getByRole('button', { name: '今天收了多少' }).click()
+  await quick.getByRole('button', { name: '今日实收' }).click()
   await expect.poll(() => bodies.length).toBe(2)
-  expect(bodies[1]!.content).toBe('今天实收多少？按付款方式分开说')
+  expect(bodies[1]!.content).toBe('查询今日实收，按付款方式列出')
 })
 
 test('面板常用的事按权限出：发型师没有充值和报表', async ({ page }) => {
@@ -437,7 +440,7 @@ test('面板常用的事按权限出：发型师没有充值和报表', async ({
   await page.getByTestId('ai-fab').click()
   const quick = aiPanel(page).getByTestId('ai-quick')
   await expect(quick.getByRole('button', { name: '会员卡充值' })).toHaveCount(0)
-  await expect(quick.getByRole('button', { name: '今天收了多少' })).toHaveCount(0)
+  await expect(quick.getByRole('button', { name: '今日实收' })).toHaveCount(0)
 })
 
 test('历史对话：分组列出，打开接着聊带上对话编号；归档后从列表里去掉，在已归档里能取消归档', async ({ page }) => {
@@ -526,7 +529,7 @@ test('历史对话：分组列出，打开接着聊带上对话编号；归档�
   await expect(archivedRow).toHaveCount(1)
   await archivedRow.hover()
   await archivedRow.getByRole('button', { name: '取消归档' }).click()
-  await expect(history.getByText('没有归档的对话')).toBeVisible()
+  await expect(history.getByText('暂无归档的对话')).toBeVisible()
   await history.getByTestId('ai-history-archived').click()
   await expect(history.getByTestId('ai-history-item')).toHaveCount(2)
 })
@@ -592,7 +595,7 @@ test('先点的历史对话迟到时不盖住后点的；换人登录后历史�
   await expect(panel.getByTestId('ai-history-trigger')).toHaveText('新的 AI 对话')
   await expect(panel.getByTestId('ai-entry')).toHaveCount(0)
   await panel.getByTestId('ai-history-trigger').click()
-  await expect(history.getByText('还没有对话')).toBeVisible()
+  await expect(history.getByText('暂无对话')).toBeVisible()
 })
 
 test('撤回和修改自己说的话：撤回删掉这句和之后的；删空回到新对话，修改把原话放回输入框', async ({ page }) => {
@@ -660,7 +663,7 @@ test('AI 回话的加粗和列表排好版，带脚本的原话当字显示', as
   const reply = '今天实收 **¥1,280**：\n- 现金 ¥300\n- 微信 ¥980\n\n顾客备注：<script>window.__injected = 1</script>'
   await mockAiChat(page, () => ({ reply, conversation_id: CONVERSATION }))
   await loginOwner(page)
-  await sayToAi(page, '今天收了多少')
+  await sayToAi(page, '今日实收')
   const answer = aiPanel(page).getByTestId('ai-reply')
   await expect(answer.locator('strong')).toHaveText('¥1,280')
   await expect(answer.getByRole('listitem')).toHaveText(['现金 ¥300', '微信 ¥980'])
@@ -684,7 +687,7 @@ test('流里的字先显示，重试清掉重来，计划清单和转圈旁写�
   const panel = await sayToAi(page, '张三今天几点来')
   // 调工具前的过渡话（我先查一下）在工具开始时清掉，只留工具之后的回答。
   await expect(panel.getByTestId('ai-streaming')).toHaveText('张三今天下午')
-  await expect(panel.getByTestId('ai-thinking')).toHaveText('正在想…')
+  await expect(panel.getByTestId('ai-thinking')).toHaveText('处理中…')
   const plan = panel.getByTestId('ai-plan').getByRole('listitem')
   await expect(plan).toHaveText(['查张三的预约', '告诉店长几点'])
   await expect(plan.nth(0)).toHaveAttribute('data-status', 'done')
@@ -732,7 +735,7 @@ test('AI 写代码分析过数据：回答下面有图，点开放大；一行�
   await expect(block.getByRole('img', { name: '每周收款' })).toBeVisible()
   expect(auth).toMatch(/^Bearer /)
 
-  await expect(block.getByTestId('ai-analysis-summary')).toHaveText('AI 写代码分析了订单、收款数据')
+  await expect(block.getByTestId('ai-analysis-summary')).toHaveText('AI 代码分析：订单、收款数据')
   await expect(block.getByTestId('ai-analysis-code')).toBeHidden()
   await block.getByTestId('ai-analysis-summary').click()
   await expect(block.getByTestId('ai-analysis-code')).toContainText('print(len(orders))')

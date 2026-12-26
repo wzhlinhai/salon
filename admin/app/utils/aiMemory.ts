@@ -53,10 +53,10 @@ type MemoryVersion = Pick<components['schemas']['AIMemoryVersion'], 'action' | '
 
 // 一个版本在列表上怎么说：谁做了什么。版本里存的是这次改动之前的内容；改动前文件不存在时没有内容。
 const VERSION_ACTIONS: Record<MemoryVersion['action'], string> = {
-  overwrite: '修改了',
-  consolidate: '改写了',
-  delete: '删除了',
-  restore: '恢复了旧版'
+  overwrite: '修改',
+  consolidate: '改写',
+  delete: '删除',
+  restore: '恢复旧版本'
 }
 const VERSION_ORIGINS: Record<MemoryVersion['origin'], string> = {
   auto: 'AI 记新内容时',

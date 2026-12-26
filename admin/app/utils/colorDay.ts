@@ -23,7 +23,7 @@ export function kindOf(kinds: ItemKinds, id: string | undefined): ItemKind {
 export type BlockState = 'done' | 'serving' | 'late' | 'waiting' | 'pending' | 'missed' | 'hold'
 
 export const BLOCK_STATE_LABELS: Record<BlockState, string> = {
-  done: '已结', serving: '服务中', late: '到点没来', waiting: '已约', pending: '待确认', missed: '没来', hold: '占位'
+  done: '已结', serving: '服务中', late: '超时未到', waiting: '已约', pending: '待确认', missed: '爽约', hold: '占位'
 }
 
 export interface DayBlock {

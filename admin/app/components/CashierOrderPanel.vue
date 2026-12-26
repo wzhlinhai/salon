@@ -127,7 +127,7 @@ function discardClosedOrder(data: Order) {
   if (data.status === 'open') return false
   clear()
   const status = { paid: '已结账', voided: '已撤单', merged: '已合并' }[data.status]
-  toast.add({ title: `这张单${status}`, color: 'warning' })
+  toast.add({ title: `本单${status}`, color: 'warning' })
   // 已结或已撤同时刷新今日已结；不传小票号，不补打他人结账的小票。
   if (data.status === 'merged') emit('changed')
   else emit('checked-out', null)
@@ -197,7 +197,7 @@ async function refreshIfChanged() {
   const filled = paymentsTouched.value || countPayments.value.length > 0 || payments.value.some(p => p.method !== initialMethod.value)
   // 单变了：旧的试算和收款马上作废，免得新单配着旧试算被点了结账；收款这时就清了，这时就提示。
   invalidatePreview()
-  if (filled) toast.add({ title: '这张单刚有改动，已重新计价，收款请重新填', color: 'warning' })
+  if (filled) toast.add({ title: '订单已变更并重新计价，请重新填写收款', color: 'warning' })
   await acceptOpenOrder(data)
   if (!current() || orderId.value !== id) return false
   await previewCheckout()
@@ -507,7 +507,7 @@ function addCountPayment() {
   if (!item || !preview.value || !countCardID.value) return
   const payment = checkoutUi.countPaymentFromPreview(preview.value, { id: item.id, item_name: item.item_name }, countCardID.value)
   if (!payment) {
-    toast.add({ title: '试算还没完成', color: 'error' })
+    toast.add({ title: '试算未完成', color: 'error' })
     return
   }
   countPayments.value = [
@@ -596,7 +596,7 @@ async function checkout() {
   if (!target || !preview.value) return
   // 价钱和收款方式对不上：平时监听已经在重新试算、结账按钮也灰着；走到这里多半是上次重新试算失败了，再算一次，这次不结。
   if (pricingMismatch.value) {
-    toast.add({ title: '按收款方式重新计价，算好后再结账', color: 'warning' })
+    toast.add({ title: '收款方式变更，须重新计价后结账', color: 'warning' })
     if (!previewLoading.value) void repriceForPayments()
     return
   }
@@ -649,7 +649,6 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
     <!-- 没选单时正中一个大「开单」：收银台空着时主角就是开下一张单。顶栏这时不放「开单」，一页只一个。 -->
     <div v-else-if="!order" class="flex min-h-80 flex-col items-center justify-center gap-4 text-center" data-testid="blank-receipt">
       <UButton size="lg" class="min-w-40 justify-center" @click="emit('open')">开单</UButton>
-      <p v-if="openOrders.length || canGroupbuy" class="text-meta text-muted">{{ openOrders.length ? '或选择一张进行中的订单' : '带团购券的，先在上面扫券' }}</p>
     </div>
     <template v-else>
       <div class="grid grid-cols-1 items-start gap-x-8 gap-y-6" :class="canCollect && '@2xl:grid-cols-[minmax(0,1fr)_20rem]'" data-testid="order-receipt">
@@ -666,8 +665,8 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
           </header>
 
           <div v-if="canOrderEdit && mergeableOrders.length" class="mt-4 flex items-center gap-2 rounded-md bg-notice px-3 py-2 text-sm" role="status" data-testid="merge-hint">
-            <span>还有 {{ mergeableOrders.length }} 张同日挂单 {{ yuan(money(mergeableOrders.reduce((sum, o) => sum + cents(o.receivable), 0))) }}，可以并成一张</span>
-            <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-merge" class="ms-auto shrink-0" :loading="actionSaving" :disabled="busy" @click="mergeOrders">合并到这张</UButton>
+            <span>另有 {{ mergeableOrders.length }} 张同日挂单 {{ yuan(money(mergeableOrders.reduce((sum, o) => sum + cents(o.receivable), 0))) }}，可合并结账</span>
+            <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-merge" class="ms-auto shrink-0" :loading="actionSaving" :disabled="busy" @click="mergeOrders">合并到本单</UButton>
           </div>
 
           <div class="py-2">
@@ -699,9 +698,9 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                 <template v-if="canCollect">
                   <template v-if="countPaymentFor(item.id)">
                     <span class="tag bg-tag-gray">已用次卡 {{ countPaymentFor(item.id)?.card_name }}</span>
-                    <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-x" @click="removeCountPayment(item.id)">取消用次卡</UButton>
+                    <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-x" @click="removeCountPayment(item.id)">取消次卡扣次</UButton>
                   </template>
-                  <UButton v-else-if="countCardsFor(item.id).length" size="sm" color="neutral" variant="ghost" icon="i-lucide-ticket" :disabled="!preview || busy" @click="countBegin(item)">用次卡</UButton>
+                  <UButton v-else-if="countCardsFor(item.id).length" size="sm" color="neutral" variant="ghost" icon="i-lucide-ticket" :disabled="!preview || busy" @click="countBegin(item)">次卡扣次</UButton>
                 </template>
                 <span class="ms-auto flex items-center gap-1">
                   <span v-if="canReprice || canOrderEdit" class="flex gap-1 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100">
@@ -739,8 +738,8 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <span class="text-muted">计价卡</span>
               <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" variant="ghost" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
               <span v-if="selectedCardID === NONE && cardItems.length > 1" class="text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
-              <span v-else-if="preview && selectedCardID !== NONE && !preview.pricing_card_id" class="text-meta text-muted" data-testid="card-price-hint">{{ cardCoversAll ? '卡价下已经抵完，按原价收' : '不用卡余额付，按原价收' }}</span>
-              <span v-if="balanceShort" class="text-meta text-ink-orange" data-testid="card-short">余额不够</span>
+              <span v-else-if="preview && selectedCardID !== NONE && !preview.pricing_card_id" class="text-meta text-muted" data-testid="card-price-hint">{{ cardCoversAll ? '卡价已全额抵扣，按原价收取' : '不使用卡余额，按原价收取' }}</span>
+              <span v-if="balanceShort" class="text-meta text-ink-orange" data-testid="card-short">余额不足</span>
               <UButton v-if="canSell" size="sm" color="neutral" variant="ghost" icon="i-lucide-credit-card" :disabled="busy" data-testid="cashier-sell-card" @click="sellBegin">{{ rechargeCard ? '充值' : '办卡' }}</UButton>
               <span v-if="previewLoading" class="text-meta text-muted">试算中…</span>
               <span v-if="preview && discountTotal" class="ms-auto text-muted tabular-nums">−{{ yuanFixed(discountTotal / 100) }}</span>
@@ -765,7 +764,6 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               </div>
             </Teleport>
             <template v-if="preview">
-              <p v-if="groupbuyTotal" class="text-meta text-muted">团购支付由系统按关联的团购券生成，不需要在这里填写。</p>
               <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :initial-method="initialMethod" :reset-key="paymentResetKey" :issue="paymentIssue" :submitting="busy" />
               <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
                 <div class="flex gap-2" :class="payBar && 'ms-auto'">
@@ -815,10 +813,10 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
     <UFormField label="新价格">
       <AmountField v-model="repricePrice" label="新价格" :presets="repricePresets" />
     </UFormField>
-    <UFormField label="改价原因"><UInput v-model="repriceReason" aria-label="改价原因" placeholder="比如：老顾客，上次颜色掉得快" class="w-full" /></UFormField>
+    <UFormField label="改价原因"><UInput v-model="repriceReason" aria-label="改价原因" placeholder="例如：上次染发掉色，补偿优惠" class="w-full" /></UFormField>
   </FormModal>
 
-  <FormModal v-model:open="countOpen" title="用次卡" :description="`${countTarget?.item_name ?? ''} · 次卡抵扣 ${countTarget ? previewLineNet(countTarget.id) : ''}`" submit-label="用这张卡" @submit="addCountPayment">
+  <FormModal v-model:open="countOpen" title="次卡扣次" :description="`${countTarget?.item_name ?? ''} · 次卡抵扣 ${countTarget ? previewLineNet(countTarget.id) : ''}`" submit-label="使用此卡" @submit="addCountPayment">
     <UFormField label="次卡">
       <USelect v-model="countCardID" :items="countCardOptions" class="w-full" aria-label="次卡" />
     </UFormField>

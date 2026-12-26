@@ -68,7 +68,7 @@ test('同一顾客关窗重开：只写提交的别名，不关闭新表单', as
   await edit.click()
   await addAlias(dialog, draft)
   held.release()
-  await expect(page.getByTestId('customer-aliases')).toHaveText(`也叫 ${saved}`)
+  await expect(page.getByTestId('customer-aliases')).toHaveText(`别名：${saved}`)
   await expect(dialog).toBeVisible()
   await expect(dialog).toContainText(draft)
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()

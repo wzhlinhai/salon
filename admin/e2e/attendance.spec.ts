@@ -103,7 +103,7 @@ test('班次可以新建、指定和停用', async ({ page }) => {
   await createShift(page, shiftName, '08:00', '17:00')
 
   const shift = tableRow(page, 'shifts-table', shiftName)
-  await expectCells(shift, [[1, '08:00'], [2, '17:00'], [3, '在用']])
+  await expectCells(shift, [[1, '08:00'], [2, '17:00'], [3, '启用']])
 
   await assignShift(page, staff.name, `${shiftName} 08:00–17:00`, today, today)
   const staffShift = tableRow(page, 'staff-shifts-table', staff.name)
@@ -112,7 +112,7 @@ test('班次可以新建、指定和停用', async ({ page }) => {
   await expect(staffShift.locator('td').nth(2)).toContainText(`${shortDate(tomorrow)}起 ${shiftName} 08:00–17:00`)
 
   await shift.getByRole('button', { name: '停用', exact: true }).click()
-  await confirmDialog(page, `停用班次「${shiftName}」？`, '停用', { texts: ['已经指定的员工照常执行'] })
+  await confirmDialog(page, `停用班次「${shiftName}」？`, '停用', { texts: ['已指定的员工继续执行'] })
   await expect(shift.locator('td').nth(3)).toHaveText('已停用')
   await expect(shift.getByRole('button', { name: '停用', exact: true })).toHaveCount(0)
   await expect(shift.locator('td').last()).toHaveText('')

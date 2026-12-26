@@ -90,7 +90,7 @@ function begin(target: Draft) {
 
 function orderSummary(lines: { item_id: string }[]) {
   const names = lines.map(l => items.value.find(i => i.id === l.item_id)?.name ?? '项目').join('、')
-  const who = { none: '未识别顾客', ok: customerName.value || '未留姓名的顾客', missing: '顾客找不到', unread: '草稿里的顾客' }[customerState.value]
+  const who = { none: '未识别顾客', ok: customerName.value || '未留姓名的顾客', missing: '顾客不存在', unread: '草稿关联的顾客' }[customerState.value]
   return `开单：${who}，${names}${designated.value ? '，指定' : ''}`
 }
 
@@ -133,7 +133,6 @@ defineExpose({ begin })
   <FormModal
     v-model:open="open"
     :title="isOrder ? '修改开单草稿' : '修改新建顾客草稿'"
-    description="改完回到卡片上核对，再点确认才会执行"
     :ui="{ content: isOrder ? 'sm:max-w-[600px]' : undefined }"
     submit-label="保存修改"
     submit-testid="draft-edit-save"
@@ -146,8 +145,8 @@ defineExpose({ begin })
         <div class="flex items-center gap-3">
           <div class="min-w-0 flex-1">
             <p class="text-meta text-muted">顾客</p>
-            <p v-if="customerState === 'missing'" class="font-medium text-ink-orange" data-testid="draft-edit-customer-missing">草稿里的顾客找不到，确认可能会失败</p>
-            <p v-else-if="customerState === 'unread'" class="font-medium text-muted">草稿里的顾客（姓名加载失败）</p>
+            <p v-if="customerState === 'missing'" class="font-medium text-ink-orange" data-testid="draft-edit-customer-missing">草稿关联的顾客不存在，确认可能失败</p>
+            <p v-else-if="customerState === 'unread'" class="font-medium text-muted">草稿关联的顾客（姓名加载失败）</p>
             <p v-else class="truncate font-medium" :class="customerName ? 'text-default' : 'text-muted'" data-testid="draft-edit-customer">{{ customerState === 'ok' ? customerName || '未留姓名的顾客' : '未识别顾客' }}</p>
           </div>
           <MethodPicker v-model="gender" label="顾客性别" :items="genderItems" />
@@ -161,7 +160,7 @@ defineExpose({ begin })
     </template>
     <template v-else>
       <UFormField label="姓名"><UInput v-model="name" class="w-full" aria-label="姓名" /></UFormField>
-      <UFormField label="手机号" :help="phoneMasked ? '号码已打码，不改就保留原号码' : undefined">
+      <UFormField label="手机号" :help="phoneMasked ? '号码已脱敏，留空则保留原号码' : undefined">
         <UInput v-model="phone" class="w-full" inputmode="tel" aria-label="手机号" />
       </UFormField>
       <UFormField label="性别"><MethodPicker v-model="gender" label="性别" :items="genderItems" /></UFormField>

@@ -101,9 +101,9 @@ function step(e: KeyboardEvent) {
   >
     <template #trailing>
       <UPopover v-model:open="open" :content="{ align: 'end', onOpenAutoFocus: focusSlot }">
-        <UButton icon="i-lucide-clock" color="neutral" variant="ghost" size="xs" aria-label="选钟点" />
+        <UButton icon="i-lucide-clock" color="neutral" variant="ghost" size="xs" aria-label="选择时间" />
         <template #content>
-          <div class="max-h-64 w-28 overflow-y-auto p-1" role="listbox" aria-label="钟点" @keydown="step">
+          <div class="max-h-64 w-28 overflow-y-auto p-1" role="listbox" aria-label="时间" @keydown="step">
             <button
               v-for="slot in slots"
               :key="slot"

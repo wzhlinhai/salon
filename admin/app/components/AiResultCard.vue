@@ -84,9 +84,9 @@ const chart = computed(() => {
     <p class="text-sm text-highlighted tabular-nums">
       实收 <span class="font-semibold" data-testid="ai-card-service-revenue">{{ yuan(report.totals.service_revenue) }}</span>
       <template v-if="Number(report.totals.sales_revenue)">，办卡充值 {{ yuan(report.totals.sales_revenue) }}</template>
-      ，来了 {{ formatGuest(report.totals.guest_total) }} 位，结账 {{ report.totals.checkout_count }} 单
+      ，客数 {{ formatGuest(report.totals.guest_total) }} 位，结账 {{ report.totals.checkout_count }} 单
     </p>
-    <ReportChart v-if="chart" :label="`${periodText(reportBody)} 的实收和办卡充值走势，合计写在上面，明细在营业报表`" :categories="chart.categories" :series="chart.series" />
+    <ReportChart v-if="chart" :label="`${periodText(reportBody)} 的实收和办卡充值走势`" :categories="chart.categories" :series="chart.series" />
     <NuxtLink :to="businessReportLink(reportBody)" class="tap-area inline-flex items-center text-sm hover:underline">打开营业报表<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
   </section>
   <section v-else-if="glance" class="space-y-2 border-t border-default pt-3 text-sm" data-testid="ai-result-card" data-kind="customer">
@@ -101,7 +101,7 @@ const chart = computed(() => {
     <NuxtLink :to="`/customers/${glance.customer.id}`" class="tap-area inline-flex items-center hover:underline">查看档案<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
   </section>
   <section v-else-if="customers" class="space-y-1 border-t border-default pt-3 text-sm" data-testid="ai-result-card" data-kind="customer_list">
-    <p class="text-xs text-muted"><template v-if="customers.length > LIST_ROWS">找到的不止 {{ LIST_ROWS }} 位顾客，先列 {{ LIST_ROWS }} 位，其余去顾客页查</template><template v-else>找到 {{ customers.length }} 位顾客</template></p>
+    <p class="text-xs text-muted"><template v-if="customers.length > LIST_ROWS">匹配超过 {{ LIST_ROWS }} 位顾客，已列出 {{ LIST_ROWS }} 位，其余请在顾客页查询</template><template v-else>找到 {{ customers.length }} 位顾客</template></p>
     <ul v-if="customers.length">
       <li v-for="customer in customers.slice(0, LIST_ROWS)" :key="customer.id">
         <NuxtLink :to="`/customers/${customer.id}`" class="flex items-center justify-between gap-3 rounded-card px-2 py-2 hover:bg-hover">

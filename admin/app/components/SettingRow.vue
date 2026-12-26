@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 门店设置的一行属性行（DESIGN.md 属性行）：左边名字和一句说明，右边现在的值、从哪天起、已安排的改动，最右「修改」。
+// 门店设置的一行属性行（DESIGN.md 属性行）：左边名字，说明放在修改弹窗里；右边现在的值、从哪天起、已安排的改动，最右「修改」。
 // 搜索结果里同样的行，左边名字后面标上所在的组。
 type Setting = components['schemas']['Setting']
 
@@ -62,7 +62,6 @@ function displayValue(setting: Setting, value: unknown): string {
       <p :id="`setting-label-${setting.key}`" class="font-medium">
         {{ setting.label }}<span v-if="groupLabel" class="ms-2 font-normal text-meta text-muted" data-testid="setting-group-label">{{ groupLabel }}</span>
       </p>
-      <p class="text-meta text-pretty text-muted">{{ setting.hint }}</p>
     </div>
     <div class="flex-1 md:w-64 md:flex-none md:text-right">
       <p class="tabular-nums" :class="setting.is_default ? 'text-muted' : 'font-medium text-default'">{{ displayValue(setting, setting.value) }}</p>

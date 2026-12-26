@@ -10,9 +10,9 @@ const toast = useToast()
 const { can } = useMe()
 const canEdit = computed(() => can('settings.manage'))
 
-const LISTS: { kind: Kind, title: string, hint: string, placeholder: string }[] = [
-  { kind: 'keywords', title: '关键词', hint: '每周日晚上拿这些词去小红书、抖音搜，看相关内容的热度在不在涨', placeholder: '新关键词，如「奶茶色」' },
-  { kind: 'accounts', title: '公众号', hint: '每周读这些美业公众号的新文章，挑和本店有关的写进简报', placeholder: '新公众号名字' }
+const LISTS: { kind: Kind, title: string, placeholder: string }[] = [
+  { kind: 'keywords', title: '关键词', placeholder: '新关键词，如「奶茶色」' },
+  { kind: 'accounts', title: '公众号', placeholder: '新公众号名称' }
 ]
 
 const rows = reactive<Record<Kind, Row[]>>({ keywords: [], accounts: [] })
@@ -79,16 +79,15 @@ async function remove(kind: Kind, row: Row) {
 
 <template>
   <div class="space-y-8" data-testid="trend-lists">
-    <LoadError v-if="error" title="行业趋势名单没有读出来" :hint="error" @retry="load()" />
+    <LoadError v-if="error" title="行业趋势名单加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="!loaded" :rows="3" />
     <section v-for="(list, index) in LISTS" v-else :key="list.kind" :data-setting="`trend_${list.kind}`">
       <h2 class="sec flex items-baseline gap-2" :class="index === 0 ? 'mt-0! min-h-7' : ''">
         {{ list.title }}
         <span class="text-meta font-normal text-dimmed tabular-nums">{{ rows[list.kind].length }} / {{ limits[list.kind] }}</span>
       </h2>
-      <p class="-mt-1 mb-2 text-meta text-muted text-pretty">{{ list.hint }}</p>
       <div class="divide-y divide-default border-y border-default">
-        <EmptyState v-if="!rows[list.kind].length" class="px-3" title="还没有。" :hint="`门店 AI 会按本店项目起草第一版，确认后出现在这里${canEdit ? '；也可以直接在下面添加' : ''}。`" />
+        <EmptyState v-if="!rows[list.kind].length" class="px-3" :title="`暂无${list.title}`" />
         <div v-for="row in rows[list.kind]" :key="row.id" class="group flex min-h-12 items-center gap-2 px-2 py-2 hover:bg-hover" data-testid="trend-list-row">
           <span class="min-w-0 flex-1 px-3">{{ row.name }}</span>
           <UButton
@@ -107,7 +106,7 @@ async function remove(kind: Kind, row: Row) {
           <UInput v-model="drafts[list.kind]" variant="ghost" icon="i-lucide-plus" :aria-label="`新${list.title}`" :placeholder="list.placeholder" class="min-w-0 flex-1" />
           <UButton v-if="drafts[list.kind] || saving[list.kind]" type="submit" size="sm" color="neutral" variant="ghost" :loading="saving[list.kind]">添加</UButton>
         </form>
-        <p v-else-if="canEdit" class="px-3 py-3 text-meta text-muted">已到上限 {{ limits[list.kind] }} 个，删掉一个才能再加。</p>
+        <p v-else-if="canEdit" class="px-3 py-3 text-meta text-muted">已到上限 {{ limits[list.kind] }} 个，删除后可继续添加。</p>
       </div>
     </section>
   </div>

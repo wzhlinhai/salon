@@ -17,7 +17,7 @@ async function more(page: Page, name: string, action: string) {
 
 function revisits() {
   return [
-    { id: ids.card, customer_id: '00000000-0000-4000-8000-0000000000c1', customer_name: '王女士', reason: 'card_balance', script: '王女士，您卡里还有 3 次护理，这周来做一次吧？', status: 'open', days_since_last_visit: 20, remaining_count: 3, remaining_amount: null },
+    { id: ids.card, customer_id: '00000000-0000-4000-8000-0000000000c1', customer_name: '王女士', reason: 'card_balance', script: '王女士，您卡内余额 3 次护理，这周来做一次吧？', status: 'open', days_since_last_visit: 20, remaining_count: 3, remaining_amount: null },
     { id: ids.lapsed, customer_id: '00000000-0000-4000-8000-0000000000c2', customer_name: '李先生', reason: 'lapsed', script: '李先生，好久没见，最近想修一下头发吗？', status: 'open', days_since_last_visit: 75, remaining_count: null, remaining_amount: null },
     { id: ids.stored, customer_id: '00000000-0000-4000-8000-0000000000c3', customer_name: '赵女士', reason: 'card_balance', script: '赵女士，您储值卡里还有余额，欢迎来做护理。', status: 'open', days_since_last_visit: 30, remaining_count: null, remaining_amount: '120.00' }
   ]
@@ -45,13 +45,13 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
   await expect(page.getByTestId('home-side').getByTestId('home-revisits').locator('[data-revisit]')).toHaveCount(3)
   await expect(page.getByTestId('home-revisits-left')).toHaveCount(0)
   await page.setViewportSize({ width: 820, height: 900 })
-  await page.getByTestId('home-revisits-left').filter({ hasText: '3 位要回访' }).click()
+  await page.getByTestId('home-revisits-left').filter({ hasText: '待回访 3 位' }).click()
   const card = page.getByTestId('home-revisits')
   await expect(card.locator('[data-revisit]')).toHaveCount(3)
   const first = card.locator(`[data-revisit="${ids.card}"]`)
-  await expect(first).toContainText('卡里还有 3 次')
-  await expect(card.locator(`[data-revisit="${ids.lapsed}"]`)).toContainText('75 天没来')
-  await expect(card.locator(`[data-revisit="${ids.stored}"]`)).toContainText('储值还剩 ¥120')
+  await expect(first).toContainText('卡内余额 3 次')
+  await expect(card.locator(`[data-revisit="${ids.lapsed}"]`)).toContainText('75 天未到店')
+  await expect(card.locator(`[data-revisit="${ids.stored}"]`)).toContainText('储值余额 ¥120')
 
   await first.getByRole('button', { name: '复制话术' }).click()
   await expect(first.getByRole('button', { name: '已复制' })).toBeVisible()
@@ -71,7 +71,7 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
   const stored = card.locator(`[data-revisit="${ids.stored}"]`)
   await stored.getByRole('button', { name: '已回访' }).click()
   await stored.getByRole('button', { name: '未接通' }).click()
-  await expect(card.getByText('今天的回访都处理完了')).toBeVisible()
+  await expect(card.getByText('今日回访已全部处理')).toBeVisible()
   await expect(card).toContainText('已处理 3')
   expect(marked).toEqual([
     { id: ids.card, status: 'done', reaction: 'booked' },

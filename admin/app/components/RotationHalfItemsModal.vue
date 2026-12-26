@@ -64,7 +64,7 @@ function save() {
   <FormModal
     v-model:open="form.open.value"
     title="记半轮的项目"
-    description="做这些项目结账时只记半轮，两次半轮算一轮。"
+    description="所选项目结账时计半轮，两次半轮计一轮。"
     :ui="{ content: 'sm:max-w-2xl' }"
     body-class=""
     submit-label="保存"
@@ -73,7 +73,7 @@ function save() {
     @submit="save"
   >
     <ListSkeleton v-if="form.loading.value" :rows="4" />
-    <EmptyState v-else-if="!items.length" title="还没有在用的服务项目。" />
+    <EmptyState v-else-if="!items.length" title="暂无启用的服务项目" />
     <div v-else class="flex flex-col gap-5" data-testid="half-items">
       <fieldset v-for="g in groups" :key="g.name">
         <legend class="mb-2 text-meta text-muted">{{ g.name }}</legend>

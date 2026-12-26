@@ -4,7 +4,7 @@
 import type { components } from '~/utils/api'
 import { MONEY_KIND_LABELS, moneyByKind } from '~/utils/colorDay'
 
-definePageMeta({ permission: 'report.view', title: '项目报表', description: '每个服务、卖品做了几次、收了多少；实收是折后价，撤单在撤单那天冲回。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '项目报表', description: '实收为折后金额；撤单在撤单当日冲回。', width: 'table' })
 
 type ItemReport = components['schemas']['ItemReport']
 type Row = components['schemas']['ItemReportRow']
@@ -49,10 +49,10 @@ const brief = computed(() => {
   if (!t) return []
   const { parts, say, bold } = briefWriter()
   const what = { all: '', service: '服务', goods: '卖品' }[kind.value]
-  say(`这段时间${what}实收 `)
+  say(`所选期间${what}实收 `)
   bold(yuan(t.paid), undefined, 'paid')
   const discount = cents(t.line_price) - cents(t.paid)
-  say(`（原价 ${yuan(t.line_price)}${discount ? `，折扣 ${yuan(discount / 100)}` : ''}），${{ all: '共', service: '做了', goods: '卖了' }[kind.value]} `)
+  say(`（原价 ${yuan(t.line_price)}${discount ? `，折扣 ${yuan(discount / 100)}` : ''}），${{ all: '共', service: '服务', goods: '销售' }[kind.value]} `)
   bold(String(t.times))
   say(`${t.designated ? ` 次，其中指定 ${t.designated} 次` : ' 次'}；业绩 `)
   bold(yuan(t.performance))
@@ -80,13 +80,13 @@ const mix = computed(() => moneyByKind(rows.value, itemKinds.value).map(part => 
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="mix.length > 1">
-        <h2 class="sec">收入构成<span class="font-normal text-muted">按项目类别</span></h2>
+        <h2 class="sec">收入构成</h2>
         <ReportMix :parts="mix" />
       </section>
 
       <section>
         <h2 class="sec">明细</h2>
-        <EmptyState v-if="!rows.length" title="这段时间没有做过项目" />
+        <EmptyState v-if="!rows.length" title="所选期间无项目记录" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="item-table">
             <thead class="border-b border-default text-sm text-muted">

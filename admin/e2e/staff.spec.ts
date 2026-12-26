@@ -157,7 +157,7 @@ test('员工名册默认只列在职，停用的在「已停用」里，可以�
   await expect(staffRow(page, gone.name)).toHaveCount(0)
 
   await page.getByLabel('搜索姓名或编号').fill(`停${suffix}`)
-  await expect(page.getByText('没有找到这位员工', { exact: true })).toBeVisible()
+  await expect(page.getByText('未找到员工', { exact: true })).toBeVisible()
   await page.locator('[data-filter=inactive]').click()
   await expect(page.locator('[data-filter=inactive]')).toHaveAttribute('aria-pressed', 'true')
   await expect(staffRow(page, gone.name).getByText('已停用', { exact: true })).toBeVisible()

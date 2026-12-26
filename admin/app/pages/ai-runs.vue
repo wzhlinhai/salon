@@ -159,7 +159,7 @@ function prettyPayload(payload: unknown) {
       </div>
     </section>
 
-    <ListView :loading="!loaded && !loadError" :error="loadError" :empty="!items.length" error-title="运行记录加载失败" empty-title="还没有运行记录" @retry="load()">
+    <ListView :loading="!loaded && !loadError" :error="loadError" :empty="!items.length" error-title="运行记录加载失败" empty-title="暂无运行记录" @retry="load()">
       <section data-testid="runs-list">
         <ul class="divide-y divide-default border-y border-default">
           <li v-for="run in items" :key="run.id" :data-run="run.id">
@@ -195,7 +195,7 @@ function prettyPayload(payload: unknown) {
             <span v-else class="font-medium" data-testid="run-detail-status">{{ RUN_STATUS_LABELS[detail.run.status] }}</span>
             <span v-if="detail.run.end_reason" class="block text-muted" data-testid="run-detail-end">最近结束方式：{{ endReasonLabel(detail.run.end_reason) }}</span>
             <span v-if="detail.run.last_error" class="block text-error" data-testid="run-detail-failure">错误：{{ detail.run.last_error }}</span>
-            <span v-if="toolCallCount" class="block text-muted tabular-nums" data-testid="run-detail-tools">用了 {{ toolCallCount }} 次工具<template v-if="failedCalls.size">，<span class="text-error">{{ failedCalls.size }} 次失败</span></template></span>
+            <span v-if="toolCallCount" class="block text-muted tabular-nums" data-testid="run-detail-tools">调用 {{ toolCallCount }} 次工具<template v-if="failedCalls.size">，<span class="text-error">{{ failedCalls.size }} 次失败</span></template></span>
             <span v-if="runUsageText(detail.run.usage)" class="block text-muted tabular-nums" data-testid="run-detail-usage">{{ runUsageText(detail.run.usage) }}</span>
             <span v-if="detail.verify.rejects" class="block text-muted" data-testid="run-detail-verify">收尾校验未通过 {{ detail.verify.rejects }} 次<template v-if="detail.verify.last_reason">，最近一次：{{ detail.verify.last_reason }}</template></span>
           </p>
@@ -228,7 +228,7 @@ function prettyPayload(payload: unknown) {
                   仅显示开头，查看全文
                 </UButton>
                 <details v-for="call in step.tool_calls" :key="call.id" class="mt-1">
-                  <summary class="cursor-pointer text-muted">用了 <span class="font-mono">{{ call.name }}</span><span v-if="failedCalls.has(call.id)" class="tag bg-tag-red ms-2" data-testid="run-call-failed">失败</span></summary>
+                  <summary class="cursor-pointer text-muted">调用 <span class="font-mono">{{ call.name }}</span><span v-if="failedCalls.has(call.id)" class="tag bg-tag-red ms-2" data-testid="run-call-failed">失败</span></summary>
                   <p v-if="failedCalls.has(call.id)" class="mt-1 whitespace-pre-wrap break-words text-error" data-testid="run-call-error">{{ failedCalls.get(call.id) }}</p>
                   <pre class="mt-1 whitespace-pre-wrap break-all rounded-md bg-elevated p-2 font-mono text-meta">{{ prettyArguments(call.arguments) }}</pre>
                 </details>

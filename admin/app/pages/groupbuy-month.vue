@@ -86,7 +86,7 @@ async function saveSettlement() {
 
     <LoadError v-if="loadError" :title="`${monthLabel(month)}的对账加载失败`" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="loading && !data" :rows="4" />
-    <EmptyState v-else-if="empty" :title="`这个月${platformTabs.find(p => p.key === platform)?.label}没有核销的券`" hint="也还没录入结算" />
+    <EmptyState v-else-if="empty" :title="`本月${platformTabs.find(p => p.key === platform)?.label}无核销券`" hint="且未录入结算" />
     <template v-else-if="data">
       <!-- 左边灰字属性名，右边值，一行 34px。 -->
       <dl class="props tabular-nums" :class="loading ? 'opacity-60' : ''">
@@ -111,14 +111,14 @@ async function saveSettlement() {
           <dd>
             <span data-testid="unlinked">{{ data.unlinked.count }} 张 · 购买价 {{ yuan(data.unlinked.purchase_total) }}</span>
             <!-- empty-state-exempt: 数字后面的半句说明 -->
-            <span class="ms-3 text-muted" data-testid="unlinked-no-deal">其中没有团购商品快照 {{ data.unlinked_no_deal }} 张</span>
+            <span class="ms-3 text-muted" data-testid="unlinked-no-deal">其中无团购商品信息 {{ data.unlinked_no_deal }} 张</span>
           </dd>
         </dl>
       </section>
 
       <section>
         <h2 class="sec">结算录入历史</h2>
-        <EmptyState v-if="!data.history.length" title="还没有录入结算" />
+        <EmptyState v-if="!data.history.length" title="未录入结算" />
         <div v-else class="overflow-x-auto">
           <UTable :data="data.history" :columns="historyColumns" data-testid="settlement-history">
             <template #created_at-cell="{ row }">

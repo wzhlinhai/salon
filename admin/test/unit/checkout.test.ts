@@ -156,22 +156,22 @@ describe('什么时候重新试算 / 计价卡不一致 / 付款提示', () => {
     expect(c.cardCoversAllAfterPreview({ preview: preview({ pricing_card_id: null }), due: '0.00' })).toBe(false)
   })
   it('付款提示顺序：计价未更新 → 卡余额支付未选计价卡 → 金额校验', () => {
-    expect(c.paymentIssueFor({ mismatch: true, usesCardBalance: false, selectedCardID: 'card-1', none: '__none__', payments: [], due: '88.00' })).toBe('计价未更新，点「重新计价」再算一次')
+    expect(c.paymentIssueFor({ mismatch: true, usesCardBalance: false, selectedCardID: 'card-1', none: '__none__', payments: [], due: '88.00' })).toBe('计价未更新，请重新计价')
     expect(c.paymentIssueFor({ mismatch: false, usesCardBalance: true, selectedCardID: null, none: '__none__', payments: [], due: '88.00' })).toBe('卡余额支付请先选择计价卡')
     expect(c.paymentIssueFor({ mismatch: false, usesCardBalance: true, selectedCardID: '__none__', none: '__none__', payments: [], due: '88.00' })).toBe('卡余额支付请先选择计价卡')
     expect(c.paymentIssueFor({ mismatch: false, usesCardBalance: false, selectedCardID: null, none: '__none__', payments: [], due: '0.00' })).toBe('')
-    expect(c.paymentIssueFor({ mismatch: false, usesCardBalance: false, selectedCardID: null, none: '__none__', payments: [{ method: 'cash', amount: '50.00' }], due: '88.00' })).toContain('还差')
+    expect(c.paymentIssueFor({ mismatch: false, usesCardBalance: false, selectedCardID: null, none: '__none__', payments: [{ method: 'cash', amount: '50.00' }], due: '88.00' })).toContain('尚差')
   })
   it('还没点收款方式：提示先选；分开付时说清是第几笔', () => {
     const opts = { mismatch: false, usesCardBalance: false, selectedCardID: null, none: '__none__', due: '88.00' }
-    expect(c.paymentIssueFor({ ...opts, payments: [] })).toBe('先选收款方式')
-    expect(c.paymentIssueFor({ ...opts, payments: [{ method: 'cash', amount: '50.00' }, { method: '', amount: '38.00' }] })).toBe('第 2 笔先选收款方式')
+    expect(c.paymentIssueFor({ ...opts, payments: [] })).toBe('请选择收款方式')
+    expect(c.paymentIssueFor({ ...opts, payments: [{ method: 'cash', amount: '50.00' }, { method: '', amount: '38.00' }] })).toBe('第 2 笔请选择收款方式')
   })
   it('结账按钮写明收的是哪种、多少', () => {
     const label = (payments: c.PaymentRow[], due = '88.00', extra = {}) => c.checkoutLabel({ payments, due, stale: false, compact: false, ...extra })
     const one = (method: string) => [{ method, amount: '88.00' }]
-    expect(label([])).toBe('先选收款方式')
-    expect(label(one(''))).toBe('先选收款方式')
+    expect(label([])).toBe('请选择收款方式')
+    expect(label(one(''))).toBe('请选择收款方式')
     expect(label(one('wechat'))).toBe('微信收 ¥88.00')
     expect(label(one('card'))).toBe('扣卡余额 ¥88.00')
     expect(label(one('debt'))).toBe('挂账 ¥88.00')

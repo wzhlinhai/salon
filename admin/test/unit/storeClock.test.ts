@@ -86,9 +86,9 @@ describe('钟点框认得的写法', () => {
     expect(timeError('')).toBeUndefined()
     expect(timeError(undefined)).toBeUndefined()
     expect(timeError('14:30')).toBeUndefined()
-    expect(timeError('25:00')).toBe('写成 14:30 这样的钟点')
-    expect(timeError('下午三点')).toBe('写成 14:30 这样的钟点')
-    expect(timeError('930')).toBe('写成 14:30 这样的钟点')
+    expect(timeError('25:00')).toBe('时间格式须为 14:30')
+    expect(timeError('下午三点')).toBe('时间格式须为 14:30')
+    expect(timeError('930')).toBe('时间格式须为 14:30')
   })
 
   it('不是钟点的写成空', () => {

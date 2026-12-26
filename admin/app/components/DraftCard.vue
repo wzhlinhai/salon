@@ -87,6 +87,8 @@ const confirmLabel = computed(() => {
 })
 
 const filled = computed(() => props.compact || props.solid)
+// 列表里的卡片没有代码预览，高风险草稿不在这里一点就提交：先打开详情核对金额和数字，在详情里确认。
+const reviewFirst = computed(() => props.draft.high_risk && !filled.value)
 const confirming = computed(() => decision.isBusy(props.draft.id))
 
 async function confirm() {
@@ -159,7 +161,7 @@ async function saveReject() {
             <span data-testid="draft-step-title" class="min-w-0 text-pretty text-default">{{ step.title }}</span>
             <span v-if="step.detail" class="min-w-0 text-pretty text-muted">{{ step.detail }}</span>
             <span v-if="step.highRisk" data-testid="draft-step-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
-            <UIcon v-if="step.done" name="i-lucide-check" class="ms-auto size-3.5 shrink-0 self-center text-muted" aria-label="已办成" />
+            <UIcon v-if="step.done" name="i-lucide-check" class="ms-auto size-3.5 shrink-0 self-center text-muted" aria-label="已执行" />
           </p>
           <ul v-if="step.lines.length" class="space-y-1 text-muted">
             <li v-for="(line, index) in step.lines" :key="index" class="flex gap-2">
@@ -171,7 +173,7 @@ async function saveReject() {
         </div>
       </li>
     </ol>
-    <p v-if="isGroup && isPending" class="text-meta text-muted">整组一次确认，要么全部办成，要么一步都不办。</p>
+    <p v-if="isGroup && isPending" class="text-meta text-muted">整组一并执行，任一步失败则全部不执行。</p>
 
     <ul v-if="previewLines.length" class="space-y-1 text-meta text-muted" :class="compact ? '' : 'rounded-md bg-elevated p-2'">
       <li v-for="(line, index) in previewLines" :key="index" class="flex gap-2">
@@ -192,11 +194,12 @@ async function saveReject() {
     </p>
 
     <p v-if="stale" class="mt-auto text-meta text-ink-yellow" data-testid="draft-stale">
-      这张草稿已经改过，<ULink to="/inbox" class="underline">到待处理里看最新内容</ULink>。
+      草稿已更新，<ULink to="/inbox" class="underline">在待处理中查看最新内容</ULink>。
     </p>
     <footer v-else-if="isPending" class="mt-auto flex items-center gap-2 pt-1" :class="!filled && canConfirm && '-ms-3'">
-      <UButton v-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" :variant="filled ? 'solid' : 'ghost'" :icon="filled ? undefined : 'i-lucide-check'" @click="confirm">{{ confirmLabel }}</UButton>
-      <span v-else class="flex-1 text-meta text-muted text-pretty">你目前不能确认这张草稿。</span>
+      <UButton v-if="canConfirm && reviewFirst" color="neutral" variant="ghost" icon="i-lucide-file-search" data-testid="draft-review" class="min-h-8 px-3" @click="emit('open', props.draft.id)">核对详情</UButton>
+      <UButton v-else-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" :variant="filled ? 'solid' : 'ghost'" :icon="filled ? undefined : 'i-lucide-check'" @click="confirm">{{ confirmLabel }}</UButton>
+      <span v-else class="flex-1 text-meta text-muted text-pretty">无权确认此草稿。</span>
       <UButton v-if="!isGroup" color="neutral" variant="ghost" icon="i-lucide-pencil" data-testid="draft-modify" class="min-h-8 px-3" @click="modify">修改</UButton>
       <UButton color="neutral" variant="ghost" icon="i-lucide-x" data-testid="draft-reject" class="min-h-8 px-3" @click="beginReject">拒绝</UButton>
     </footer>
@@ -211,13 +214,13 @@ async function saveReject() {
       submit-color="error"
       submit-testid="reject-submit"
       :loading="rejecting"
-      :blocked="rejectReason.trim() ? '' : '先写拒绝原因'"
+      :blocked="rejectReason.trim() ? '' : '请填写拒绝原因'"
       @submit="saveReject"
     >
       <UFormField label="原因" required>
-        <UTextarea v-model="rejectReason" :rows="2" autofocus class="w-full" placeholder="例如：顾客改约了" data-testid="reject-reason" />
+        <UTextarea v-model="rejectReason" :rows="2" autofocus class="w-full" placeholder="例如：顾客已改期" data-testid="reject-reason" />
       </UFormField>
-      <template v-if="!rejectReason.trim()" #leading><span class="text-meta text-muted">先写拒绝原因</span></template>
+      <template v-if="!rejectReason.trim()" #leading><span class="text-meta text-muted">请填写拒绝原因</span></template>
     </FormModal>
   </article>
 </template>

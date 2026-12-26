@@ -52,7 +52,7 @@ async function choose(path: string, id: string) {
     </p>
     <p v-else-if="state === 'ask'" class="flex items-start gap-2 text-sm text-highlighted" data-testid="ai-choice-ask">
       <UIcon name="i-lucide-message-circle-question" class="mt-0.5 size-4 shrink-0 text-muted" aria-hidden="true" />
-      <span class="text-pretty">{{ card.ask || '还缺一些信息' }}在下面接着说就行。</span>
+      <span class="text-pretty">{{ card.ask || '需补充信息' }}请在下方补充。</span>
     </p>
     <template v-else>
       <div v-for="field in card.fields" :key="field.path" class="space-y-2" data-testid="ai-choice-field" :data-path="field.path">
@@ -74,7 +74,7 @@ async function choose(path: string, id: string) {
             <span v-if="option.hint" class="text-xs opacity-70">{{ option.hint }}</span>
           </UButton>
         </div>
-        <p v-if="field.more" class="text-xs text-muted">像的不止这几个，没有要找的就在下面说得具体点。</p>
+        <p v-if="field.more" class="text-xs text-muted">结果未全部列出，请补充更具体的条件。</p>
       </div>
       <p v-if="submitting" class="flex items-center gap-2 text-xs text-muted">
         <UIcon name="i-lucide-loader-circle" class="size-3.5 animate-spin" aria-hidden="true" />

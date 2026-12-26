@@ -31,7 +31,7 @@ export function checkoutMethods(ctx: MethodContext): MethodItem[] {
 }
 
 // 还没点收款方式时，结账按钮和提示都写这一句。
-export const PICK_METHOD = '先选收款方式'
+export const PICK_METHOD = '请选择收款方式'
 
 // 默认收款方式：选着的计价卡余额够付当前待收（且卡余额方式可用）时默认卡余额；否则返回空，由前台自己点。
 // 不默认现金：顾客扫了微信、前台直接点结账，就会记成现金，日结才对不上。
@@ -152,7 +152,7 @@ export function cardCoversAllAfterPreview(opts: { preview: Preview | null | unde
 
 // 提交/付款区的提示：计价未更新 → 卡余额支付没选计价卡 → 没选收款方式 → 金额录入校验。组件只显示这个结果。
 export function paymentIssueFor(opts: { mismatch: boolean, usesCardBalance: boolean, selectedCardID: string | null | undefined, none: string, payments: PaymentRow[], due: string }): string {
-  if (opts.mismatch) return '计价未更新，点「重新计价」再算一次'
+  if (opts.mismatch) return '计价未更新，请重新计价'
   if (opts.usesCardBalance && (!opts.selectedCardID || opts.selectedCardID === opts.none)) return '卡余额支付请先选择计价卡'
   if (!opts.payments.length && cents(opts.due) > 0) return PICK_METHOD
   const unpicked = opts.payments.findIndex(row => !row.method)

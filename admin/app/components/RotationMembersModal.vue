@@ -96,7 +96,7 @@ function save() {
             <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-arrow-down" :aria-label="`${m.name} 下移`" :disabled="i === order.length - 1" @click="move(i, 1)" />
           </li>
         </ol>
-        <EmptyState v-else title="还没有成员，从左边勾选。" />
+        <EmptyState v-else title="暂无成员" />
       </div>
     </div>
   </FormModal>

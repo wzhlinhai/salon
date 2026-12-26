@@ -131,13 +131,13 @@ function remove(index: number) {
     <div class="flex items-center justify-between gap-2">
       <p role="status" class="text-meta tabular-nums" :class="paymentIssue && !unpicked ? 'text-ink-orange' : 'text-muted'" data-testid="payment-status">
         <template v-if="submitting">结账中…</template>
-        <template v-else-if="unpicked">点一种方式收全款</template>
+        <template v-else-if="unpicked">请选择收款方式</template>
         <template v-else-if="paymentIssue">{{ paymentIssue }}</template>
         <template v-else-if="!counter">已录入 {{ yuanFixed(money(total)) }}</template>
         <template v-else-if="!total">无需补款，待结账</template>
         <template v-else>{{ collapsed ? '待结账' : '金额已配齐，待结账' }}</template>
       </p>
-      <UButton v-if="collapsed && cents(expected) > 0" color="neutral" variant="ghost" icon="i-lucide-split" size="sm" class="-me-2 shrink-0 text-muted hover:text-default" @click="split">分开付</UButton>
+      <UButton v-if="collapsed && cents(expected) > 0" color="neutral" variant="ghost" icon="i-lucide-split" size="sm" class="-me-2 shrink-0 text-muted hover:text-default" @click="split">拆分支付</UButton>
     </div>
   </div>
 </template>

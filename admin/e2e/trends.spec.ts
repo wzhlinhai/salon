@@ -37,8 +37,8 @@ test('没有报表权限的人（发型师）打不开行业趋势报表', async
 
 test('没配来源时报表页说「没开」', async ({ page }) => {
   await loginOwner(page, '/reports/trends')
-  await expect(page.getByText('行业趋势还没开')).toBeVisible()
-  await expect(page.getByRole('link', { name: '去设置关键词和公众号' })).toHaveAttribute('href', '/settings/trends')
+  await expect(page.getByText('行业趋势未开通')).toBeVisible()
+  await expect(page.getByRole('link', { name: '设置关键词和公众号' })).toHaveAttribute('href', '/settings/trends')
 })
 
 async function mockTrends(page: Page) {
@@ -80,15 +80,15 @@ test('报表页显示最近一期简报、哪个来源要重新登录、关键�
 
   await expect(page.getByTestId('trend-brief')).toContainText('奶茶色在小红书上连涨三周')
   const sources = page.getByTestId('trend-sources')
-  await expect(sources).toContainText('抖音 的登录过期了')
-  await expect(sources.locator('[data-platform=douyin]')).toContainText('要重新登录')
+  await expect(sources).toContainText('抖音 登录已过期')
+  await expect(sources.locator('[data-platform=douyin]')).toContainText('需重新登录')
   await expect(sources.locator('[data-platform=xiaohongshu]')).toContainText('正常')
 
   const rising = page.locator('[data-keyword=奶茶色][data-platform=xiaohongshu]')
-  await expect(rising.locator('[data-col=signal]')).toHaveText('在涨')
+  await expect(rising.locator('[data-col=signal]')).toHaveText('上升')
   await expect(rising.locator('[data-col=change]')).toHaveText('+35%')
   await expect(rising.getByTestId('report-spark')).toBeVisible()
-  await expect(page.locator('[data-keyword=短发烫] [data-col=signal]')).toHaveText('样本太少')
+  await expect(page.locator('[data-keyword=短发烫] [data-col=signal]')).toHaveText('样本不足')
 
   await expect(page.getByTestId('trend-top')).toContainText('今年冬天最火的奶茶色')
   await expect(page.getByTestId('trend-articles')).toContainText('冬季染发客单价怎么提')

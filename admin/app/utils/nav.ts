@@ -9,8 +9,6 @@ export interface NavItem {
   to: string
   permission: string | string[]
   area: NavArea
-  // 规则目录（/rules）里的一句说明，只有「规则」区的写。
-  about?: string
 }
 
 // 四个区域（底栏）。店面是站着用的，生意是店长每天看的，规则是偶尔改一次的；点区域到它的第一页，规则到目录页。
@@ -33,16 +31,16 @@ export const navItems: NavItem[] = [
   { label: '团购对账', icon: 'i-lucide-file-check', to: '/groupbuy-month', permission: 'report.view', area: '生意' },
   { label: '考勤', icon: 'i-lucide-clock', to: '/attendance', permission: 'attendance.manage', area: '生意' },
   { label: '工资表', icon: 'i-lucide-wallet', to: '/payroll', permission: 'payroll.manage', area: '生意' },
-  { label: '项目与价格', icon: 'i-lucide-scissors', to: '/items', permission: 'settings.manage', area: '规则', about: '做什么、多少钱、做多久' },
-  { label: '卡类型', icon: 'i-lucide-credit-card', to: '/card-types', permission: 'settings.manage', area: '规则', about: '储值卡、次卡怎么卖、怎么扣' },
-  { label: '团购商品', icon: 'i-lucide-ticket', to: '/groupbuy-deals', permission: 'settings.manage', area: '规则', about: '平台上的券对应店里哪个项目' },
-  { label: '员工', icon: 'i-lucide-users', to: '/staff', permission: 'staff.manage', area: '规则', about: '谁在店里、用哪个账号' },
-  { label: '提成规则', icon: 'i-lucide-percent', to: '/commission', permission: 'settings.manage', area: '规则', about: '做一单分多少' },
-  { label: '级别与岗位', icon: 'i-lucide-layers', to: '/options', permission: 'staff.manage', area: '规则', about: '总监、助理这些叫法和档位' },
-  { label: '角色与权限', icon: 'i-lucide-shield', to: '/roles', permission: 'role.manage', area: '规则', about: '谁能看、谁能改' },
-  { label: '门店设置', icon: 'i-lucide-settings', to: '/settings', permission: '', area: '规则', about: '店名、营业时间和各种开关' },
-  { label: 'AI 记忆', icon: 'i-lucide-brain', to: '/ai-memory', permission: '', area: '规则', about: 'AI 记住了店里哪些事' },
-  { label: 'AI 运行记录', icon: 'i-lucide-history', to: '/ai-runs', permission: '', area: '规则', about: 'AI 做过什么、怎么做的' }
+  { label: '项目与价格', icon: 'i-lucide-scissors', to: '/items', permission: 'settings.manage', area: '规则' },
+  { label: '卡类型', icon: 'i-lucide-credit-card', to: '/card-types', permission: 'settings.manage', area: '规则' },
+  { label: '团购商品', icon: 'i-lucide-ticket', to: '/groupbuy-deals', permission: 'settings.manage', area: '规则' },
+  { label: '员工', icon: 'i-lucide-users', to: '/staff', permission: 'staff.manage', area: '规则' },
+  { label: '提成规则', icon: 'i-lucide-percent', to: '/commission', permission: 'settings.manage', area: '规则' },
+  { label: '级别与岗位', icon: 'i-lucide-layers', to: '/options', permission: 'staff.manage', area: '规则' },
+  { label: '角色与权限', icon: 'i-lucide-shield', to: '/roles', permission: 'role.manage', area: '规则' },
+  { label: '门店设置', icon: 'i-lucide-settings', to: '/settings', permission: '', area: '规则' },
+  { label: 'AI 记忆', icon: 'i-lucide-brain', to: '/ai-memory', permission: '', area: '规则' },
+  { label: 'AI 运行记录', icon: 'i-lucide-history', to: '/ai-runs', permission: '', area: '规则' }
 ]
 
 export function onNavItem(to: string, path: string) {

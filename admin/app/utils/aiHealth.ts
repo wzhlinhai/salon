@@ -272,7 +272,7 @@ export function slotFillMixParts(slotfill: AIHealthSlotFill): { label: string, v
     { label: '生成草稿', value: slotfill.draft },
     { label: '需点选', value: slotfill.choice },
     { label: '缺信息', value: slotfill.missing },
-    { label: '冲突或出错', value: issues }
+    { label: '冲突或错误', value: issues }
   ].filter(p => p.value > 0)
 }
 
@@ -292,7 +292,7 @@ export function aiHealthBrief(metrics: AIHealthMetrics): BriefPart[] {
     || proactive.reminders_sent > 0
 
   if (!hasActivity) {
-    say('门店还没有 AI 对话、任务执行或主动服务记录。')
+    say('门店暂无 AI 对话、任务执行或主动服务记录。')
     return parts
   }
 
@@ -301,7 +301,7 @@ export function aiHealthBrief(metrics: AIHealthMetrics): BriefPart[] {
     bold(formatCount(exec.chat_turns))
     say(' 轮')
     if (lc.first_reply_p50_ms !== null) {
-      say('，首字一般 ')
+      say('，首字响应中位数 ')
       bold(formatLatencyMs(lc.first_reply_p50_ms))
       if (lc.first_reply_p95_ms !== null) {
         say('（95% 在 ')

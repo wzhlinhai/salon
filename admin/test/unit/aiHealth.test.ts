@@ -217,7 +217,7 @@ describe('formatting helpers', () => {
     expect(parts).toEqual([
       { label: '直接执行', value: 5 },
       { label: '生成草稿', value: 3 },
-      { label: '冲突或出错', value: 2 }
+      { label: '冲突或错误', value: 2 }
     ])
   })
 })
@@ -294,7 +294,7 @@ describe('aiHealthBrief', () => {
       slotfill: { total: 0, direct: 0, draft: 0, choice: 0, missing: 0, conflict: 0, error: 0, one_shot_rate: 0 },
       proactive: { events_total: 0, runs_succeeded: 0, runs_failed: 0, reminders_sent: 0, reminders_acted: 0, backlog_pending: 0, dead_letter_failed: 0 }
     })
-    expect(render(empty)).toContain('还没有 AI 对话、任务执行或主动服务记录')
+    expect(render(empty)).toContain('暂无 AI 对话、任务执行或主动服务记录')
   })
 
   it('summarizes KPIs and flags degraded rates with down tone', () => {

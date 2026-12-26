@@ -30,14 +30,14 @@ function voidEffects(order: Order) {
   const paid = order.payments.filter(p => ['cash', 'unionpay', 'wechat', 'alipay'].includes(p.method))
   if (paid.length) rows.push({ label: '收款作废', value: paid.map(p => `${performanceMethodNames[p.method as keyof typeof performanceMethodNames] ?? p.method} ${yuan(p.amount)}`).join('，') })
   // 团购券撤单后只解除和这张单的关联，券还能再关联或撤销（payments.releaseGroupbuy），不算作废。
-  if (of('groupbuy').length) rows.push({ label: '团购券放回', value: `${of('groupbuy').length} 张，可以再用` })
+  if (of('groupbuy').length) rows.push({ label: '团购券放回', value: `${of('groupbuy').length} 张，可再次使用` })
   if (of('card').length) rows.push({ label: '卡余额退回', value: `+${sum(of('card'))}` })
   const counts = of('count').reduce((total, p) => total + (p.count ? p.count.paid + p.count.gift : 0), 0)
   if (counts) rows.push({ label: '次卡退回', value: `+${counts} 次` })
   if (of('red_packet').length) rows.push({ label: '红包退回', value: sum(of('red_packet')) })
   if (of('debt').length) rows.push({ label: '挂账作废', value: sum(of('debt')) })
   const staff = [...new Set(activeItems(order).flatMap(i => i.positions.map(p => p.staff_id)).filter((id): id is string => !!id))]
-  if (staff.length) rows.push({ label: '业绩冲回', value: `${staff.map(id => props.staffName(id)).join('、')}，提成跟着重算` })
+  if (staff.length) rows.push({ label: '业绩冲回', value: `${staff.map(id => props.staffName(id)).join('、')}，提成同步重算` })
   return rows
 }
 
@@ -156,7 +156,7 @@ const reason = ref('')
 const password = ref('')
 const needPassword = ref(false)
 const voidBlocked = computed(() => {
-  if (!reason.value.trim()) return '先写撤单原因'
+  if (!reason.value.trim()) return '请填写撤单原因'
   if (needPassword.value && !password.value) return '请输入登录密码确认'
   return ''
 })
@@ -240,7 +240,7 @@ async function submitVoid() {
   <FormModal
     v-model:open="staffOpen"
     title="更换服务人员"
-    description="钱不变。原员工这一行的业绩和客数在今天冲回，改记给新员工，提成跟着重算。"
+    description="收款金额不变。原员工该项业绩和客数于今日冲回，改计入新员工，提成同步重算。"
     :has-body="!!staffTarget"
     submit-label="保存"
     :loading="staffSaving"
@@ -289,13 +289,13 @@ async function submitVoid() {
           </div>
         </div>
       </div>
-      <UFormField label="撤单原因" required><UTextarea v-model="reason" :maxlength="200" placeholder="比如：项目开错了" /></UFormField>
-      <UFormField v-if="needPassword" label="登录密码" required help="输错太多次会暂时锁定登录">
+      <UFormField label="撤单原因" required><UTextarea v-model="reason" :maxlength="200" placeholder="例如：项目录入错误" /></UFormField>
+      <UFormField v-if="needPassword" label="登录密码" required help="多次输错将暂时锁定登录">
         <UInput v-model="password" type="password" autocomplete="current-password" class="w-full" />
       </UFormField>
     </template>
     <template #leading>
-      <span class="text-meta text-muted">{{ voidBlocked || '撤了不能恢复，操作日志会记下是你撤的' }}</span>
+      <span class="text-meta text-muted">{{ voidBlocked || '撤单后不可恢复，操作人将记入日志' }}</span>
     </template>
   </FormModal>
 </template>

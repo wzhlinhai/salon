@@ -3,7 +3,7 @@
 // 表格没竖线、金额两位小数、0 写成 —；整段时间都是 0 的收款方式和附加列不出现。合计行直接用接口的 totals，不在前端再加一遍。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '营业报表', description: '实收不含办卡充值；撤单在撤单那天冲回。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '营业报表', description: '实收不含办卡充值；撤单在撤单当日冲回。', width: 'table' })
 
 type BusinessReport = components['schemas']['BusinessReport']
 type Row = components['schemas']['BusinessReportRow']
@@ -36,7 +36,7 @@ const brief = computed(() => {
   say('；另有办卡充值 ')
   bold(yuan(t.sales_revenue), undefined, 'sales_revenue')
   change(t.sales_revenue, p?.sales_revenue, label)
-  say('。来了 ')
+  say('。客数 ')
   bold(formatGuest(t.guest_total), undefined, 'guest_total')
   say(' 位')
   change(t.guest_total, p?.guest_total, label)
@@ -45,7 +45,7 @@ const brief = computed(() => {
   say(`，结账 ${t.checkout_count} 单`)
   if (t.void_count) say(`，撤单 ${t.void_count} 单`)
   say('。')
-  if (busiest.value) say(`${busiest.value.weekday}最忙，平均 ${yuan(busiest.value.average)} 一天。`)
+  if (busiest.value) say(`${busiest.value.weekday}客流最高，日均 ${yuan(busiest.value.average)}。`)
   const paidBy = [
     cardUse(t) ? `卡扣 ${yuan(cardUse(t))}（本金 ${yuan(t.card_principal)}）` : '',
     Number(t.groupbuy_deduct) ? `团购核销 ${yuan(t.groupbuy_deduct)}` : '',
@@ -139,11 +139,11 @@ const chart = computed(() => ({
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="rows.length > 1">
-        <ReportChart :label="`${range.from} 至 ${range.to} 的实收和办卡充值走势，数字见下方明细表`" :categories="chart.categories" :series="chart.series" />
+        <ReportChart :label="`${range.from} 至 ${range.to} 的实收和办卡充值走势`" :categories="chart.categories" :series="chart.series" />
       </section>
 
       <section>
-        <h2 class="sec">{{ byDay ? '每天' : '每月' }}<span class="font-normal text-dimmed">按收款方式</span></h2>
+        <h2 class="sec">{{ byDay ? '每日明细' : '每月明细' }}</h2>
         <div class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="business-table">
             <thead class="border-b border-default text-sm text-muted">
