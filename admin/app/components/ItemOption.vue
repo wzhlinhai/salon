@@ -14,7 +14,7 @@ const emit = defineEmits<{ toggle: [] }>()
     @click="emit('toggle')"
   >
     <ItemMark :ids="[item.id]" :goods="item.kind === 'goods'" />
-    <span class="min-w-0 flex-1 text-pretty">{{ item.name }}</span>
+    <span class="min-w-0 flex-1 text-pretty" data-testid="item-option-name">{{ item.name }}</span>
     <UIcon v-if="checked" name="i-lucide-check" class="size-4 shrink-0" aria-hidden="true" />
     <span class="shrink-0 text-meta text-muted tabular-nums"><slot><template v-if="item.duration_minutes">{{ item.duration_minutes }} 分钟</template></slot></span>
   </button>

@@ -211,6 +211,38 @@ async function customerLogin(storeID: string, openid: string, phone: string): Pr
   return (await response.json()).token as string
 }
 
+test('代约搜项目：摆在前面的常用项目也搜得到，已选的一直看得见', async ({ page }) => {
+  const token = await ownerToken()
+  const suffix = uniqueSuffix()
+  // 多过前排的 6 个，才有搜索框。
+  const names = Array.from({ length: 7 }, (_, i) => `搜索项目${i}号${suffix}`)
+  await Promise.all(names.map(name => createBookableItem(token, name)))
+  const { staff, today, tomorrow, hours } = await seedTomorrow()
+  await openBookingsDay(page, tomorrow, today)
+  await openSlot(page, staff.id, clockAt(hours, 60), '代约')
+  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  const search = booking.getByLabel('搜索项目', { exact: true })
+  const missing = booking.getByText('没有这个项目')
+
+  const common = (await booking.getByRole('checkbox').first().getByTestId('item-option-name').innerText()).trim()
+  await search.fill(common)
+  await expect(booking.getByRole('checkbox', { name: common })).toBeVisible()
+  await expect(missing).toBeHidden()
+  await booking.getByRole('checkbox', { name: common }).click()
+
+  // 换个词搜、再选一个：两个都还勾着，也不写「没有」。
+  const other = names.find(name => name !== common)!
+  await search.fill(other)
+  await booking.getByRole('checkbox', { name: other }).click()
+  await expect(booking.getByRole('checkbox', { name: other })).toBeChecked()
+  await expect(booking.getByRole('checkbox', { name: common })).toBeChecked()
+  await expect(missing).toBeHidden()
+
+  await search.fill(`查无此项${suffix}`)
+  await expect(missing).toBeVisible()
+  await expect(booking.getByRole('checkbox', { checked: true })).toHaveCount(2)
+})
+
 test('代约、改约、完成后显示全部状态变化', async ({ page }) => {
   const { staff, item, customer, today, tomorrow, hours } = await seedTomorrow()
   const [start, end, moved] = [clockAt(hours, 60), clockAt(hours, 120), clockAt(hours, 180)]

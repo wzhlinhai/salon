@@ -42,12 +42,9 @@ function toggle(id: string) {
 // 次数只取打开那一刻的：开着的时候才读到也不重排，免得手指下面换了一个项目。
 const times = useItemTimes().times.value
 const query = ref('')
-const shown = computed(() => {
-  const q = query.value.trim().toLowerCase()
-  return q
-    ? props.items.filter(i => i.name.toLowerCase().includes(q) || i.aliases.some(a => a.toLowerCase().includes(q)))
-    : commonItems(props.items, times, picked.value.map(r => r.item_id))
-})
+const shown = computed(() => query.value.trim()
+  ? searchItems(props.items, query.value)
+  : commonItems(props.items, times, picked.value.map(r => r.item_id)))
 
 function positionsOf(itemID: string) {
   return [...(itemOf(itemID)?.positions ?? [])].sort((a, b) => a.slot - b.slot)

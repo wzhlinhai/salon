@@ -173,12 +173,12 @@ const bookableItems = computed(() => items.value.filter(item => item.active && i
 // 常用 = 近 30 天做得多的（要 report.view）；看不到报表就取项目列表里排前面的。
 const { times: itemTimes, load: loadItemTimes } = useItemTimes()
 const itemQuery = ref('')
-const shownItems = computed(() => commonItems(bookableItems.value, itemTimes.value, booking.item_ids))
-const itemMatches = computed(() => {
-  const query = itemQuery.value.trim()
-  if (!query) return []
-  const shown = new Set(shownItems.value.map(item => item.id))
-  return bookableItems.value.filter(item => !shown.has(item.id) && (item.name.includes(query) || item.aliases.some(a => a.includes(query))))
+const itemMatches = computed(() => searchItems(bookableItems.value, itemQuery.value))
+// 搜的时候列搜到的，已选的跟在后面：约上之前一直看得见选了哪些。
+const shownItems = computed(() => {
+  if (!itemQuery.value.trim()) return commonItems(bookableItems.value, itemTimes.value, booking.item_ids)
+  const found = itemMatches.value
+  return [...found, ...bookableItems.value.filter(item => booking.item_ids.includes(item.id) && !found.includes(item))]
 })
 const activeStaffItems = computed(() => staff.value.filter(person => person.active).map(person => ({ label: person.name, value: person.id })))
 
@@ -1052,17 +1052,12 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
       </div>
       <UFormField label="项目">
-        <div v-if="bookableItems.length" class="space-y-3">
+        <div v-if="bookableItems.length" class="space-y-2">
+          <UInput v-if="bookableItems.length > COMMON_ITEMS" v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
+          <EmptyState v-if="itemQuery.trim() && !itemMatches.length" title="没有这个项目" />
           <div class="-mx-3 space-y-0.5">
             <ItemOption v-for="item in shownItems" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
           </div>
-          <template v-if="bookableItems.length > shownItems.length || itemQuery">
-            <UInput v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
-            <div v-if="itemMatches.length" class="-mx-3 space-y-0.5">
-              <ItemOption v-for="item in itemMatches" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
-            </div>
-            <EmptyState v-else-if="itemQuery.trim()" title="没有这个项目" />
-          </template>
         </div>
         <EmptyState v-else title="没有可预约的服务项目" />
       </UFormField>
