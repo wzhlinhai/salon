@@ -4,7 +4,7 @@
 // 点一个人从右侧滑出这段时间的每笔业绩和每笔提成。合计行直接用接口的 totals。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'performance.view', title: '员工业绩', description: '业绩按服务当日计入；撤单在撤单当日冲回。', width: 'table' })
+definePageMeta({ permission: 'performance.view', title: '员工业绩', description: '业绩按服务当日计入；撤单在撤单当日冲回。' })
 
 type StaffReport = components['schemas']['StaffReport']
 type Row = components['schemas']['StaffReportRow']
@@ -109,28 +109,28 @@ function signed(amount: string, reversal: boolean) {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-12">
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
 
     <ListSkeleton v-if="loading || pending" :rows="5" />
     <template v-else-if="report && !rangeProblem(range, true)">
-      <p v-if="self" class="text-meta text-muted">仅显示本人业绩</p>
+      <p v-if="self" class="mb-0 text-meta text-muted">仅显示本人业绩</p>
 
       <ReportBrief :parts="brief" />
 
       <section v-if="ranked.length > 1">
         <h2 class="sec">项目业绩前 {{ RANK_TOP }} 名</h2>
-        <ReportRank :rows="ranked.map(r => ({ key: r.staff!.id, name: r.staff!.name, value: Number(r.item_performance), display: yuan(r.item_performance) }))" />
+        <ReportRank people :rows="ranked.map(r => ({ key: r.staff!.id, name: r.staff!.name, value: Number(r.item_performance), display: yuan(r.item_performance) }))" />
       </section>
 
       <section>
         <h2 class="sec">明细</h2>
         <EmptyState v-if="!rows.length" title="所选期间暂无业绩" />
-        <div v-else class="overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="staff-table">
-            <thead class="border-b border-default text-sm text-muted">
+        <div v-else class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="staff-table">
+            <thead>
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">员工</th>
                 <th v-for="c in shownMoneyColumns" :key="c.key" scope="col" class="px-3 text-right font-normal whitespace-nowrap">{{ c.label }}</th>
@@ -143,8 +143,8 @@ function signed(amount: string, reversal: boolean) {
               <tr
                 v-for="row in rows"
                 :key="row.staff?.id ?? ''"
-                class="border-t border-default"
-                :class="row.staff && 'cursor-pointer hover:bg-hover'"
+
+                :class="row.staff && 'cursor-pointer'"
                 :data-staff="nameOf(row)"
                 @click="openDetail(row)"
               >
@@ -182,25 +182,24 @@ function signed(amount: string, reversal: boolean) {
         <div v-if="picked" class="space-y-5" data-testid="staff-detail">
           <ViewTabs v-model="tab" :items="tabs" label="明细类别" />
           <p class="text-meta text-muted tabular-nums">
-            <template v-if="tab === 'performance'">项目 {{ yuan(picked.item_performance) }} · 耗卡 {{ yuan(picked.consume_performance) }}<template v-if="Number(picked.labor_performance) !== 0"> · 手工费 {{ yuan(picked.labor_performance) }}</template> · 销售 {{ yuan(picked.sale_performance) }}</template>
+            <template v-if="tab === 'performance'">项目 {{ yuan(picked.item_performance) }}，耗卡 {{ yuan(picked.consume_performance) }}<template v-if="Number(picked.labor_performance) !== 0">，手工费 {{ yuan(picked.labor_performance) }}</template>，销售 {{ yuan(picked.sale_performance) }}</template>
             <template v-else>提成合计 {{ yuan(picked.commission_total) }}</template>
           </p>
 
           <LoadError v-if="detailFailed" title="明细加载失败" @retry="openDetail(picked)" />
           <template v-else-if="tab === 'performance'">
             <EmptyState v-if="!perfList.items.value.length && !perfList.loading.value" title="所选期间暂无业绩" />
-            <ul v-else class="divide-y divide-default text-sm" data-testid="staff-performance-list">
+            <ul v-else class="row-list text-sm" data-testid="staff-performance-list">
               <li v-for="e in perfList.items.value" :key="e.id" class="py-2">
                 <p class="flex items-center gap-2">
                   <span class="font-medium">{{ commissionSourceNames[e.kind] }}</span>
                   <span class="truncate text-muted">{{ e.item_name ?? performanceMethodNames[e.method] }}</span>
                   <span v-if="e.purchase" class="tag bg-tag-gray">{{ purchaseNames[e.purchase] }}</span>
                   <span v-if="e.reversal" class="tag bg-tag-gray">冲回</span>
-                  <span class="ms-auto tabular-nums" :class="e.reversal && 'text-ink-red'">{{ signed(e.amount, e.reversal) }}</span>
+                  <span class="ms-auto tabular-nums" :class="e.reversal && 'text-dimmed'">{{ signed(e.amount, e.reversal) }}</span>
                 </p>
                 <p class="text-meta text-muted">
-                  {{ e.business_date }} {{ weekdayOf(e.business_date) }}
-                  <template v-if="e.kind !== 'sale'"> · {{ performanceMethodNames[e.method] }} {{ signed(e.paid_amount, e.reversal) }} × {{ e.ratio }}%<template v-if="e.category_ratio !== 100"> × 类别 {{ e.category_ratio }}%</template></template>
+                  {{ e.business_date }} {{ weekdayOf(e.business_date) }}<template v-if="e.kind !== 'sale'">，{{ performanceMethodNames[e.method] }} {{ signed(e.paid_amount, e.reversal) }} × {{ e.ratio }}%<template v-if="e.category_ratio !== 100"> × 类别 {{ e.category_ratio }}%</template></template>
                 </p>
               </li>
             </ul>
@@ -208,21 +207,21 @@ function signed(amount: string, reversal: boolean) {
 
           <template v-else>
             <EmptyState v-if="!commList.items.value.length && !commList.loading.value" title="所选期间暂无提成" />
-            <ul v-else class="divide-y divide-default text-sm" data-testid="staff-commission-list">
+            <ul v-else class="row-list text-sm" data-testid="staff-commission-list">
               <li v-for="c in commList.items.value" :key="c.id" class="py-2">
                 <p class="flex items-center gap-2">
                   <span class="font-medium">{{ commissionSourceNames[c.source] }}</span>
                   <span v-if="c.explanation.origin.item" class="truncate text-muted">{{ c.explanation.origin.item.name }}</span>
                   <span v-if="c.reversal" class="tag bg-tag-gray">冲回</span>
-                  <span class="ms-auto tabular-nums" :class="c.reversal && 'text-ink-red'">{{ yuanFixed(c.amount) }}</span>
+                  <span class="ms-auto tabular-nums" :class="c.reversal && 'text-dimmed'">{{ yuanFixed(c.amount) }}</span>
                 </p>
-                <p class="text-meta text-muted">{{ c.business_date }} · {{ commissionExplanation(c) }}</p>
+                <p class="text-meta text-muted">{{ c.business_date }}，{{ commissionExplanation(c) }}</p>
               </li>
             </ul>
           </template>
 
           <ListSkeleton v-if="activeList.loading.value && !activeList.items.value.length" :rows="3" />
-          <UButton v-else-if="activeList.hasMore.value" block color="neutral" variant="ghost" icon="i-lucide-chevron-down" :loading="activeList.loading.value" @click="activeList.loadMore()">
+          <UButton v-else-if="activeList.hasMore.value" block color="neutral" variant="ghost" :loading="activeList.loading.value" @click="activeList.loadMore()">
             加载更多 {{ PAGE }} 笔
           </UButton>
         </div>

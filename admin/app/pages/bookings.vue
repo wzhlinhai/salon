@@ -1,9 +1,10 @@
 <script setup lang="ts">
-import { kindOf, serviceProgress } from '~/utils/colorDay'
 import type { components } from '~/utils/api'
-import type { Lane } from '~/utils/lanes'
+import type { CustomerGlance } from '~/composables/useCustomerGlance'
+import type { BoardRow, BoardTone } from '~/utils/bookingBoard'
+import { NuxtLink } from '#components'
 
-definePageMeta({ permission: 'booking.manage', title: '预约', workbench: true })
+definePageMeta({ permission: 'booking.manage', title: '预约', canvas: true })
 
 type Appointment = components['schemas']['Appointment']
 type AppointmentEvent = components['schemas']['AppointmentEvent']
@@ -15,10 +16,8 @@ type StaffOption = components['schemas']['StaffOption']
 type Walkin = components['schemas']['WalkinOccupancyView']
 
 const api = useApi()
-const NuxtLinkComponent = resolveComponent('NuxtLink')
 const toast = useToast()
 const route = useRoute()
-const { kinds: itemKinds } = useItemKinds()
 const router = useRouter()
 const { can, grant, me } = useMe()
 const bookingScope = computed(() => grant('booking.manage')?.scope)
@@ -26,11 +25,10 @@ const selfOnly = computed(() => bookingScope.value === 'self')
 
 // 员工选项给的是全店名单，不代表能查看或代约全店。列、计数和三个表单都按预约权限取人。
 const inBookingScope = (staffID: string) => bookingScope.value === 'store' || (selfOnly.value && staffID === me.value?.staff.id)
-const formDescription = (date: string) => selfOnly.value ? `${me.value?.staff.name}（本人） · ${date}` : `日期 ${date}`
+const formDescription = (date: string) => selfOnly.value ? `${me.value?.staff.name}（本人），${date}` : `日期 ${date}`
 const endTimeError = (start: string, end: string) => timeError(end) ?? (end && start && !timeError(start) && end <= start ? '结束时间要晚于开始时间' : undefined)
 
 const SLOT_MINUTES = 15
-const SLOT_HEIGHT = 24
 
 const statusLabels: Record<Appointment['status'], string> = {
   pending: '待确认',
@@ -39,14 +37,6 @@ const statusLabels: Record<Appointment['status'], string> = {
   cancelled: '已取消',
   no_show: '爽约'
 }
-const statusTag: Record<Appointment['status'], string> = {
-  pending: 'bg-tag-yellow',
-  confirmed: 'bg-tag-gray',
-  completed: 'bg-tag-gray',
-  cancelled: 'bg-tag-gray',
-  no_show: 'bg-tag-red'
-}
-const kindLabels: Record<Appointment['kind'], string> = { appointment: '预约', block: '私约占位' }
 const eventLabels: Record<AppointmentEvent['kind'], string> = {
   create: '创建',
   reschedule: '改约',
@@ -54,19 +44,6 @@ const eventLabels: Record<AppointmentEvent['kind'], string> = {
   complete: '完成',
   cancel: '取消',
   no_show: '爽约'
-}
-
-// 预约块：白底，左边一道项目的颜色；服务中的从上往下按已过时间填满（和「今天」画面同一种颜色）；到点没来的黄底，写「需联系」；做完的淡下去。
-// 状态同时写在块里的文字上，不只靠颜色（DESIGN.md 标签色）。
-function entryClass(entry: Appointment) {
-  if (entry.kind === 'block') return 'hatch text-muted shadow-line'
-  if (serving(entry)) return 'entry entry-serving'
-  if (lateMinutes(entry)) return 'entry entry-late'
-  if (entry.status === 'pending') return 'entry bg-white ring-pending'
-  if (entry.status === 'no_show') return 'entry bg-white ring-alert'
-  if (entry.status === 'cancelled') return 'entry bg-white text-dimmed line-through'
-  if (entry.status === 'completed') return 'entry bg-white text-muted'
-  return 'entry bg-white'
 }
 
 // 预约挂着的单还开着就是在做：到店开单时预约就标完成并挂上这张单（设计审查 P1-9），单的状态后端带在 order 上
@@ -86,15 +63,37 @@ function lateMinutes(entry: Appointment) {
   return minutesLate(entry.starts_at, nowClock.value)
 }
 
-// 块里第二行：项目 · 现在怎样（确认过、还没到点的不写状态）；私约占位写备注。
+// 一条预约现在怎样：色块的颜色、读屏那句和手机清单都从这里取。
+function toneOf(entry: Appointment): BoardTone {
+  if (entry.status === 'cancelled' || entry.status === 'no_show') return 'gone'
+  if (entry.kind === 'block') return 'hold'
+  if (serving(entry)) return 'serving'
+  if (lateMinutes(entry)) return 'late'
+  if (entry.status === 'completed') return 'settled'
+  return entry.status === 'pending' ? 'pending' : 'booked'
+}
+
+function stateText(entry: Appointment) {
+  if (entry.kind === 'block') return entry.status === 'cancelled' ? '已取消' : ''
+  if (serving(entry)) return servingText(entry)
+  if (lateMinutes(entry)) return `超时未到 ${lateMinutes(entry)} 分钟`
+  if (entry.status === 'completed') return entry.order_id ? linkedOrderText(entry) : '已完成'
+  return statusLabels[entry.status]
+}
+
+// 原定结束时间过了还在做。
+function overText(span: { ends_at: string }) {
+  const over = day.value === businessDate.value ? Math.floor((nowClock.value - Date.parse(span.ends_at)) / 60_000) : 0
+  return over > 0 ? `超时 ${over} 分钟` : ''
+}
+
+const servingText = (span: { ends_at: string }) => [overText(span), '服务中'].filter(Boolean).join('，')
+
+// 块里第二行：项目；颜色之外还要说清楚的（待确认、爽约、取消）写在前面。占位写备注。
 function entryLine(entry: Appointment) {
   if (entry.kind === 'block') return entry.note ?? ''
-  let state = ''
-  if (serving(entry)) state = '服务中'
-  else if (lateMinutes(entry)) state = '需联系'
-  else if (entry.status === 'completed') state = entry.order_id ? linkedOrderText(entry) : '完成'
-  else if (entry.status !== 'confirmed') state = statusLabels[entry.status]
-  return [entryItems(entry), state].filter(Boolean).join(' · ')
+  const state = entry.status === 'pending' && !lateMinutes(entry) ? '待确认' : toneOf(entry) === 'gone' ? statusLabels[entry.status] : ''
+  return [state, entryItems(entry)].filter(Boolean).join('，')
 }
 
 const cancelReasonItems = [
@@ -145,15 +144,6 @@ function rangeText(start: string, end: string) {
 
 const openMinutes = computed(() => clockMinutes(hours.value.open))
 const closeMinutes = computed(() => clockMinutes(hours.value.close))
-const slots = computed(() => {
-  const out: { minutes: number, label: string, top: number }[] = []
-  for (let minutes = openMinutes.value; minutes < closeMinutes.value; minutes += SLOT_MINUTES) {
-    out.push({ minutes, label: clockText(minutes), top: ((minutes - openMinutes.value) / SLOT_MINUTES) * SLOT_HEIGHT })
-  }
-  return out
-})
-const hourSlots = computed(() => slots.value.filter(slot => slot.minutes % 60 === 0))
-const gridHeight = computed(() => slots.value.length * SLOT_HEIGHT)
 const staffColumns = computed(() => {
   const byID = new Map<string, StaffOption>()
   for (const person of staff.value) {
@@ -182,17 +172,18 @@ const shownItems = computed(() => {
 })
 const activeStaffItems = computed(() => staff.value.filter(person => person.active).map(person => ({ label: person.name, value: person.id })))
 
-// 页头的「约了 N 位 · N 位没到」：没取消的预约，私约占位不算。
+// 右下角的统计：没取消的预约，占位不算；没约直接来的按单算，一张单两位员工做也算一位。
 const dayBooked = computed(() => [...bookedCount.value.values()].reduce((sum, n) => sum + n, 0))
-const dayLate = computed(() => entries.value.filter(entry => lateMinutes(entry)).length)
-// 没约直接来的客人按单算：一张单两位员工做，网格上是两块，摘要里算一位。
 const walkInOrders = computed(() => new Set(walkIns.value.map(walk => walk.order_id)).size)
 const daySummary = computed(() => {
-  const parts = [
-    dayBooked.value ? `${dayBooked.value} 个预约` : '',
-    walkInOrders.value ? `${walkInOrders.value} 位未预约到店` : ''
-  ].filter(Boolean)
-  return parts.length ? `${selfOnly.value ? '本人 ' : ''}${parts.join(' · ')}` : '暂无预约'
+  const live = entries.value.filter(entry => entry.kind === 'appointment')
+  const count = (hit: (entry: Appointment) => boolean) => live.filter(hit).length
+  return [
+    [`${selfOnly.value ? '本人' : ''}预约`, dayBooked.value],
+    ['直接到店', walkInOrders.value],
+    ['完成', count(entry => toneOf(entry) === 'settled')],
+    ['爽约', count(entry => entry.status === 'no_show')]
+  ].filter(([, n], i) => n || !i).map(part => part.join(' ')).join('，')
 })
 
 const agendaEmpty = computed(() => {
@@ -206,7 +197,7 @@ function agendaAttrs(item: AgendaItem) {
   return { 'data-walkin': order, ...(can('order.create') ? { to: `/cashier?order=${order}` } : {}) }
 }
 
-// 列头的「N 约」：这位员工当天没取消的预约数，私约占位不算。
+// 列头的「N 约」：这位员工当天没取消的预约数，占位不算。
 const bookedCount = computed(() => {
   const counts = new Map<string, number>()
   for (const entry of entries.value) {
@@ -220,7 +211,7 @@ const visibleWalkIns = (staffID: string) => walkInsByStaff.value.get(staffID) ??
 const walkInTitle = (walk: Walkin) => walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : '散客'
 const walkInKey = (walk: Walkin) => `walk-${walk.order_id}-${walk.starts_at}`
 
-// 到店占用和预约块一样画成「正在做」（灰底墨线），字写「到店 · 正在做」和预约分开；点开去收银这张单。
+// 到店占用和预约块一样画成「服务中」；点开去收银这张单。
 // 从预约开出来的单已经画在约的那位的预约块上（正在做），那一列不再叠一块；
 // 同一张单上的其他人（助理、改派的发型师）那一列照样画到店占用，免得看着空着被约进去。
 const walkInsByStaff = computed(() => {
@@ -251,7 +242,8 @@ interface AgendaItem {
   title: string
   line: string
   staff: { id: string, name: string }
-  color: string
+  tone: BoardTone
+  state: string
   entry?: Appointment
   walkIn?: Walkin
 }
@@ -260,10 +252,10 @@ const agenda = computed(() => {
   const people = agendaStaff.value ? [agendaStaff.value] : staffColumns.value
   const items = people.flatMap((person): AgendaItem[] => [
     ...visibleEntries(person.id).map(entry => ({
-      key: entry.id, ...entrySpan(entry), title: entryTitle(entry), line: entryLine(entry), staff: entry.staff, color: kindColor(entry.items.map(item => item.item_id)), entry
+      key: entry.id, ...entrySpan(entry), title: entryTitle(entry), line: entry.kind === 'block' ? entry.note ?? '' : entryItems(entry), state: stateText(entry), tone: toneOf(entry), staff: entry.staff, entry
     })),
     ...visibleWalkIns(person.id).map(walk => ({
-      key: `${walkInKey(walk)}-${person.id}`, ...entrySpan(walk), title: walkInTitle(walk), line: '到店 · 服务中', staff: walk.staff, color: walkInColor(walk), walkIn: walk
+      key: `${walkInKey(walk)}-${person.id}`, ...entrySpan(walk), title: walkInTitle(walk), line: walkInItems.value[walk.order_id] ?? '直接到店', state: `到店，${servingText(walk)}`, tone: 'serving' as const, staff: walk.staff, walkIn: walk
     }))
   ])
   // 空档只给在职的一位算；今天从现在往后，取整到下一刻钟。
@@ -280,53 +272,96 @@ function entrySpan(entry: Pick<Appointment, 'starts_at' | 'ends_at'>) {
   return { start, end }
 }
 
-// 一列里时间重叠的块并排画，名字都露出来（设计审查 P1-7）：到店的单压住了后面的约、看已取消的时候最常见。
-// 画的高度至少 18px，短块的下沿会比它的结束时间长出一截，按画出来的高度算重叠，免得上下两块叠住字。
-const lanesByStaff = computed(() => {
-  const minSpan = Math.ceil((18 / SLOT_HEIGHT) * SLOT_MINUTES)
-  const out = new Map<string, Map<string, Lane>>()
-  for (const person of staffColumns.value) {
-    const spans = [
-      ...visibleEntries(person.id).map(entry => ({ key: entry.id, ...entrySpan(entry) })),
-      ...visibleWalkIns(person.id).map(walk => ({ key: walkInKey(walk), ...entrySpan(walk) }))
-    ].map(span => ({ ...span, end: Math.max(span.end, span.start + minSpan) }))
-    out.set(person.id, laneLayout(spans))
+// —— 排班表 ——
+// 今天各人在不在岗；没有轮牌权限时读不到，就只写约了几位。
+const { floor, load: loadFloor, statusOf } = useStaffFloor()
+const viewingToday = computed(() => !!day.value && day.value === businessDate.value)
+
+function dutyOf(staffID: string) {
+  if (!viewingToday.value || !floor.value) return ''
+  const turns = floor.value.queues.flatMap(queue => queue.entries.filter(turn => turn.staff_id === staffID))
+  const working = floor.value.staff.find(row => row.staff.id === staffID)?.open_orders.length
+  if (!turns.length || working) return ''
+  if (turns.every(turn => turn.status === 'off')) return '未到岗'
+  return turns.some(turn => turn.status === 'resting') ? '休息' : ''
+}
+
+const rows = computed(() => staffColumns.value.map((person): BoardRow => {
+  const mine = visibleEntries(person.id)
+  const walks = visibleWalkIns(person.id)
+  // 同一段时间有两个块（到店的单压住后面的约、看已取消的）就上下分开画，名字都露出来。
+  const lanes = laneLayout([
+    ...mine.map(entry => ({ key: entry.id, ...entrySpan(entry) })),
+    ...walks.map(walk => ({ key: walkInKey(walk), ...entrySpan(walk) }))
+  ])
+  const lane = (key: string) => lanes.get(key) ?? { lane: 0, lanes: 1 }
+  const duty = person.active ? dutyOf(person.id) : '离职'
+  const booked = bookedCount.value.get(person.id) ?? 0
+  const upcoming = mine.some(entry => ['booked', 'pending', 'late'].includes(toneOf(entry)))
+  return {
+    id: person.id,
+    name: person.name,
+    active: person.active,
+    note: [`${booked} 约`, duty].filter(Boolean).join('，'),
+    urgent: duty === '未到岗' && upcoming,
+    blocks: [
+      ...mine.map(entry => ({
+        key: entry.id, ...entrySpan(entry), title: entryTitle(entry), line: entryLine(entry), tone: toneOf(entry), hint: stateText(entry), lane: lane(entry.id), over: serving(entry) && !!overText(entry), entry
+      })),
+      ...walks.map(walk => ({
+        key: walkInKey(walk), ...entrySpan(walk), title: walkInTitle(walk), line: walkInItems.value[walk.order_id] ?? '直接到店', tone: 'serving' as const, hint: `到店，${servingText(walk)}`, lane: lane(walkInKey(walk)), over: !!overText(walk), orderId: walk.order_id
+      }))
+    ]
   }
-  return out
+}))
+
+// 从第几分钟起还能约：过去的日子和今天已经过去的时段后端不收，格子也不给点。
+const bookableFrom = computed(() => {
+  if (day.value > businessDate.value) return openMinutes.value
+  if (!viewingToday.value || storeClock(nowClock.value).day !== day.value) return Infinity
+  return Math.ceil(storeClock(nowClock.value).minutes / SLOT_MINUTES) * SLOT_MINUTES
 })
 
-function laneOf(staffID: string, key: string): Lane {
-  return lanesByStaff.value.get(staffID)?.get(key) ?? { lane: 0, lanes: 1 }
+// 这个时段手上没有约、没有占位、没有单的人；换了日期就看不出来，照名单给。
+function isFree(staffID: string, start: number, end: number) {
+  const hit = (span: { start: number, end: number }) => span.start < end && span.end > start
+  return !entries.value.some(entry => entry.staff.id === staffID && (entry.status === 'pending' || entry.status === 'confirmed') && hit(entrySpan(entry)))
+    && !walkIns.value.some(walk => walk.staff.id === staffID && hit(entrySpan(walk)))
 }
 
-// 名字钉在列头（h-11）下面：块的上半截滚出去了，还看得到是谁。块用 overflow-clip，hidden 会让 sticky 失效。
-// 并排时块窄，名字换行写全，不截成「欧阳…」；整列宽的照旧一行。
-function nameClass(staffID: string, key: string) {
-  return laneOf(staffID, key).lanes > 1 ? 'break-all' : 'truncate'
-}
-
-function entryStyle(entry: Pick<Appointment, 'starts_at' | 'ends_at'>, staffID: string, key: string) {
-  const { start, end } = entrySpan(entry)
-  const { lane, lanes } = laneOf(staffID, key)
-  return {
-    'top': `${((start - openMinutes.value) / SLOT_MINUTES) * SLOT_HEIGHT}px`,
-    'height': `${Math.max(18, ((end - start) / SLOT_MINUTES) * SLOT_HEIGHT - 2)}px`,
-    // 左右各留 4px，并排的块之间也是 4px：先扣掉最右那 4px，剩下的按道平分，每道再在左边空 4px。
-    'left': `calc((100% - 4px) * ${lane} / ${lanes} + 4px)`,
-    'width': `calc((100% - 4px) / ${lanes} - 4px)`,
-    '--progress': `${serviceProgress(entry.starts_at, entry.ends_at, nowClock.value)}%`
+// 要处理的排成一行：没来的、超时的、发型师没到岗的（红点），再是会被拖晚的、待确认的。
+const alerts = computed(() => {
+  const out: { key: string, title: string, text: string, hot: boolean, entry?: string, orderId?: string }[] = []
+  for (const row of rows.value) {
+    const busyTo = Math.max(0, ...row.blocks.filter(block => block.tone === 'serving').map(block => block.over ? nowMinutes.value ?? block.end : block.end))
+    for (const block of row.blocks) {
+      const text = block.tone === 'late' || block.over
+        ? block.hint
+        : block.tone !== 'booked' && block.tone !== 'pending'
+          ? ''
+          : row.urgent ? '发型师未到岗' : block.tone === 'pending' ? '待确认' : viewingToday.value && busyTo > block.start && block.end > (nowMinutes.value ?? 0) ? '可能延后' : ''
+      if (text) out.push({ key: block.key, title: block.title, text, hot: block.tone === 'late' || block.over || row.urgent, entry: block.entry?.id, orderId: block.orderId })
+    }
   }
-}
+  return out.sort((a, b) => Number(b.hot) - Number(a.hot)).slice(0, 12)
+})
+
+const legend: { tone: BoardTone, label: string }[] = [
+  { tone: 'settled', label: '完成' },
+  { tone: 'serving', label: '服务中' },
+  { tone: 'late', label: '超时' },
+  { tone: 'booked', label: '已约' },
+  { tone: 'pending', label: '待确认' },
+  { tone: 'hold', label: '占位' }
+]
 
 function entryTitle(entry: Appointment) {
-  if (entry.kind === 'block') return '私约占位'
-  const late = lateMinutes(entry)
-  const name = entry.customer?.name || UNNAMED_CUSTOMER
-  return late ? `${name} · 超时 ${late} 分钟未到店` : name
+  if (entry.kind === 'block') return '占位'
+  return entry.customer?.name || UNNAMED_CUSTOMER
 }
 
 function entryItems(entry: Appointment) {
-  return entry.items.map(item => item.name).join(' + ')
+  return entry.items.map(item => item.name).join('、')
 }
 
 // 读失败原地给「重试」（DESIGN「读取出错」）：不然网格不出、或者留着前一天的预约，前台会当成这天空着又约一位。
@@ -355,6 +390,14 @@ async function loadOptions() {
   if (!day.value) day.value = businessDate.value
   await bookFromQuery()
   await showFromQuery()
+  openFromQuery()
+}
+
+// 首页和 AI 的「新建预约」带着 ?open=new。
+function openFromQuery() {
+  if (route.query.open !== 'new') return
+  void router.replace({ query: { ...route.query, open: undefined } })
+  newBooking()
 }
 
 // 全局搜索「给某某约时间」带着 ?book=<顾客>：照顶栏「新建预约」开弹窗，顾客已经选好。
@@ -380,10 +423,11 @@ async function showFromQuery() {
   openDetail(id)
 }
 
-watch(() => [route.query.book, route.query.appointment], ([book, appointment]) => {
+watch(() => [route.query.book, route.query.appointment, route.query.open], ([book, appointment, fresh]) => {
   if (!businessDate.value) return
   if (book) void bookFromQuery()
   if (appointment) void showFromQuery()
+  if (fresh) openFromQuery()
 })
 
 async function loadDay() {
@@ -432,27 +476,12 @@ const dayTitle = computed(() => {
   return `${sameYear ? '' : `${year}年`}${month}月${date}日 ${weekdayOf(day.value)}`
 })
 
-// 当前时间线和打开时的滚动位置：今天滚到现在，别的日子滚到第一条预约。
+// 当前时间线只画在今天、营业时间里。
 const nowClock = ref(Date.now())
-const nowTop = computed(() => {
-  if (!day.value || day.value !== businessDate.value) return null
-  const minutes = storeClock(nowClock.value).minutes
-  if (minutes < openMinutes.value || minutes >= closeMinutes.value) return null
-  return ((minutes - openMinutes.value) / SLOT_MINUTES) * SLOT_HEIGHT
-})
-const nowText = computed(() => storeTime(nowClock.value))
-const grid = useTemplateRef<HTMLElement>('grid')
-let scrolledFor = ''
-watch(loading, async (busy) => {
-  if (busy || scrolledFor === day.value || !grid.value) return
-  scrolledFor = day.value
-  await nextTick()
-  // 等这一拍时可能已经切走了页面，格子没了就不滚。
-  const el = grid.value
-  if (!el) return
-  const first = entries.value.filter(entry => entry.status !== 'cancelled').map(entry => clockMinutes(storeTime(entry.starts_at))).sort((a, b) => a - b)[0]
-  const target = nowTop.value ?? (first === undefined ? 0 : ((first - openMinutes.value) / SLOT_MINUTES) * SLOT_HEIGHT)
-  el.scrollTop = Math.max(0, target - SLOT_HEIGHT * 4)
+const nowMinutes = computed(() => {
+  if (!viewingToday.value) return null
+  const { minutes } = storeClock(nowClock.value)
+  return minutes < openMinutes.value || minutes >= closeMinutes.value ? null : minutes
 })
 
 function onVisible() {
@@ -482,8 +511,11 @@ function onBookingKeydown(event: KeyboardEvent) {
 
 let clockTimer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
+  void loadFloor()
   clockTimer = setInterval(() => {
-    if (document.visibilityState === 'visible') nowClock.value = Date.now()
+    if (document.visibilityState !== 'visible') return
+    nowClock.value = Date.now()
+    if (viewingToday.value) void loadFloor()
   }, 60_000)
   document.addEventListener('visibilitychange', onVisible)
   window.addEventListener('keydown', onBookingKeydown)
@@ -495,6 +527,7 @@ onBeforeUnmount(() => {
 })
 
 onMounted(loadOptions)
+onDataChanged(['rotation', 'orders'], () => void loadFloor())
 // AI 改了预约、或员工在对话里确认了预约草稿，看板跟着重读当天，打开着的预约详情也重读（#616）。
 // 开单、换人、结账、撤单改的是挂单占用的时段（list_appointments 的 walk_ins），也要重读。
 onDataChanged(['appointments', 'orders'], () => {
@@ -507,16 +540,6 @@ usePageContext(() => ({
   date: day.value || undefined,
   ...(detailOpen.value && detailID.value ? { kind: 'appointment' as const, id: detailID.value } : {})
 }))
-
-const chooserOpen = ref(false)
-const chooser = reactive({ staff_id: '', time: '' })
-const chooserStaffName = computed(() => staff.value.find(person => person.id === chooser.staff_id)?.name ?? '')
-
-function chooseSlot(staffID: string, time: string) {
-  chooser.staff_id = staffID
-  chooser.time = time
-  chooserOpen.value = true
-}
 
 const bookingEditor = useModalForm()
 const { open: bookingOpen, saving: bookingSaving } = bookingEditor
@@ -537,8 +560,6 @@ const customerPicker = useTemplateRef('customerPicker')
 const newCustomer = ref(false)
 // 找了人却没选定时不让约：搜索框里的名字不会跟着预约存下来。
 const customerBlocked = computed(() => !selectedCustomer.value && !newCustomer.value && customerPicker.value?.query.trim() ? '请选择顾客或新建顾客' : '')
-// 从「新建预约」按钮来的叫「新建预约」，点时间格选「代约」来的叫「代约」。
-const bookingTitle = ref('代约')
 
 function startNewCustomer(query: string) {
   const isPhone = scanIntent(query) === 'phone'
@@ -553,7 +574,7 @@ function findCustomer() {
   booking.customer_phone = ''
 }
 
-function openBooking(staffID: string, time: string, title = '代约') {
+function openBooking(staffID: string, time: string) {
   bookingEditor.begin(() => {
     bookingDay.value = day.value
     Object.assign(booking, {
@@ -565,7 +586,6 @@ function openBooking(staffID: string, time: string, title = '代约') {
       customer_phone: '',
       note: ''
     })
-    bookingTitle.value = title
     selectedCustomer.value = null
     newCustomer.value = false
     customerPicker.value?.reset()
@@ -573,25 +593,46 @@ function openBooking(staffID: string, time: string, title = '代约') {
   })
 }
 
-// 顶栏「新建预约」：默认第一位在职发型师、下一个整刻钟，弹窗里都能改。
+// 「新建预约」「新建占位」默认从下一个整刻钟往后第一个有人空着的时段，弹窗里都能改。
 // 今天已经打烊，或已过午夜（营业日还没切换）时，默认约到下一天开门。
-function newBooking() {
-  const first = activeStaffItems.value[0]
-  if (!first) {
+function nextSlot(length: number) {
+  if (!activeStaffItems.value.length) {
     toast.add({ title: '暂无在职发型师', description: '请在「员工」页添加员工', color: 'warning' })
     return
   }
-  let minutes = openMinutes.value
-  if (day.value === businessDate.value) {
-    const now = storeClock(nowClock.value)
-    const next = Math.max(minutes, Math.ceil(now.minutes / SLOT_MINUTES) * SLOT_MINUTES)
-    if (now.day !== day.value || next > closeMinutes.value - SLOT_MINUTES) day.value = addDays(day.value, 1)
-    else minutes = next
+  let minutes = Math.max(openMinutes.value, bookableFrom.value)
+  if (minutes > closeMinutes.value - SLOT_MINUTES) {
+    day.value = day.value < businessDate.value ? businessDate.value : addDays(day.value, 1)
+    minutes = openMinutes.value
   }
-  openBooking(first.value, clockText(minutes), '新建预约')
+  const freeAt = (start: number) => activeStaffItems.value.filter(person => isFree(person.value, start, start + length))
+  let start = minutes
+  while (start + length < closeMinutes.value && !freeAt(start).length) start += SLOT_MINUTES
+  const free = freeAt(start)
+  if (free.length) minutes = start
+  const person = free.find(one => !dutyOf(one.value)) ?? free[0] ?? activeStaffItems.value[0]!
+  return { staff: person.value, time: clockText(minutes) }
 }
 
-// 这天既没有有效预约、也没有直接到店的客人时，网格上浮一句提示，告诉人从哪儿开始。
+function newBooking() {
+  const slot = nextSlot(30)
+  if (slot) openBooking(slot.staff, slot.time)
+}
+
+function newBlock() {
+  const slot = nextSlot(60)
+  if (slot) openBlock(slot.staff, slot.time)
+}
+
+// 选发型师时只列这段时间空着的，已选中的那位一直留着；换了别的日子手上没有那天的预约，照名单列。
+function freeStaff(form: { staff_id: string, start_time: string, end_time: string }, date: string) {
+  if (date !== day.value || !appointments.value || timeError(form.start_time) || !form.start_time) return activeStaffItems.value
+  const start = clockMinutes(form.start_time)
+  const end = form.end_time && !timeError(form.end_time) ? clockMinutes(form.end_time) : start + SLOT_MINUTES
+  return activeStaffItems.value.filter(person => person.value === form.staff_id || isFree(person.value, start, end))
+}
+
+// 这天既没有有效预约、也没有直接到店的客人时，表上写一句暂无预约。
 const dayEmpty = computed(() => !loading.value && !walkIns.value.length && !entries.value.some(entry => entry.status !== 'cancelled'))
 
 const itemChecked = (itemID: string) => booking.item_ids.includes(itemID)
@@ -656,12 +697,6 @@ function openBlock(staffID: string, time: string) {
   })
 }
 
-function pickSlotAction(kind: 'booking' | 'block') {
-  chooserOpen.value = false
-  if (kind === 'booking') openBooking(chooser.staff_id, chooser.time)
-  else openBlock(chooser.staff_id, chooser.time)
-}
-
 async function saveBlock() {
   if (timeError(blockForm.start_time) || blockEndError.value) return
   const body: components['schemas']['CreateBlockInput'] = {
@@ -680,20 +715,28 @@ const detailID = ref('')
 const now = ref(Date.now())
 let nowTimer: ReturnType<typeof setInterval> | undefined
 
-// 散客的到店占用不带项目，照开着的单认颜色；认不出来（没有开单权限、单刚结）的画灰，不冒充剪发。
-const walkInItems = ref<Record<string, string[]>>({})
-const walkInColor = (walk: Walkin) => kindColor(walkInItems.value[walk.order_id] ?? [])
+// 顾客的安全提醒、上次配方、卡余额，照收银台那份取。
+const { load: loadGlance } = useCustomerGlance()
+const glance = ref<CustomerGlance | null>(null)
+watch(() => detail.value?.kind === 'appointment' ? detail.value.customer?.id : undefined, async (id) => {
+  if (id === glance.value?.customer.id) return
+  glance.value = null
+  if (!id) return
+  const data = await loadGlance(id).catch(() => null)
+  if (id === detail.value?.customer?.id) glance.value = data
+})
 
-async function loadWalkInColors() {
+// 直接到店的占用不带项目，照开着的单写；读不到（没有开单权限、单刚结）就写「直接到店」。
+const walkInItems = ref<Record<string, string>>({})
+
+async function loadWalkInItems() {
   if (!can('order.create') || !walkIns.value.length) return
   const { data } = await api.POST('/api/ops/list_open_orders', { body: {} })
   if (!data) return
-  walkInItems.value = Object.fromEntries(data.items.map(order => [order.id, order.items.filter(item => !item.removed_at).map(item => item.item_id)]))
+  walkInItems.value = Object.fromEntries(data.items.map(order => [order.id, order.items.filter(item => !item.removed_at).map(item => item.item_name).join('、')]).filter(([, names]) => names))
 }
 
-const kindColor = (ids: string[]) => ids.length ? `var(--color-${kindOf(itemKinds.value, ids[0])})` : 'var(--color-goods)'
-
-watch(walkIns, () => void loadWalkInColors())
+watch(walkIns, () => void loadWalkInItems())
 
 function openDetail(id: string) {
   detailEditor.begin(() => {
@@ -834,7 +877,7 @@ function loadCompleteOrders(entry: Appointment) {
 
 function orderLine(order: Order) {
   const names = order.items.filter(i => !i.removed_at).map(i => i.item_name).join('、') || '无项目'
-  return `${storeTime(order.opened_at)} 开单 · ${names}`
+  return `${storeTime(order.opened_at)} 开单，${names}`
 }
 
 function askComplete() {
@@ -852,206 +895,114 @@ async function saveComplete() {
   await submitBookingAction(completeEditor, () => api.POST('/api/ops/complete_appointment', { body }), '已完成', { refreshId: id })
 }
 
-const eventRange = (event: AppointmentEvent) => event.from_starts_at && event.from_ends_at ? `${dateTimeText(event.from_starts_at)}–${dateTimeText(event.from_ends_at)}` : ''
-const eventToRange = (event: AppointmentEvent) => `${dateTimeText(event.to_starts_at)}–${dateTimeText(event.to_ends_at)}`
+const eventRange = (event: AppointmentEvent) => event.from_starts_at && event.from_ends_at ? rangeText(event.from_starts_at, event.from_ends_at) : ''
+const eventToRange = (event: AppointmentEvent) => rangeText(event.to_starts_at, event.to_ends_at)
 const eventStaff = (event: AppointmentEvent) => event.from_staff ? `${event.from_staff.name} → ${event.to_staff.name}` : event.to_staff.name
 const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name === '顾客本人' ? actor.name : `顾客 ${actor.name}`
 </script>
 
 <template>
-  <div class="flex flex-col gap-4 sm:h-[calc(100dvh-9.5rem)] sm:min-h-96">
-    <div class="flex shrink-0 flex-wrap items-center gap-x-2 gap-y-2">
-      <!-- 翻日期的一组放在最前（日历的习惯：今天、前一天、后一天）；「今天」是按钮，已经在看今天时变灰；不和后面的灰字摘要挨着，免得读成「还没有人约今天」。 -->
-      <div class="flex items-center gap-1">
-        <UButton color="neutral" variant="ghost" size="sm" :disabled="!!day && day === businessDate" @click="goToday">今天</UButton>
-        <UButton size="sm" icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
-        <UButton size="sm" icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" @click="moveDay(1)" />
-      </div>
-      <DayPicker v-if="day" v-model="day" :title="dayTitle" label="营业日" data-testid="booking-day-title" />
-      <p class="flex items-center gap-2 text-meta text-muted tabular-nums sm:ms-1" :class="dayEmpty && 'max-sm:hidden'" data-testid="booking-day-summary">
-        <template v-if="appointments && !dayError">{{ daySummary }}</template>
-        <span v-if="dayLate && !dayError" class="tag bg-tag-yellow">{{ dayLate }} 位未到店</span>
-      </p>
-      <span v-if="!phone && !dayError && staffColumns.length > 1" class="text-meta text-dimmed tabular-nums" data-testid="booking-staff-count">共 {{ staffColumns.length }} 位员工</span>
-      <div class="ms-auto flex flex-wrap items-center gap-2 sm:gap-3">
-        <div class="ms-auto flex items-center gap-3 sm:ms-0">
-          <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="shrink-0" />
-          <span class="inline-flex size-4 shrink-0 items-center justify-center text-muted" role="status" aria-live="polite">
-            <template v-if="loading">
-              <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
-              <span class="sr-only">加载中</span>
-            </template>
-          </span>
+  <div class="w-full">
+    <div class="px-(--gutter) pt-4 pb-16 sm:pt-7">
+      <header class="flex flex-wrap items-center gap-x-2 gap-y-3 sm:gap-x-4">
+        <h1 class="sr-only">预约</h1>
+        <DayPicker v-if="day" v-model="day" :title="dayTitle" label="营业日" :today="businessDate" data-testid="booking-day-title" @today="goToday" />
+        <span class="inline-flex items-center justify-center text-dimmed sm:w-4" role="status" aria-live="polite">
+          <template v-if="loading">
+            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
+            <span class="sr-only">加载中</span>
+          </template>
+        </span>
+        <div class="ms-auto flex items-center gap-2">
+          <UButton color="neutral" variant="ghost" :disabled="!businessDate" @click="newBlock">新建占位</UButton>
           <PrimaryAction>
-            <UButton class="shrink-0" @click="newBooking">新建预约</UButton>
+            <UButton class="shrink-0" :disabled="!businessDate" @click="newBooking">新建预约</UButton>
           </PrimaryAction>
         </div>
-      </div>
-    </div>
+      </header>
 
-    <div v-if="phone && !selfOnly && staffColumns.length > 1" class="people -mx-4 flex shrink-0 gap-1 overflow-x-auto px-4" role="group" aria-label="筛选员工" data-testid="booking-people">
-      <button
-        v-for="person in [{ id: '', name: '全店' }, ...staffColumns]"
-        :key="person.id"
-        type="button"
-        class="flex min-h-11 shrink-0 items-center gap-1 rounded-md px-3 text-sm font-medium"
-        :class="person.id === (agendaStaff?.id ?? '') ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
-        :aria-pressed="person.id === (agendaStaff?.id ?? '')"
-        @click="onlyStaff = person.id"
-      >
-        {{ person.name }}<span v-if="bookedCount.get(person.id)" class="tabular-nums opacity-80">{{ bookedCount.get(person.id) }}</span>
-      </button>
-    </div>
-
-    <LoadError v-if="optionsError" title="预约页加载失败" :hint="optionsError" @retry="loadOptions()" />
-    <LoadError v-else-if="dayError" title="当日预约加载失败" :hint="dayError" @retry="loadDay()" />
-    <ListSkeleton v-else-if="!businessDate" :rows="8" />
-    <template v-else-if="businessDate && phone">
-      <ListSkeleton v-if="!appointments" :rows="5" />
-      <EmptyState v-else-if="!staffColumns.length" title="暂无在职员工" />
+      <LoadError v-if="optionsError" class="mt-8" title="预约页加载失败" :hint="optionsError" @retry="loadOptions()" />
+      <LoadError v-else-if="dayError" class="mt-8" title="当日预约加载失败" :hint="dayError" @retry="loadDay()" />
+      <ListSkeleton v-else-if="!businessDate || (phone && !appointments)" class="mt-6" :rows="8" />
+      <EmptyState v-else-if="!staffColumns.length" class="mt-8" title="暂无在职员工" />
       <template v-else>
-        <!-- empty-state-exempt: 下面还有空档可以点，这里只说一句这天没人约 -->
-        <p v-if="!agenda.some(row => row.kind === 'entry')" class="text-sm text-muted" data-testid="booking-day-empty">{{ agendaEmpty }}</p>
-        <ol v-if="agenda.length" class="border-t border-default" role="list" data-testid="booking-agenda">
-          <li v-for="row in agenda" :key="row.key" class="border-b border-default">
-            <button v-if="row.kind === 'gap'" type="button" class="flex min-h-11 w-full items-center gap-3 text-left text-sm text-muted" :data-gap="clockText(row.start)" :aria-label="`${agendaStaff!.name} ${clockText(row.start)} 到 ${clockText(row.end)} 空闲，新增`" @click="chooseSlot(agendaStaff!.id, clockText(row.start))">
-              <span class="w-12 shrink-0 tabular-nums">{{ clockText(row.start) }}</span>
-              <span class="flex-1">空到 {{ clockText(row.end) }}</span>
-              <UIcon name="i-lucide-plus" class="size-5 shrink-0" aria-hidden="true" />
-            </button>
+        <ul v-if="alerts.length" class="mt-5 flex flex-wrap gap-1.5" aria-label="待处理" data-testid="booking-alerts">
+          <li v-for="alert in alerts" :key="alert.key">
             <component
-              :is="row.item.entry ? 'button' : can('order.create') ? NuxtLinkComponent : 'div'"
-              v-else
-              v-bind="agendaAttrs(row.item)"
-              class="flex min-h-16 w-full items-stretch gap-3 py-2 text-left"
-              @click="row.item.entry && openDetail(row.item.entry.id)"
+              :is="alert.entry ? 'button' : can('order.create') ? NuxtLink : 'span'"
+              v-bind="alert.entry ? { type: 'button' } : can('order.create') ? { to: `/cashier?order=${alert.orderId}` } : {}"
+              class="grid-cell flex h-7 items-center rounded-full bg-fill px-3 text-meta font-medium transition-colors hover:bg-fill-hover"
+              @click="alert.entry && openDetail(alert.entry)"
             >
-              <span class="w-12 shrink-0 py-0.5 tabular-nums">
-                <span class="block text-sm font-semibold">{{ clockText(row.start) }}</span>
-                <span class="block text-meta text-muted">{{ clockText(row.end) }}</span>
-              </span>
-              <span class="w-1.5 shrink-0 rounded-full" :class="row.item.entry?.kind === 'block' && 'hatch'" :style="row.item.entry?.kind === 'block' ? undefined : { background: row.item.color }" aria-hidden="true" />
-              <span class="min-w-0 flex-1 py-0.5">
-                <span class="block text-base font-semibold break-words" :class="row.item.entry?.status === 'cancelled' && 'text-dimmed line-through'">{{ row.item.title }}</span>
-                <span v-if="row.item.line" class="block text-sm" :class="row.item.entry?.status === 'no_show' ? 'text-ink-red' : 'text-muted'">{{ row.item.line }}</span>
-              </span>
-              <span v-if="!agendaStaff" class="shrink-0 py-0.5 text-sm text-muted">{{ row.item.staff.name }}</span>
+              <i v-if="alert.hot" class="me-1.5 size-1.5 shrink-0 rounded-full bg-error" aria-hidden="true" />
+              <span class="max-w-40 truncate">{{ alert.title }}</span>
+              <span class="ms-2 font-normal whitespace-nowrap text-muted tabular-nums">{{ alert.text }}</span>
             </component>
           </li>
-        </ol>
-      </template>
-    </template>
-    <div v-else-if="businessDate" ref="grid" class="box min-h-0 flex-1 scroll-ps-14 scroll-pt-11 overflow-auto p-0 pb-16" data-booking-grid>
-      <div v-if="dayEmpty" class="pointer-events-none sticky top-16 left-0 z-40 flex h-0 justify-center">
-        <!-- empty-state-exempt: 浮在空排班格子上的一张小纸条，格子本身还要能点 -->
-        <p class="h-fit rounded-md bg-white px-3 py-2 text-meta text-muted shadow-paper" data-testid="booking-day-empty">
-          暂无预约
-        </p>
-      </div>
-      <div class="flex min-w-max">
-        <!-- 时间栏横滚时钉在左边，压在员工列（含列头）上面；右边框归时间栏，第一列员工不再画左框。 -->
-        <div class="sticky left-0 z-30 w-14 shrink-0 border-e border-default bg-white" data-testid="booking-time-axis">
-          <div class="sticky top-0 z-20 h-11 border-b border-default bg-white" />
-          <div class="relative" :style="{ height: `${gridHeight}px` }">
-            <div v-if="nowTop !== null" class="absolute right-2 z-10 -translate-y-1/2 bg-white px-0.5 text-xs font-semibold text-primary tabular-nums" :style="{ top: `${nowTop}px` }" data-testid="booking-now">{{ nowText }}</div>
-            <div
-              v-for="slot in hourSlots"
-              :key="slot.minutes"
-              class="absolute right-2 text-xs text-muted tabular-nums"
-              :class="[slot.top === 0 ? 'translate-y-0.5' : '-translate-y-1/2', nowTop !== null && Math.abs(slot.top - nowTop) < 16 && 'invisible']"
-              :style="{ top: `${slot.top}px` }"
-            >
-              {{ slot.label }}
-            </div>
-          </div>
-        </div>
-        <div v-for="(person, index) in staffColumns" :key="person.id" class="w-32 shrink-0 grow border-default" :class="index ? 'border-l' : ''" :data-staff-column="person.id">
-          <div class="sticky top-0 z-20 flex h-11 items-center gap-2 border-b border-default bg-white px-2" :title="person.name" data-testid="booking-column-head">
-            <span class="min-w-0 truncate text-sm font-medium">{{ staffOptionLabel(person) }}</span>
-            <span class="ms-auto shrink-0 text-meta text-muted tabular-nums">{{ bookedCount.get(person.id) ?? 0 }} 约</span>
-          </div>
-          <div class="relative" :style="{ height: `${gridHeight}px` }">
-            <template v-if="person.active">
-              <button
-                v-for="slot in slots"
-                :key="slot.minutes"
-                type="button"
-                class="grid-cell absolute inset-x-0 border-t hover:bg-hover"
-                :class="slot.minutes % 60 === 0 ? 'border-default' : 'border-default/40'"
-                :style="{ top: `${slot.top}px`, height: `${SLOT_HEIGHT}px` }"
-                :data-slot-staff="person.id"
-                :data-slot-time="slot.label"
-                :aria-label="`${person.name} ${slot.label} 新增`"
-                @click="chooseSlot(person.id, slot.label)"
-              />
-            </template>
-            <div v-if="nowTop !== null" class="pointer-events-none absolute inset-x-0 border-t-2 border-primary" :style="{ top: `${nowTop}px` }" aria-hidden="true" />
+        </ul>
+
+        <template v-if="phone">
+          <div v-if="!selfOnly && staffColumns.length > 1" class="people -mx-4 mt-5 flex gap-1.5 overflow-x-auto px-4" role="group" aria-label="筛选员工" data-testid="booking-people">
             <button
-              v-for="entry in visibleEntries(person.id)"
-              :key="entry.id"
+              v-for="person in [{ id: '', name: '全店' }, ...staffColumns]"
+              :key="person.id"
               type="button"
-              class="grid-cell absolute z-10 flex flex-col justify-start overflow-clip rounded-md px-2 py-1 text-left text-xs text-ink"
-              :title="`${storeTime(entry.starts_at)}–${storeTime(entry.ends_at)}`"
-              :class="entryClass(entry)"
-              :style="{ ...entryStyle(entry, person.id, entry.id), '--kind': kindColor(entry.items.map(item => item.item_id)) }"
-              :data-entry="entry.id"
-              :data-entry-status="entry.status"
-              :data-entry-kind="entry.kind"
-              @click.stop="openDetail(entry.id)"
+              class="flex shrink-0 min-h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium"
+              :class="person.id === (agendaStaff?.id ?? '') ? 'bg-fill text-default' : 'text-dimmed'"
+              :aria-pressed="person.id === (agendaStaff?.id ?? '')"
+              @click="onlyStaff = person.id"
             >
-              <span class="sticky top-12 block text-sm font-medium" :class="nameClass(person.id, entry.id)">{{ entryTitle(entry) }}</span>
-              <span v-if="entryLine(entry)" class="block truncate" :class="entry.status === 'no_show' ? 'text-ink-red' : serving(entry) ? '' : 'text-muted'">{{ entryLine(entry) }}</span>
-              <span class="sr-only">{{ storeTime(entry.starts_at) }}–{{ storeTime(entry.ends_at) }} · {{ statusLabels[entry.status] }}</span>
+              {{ person.name }}<span v-if="bookedCount.get(person.id)" class="font-normal tabular-nums">{{ bookedCount.get(person.id) }}</span>
             </button>
-            <component
-              :is="can('order.create') ? NuxtLinkComponent : 'div'"
-              v-for="walk in visibleWalkIns(person.id)"
-              :key="walkInKey(walk)"
-              :to="can('order.create') ? `/cashier?order=${walk.order_id}` : undefined"
-              class="entry entry-serving absolute z-10 flex flex-col justify-start overflow-clip rounded-md px-2 py-1 text-left text-xs text-ink"
-              :title="`${storeTime(walk.starts_at)}–${storeTime(walk.ends_at)}`"
-              :style="{ ...entryStyle(walk, person.id, walkInKey(walk)), '--kind': walkInColor(walk) }"
-              :data-walkin="walk.order_id"
-            >
-              <span class="sticky top-12 block text-sm font-medium" :class="nameClass(person.id, walkInKey(walk))">{{ walkInTitle(walk) }}</span>
-              <span class="block truncate">到店 · 服务中</span>
-              <span class="sr-only">{{ storeTime(walk.starts_at) }}–{{ storeTime(walk.ends_at) }}</span>
-            </component>
           </div>
+          <!-- empty-state-exempt: 下面还有空档可以点，这里只说一句这天没人约 -->
+          <p v-if="!agenda.some(row => row.kind === 'entry')" class="mt-5 text-sm text-dimmed" data-testid="booking-day-empty">{{ agendaEmpty }}</p>
+          <ol v-if="agenda.length" class="mt-4 space-y-1.5" role="list" data-testid="booking-agenda">
+            <li v-for="row in agenda" :key="row.key" class="flex gap-3">
+              <span class="w-11 shrink-0 pt-3 text-meta text-dimmed tabular-nums">{{ clockText(row.start) }}</span>
+              <button v-if="row.kind === 'gap'" type="button" class="flex min-h-11 min-w-0 flex-1 items-center rounded-card bg-working px-3.5 text-start text-sm text-dimmed" :data-gap="clockText(row.start)" :aria-label="`${agendaStaff!.name} ${clockText(row.start)} 到 ${clockText(row.end)} 空闲，新增`" @click="openBooking(agendaStaff!.id, clockText(row.start))">
+                空闲至 {{ clockText(row.end) }}
+                <UIcon name="i-lucide-plus" class="ms-auto size-5 shrink-0" aria-hidden="true" />
+              </button>
+              <component
+                :is="row.item.entry ? 'button' : can('order.create') ? NuxtLink : 'div'"
+                v-else
+                v-bind="agendaAttrs(row.item)"
+                class="flex min-h-16 min-w-0 flex-1 items-center gap-3 rounded-card px-3.5 py-2.5 text-start"
+                :class="row.item.tone"
+                @click="row.item.entry && openDetail(row.item.entry.id)"
+              >
+                <span class="min-w-0 flex-1">
+                  <span class="block text-base font-medium break-words">{{ row.item.title }}</span>
+                  <span v-if="row.item.line" class="block text-meta">{{ row.item.line }}</span>
+                </span>
+                <span class="max-w-2/3 shrink-0 text-end text-meta break-keep tabular-nums">
+                  <span v-if="!agendaStaff" class="block">{{ row.item.staff.name }}</span>
+                  <span v-if="row.item.state" class="block">{{ row.item.state }}</span>
+                </span>
+              </component>
+            </li>
+          </ol>
+        </template>
+        <template v-else>
+          <!-- empty-state-exempt: 下面的表还要能点，这里只说一句 -->
+          <p v-if="dayEmpty" class="mt-5 text-sm text-dimmed" data-testid="booking-day-empty">暂无预约</p>
+          <BookingBoard class="mt-4" :rows="rows" :from="openMinutes" :to="closeMinutes" :now="nowMinutes" :bookable-from="bookableFrom" :can-order="can('order.create')" @slot="openBooking" @entry="openDetail" />
+        </template>
+
+        <div class="mt-4.5 flex flex-wrap items-center gap-x-5 gap-y-2 text-meta text-dimmed">
+          <span v-for="item in legend" :key="item.tone" class="flex items-center gap-2 max-sm:hidden"><i class="size-3.5 rounded-tick" :class="item.tone" aria-hidden="true" />{{ item.label }}</span>
+          <span v-if="appointments" class="tabular-nums sm:ms-auto" data-testid="booking-day-summary">{{ daySummary }}</span>
+          <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="shrink-0" />
         </div>
-        <EmptyState v-if="!staffColumns.length" class="px-6" title="暂无在职员工" />
-      </div>
+
+        <QueueWall v-if="viewingToday && can('queue.view')" class="mt-16" :floor="floor" :status-of="statusOf" @changed="loadFloor" />
+        <BookingWeek class="mt-16" :day="day" :in-scope="inBookingScope" @pick="day = $event" />
+      </template>
     </div>
 
-    <UModal v-model:open="chooserOpen" title="新增预约" :description="`${chooserStaffName} · ${day} ${chooser.time}`">
-      <template #body>
-        <!-- 两个去向做成整行选项（照 Fresha 的新增菜单）：图标、名称、一句说明。 -->
-        <div class="-my-2 space-y-2">
-          <button
-            v-for="choice in [
-              { label: '代约', hint: '为顾客预约该时段', icon: 'i-lucide-calendar-plus', kind: 'booking' as const },
-              { label: '私约占位', hint: '员工自约顾客或私人事务占用时段', icon: 'i-lucide-lock', kind: 'block' as const }
-            ]"
-            :key="choice.label"
-            type="button"
-            :aria-label="choice.label"
-            :aria-describedby="`chooser-${choice.label}`"
-            class="flex w-full items-center gap-4 rounded-card px-4 py-4 text-left transition-colors hover:bg-hover pointer-coarse:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
-            @click="pickSlotAction(choice.kind)"
-          >
-            <UIcon :name="choice.icon" class="size-5 shrink-0 text-muted" aria-hidden="true" />
-            <span class="min-w-0 flex-1">
-              <span class="block text-sm font-semibold text-highlighted">{{ choice.label }}</span>
-              <span :id="`chooser-${choice.label}`" class="mt-0.5 block text-sm text-muted">{{ choice.hint }}</span>
-            </span>
-            <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
-          </button>
-        </div>
-      </template>
-    </UModal>
-
-    <FormModal v-model:open="bookingOpen" :title="bookingTitle" :description="formDescription(bookingDay)" submit-label="约上" :loading="bookingSaving" :blocked="customerBlocked" @submit="saveBooking">
-      <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="activeStaffItems" aria-label="发型师" class="w-full" /></UFormField>
+    <FormModal v-model:open="bookingOpen" title="新建预约" :description="formDescription(bookingDay)" submit-label="约上" :loading="bookingSaving" :blocked="customerBlocked" @submit="saveBooking">
+      <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="freeStaff(booking, bookingDay)" aria-label="发型师" class="w-full" /></UFormField>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
         <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
@@ -1067,9 +1018,9 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <EmptyState v-else title="暂无可预约的服务项目" />
       </UFormField>
       <UFormField label="顾客">
-        <div v-if="selectedCustomer" class="flex items-center gap-3 rounded-card bg-side px-3 py-2">
-          <p class="min-w-0 flex-1 truncate text-sm"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums"> · {{ selectedCustomer.phone }}</span></p>
-          <UButton color="neutral" variant="ghost" icon="i-lucide-repeat" size="sm" class="text-muted hover:text-default" @click="selectedCustomer = null">更换</UButton>
+        <div v-if="selectedCustomer" class="flex items-center gap-3">
+          <p class="min-w-0 flex-1 truncate text-base"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums">，{{ selectedCustomer.phone }}</span></p>
+          <UButton color="neutral" variant="ghost" size="sm" @click="selectedCustomer = null">更换</UButton>
         </div>
         <CustomerPicker v-else-if="!newCustomer" ref="customerPicker" mode="list" @picked="pickCustomer" @create="startNewCustomer" />
         <div v-else class="space-y-2">
@@ -1077,14 +1028,14 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
             <UInput v-model="booking.customer_name" autofocus aria-label="姓名" placeholder="新顾客姓名" class="w-full" />
             <UInput v-model="booking.customer_phone" aria-label="手机号" placeholder="新顾客手机号" inputmode="tel" class="w-full" />
           </div>
-          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-search" @click="findCustomer">搜索已有顾客</UButton>
+          <UButton size="sm" color="neutral" variant="ghost" @click="findCustomer">搜索已有顾客</UButton>
         </div>
       </UFormField>
       <UFormField label="备注"><UInput v-model="booking.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
     </FormModal>
 
-    <FormModal v-model:open="blockOpen" title="私约占位" :description="formDescription(blockDay)" submit-label="占住" :loading="blockSaving" @submit="saveBlock">
-      <UFormField v-if="bookingScope === 'store'" label="员工"><USelect v-model="blockForm.staff_id" :items="activeStaffItems" aria-label="员工" class="w-full" /></UFormField>
+    <FormModal v-model:open="blockOpen" title="占位" :description="formDescription(blockDay)" submit-label="占住" :loading="blockSaving" @submit="saveBlock">
+      <UFormField v-if="bookingScope === 'store'" label="员工"><USelect v-model="blockForm.staff_id" :items="freeStaff(blockForm, blockDay)" aria-label="员工" class="w-full" /></UFormField>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <UFormField label="开始时间" :error="timeError(blockForm.start_time)"><TimeInput v-model="blockForm.start_time" aria-label="开始时间" class="w-full" /></UFormField>
         <UFormField label="结束时间" :error="blockEndError"><TimeInput v-model="blockForm.end_time" aria-label="结束时间" class="w-full" /></UFormField>
@@ -1092,85 +1043,81 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <UFormField label="备注"><UInput v-model="blockForm.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
     </FormModal>
 
-    <!-- 预约详情（侧滑）：后面不变暗，能接着点时间轴上的别的预约；顶上是顾客和时间，往下属性、状态变化，按钮在底栏。 -->
-    <USlideover v-model:open="detailOpen" :modal="false" title="预约详情" :description="detail ? `${detail.staff.name} · ${rangeText(detail.starts_at, detail.ends_at)}` : '加载中'">
-      <template #body>
-        <ListSkeleton v-if="detailLoading" :rows="4" />
-        <div v-else-if="detail" class="space-y-6" data-appointment-detail :data-detail-id="detail.id" :data-detail-status="detail.status">
-          <div class="flex items-center gap-3">
-            <div class="min-w-0 flex-1">
-              <p class="truncate text-base font-semibold">
-                <CustomerPeek v-if="detail.kind !== 'block' && detail.customer?.name && can('customer.view')" :customer-id="detail.customer.id">
-                  <button type="button" class="hover:underline focus-visible:underline" aria-haspopup="dialog" data-detail-customer>{{ detail.customer.name }}</button>
-                </CustomerPeek>
-                <span v-else data-detail-customer>{{ detail.kind === 'block' ? '私约占位' : (detail.customer?.name || UNNAMED_CUSTOMER) }}</span>
-              </p>
-              <p v-if="detail.customer?.phone" class="text-meta text-muted tabular-nums">{{ detail.customer.phone }}</p>
+    <UModal v-model:open="detailOpen" title="预约详情" :ui="{ content: 'sm:max-w-[440px]' }">
+      <template #content>
+        <div class="flex min-h-0 flex-col p-7 pb-6">
+          <ListSkeleton v-if="detailLoading" :rows="4" />
+          <div v-else-if="detail" class="-mx-2 min-h-0 overflow-y-auto px-2" data-appointment-detail :data-detail-id="detail.id" :data-detail-status="detail.status">
+            <header class="flex items-baseline gap-3">
+              <h2 class="min-w-0 truncate text-title font-semibold" data-detail-customer>{{ entryTitle(detail) }}</h2>
+              <span class="ms-auto shrink-0 text-sm tabular-nums" :class="toneOf(detail) === 'late' || (serving(detail) && overText(detail)) ? 'text-error' : 'text-muted'" :data-testid="serving(detail) ? 'detail-serving' : undefined">{{ stateText(detail) }}</span>
+            </header>
+            <p v-if="detail.items.length" class="mt-3 text-base">{{ detail.items.map(item => item.duration_minutes ? `${item.name} ${item.duration_minutes} 分钟` : item.name).join('、') }}</p>
+            <p class="mt-3 flex items-center gap-2.5 text-sm tabular-nums">
+              <StaffFace :name="detail.staff.name" class="size-7 rounded-full text-xs" />{{ detail.staff.name }}，{{ rangeText(detail.starts_at, detail.ends_at) }}
+            </p>
+            <dl class="props -mx-2 mt-4">
+              <template v-if="glance?.customer.active_safety_labels.length">
+                <dt>安全提醒</dt>
+                <dd class="text-error">{{ glance.customer.active_safety_labels.map(label => [safetyLabelNames[label.kind] ?? label.kind, label.note].filter(Boolean).join('：')).join('；') }}</dd>
+              </template>
+              <template v-if="detail.customer?.phone"><dt>电话</dt><dd class="tabular-nums">{{ detail.customer.phone }}</dd></template>
+              <template v-if="glance?.last"><dt>上次到店</dt><dd>{{ [monthDay(glance.last.date), glance.last.staff, glance.last.items, glance.last.result].filter(Boolean).join('，') }}</dd></template>
+              <template v-if="glance?.formula"><dt>上次配方</dt><dd>{{ glance.formula.formula }}</dd></template>
+              <template v-if="glance?.balance"><dt>卡余额</dt><dd class="tabular-nums">{{ yuan(money(glance.balance)) }}</dd></template>
+              <template v-if="glance?.counts"><dt>次卡剩余</dt><dd class="tabular-nums">{{ glance.counts }} 次</dd></template>
+              <template v-if="glance?.customer.preferences"><dt>偏好</dt><dd class="said">{{ glance.customer.preferences }}</dd></template>
+              <template v-if="detail.note"><dt>备注</dt><dd class="said">{{ detail.note }}</dd></template>
+              <dt>预约人</dt>
+              <dd data-detail-created-by :data-actor-kind="detail.created_by.kind">{{ actorLabel(detail.created_by) }}<span class="ms-2 text-dimmed tabular-nums">{{ dateTimeText(detail.created_at) }}</span></dd>
+              <template v-if="detail.order_id">
+                <dt>收银单</dt>
+                <dd>
+                  <UButton v-if="can('order.create') && detail.order?.status === 'open'" :to="`/cashier?order=${detail.order.id}`" size="sm" color="neutral" variant="ghost" data-testid="booking-order-link">服务中，前往收银</UButton>
+                  <template v-else-if="detail.order">{{ detail.order.status === 'open' ? '服务中' : linkedOrderText(detail) }}</template>
+                  <template v-else>已关联收银单</template>
+                </dd>
+              </template>
+            </dl>
+            <UButton v-if="detail.kind === 'appointment' && detail.customer && can('customer.view')" :to="`/customers/${detail.customer.id}`" class="mt-3" size="sm" color="neutral" variant="ghost">查看档案</UButton>
+
+            <section class="mt-6">
+              <h3 class="text-sm font-medium">变更记录</h3>
+              <ol class="mt-1 divide-y divide-default">
+                <li v-for="event in detail.events" :key="event.id" class="py-2 text-meta" data-event-row :data-event-kind="event.kind">
+                  <p data-event-actor :data-actor-kind="event.actor.kind">
+                    <span class="font-medium">{{ eventLabels[event.kind] }}</span>
+                    <span class="ms-2 text-dimmed">{{ actorLabel(event.actor) }}</span><span class="ms-2 text-dimmed tabular-nums">{{ dateTimeText(event.created_at) }}</span>
+                  </p>
+                  <p v-if="event.kind === 'create' || event.from_starts_at" class="text-muted tabular-nums">
+                    <template v-if="event.from_starts_at">{{ eventRange(event) }} → </template>{{ eventToRange(event) }}
+                  </p>
+                  <p v-if="event.from_staff" class="text-muted">发型师 {{ eventStaff(event) }}</p>
+                  <p v-if="event.reason" class="text-muted">原因：{{ event.reason }}</p>
+                  <p v-if="event.note" class="said text-muted">{{ event.note }}</p>
+                </li>
+              </ol>
+            </section>
+          </div>
+          <footer v-if="detail && !detailLoading" class="mt-5 flex shrink-0 flex-wrap items-center gap-2">
+            <template v-if="detailActionable">
+              <UButton v-if="detail.kind === 'appointment'" color="neutral" variant="ghost" @click="askCancel">取消</UButton>
+              <UButton v-if="detail.kind === 'block' && detail.status === 'confirmed'" color="neutral" variant="ghost" :loading="detailSaving" @click="cancelBlock">取消占位</UButton>
+              <UButton v-if="noShowAllowed" color="neutral" variant="ghost" :loading="detailSaving" @click="markNoShow">记爽约</UButton>
+            </template>
+            <div class="ms-auto flex gap-2">
+              <UButton v-if="!detailActionable || detail.kind === 'block'" color="neutral" variant="ghost" @click="detailOpen = false">关闭</UButton>
+              <template v-else>
+                <UButton color="neutral" variant="ghost" @click="askReschedule">改约</UButton>
+                <UButton v-if="detail.status === 'pending'" :loading="detailSaving" @click="confirmAppointment">确认</UButton>
+                <UButton v-if="detail.status === 'confirmed'" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'ghost' : 'solid'" :loading="detailSaving" @click="askComplete">完成</UButton>
+                <UButton v-if="arrivalAllowed" :to="`/cashier?open=appointment&appointment=${detail.id}`" data-testid="booking-arrive">到店开单</UButton>
+              </template>
             </div>
-            <span v-if="serving(detail)" class="tag bg-tag-gray" data-testid="detail-serving">服务中</span>
-            <span v-else class="tag" :class="statusTag[detail.status]">{{ statusLabels[detail.status] }}</span>
-          </div>
-
-          <dl class="props -mx-2">
-            <dt>类型</dt>
-            <dd>{{ kindLabels[detail.kind] }}</dd>
-            <dt>时间</dt>
-            <dd class="tabular-nums">{{ rangeText(detail.starts_at, detail.ends_at) }}</dd>
-            <dt>发型师</dt>
-            <dd>{{ detail.staff.name }}</dd>
-            <template v-if="detail.items.length">
-              <dt>项目</dt>
-              <dd>{{ detail.items.map(item => item.duration_minutes ? `${item.name} ${item.duration_minutes} 分钟` : item.name).join('、') }}</dd>
-            </template>
-            <dt>预约人</dt>
-            <dd data-detail-created-by :data-actor-kind="detail.created_by.kind">{{ actorLabel(detail.created_by) }}<span class="ms-1 text-muted tabular-nums">{{ dateTimeText(detail.created_at) }}</span></dd>
-            <template v-if="detail.order_id">
-              <dt>收银单</dt>
-              <dd>
-                <NuxtLink v-if="can('order.create') && detail.order?.status === 'open'" :to="`/cashier?order=${detail.order.id}`" class="tap-area inline-flex items-center underline" data-testid="booking-order-link">服务中，前往收银</NuxtLink>
-                <template v-else-if="detail.order">{{ detail.order.status === 'open' ? '服务中' : linkedOrderText(detail) }}</template>
-                <template v-else>已关联收银单</template>
-              </dd>
-            </template>
-            <template v-if="detail.note">
-              <dt>备注</dt>
-              <dd class="said">{{ detail.note }}</dd>
-            </template>
-          </dl>
-
-          <section>
-            <h2 class="mb-1 text-sm text-muted">状态变化</h2>
-            <ol class="divide-y divide-default">
-              <li v-for="event in detail.events" :key="event.id" class="py-2 text-sm" data-event-row :data-event-kind="event.kind">
-                <p data-event-actor :data-actor-kind="event.actor.kind">
-                  <span class="font-medium">{{ eventLabels[event.kind] }}</span>
-                  <span class="text-muted"> · {{ actorLabel(event.actor) }} · </span><span class="text-muted tabular-nums">{{ dateTimeText(event.created_at) }}</span>
-                </p>
-                <p class="text-meta text-muted tabular-nums">
-                  <template v-if="event.from_starts_at">{{ eventRange(event) }} → </template>{{ eventToRange(event) }}
-                </p>
-                <p v-if="event.from_staff" class="text-meta text-muted">发型师 {{ eventStaff(event) }}</p>
-                <p v-if="event.reason" class="text-meta text-muted">原因：{{ event.reason }}</p>
-                <p v-if="event.note" class="said text-meta text-muted">{{ event.note }}</p>
-              </li>
-            </ol>
-          </section>
+          </footer>
         </div>
       </template>
-      <template v-if="detail && !detailLoading && detailActionable" #footer>
-        <div class="flex w-full flex-wrap items-center gap-2">
-          <UButton v-if="detail.kind === 'appointment'" color="error" variant="ghost" @click="askCancel">取消</UButton>
-          <UButton v-if="detail.kind === 'block' && detail.status === 'confirmed'" color="error" variant="ghost" icon="i-lucide-x" :loading="detailSaving" @click="cancelBlock">取消占位</UButton>
-          <UButton v-if="detail.kind === 'appointment' && detail.status === 'confirmed' && noShowAllowed" color="error" variant="ghost" icon="i-lucide-user-x" :loading="detailSaving" @click="markNoShow">记爽约</UButton>
-          <div class="ms-auto flex gap-2">
-            <UButton v-if="detail.kind === 'appointment'" color="neutral" variant="ghost" icon="i-lucide-calendar-clock" @click="askReschedule">改约</UButton>
-            <UButton v-if="detail.kind === 'appointment' && detail.status === 'pending'" :loading="detailSaving" @click="confirmAppointment">确认</UButton>
-            <UButton v-if="detail.kind === 'appointment' && detail.status === 'confirmed'" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'ghost' : 'solid'" icon="i-lucide-check" :loading="detailSaving" @click="askComplete">完成</UButton>
-            <UButton v-if="arrivalAllowed" :to="`/cashier?open=appointment&appointment=${detail.id}`" data-testid="booking-arrive">到店开单</UButton>
-          </div>
-        </div>
-      </template>
-    </USlideover>
+    </UModal>
 
     <FormModal v-model:open="rescheduleOpen" title="改约预约" :description="selfOnly ? formDescription(reschedule.date) : undefined" submit-label="改约" :loading="rescheduleSaving" @submit="saveReschedule">
       <UFormField label="开始日期"><DateInput v-model="reschedule.date" aria-label="改约日期" class="w-full" /></UFormField>
@@ -1240,19 +1187,12 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
   display: none;
 }
 
-.entry {
-  box-shadow: inset 5px 0 0 var(--kind, transparent), inset 0 0 0 1px var(--ui-border-accented);
-  padding-inline-start: 12px;
-}
-
-/* 上色：走过的时间是深染，剩下的是浅染。 */
-.entry-serving {
-  background: linear-gradient(to bottom, var(--kind) var(--progress), color-mix(in srgb, var(--kind) 30%, white) var(--progress));
-  box-shadow: none;
-}
-
-.entry-late {
-  background: var(--color-notice);
-  box-shadow: inset 5px 0 0 var(--kind), inset 0 0 0 1px var(--color-ink-yellow);
-}
+/* 色块的六种状态，和 BookingBoard 同一套。 */
+.settled { background: var(--color-settled); color: var(--ui-text-muted); }
+.serving { background: var(--color-serving); }
+.late { background: var(--color-late); color: var(--color-tag-red-text); }
+.booked { background: var(--color-booked); }
+.pending { background: var(--color-page); box-shadow: inset 0 0 0 1px var(--color-booked-line); }
+.gone { color: var(--ui-text-dimmed); text-decoration: line-through; }
+.hold { background: repeating-linear-gradient(135deg, var(--color-hatch) 0 5px, var(--color-row-hover) 5px 10px); color: var(--ui-text-muted); }
 </style>

@@ -48,7 +48,7 @@ test('打开这一轮的调用过程：看到工具调用，失败的标出，�
   const trace = page.getByRole('dialog', { name: '调用过程' })
   const turns = trace.getByTestId('ai-trace-turn')
   await expect(turns).toHaveCount(2)
-  await expect(turns.nth(1)).toContainText('3.2 秒 · 2 次工具')
+  await expect(turns.nth(1)).toContainText('3.2 秒，2 次工具')
   await expect(turns.nth(1).getByTestId('ai-trace-turn-failed')).toHaveText('1 次工具失败')
 
   await turns.nth(1).locator('summary').first().click()

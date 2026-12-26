@@ -51,13 +51,13 @@ function orderIdentity(order: Order) {
     `单号 ${order.id.slice(0, 8)}`,
     Number.isFinite(Date.parse(order.opened_at)) ? `${formatStamp(order.opened_at)} 开单` : '',
     staff.join('、')
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join('，')
 }
 
 const orderItems = computed(() => [
   { label: ordersLoading.value ? '加载中…' : (orders.value.length ? '选择原单' : '当日暂无已结账订单'), value: NONE, detail: '' },
   ...orders.value.map(o => ({
-    label: `${props.customerName(o.customer_id)} · ${orderItemNames(o)} · 应收 ${yuan(o.receivable)}`,
+    label: `${props.customerName(o.customer_id)}，${orderItemNames(o)}，应收 ${yuan(o.receivable)}`,
     detail: orderIdentity(o),
     value: o.id
   }))
@@ -68,7 +68,7 @@ const cards = computed(() => (refundable.value?.cards ?? []).filter(c => cents(c
 const methodItems = computed(() => (Object.keys(refundMethodLabels) as Method[])
   .filter(m => m !== 'card_principal' || cards.value.length)
   .map(value => ({ value, label: refundMethodLabels[value] })))
-const cardItems = computed(() => cards.value.map(c => ({ value: c.card_id, label: `${c.card_type_name} · 可退本金 ${yuan(c.remaining)}` })))
+const cardItems = computed(() => cards.value.map(c => ({ value: c.card_id, label: `${c.card_type_name}，可退本金 ${yuan(c.remaining)}` })))
 const picked = computed(() => orders.value.find(o => o.id === orderID.value) ?? (pinned.value?.id === orderID.value ? pinned.value : undefined))
 const total = computed(() => lines.value.reduce((sum, l) => sum + cents(l.amount), 0))
 const limit = computed(() => cents(refundable.value?.refundable ?? '0'))
@@ -241,16 +241,16 @@ async function save() {
     @submit="save"
   >
     <div class="space-y-5" data-testid="aftersale-form">
-      <div v-if="picked" class="flex items-center gap-3 rounded-card bg-side px-3 py-2" data-testid="aftersale-order-strip">
+      <div v-if="picked" class="flex items-center gap-3" data-testid="aftersale-order-strip">
         <div class="min-w-0 flex-1 wrap-anywhere">
-          <p class="text-sm">
-            <span class="font-semibold">{{ customerName(picked.customer_id) }}</span>
-            <span class="text-muted tabular-nums"> · {{ shortDate(picked.business_date) }} · 应收 {{ yuan(picked.receivable) }}</span>
+          <p class="text-base">
+            <span class="font-medium">{{ customerName(picked.customer_id) }}</span>
+            <span class="text-muted tabular-nums">，{{ shortDate(picked.business_date) }}，应收 {{ yuan(picked.receivable) }}</span>
           </p>
           <p class="text-meta text-muted tabular-nums">{{ orderIdentity(picked) }}</p>
-          <p class="text-meta text-muted tabular-nums">{{ orderItemNames(picked) }} · {{ picked.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join(' · ') }}</p>
+          <p class="text-meta text-muted tabular-nums">{{ orderItemNames(picked) }}，{{ picked.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join('，') }}</p>
         </div>
-        <UButton color="neutral" variant="ghost" icon="i-lucide-repeat" size="sm" class="text-muted hover:text-default" data-testid="aftersale-change-order" @click="changeOrder">更换原单</UButton>
+        <UButton color="neutral" variant="ghost" size="sm" data-testid="aftersale-change-order" @click="changeOrder">更换原单</UButton>
       </div>
       <div v-else class="grid gap-4 sm:grid-cols-[10rem_minmax(0,1fr)]">
         <UFormField label="原单营业日"><DateInput v-model="date" :min="minDate" :max="businessDate" class="w-full" aria-label="原单营业日" /></UFormField>
@@ -280,7 +280,7 @@ async function save() {
           <UInput v-model="line.amount" inputmode="decimal" placeholder="金额" class="w-32" :class="line.method === 'card_principal' ? '' : 'ms-auto'" aria-label="退款金额" />
           <UButton color="error" variant="ghost" icon="i-lucide-x" :aria-label="`删除第 ${i + 1} 笔`" @click="lines.splice(i, 1)" />
         </div>
-        <UButton color="neutral" variant="ghost" class="-ms-2 self-start text-muted hover:text-default" @click="addLine">添加一笔</UButton>
+        <UButton color="neutral" variant="ghost" class="self-start text-muted hover:text-default" @click="addLine">添加一笔</UButton>
       </FieldGroup>
     </div>
     <template #leading>

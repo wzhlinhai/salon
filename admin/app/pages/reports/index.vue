@@ -3,9 +3,9 @@ import type { MonthDay } from '~/components/MonthColumns.vue'
 import { moneyByKind } from '~/utils/colorDay'
 import type { MonthFigures } from '~/utils/report'
 
-// 这个月（DESIGN.md 三个景别）：一个大数，下面每天一根柱，颜色是做了什么；再用一段话说这个月怎么样、员工业绩排行，
+// 本月：一个大数，下面每天一根柱；再用一段话说这个月怎么样、员工业绩排行，
 // 最后是各张报表的子页面链接。每块只在当前员工有权限、数也取到时出现；取不到不挡进入下面的报表。
-definePageMeta({ permission: REPORT_PERMISSIONS, title: '报表', workbench: true })
+definePageMeta({ permission: REPORT_PERMISSIONS, title: '报表' })
 
 const api = useApi()
 const { can } = useMe()
@@ -148,19 +148,18 @@ onMounted(() => {
     <ListSkeleton v-else-if="!ready" :rows="4" class="mb-6" />
     <MonthColumns v-if="ready && days.length" v-model="picked" :days="days" :days-in-month="daysInMonth" :total="yuan(figures.revenue ?? 0)" :label="monthLabel" />
 
-    <div v-if="ready" class="grid gap-x-16 lg:grid-cols-2" :class="{ 'mt-10': days.length }">
-      <ReportBrief :parts="brief" class="text-lead!" />
-      <section v-if="rank.length > 1">
-        <h2 class="font-display text-lead font-extrabold">员工业绩排行</h2>
-        <ReportRank :rows="rank" class="mt-2" />
-      </section>
-    </div>
+    <ReportBrief v-if="ready" :parts="brief" plain :class="days.length && 'mt-8'" />
+
+    <section v-if="ready && rank.length > 1" class="mt-14">
+      <h2 class="text-section font-semibold">员工业绩</h2>
+      <ReportRank :rows="rank" people />
+    </section>
 
     <section v-if="visible.length">
       <h2 class="sr-only">全部报表</h2>
-      <nav class="mt-12 grid gap-x-16 gap-y-8 border-t-2 border-inverted pt-6 xl:grid-cols-3" aria-label="报表" data-testid="report-list">
+      <nav class="mt-14 grid gap-x-18 gap-y-10 lg:grid-cols-3" aria-label="报表" data-testid="report-list">
         <div v-for="group in reportGroups" :key="group.key" :data-report-group="group.key">
-          <h3 v-if="reportGroups.length > 1" class="mb-2 font-display text-lead font-extrabold">{{ group.label }}</h3>
+          <h3 v-if="reportGroups.length > 1" class="mb-2 text-lead font-semibold">{{ group.label }}</h3>
           <div class="flex flex-col">
             <PageLink
               v-for="r in group.items"

@@ -1,39 +1,31 @@
 <script setup lang="ts">
-// 看一天的页（预约、单据、日结）的大日期：日期只写这一处，点它换日子，弹出来的可以直接打，也可以在月历上点。
-// 只往外交写完整、在范围内的日子；打到一半不动页面。
-const props = defineProps<{ title: string, label: string, min?: string, max?: string }>()
+// 看一天的页（预约、单据、日结）的日期：大标题、前后一天、回到今天、日历图标。
+// 日历在图标原位展开，可以直接打，也可以在月历上点（DatePane）。
+const props = defineProps<{ title: string, label: string, min?: string, max?: string, today?: string, disabled?: boolean }>()
+const emit = defineEmits<{ today: [] }>()
 const model = defineModel<string>({ required: true })
 
-const open = ref(false)
-const draft = ref(model.value)
-watch([model, open], () => {
-  draft.value = model.value
+const heading = computed(() => {
+  const [date, ...rest] = props.title.split(' ')
+  return { date, rest: rest.join(' ') }
 })
-
 const allowed = (day: string) => isDay(day) && (!props.min || day >= props.min) && (!props.max || day <= props.max)
-
-watch(draft, (day) => {
-  if (day !== model.value && allowed(day)) model.value = day
-})
-
-function pick(day: string) {
-  model.value = day
-  open.value = false
-}
 </script>
 
 <template>
-  <h2 class="figure" :data-day="model">
-    <UPopover v-model:open="open" :content="{ align: 'start', onOpenAutoFocus: focusCalendarDay }">
-      <button type="button" class="group tap-area inline-flex min-h-8 items-center gap-1 hover:underline hover:underline-offset-4" :aria-label="`${title}，选日期`" data-testid="day-picker">
-        {{ title }}<UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-      </button>
-      <template #content>
-        <div class="p-2">
-          <DateInput v-model="draft" plain :min="min" :max="max" :aria-label="label" class="w-full px-2 pt-2" @keydown.enter="allowed(draft) && (open = false)" />
-          <DateCalendar :model-value="model" :min="min" :max="max" @pick="pick" />
-        </div>
-      </template>
-    </UPopover>
-  </h2>
+  <div class="flex items-center gap-1.5">
+    <h2 class="me-1.5 text-title font-semibold whitespace-nowrap tabular-nums" :data-day="model">{{ heading.date }}{{ ' ' }}<span class="ms-1 text-base font-normal text-dimmed">{{ heading.rest }}</span></h2>
+    <button type="button" class="round" aria-label="前一天" :disabled="disabled || !allowed(addDays(model, -1))" @click="model = addDays(model, -1)"><UIcon name="i-lucide-chevron-left" class="size-5" aria-hidden="true" /></button>
+    <button type="button" class="round" aria-label="后一天" :disabled="disabled || !allowed(addDays(model, 1))" @click="model = addDays(model, 1)"><UIcon name="i-lucide-chevron-right" class="size-5" aria-hidden="true" /></button>
+    <UButton v-if="today && model !== today" size="sm" color="neutral" variant="ghost" class="shrink-0" @click="emit('today')">今天</UButton>
+    <DatePane v-slot="{ open, toggle }" v-model="model" :label="label" :min="min" :max="max" input-class="ms-10" input-class-flipped="me-9 ms-2">
+      <button type="button" class="round" :class="open && 'relative z-41 text-default'" :aria-label="`${title}，选日期`" :aria-expanded="open" :disabled="disabled" data-testid="day-picker" @click="toggle"><UIcon name="i-lucide-calendar" class="size-5" aria-hidden="true" /></button>
+    </DatePane>
+  </div>
 </template>
+
+<style scoped>
+.round { display: grid; flex: none; width: 32px; height: 32px; min-height: 0; place-items: center; border-radius: 50%; transition: background-color 0.15s; }
+.round:hover:not(:disabled) { background: var(--color-fill); }
+.round:disabled { color: var(--ui-text-dimmed); opacity: 0.5; }
+</style>

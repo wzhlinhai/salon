@@ -18,12 +18,13 @@ const shown = computed(() => {
 
 <template>
   <div v-if="total > 0" data-testid="report-mix">
-    <div class="mb-2 flex h-2.5 gap-0.5 overflow-hidden rounded-md" aria-hidden="true">
-      <i v-for="(p, i) in shown" :key="i" :style="{ flexGrow: p.value, background: p.color }" />
+    <div class="mt-3 flex h-14 gap-0.75" aria-hidden="true">
+      <i v-for="(p, i) in shown" :key="i" class="min-w-1 rounded-tick" :style="{ flex: `${p.value} 1 0`, background: p.color }" />
     </div>
-    <ul class="flex flex-wrap gap-x-4 gap-y-1 text-meta text-muted">
-      <li v-for="(p, i) in shown" :key="i" class="flex items-center gap-2">
-        <i class="size-2 shrink-0 rounded-full" :style="{ background: p.color }" aria-hidden="true" />{{ p.label }}<span class="text-default tabular-nums">{{ p.pct }}%</span>
+    <ul class="mt-4 flex flex-wrap gap-x-8 gap-y-3 tabular-nums">
+      <li v-for="(p, i) in shown" :key="i">
+        <span class="flex items-center gap-1.5 text-meta text-muted"><i class="size-2 rounded-tick" :style="{ background: p.color }" aria-hidden="true" />{{ p.label }}</span>
+        <b class="block text-base font-medium">{{ p.pct }}%</b>
       </li>
     </ul>
   </div>

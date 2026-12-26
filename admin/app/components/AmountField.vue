@@ -22,7 +22,7 @@ defineProps<{ label: string, presets?: { label: string, value: string }[] }>()
         v-for="preset in presets"
         :key="preset.label"
         type="button"
-        class="min-h-7 rounded-md px-3 text-sm hover:bg-hover"
+        class="min-h-7 rounded-full px-3 text-sm hover:bg-hover"
         :class="model === preset.value ? 'bg-picked font-medium text-picked-text' : 'bg-side text-default'"
         :aria-pressed="model === preset.value"
         @click="model = preset.value"

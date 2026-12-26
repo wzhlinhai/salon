@@ -50,7 +50,7 @@ const summary = computed(() => {
   if (!total.value) return '今日暂无结账'
   // total 含撤掉的单，所以这里说「张单」不说「结了」。
   if (total.value > orders.value.length) return `今日 ${total.value} 单`
-  return `今日已结 ${paid.length} 单 · ${yuan(money(paid.reduce((sum, order) => sum + cents(order.net), 0)))}`
+  return `今日已结 ${paid.length} 单，${yuan(money(paid.reduce((sum, order) => sum + cents(order.net), 0)))}`
 })
 onMounted(load)
 
@@ -63,21 +63,19 @@ async function onVoided(order: Order) {
 <template>
   <section data-testid="settled-orders">
     <!-- 收成一行：结了几单、收了多少；点开才列明细，撤单、改做的人、收款记录都在明细里。 -->
-    <div class="-mx-2">
-      <button
-        type="button"
-        class="flex min-h-9 w-full items-center gap-2 rounded-md px-2 text-left text-sm text-muted hover:bg-hover"
-        :aria-expanded="expanded"
-        aria-controls="settled-list"
-        data-testid="settled-toggle"
-        @click="expanded = !expanded"
-      >
-        <span class="tabular-nums">{{ summary }}</span>
-        <UIcon name="i-lucide-chevron-right" class="ms-auto size-4 transition-transform" :class="expanded && 'rotate-90'" aria-hidden="true" />
-      </button>
-    </div>
-    <div v-show="expanded" id="settled-list" class="mt-1 border-y border-default">
-      <ListView :loading="loading" :error="loadError" :empty="!orders.length" :rows="3" error-title="今日已结订单加载失败" empty-class="px-3" empty-title="今日暂无已结账订单" @retry="load()">
+    <button
+      type="button"
+      class="inline-flex min-h-8 items-center gap-1 text-sm text-muted hover:text-default"
+      :aria-expanded="expanded"
+      aria-controls="settled-list"
+      data-testid="settled-toggle"
+      @click="expanded = !expanded"
+    >
+      <span class="tabular-nums">{{ summary }}</span>
+      <UIcon name="i-lucide-chevron-down" class="size-4" :class="expanded && 'rotate-180'" aria-hidden="true" />
+    </button>
+    <div v-show="expanded" id="settled-list" class="mt-2">
+      <ListView :loading="loading" :error="loadError" :empty="!orders.length" :rows="3" error-title="今日已结订单加载失败" empty-title="今日暂无已结账订单" @retry="load()">
         <SettledOrders
           :orders="orders"
           :customer-name="customerName"
@@ -87,9 +85,9 @@ async function onVoided(order: Order) {
           @voided="onVoided"
         />
       </ListView>
-      <p class="flex items-center gap-2 border-t border-default px-3 py-2 text-meta text-muted">
+      <p class="flex items-center gap-2 pt-3 text-meta text-muted">
         <span v-if="total > orders.length">只显示最近 {{ orders.length }} 张</span>
-        <NuxtLink to="/orders" class="tap-area ms-auto inline-flex items-center underline-offset-2 hover:text-default hover:underline">看全部单据</NuxtLink>
+        <UButton to="/orders" size="sm" color="neutral" variant="ghost">全部单据</UButton>
       </p>
     </div>
   </section>

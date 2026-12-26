@@ -115,7 +115,7 @@ test('收银台选着一张单时 AI 改了单：这张没变不动已填的收�
   // AI 把这张单结掉了：挂单列表里没有它，右栏回到空白小票。
   await checkoutOrder(token, order.id, cash('120.00'))
   await sayToAi(page, '这张单现金结了')
-  await expect(page.getByTestId('blank-receipt')).toBeVisible()
+  await expect(page.getByTestId('order-receipt')).toHaveCount(0)
   await expect(page.locator(`[data-order-id="${order.id}"]`)).toHaveCount(0)
 })
 

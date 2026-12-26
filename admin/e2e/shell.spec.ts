@@ -2,9 +2,9 @@ import { expect, test, type Locator } from '@playwright/test'
 import { navItems } from '../app/utils/nav'
 import { getBusinessDate, ownerToken } from './fixtures/seed'
 import { loginOwner } from './fixtures/ui'
-import { hire, login, openArea } from './helpers'
+import { hire, login, openNav } from './helpers'
 
-test('顶条列出当前区域的几页，底栏切区域；搜索图标不靠 Iconify 也画得出', async ({ page }) => {
+test('侧栏常驻每天用的几页，其余收在「更多」里原位展开并记住；搜索图标不靠 Iconify 也画得出', async ({ page }) => {
   const iconifyRequests: string[] = []
   page.on('request', (request) => {
     if (/iconify/.test(new URL(request.url()).hostname)) iconifyRequests.push(request.url())
@@ -12,35 +12,34 @@ test('顶条列出当前区域的几页，底栏切区域；搜索图标不靠 I
   await page.setViewportSize({ width: 1024, height: 768 })
   await loginOwner(page)
 
-  const strip = page.getByTestId('page-nav')
-  await expect(strip.getByRole('link')).toHaveText(['今天', '收银', '预约', '轮牌', '单据'])
-  await expect(strip.locator('[aria-current="page"]')).toHaveText('今天')
-  await openArea(page, '生意')
-  await expect(page).toHaveURL(/\/reports$/)
-  await expect(strip.locator('[aria-current="page"]')).toHaveText('报表')
-  await strip.getByRole('link', { name: '日结', exact: true }).click()
+  const nav = page.getByTestId('side-nav')
+  const labels = nav.locator('[data-nav-label]')
+  const daily = ['今天', '收银', '预约', '轮牌', '单据', '顾客', '报表']
+  await expect(labels).toHaveText(daily)
+  await expect(nav.locator('[aria-current="page"]')).toHaveText('今天')
+  await nav.getByRole('button', { name: '更多', exact: true }).click()
+  await expect(labels).toHaveText([...daily, '日结', '售后', '团购对账', '考勤', '工资表', '门店规则'])
+  await nav.getByRole('link', { name: '日结', exact: true }).click()
   await expect(page).toHaveURL(/\/closing$/)
-  await expect(page.getByTestId('area-nav').locator('[aria-current="true"]')).toHaveText('生意')
-  // 底栏的区域和顶条的第一页不同名：回到店面，落在「今天」那页。
-  await openArea(page, '店面')
-  await expect(page).toHaveURL('/')
-  await expect(strip.locator('[aria-current="page"]')).toHaveText('今天')
+  await expect(nav.locator('[aria-current="page"]')).toHaveText('日结')
+  // 展开着刷新还是展开；收起后只多留当前这一页。
+  await page.reload()
+  await nav.getByRole('button', { name: '收起', exact: true }).click()
+  await expect(labels).toHaveText([...daily, '日结'])
 
   const search = page.getByRole('button', { name: '搜索', exact: true })
   // 图标没打包进来时按钮还在，但里面是空的。
   await expect(search.locator('svg > *')).not.toHaveCount(0)
-  // 正文铺满整屏，左边没有别的东西。
-  expect((await page.getByTestId('page-scroll').boundingBox())!.x).toBe(0)
   await search.click()
   await expect(page.getByRole('dialog', { name: '搜索', exact: true })).toBeVisible()
   expect(iconifyRequests).toEqual([])
 })
 
-test('规则目录把偶尔改一次的页面列全，每项说明管什么，点了就到', async ({ page }) => {
+test('规则目录把偶尔改一次的页面列全，点了就到', async ({ page }) => {
   await loginOwner(page)
-  await openArea(page, '规则')
+  await openNav(page, '门店规则')
   await expect(page).toHaveURL(/\/rules$/)
-  // 正文就是这份单子，顶条不再列一遍；顾客区只有一页，也不列。
+  // 正文就是这份单子，上面不再列一遍。
   await expect(page.getByTestId('page-nav')).toHaveCount(0)
   const main = page.getByRole('main')
   for (const item of navItems.filter(row => row.area === '规则')) {
@@ -127,78 +126,39 @@ test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ pa
   expect(await page.evaluate(() => localStorage.getItem('salon_token'))).toBeNull()
 })
 
-test('页面骨架：后台页顶上一行标题，工作台页不放大标题；宽度只有铺满、表格、窄栏三档，同一档右边缘一样', async ({ page }) => {
+test('页面骨架：每页顶上一行标题，左边缘和今天页的日期对齐，换页时正文宽度不变', async ({ page }) => {
   // 要把导航里每一页都打开一遍，开发服务器上第一次编译慢，默认的 60 秒不够。
   test.setTimeout(150_000)
   await page.setViewportSize({ width: 1366, height: 900 })
   await loginOwner(page)
   await expect(page.getByTestId('page-header')).toBeHidden()
   const main = page.locator('#main')
+  const left = (heading: Locator) => heading.evaluate(element => Math.round(element.getBoundingClientRect().left))
   const right = () => main.evaluate(element => Math.round(element.getBoundingClientRect().right))
-  // 今天是铺满的画面，但第一行字的左边缘和其他页的标题对齐。
-  const homeLeft = await page.getByTestId('home-greeting').evaluate(element => Math.round(element.getBoundingClientRect().left))
+  const homeLeft = await left(page.getByTestId('home-greeting'))
   const homeRight = await right()
 
-  await page.goto('/staff')
-  const header = page.getByTestId('page-header')
-  await expect(header.getByRole('heading', { level: 1, name: '员工', exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
-  // 页面不铺说明小字；统计口径只有报表页有，收在标题旁的图标里。
-  await expect(page.getByTestId('page-basis')).toHaveCount(0)
-  expect(await header.getByRole('heading', { level: 1 }).evaluate(element => Math.round(element.getBoundingClientRect().left))).toBe(homeLeft)
-
-  await page.goto('/inbox')
-  await expect(header.getByRole('heading', { level: 1, name: '待处理', exact: true })).toBeVisible()
-  const narrow = await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)
-  expect(narrow).toBeLessThanOrEqual(864)
-  const narrowRight = await right()
-  // 门店设置左边分组目录、右边一组，铺满。
-  await page.goto('/settings')
-  await expect(header.getByRole('heading', { level: 1, name: '门店设置', exact: true })).toBeVisible()
-  const fullRight = await right()
-  expect(homeRight).toBe(fullRight)
   await page.goto('/reports/business')
   await page.getByTestId('page-basis').click()
   await expect(page.getByTestId('page-basis-text')).toHaveText('实收不含办卡充值；撤单在撤单当日冲回。')
-  // 表格页比窄栏宽、不铺满：行再长眼睛就要跨很远才对得上。
-  await page.goto('/closing')
-  await expect(main).toBeVisible()
-  const tableRight = await right()
-  expect(tableRight).toBeGreaterThan(narrowRight)
-  expect(tableRight).toBeLessThan(fullRight)
-  // 同一档的页面右边缘一样。
-  const edges: [number, string[]][] = [
-    [fullRight, ['/cashier', '/bookings', '/rotation', '/customers']],
-    [tableRight, ['/reports/business', '/payroll', '/roles']],
-    [narrowRight, ['/staff', '/items']]
-  ]
-  for (const [edge, pages] of edges) {
-    for (const to of pages) {
-      await page.goto(to)
-      await expect(main).toBeVisible()
-      expect(await right(), to).toBe(edge)
-    }
-  }
 
-  // 导航里每一页（今天除外）都有标题；后台页看得见。
-  // 工作台页（收银、预约、轮牌、报表）站着用：大标题只留给读屏，顶条已经写了是哪页（设计审查 P2-19）。
   // 日结、工资表打开在某一天、某个月时标题带上日子（「11 月 24 日日结」「11 月工资」），
-  // 打开哪天看库里有没有没结的日子、有没有算过的月份，所以这两页两种写法都认。
+  // 打开哪天看库里有没有没结的日子、有没有算过的月份，所以这两页两种写法都认。预约页的标题就是日期。
   const dataTitles: Record<string, RegExp> = {
     '/closing': /^(日结|\d{1,2} 月 \d{1,2} 日日结)$/,
     '/payroll': /^(工资表|\d{1,2} 月工资)$/
   }
-  const workbench = new Set(['/cashier', '/bookings', '/rotation', '/reports'])
   const pages = [{ label: '待处理', to: '/inbox' }, ...navItems.filter(n => n.to !== '/')]
   for (const item of pages) {
     await page.goto(item.to)
     const heading = page.getByRole('heading', { level: 1, name: dataTitles[item.to] ?? item.label, exact: true })
-    await expect(heading).toHaveCount(1)
-    if (workbench.has(item.to)) {
-      expect(await heading.evaluate(h => h.getBoundingClientRect().height), item.to).toBeLessThanOrEqual(1)
-      continue
-    }
-    await expect(heading).toBeVisible()
+    await expect(heading, item.to).toHaveCount(1)
+    expect(await right(), item.to).toBe(homeRight)
+    if (item.to === '/bookings') continue
+    await expect(heading, item.to).toBeVisible()
+    expect(await left(heading), item.to).toBe(homeLeft)
+    // 页面不铺说明小字；统计口径只有报表页有，收在标题旁的图标里。
+    await expect(page.getByTestId('page-basis'), item.to).toHaveCount(0)
   }
 })
 
@@ -226,12 +186,11 @@ test('问 AI 各种宽度都在底栏、不压正文，关闭后焦点回来；�
   await page.setViewportSize({ width: 1024, height: 768 })
   await expect(fab).toBeVisible()
   const desktop = (await fab.boundingBox())!
-  expect(desktop.x).toBeLessThan(48)
   expect(desktop.y).toBeGreaterThanOrEqual(bottomOf((await page.getByTestId('page-scroll').boundingBox())!))
   await expect(page.getByTestId('say-input')).toBeVisible()
-  // 键盘走到输入框要看得见焦点框。
+  // 键盘走到输入框要看得见焦点框，画在整条胶囊上。
   await page.getByTestId('say-input').focus()
-  await expect(page.getByTestId('say-input')).toHaveCSS('outline-style', 'solid')
+  await expect(page.getByTestId('say-form')).toHaveCSS('outline-style', 'solid')
 
   await page.setViewportSize({ width: 1366, height: 900 })
   await expect(fab).toBeVisible()

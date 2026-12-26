@@ -80,11 +80,10 @@ const chart = computed(() => {
 <template>
   <ListSkeleton v-if="loading && request" :rows="2" />
   <section v-else-if="report && reportBody" class="space-y-2 border-t border-default pt-3" data-testid="ai-result-card" data-kind="report">
-    <p class="text-xs text-muted">营业报表 · {{ periodText(reportBody) }}</p>
+    <p class="text-xs text-muted">营业报表，{{ periodText(reportBody) }}</p>
     <p class="text-sm text-highlighted tabular-nums">
       实收 <span class="font-semibold" data-testid="ai-card-service-revenue">{{ yuan(report.totals.service_revenue) }}</span>
-      <template v-if="Number(report.totals.sales_revenue)">，办卡充值 {{ yuan(report.totals.sales_revenue) }}</template>
-      ，客数 {{ formatGuest(report.totals.guest_total) }} 位，结账 {{ report.totals.checkout_count }} 单
+      <template v-if="Number(report.totals.sales_revenue)">，办卡充值 {{ yuan(report.totals.sales_revenue) }}</template>，客数 {{ formatGuest(report.totals.guest_total) }} 位，结账 {{ report.totals.checkout_count }} 单
     </p>
     <ReportChart v-if="chart" :label="`${periodText(reportBody)} 的实收和办卡充值走势`" :categories="chart.categories" :series="chart.series" />
     <NuxtLink :to="businessReportLink(reportBody)" class="tap-area inline-flex items-center text-sm hover:underline">打开营业报表<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
@@ -93,10 +92,10 @@ const chart = computed(() => {
     <div class="min-w-0">
       <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
       <p class="truncate text-meta text-muted tabular-nums">
-        {{ [glance.customer.phone, glance.balance ? `储值卡余 ${yuan(money(glance.balance))}` : '', glance.counts ? `次卡剩 ${glance.counts} 次` : ''].filter(Boolean).join(' · ') || '未留手机号' }}
+        {{ [glance.customer.phone, glance.balance ? `储值卡余 ${yuan(money(glance.balance))}` : '', glance.counts ? `次卡剩 ${glance.counts} 次` : ''].filter(Boolean).join('，') || '未留手机号' }}
       </p>
     </div>
-    <p v-if="glance.last" class="text-muted">上次 · {{ monthDay(glance.last.date) }}<template v-if="glance.last.staff"> · {{ glance.last.staff }}</template> · {{ glance.last.items }}</p>
+    <p v-if="glance.last" class="text-muted">上次，{{ monthDay(glance.last.date) }}<template v-if="glance.last.staff">，{{ glance.last.staff }}</template>，{{ glance.last.items }}</p>
     <p v-else class="text-muted">新客</p>
     <NuxtLink :to="`/customers/${glance.customer.id}`" class="tap-area inline-flex items-center hover:underline">查看档案<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
   </section>

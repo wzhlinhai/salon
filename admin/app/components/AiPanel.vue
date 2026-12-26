@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import { MAX_MESSAGE } from '~/composables/useAiChat'
 import { fieldQuestion } from '~/utils/fillCard'
 import { isImeKey } from '~/utils/ime'
 import { contextualStarters, type QuickStarter } from '~/utils/pageContext'
@@ -242,7 +241,7 @@ watch(sending, (now, prev) => {
           <ListSkeleton v-if="loadingConversation" :rows="3" />
           <!-- 全屏时形象和大标题居中，挨着下面的输入卡。 -->
           <div v-else-if="centered" class="flex flex-1 flex-col items-center justify-end gap-6 pb-4 text-center">
-            <span class="grid size-20 place-items-center rounded-full bg-white shadow-lift"><AiMark class="size-14" /></span>
+            <span class="grid size-20 place-items-center rounded-full bg-fill"><AiMark class="size-14" /></span>
             <div class="space-y-2">
               <p class="text-title font-semibold text-highlighted">门店 AI 助手</p>
               <p class="text-sm text-muted text-balance">{{ intro }}</p>
@@ -250,7 +249,7 @@ watch(sending, (now, prev) => {
           </div>
           <!-- 侧栏还没说话时，形象和一句招呼落在底部，挨着输入框。 -->
           <div v-else-if="!entries.length" class="flex flex-1 flex-col justify-end gap-3 pb-2">
-            <span class="grid size-16 place-items-center rounded-full bg-white shadow-lift"><AiMark class="size-11" /></span>
+            <span class="grid size-16 place-items-center rounded-full bg-fill"><AiMark class="size-11" /></span>
             <p class="text-base font-semibold text-highlighted">门店 AI 助手</p>
             <p class="text-sm text-muted text-balance">{{ intro }}</p>
             <!-- 正在改一张草稿时不列：这时发的话都算在改那张草稿上。 -->
@@ -370,9 +369,9 @@ watch(sending, (now, prev) => {
           <UIcon :name="starter.icon" class="size-3.5 shrink-0" aria-hidden="true" />
           <span class="text-pretty">{{ starter.hint }}</span>
         </p>
-        <!-- 输入卡：一张平放的纸，字写在上面，圆形的发送按钮在右下角，没写字时是浅灰的。 -->
+        <!-- 输入卡：和页面底部那条输入框同一种样子，圆形的发送按钮在右下角。 -->
         <!-- one-input-exempt: 外面这张纸才是输入框，里面的多行输入不再画底 -->
-        <div class="rounded-card bg-default shadow-paper transition-shadow focus-within:shadow-lift" data-testid="ai-composer">
+        <div class="rounded-sheet bg-default shadow-dock" data-testid="ai-composer">
           <UTextarea
             ref="input"
             v-model="text"
@@ -391,11 +390,10 @@ watch(sending, (now, prev) => {
           <div class="flex justify-end px-2 pb-2">
             <UButton
               color="neutral"
-              :variant="text.trim() ? 'solid' : 'ghost'"
-              size="sm"
+              variant="solid"
+              size="md"
               icon="i-lucide-arrow-up"
               aria-label="发送"
-              class="rounded-full"
               :loading="busy"
               :disabled="!text.trim()"
               data-testid="ai-send"

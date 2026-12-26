@@ -90,8 +90,8 @@ describe('servingText', () => {
     expect(servingText('阿杰', ends)).toBe('阿杰 预计 15:50 完成')
   })
   it('走钟时写还要多久、超出几分钟，正好到点不写', () => {
-    expect(servingText('阿杰', ends, Date.parse('2026-12-12T07:00:00Z'))).toBe('阿杰 预计 15:50 完成 · 剩余 50 分钟')
-    expect(servingText('阿杰', ends, Date.parse('2026-12-12T08:00:30Z'))).toBe('阿杰 预计 15:50 完成 · 超时 10 分钟')
+    expect(servingText('阿杰', ends, Date.parse('2026-12-12T07:00:00Z'))).toBe('阿杰 预计 15:50 完成，剩余 50 分钟')
+    expect(servingText('阿杰', ends, Date.parse('2026-12-12T08:00:30Z'))).toBe('阿杰 预计 15:50 完成，超时 10 分钟')
     expect(servingText('', ends, Date.parse('2026-12-12T07:50:20Z'))).toBe('预计 15:50 完成')
   })
 })

@@ -1,9 +1,9 @@
 <script setup lang="ts">
-import type { DropdownMenuItem } from '@nuxt/ui'
+import type { MoreAction } from '~/components/MoreMenu.vue'
 import type { components } from '~/utils/api'
 import { isImeKey } from '~/utils/ime'
 
-definePageMeta({ permission: 'queue.view', title: '轮牌', workbench: true })
+definePageMeta({ permission: 'queue.view', title: '轮牌' })
 
 type Queue = components['schemas']['Queue']
 type Rotation = components['schemas']['Rotation']
@@ -281,20 +281,20 @@ async function submitMove() {
   if (ok) moveOpen.value = false
 }
 
-function rowActions(t: Turn): DropdownMenuItem[][] {
-  const items: DropdownMenuItem[] = []
+function rowActions(t: Turn): MoreAction[] {
+  // 撤销是补救用的，不和「点客」并排。
+  if (t.status === 'serving') return [{ label: '撤销接客', run: () => release(t) }]
+  const items: MoreAction[] = []
   if (t.status === 'waiting') {
     items.push(
-      { label: '跳过…', icon: 'i-lucide-skip-forward', onSelect: () => askSkip(t) },
-      { label: '临时休息…', icon: 'i-lucide-coffee', onSelect: () => askRest(t) },
-      { label: '盖牌', icon: 'i-lucide-eye-off', onSelect: () => cover(t) },
-      { label: '调整顺序…', icon: 'i-lucide-arrow-up-down', onSelect: () => askMove(t) }
+      { label: '跳过', run: () => askSkip(t) },
+      { label: '临时休息', run: () => askRest(t) },
+      { label: '盖牌', run: () => cover(t) },
+      { label: '调整顺序', run: () => askMove(t) }
     )
   }
-  // 撤销是补救用的，不和「点客」并排：窄卡片里两个放不下。
-  if (t.status === 'serving') items.push({ label: '撤销接客', icon: 'i-lucide-undo-2', onSelect: () => release(t) })
-  else items.push({ label: '离岗', icon: 'i-lucide-log-out', onSelect: () => leave(t) })
-  return [items]
+  items.push({ label: '离岗', run: () => leave(t) })
+  return items
 }
 
 // ---- 今日记录 ----
@@ -380,7 +380,7 @@ const tally = computed(() => {
 function tallyText(staffId: string) {
   const row = tally.value[staffId]
   if (!row) return '今日未接客'
-  return [`今天 ${row.round + row.designated} 位`, row.round && `轮 ${row.round}`, row.designated && `点 ${row.designated}`].filter(Boolean).join(' · ')
+  return [`今天 ${row.round + row.designated} 位`, row.round && `轮 ${row.round}`, row.designated && `点 ${row.designated}`].filter(Boolean).join('，')
 }
 
 const canOrders = computed(() => can('order.create'))
@@ -421,7 +421,7 @@ function customerOf(order: Order | null) {
 function roundText(r: Round) {
   const order = orderOf(r.orderId)
   const name = customerOf(order)
-  return { who: name ? `接 ${name}` : '接客', name, items: order ? orderItemNames(order).replaceAll('、', ' · ') : '' }
+  return { who: name ? `接 ${name}` : '接客', name, items: order ? orderItemNames(order) : '' }
 }
 
 // 认得出的顾客点名字弹小卡片；未识别顾客没有档案可看。
@@ -435,7 +435,7 @@ function doingText(t: Turn) {
   if (t.status === 'serving') {
     const last = rounds.value.find(r => r.staff.id === t.staff.id)
     const name = customerOf(orderOf(last?.orderId ?? null))
-    return [name ? `做${name}` : '服务中', t.serving_designated && '点客', t.serving_extra && `另有 ${t.serving_extra} 位点客`].filter(Boolean).join(' · ')
+    return [name ? `做${name}` : '服务中', t.serving_designated && '点客', t.serving_extra && `另有 ${t.serving_extra} 位点客`].filter(Boolean).join('，')
   }
   if (t.status === 'resting') return `休息到 ${formatAttendanceTime(t.rest_until)}`
   if (t.status === 'covered') return '盖牌'
@@ -530,27 +530,25 @@ async function setActive(q: Queue, active: boolean) {
   )
 }
 
-const settingsMenu = computed<DropdownMenuItem[][]>(() => {
+const settingsMenu = computed<MoreAction[]>(() => {
   const current = queue.value
-  const groups: DropdownMenuItem[][] = []
-  if (current) {
-    groups.push([
-      { label: '成员和顺序…', icon: 'i-lucide-users', onSelect: () => members.value?.start(current) },
-      { label: '改名…', icon: 'i-lucide-pencil', onSelect: () => askName(current) },
-      { label: '停用队列…', icon: 'i-lucide-archive', color: 'error', onSelect: () => {
-        deactivateOpen.value = true
-      } }
-    ])
-  }
-  groups.push([
-    { label: '新建队列…', icon: 'i-lucide-list-ordered', onSelect: () => askName(null) },
-    ...inactiveQueues.value.map(q => ({ label: `启用「${q.name}」`, icon: 'i-lucide-archive-restore', onSelect: () => setActive(q, true) }))
-  ])
-  groups.push([
-    ...(halfByItem.value ? [{ label: '记半轮的项目…', icon: 'i-lucide-scissors', onSelect: () => halfItems.value?.start() }] : []),
-    { label: '轮牌规则（门店设置）', icon: 'i-lucide-settings', to: '/settings' }
-  ])
-  return groups
+  return [
+    ...(current
+      ? [
+          { label: '成员和顺序', run: () => members.value?.start(current) },
+          { label: '改名', run: () => askName(current) }
+        ]
+      : []),
+    { label: '新建队列', run: () => askName(null) },
+    ...inactiveQueues.value.map(q => ({ label: `启用「${q.name}」`, run: () => void setActive(q, true) })),
+    ...(halfByItem.value ? [{ label: '记半轮的项目', run: () => halfItems.value?.start() }] : []),
+    { label: '轮牌规则', run: () => void navigateTo('/settings') },
+    ...(current
+      ? [{ label: '停用队列', danger: true, run: () => {
+          deactivateOpen.value = true
+        } }]
+      : [])
+  ]
 })
 
 function onMembersSaved() {
@@ -559,8 +557,9 @@ function onMembersSaved() {
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div v-if="activeQueues.length > 1 || rulesText || canOperate" class="flex flex-wrap items-center gap-3">
+  <div>
+    <PageActions v-if="canOperate"><MoreMenu :items="settingsMenu" label="更多" aria-label="队列设置" /></PageActions>
+    <div v-if="activeQueues.length > 1 || rulesText" class="flex flex-wrap items-center justify-between gap-x-6 gap-y-1">
       <ViewTabs
         v-if="activeQueues.length > 1"
         :model-value="queueId"
@@ -568,122 +567,99 @@ function onMembersSaved() {
         label="轮牌队列"
         @update:model-value="pickQueue"
       />
-      <p v-if="rulesText" class="text-meta text-muted">轮牌规则：{{ rulesText }}。</p>
-      <UDropdownMenu v-if="canOperate" :items="settingsMenu" :content="{ align: 'end' }">
-        <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="ms-auto" aria-label="队列设置" />
-      </UDropdownMenu>
+      <p v-if="rulesText" class="text-meta text-muted">{{ rulesText }}</p>
     </div>
 
     <ListView :loading="!queuesLoaded" :error="queuesError" :empty="!activeQueues.length" error-title="轮牌加载失败" empty-title="暂无轮牌队列" @retry="loadQueues()">
       <template #empty-action>
         <UButton v-if="canOperate" @click="askName(null)">新建队列</UButton>
       </template>
-      <!-- empty-state-exempt: 轮到谁那一栏的状态句，下一句告诉前台怎么办 -->
-      <p v-if="rotation && !waiting.length" class="text-sm text-muted">{{ onDuty.length ? '暂无等待员工' : '暂无到岗员工' }}</p>
-      <p v-else-if="rotation && !nextUp" class="text-sm text-muted" data-testid="all-booked">等待员工均有预约，仅可接点客</p>
-
       <ListSkeleton v-if="rotationLoading && !rotation" />
 
       <template v-else-if="rotation">
-        <!-- 一排椅子：按轮牌顺序，轮到的描墨边；没到岗的排在后面，淡一层。 -->
-        <div class="chairs">
-          <ol v-if="onDuty.length" class="contents" role="list" data-testid="on-duty">
-            <li
-              v-for="(t, i) in onDuty"
-              :key="t.staff.id"
-              class="chair"
-              :class="t === nextUp && 'chair-next'"
-              :data-staff="t.staff.name"
-              :data-status="t.status"
-            >
-              <div class="flex h-7 items-center justify-between gap-2">
-                <p class="text-meta text-muted">第 {{ i + 1 }} 位<template v-if="t === nextUp"> · 轮到</template></p>
-                <UDropdownMenu v-if="canOperate && rowActions(t)[0]!.length" :items="rowActions(t)" :content="{ align: 'end' }">
-                  <UButton
-                    size="sm"
-                    color="neutral"
-                    variant="ghost"
-                    icon="i-lucide-ellipsis"
-                    class="-me-2"
-                    :aria-label="`${t.staff.name} 的操作`"
-                    :disabled="busy"
-                  />
-                </UDropdownMenu>
-              </div>
-              <div class="mt-2 min-w-0">
-                <p class="truncate text-base font-semibold" :title="t.staff.name" :data-testid="t === nextUp ? 'next-up' : undefined">{{ who(t.staff) }}</p>
-                <p class="truncate text-meta text-muted tabular-nums">{{ tallyText(t.staff.id) }}</p>
-              </div>
-              <p class="mt-3 text-sm" :class="t.status === 'serving' ? 'text-default' : 'text-muted'">
-                <StaffStatusLabel v-if="chairStatus(t)" :status="chairStatus(t)" /><template v-else>{{ doingText(t) }}</template><span v-if="t.half_pending" class="text-muted"> · 已记半轮</span>
-              </p>
-              <div v-if="canOperate" class="mt-auto flex items-center gap-2 pt-4">
-                <template v-if="t === nextUp">
-                  <UButton size="lg" class="flex-1 justify-center whitespace-nowrap" :disabled="busy" data-testid="assign-next" @click="assignNext">接散客</UButton>
-                  <UButton size="lg" color="neutral" variant="ghost" icon="i-lucide-skip-forward" class="whitespace-nowrap" :disabled="busy" @click="askSkip(t)">跳过…</UButton>
-                </template>
-                <UButton v-else-if="t.status === 'waiting' || t.status === 'serving'" color="neutral" variant="ghost" icon="i-lucide-user-check" :disabled="busy" @click="designate(t)">点客</UButton>
-                <UButton v-else-if="t.status === 'resting'" color="neutral" variant="ghost" icon="i-lucide-play" :disabled="busy" @click="endRest(t)">结束休息</UButton>
-                <UButton v-else-if="t.status === 'covered'" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" :disabled="busy" @click="uncover(t)">取消盖牌</UButton>
-              </div>
-            </li>
-          </ol>
-          <ul v-if="offDuty.length" class="contents" role="list" data-testid="off-duty">
-            <li v-for="s in offDuty" :key="s.id" class="chair chair-off" :data-staff="s.name">
-              <p class="flex h-7 items-center text-meta text-muted">未上牌</p>
-              <div class="mt-2 min-w-0">
-                <p class="truncate text-base font-semibold text-muted" :title="s.name">{{ who(s) }}</p>
-                <p class="text-meta text-muted">未到岗</p>
-              </div>
-              <div v-if="canOperate" class="mt-auto pt-4">
-                <UButton color="neutral" variant="ghost" icon="i-lucide-log-in" :disabled="busy" @click="join(s)">到岗</UButton>
-              </div>
+        <!-- 照片墙：按轮牌顺序排开，轮到的那位状态加粗、带主按钮；没到岗的另列在下面。 -->
+        <ol v-if="onDuty.length" class="wall mt-6" role="list" data-testid="on-duty">
+          <li
+            v-for="(t, i) in onDuty"
+            :key="t.staff.id"
+            class="flex min-w-0 flex-col"
+            :data-staff="t.staff.name"
+            :data-status="t.status"
+          >
+            <div class="relative">
+              <StaffFace :name="t.staff.name" class="aspect-4/5 w-full rounded-photo text-item" :class="['resting', 'covered'].includes(t.status) && 'opacity-60'" />
+              <b class="absolute bottom-2.5 left-2.5 text-base font-semibold tabular-nums">{{ i + 1 }}</b>
+              <MoreMenu v-if="canOperate" class="absolute! end-2 top-2" :items="rowActions(t)" :aria-label="`${t.staff.name} 的操作`" :disabled="busy" />
+            </div>
+            <p class="mt-2.5 truncate text-base font-medium" :title="t.staff.name" :data-testid="t === nextUp ? 'next-up' : undefined">{{ who(t.staff) }}</p>
+            <p class="text-meta" :class="t.status === 'serving' ? 'text-default' : 'text-muted'">
+              <StaffStatusLabel v-if="chairStatus(t)" :status="chairStatus(t)" /><template v-else>{{ doingText(t) }}</template><span v-if="t.half_pending" class="text-muted">，已记半轮</span>
+            </p>
+            <p class="truncate text-meta text-dimmed tabular-nums">{{ tallyText(t.staff.id) }}</p>
+            <div v-if="canOperate" class="mt-auto flex flex-wrap items-center gap-2 pt-3">
+              <template v-if="t === nextUp">
+                <UButton :disabled="busy" data-testid="assign-next" @click="assignNext">接散客</UButton>
+                <UButton color="neutral" variant="ghost" :disabled="busy" @click="askSkip(t)">跳过</UButton>
+              </template>
+              <UButton v-else-if="t.status === 'waiting' || t.status === 'serving'" size="sm" color="neutral" variant="ghost" :disabled="busy" @click="designate(t)">点客</UButton>
+              <UButton v-else-if="t.status === 'resting'" size="sm" color="neutral" variant="ghost" :disabled="busy" @click="endRest(t)">结束休息</UButton>
+              <UButton v-else-if="t.status === 'covered'" size="sm" color="neutral" variant="ghost" :disabled="busy" @click="uncover(t)">取消盖牌</UButton>
+            </div>
+          </li>
+        </ol>
+        <!-- empty-state-exempt: 轮到谁那一栏的状态句，下一句告诉前台怎么办 -->
+        <p v-if="!waiting.length && (onDuty.length || offDuty.length)" class="mt-6 text-sm text-muted">{{ onDuty.length ? '暂无等待员工' : '暂无到岗员工' }}</p>
+        <p v-else-if="waiting.length && !nextUp" class="mt-6 text-sm text-muted" data-testid="all-booked">等待员工均有预约，仅可接点客</p>
+
+        <section v-if="offDuty.length" class="mt-10">
+          <h2 class="sec mt-0!">未到岗<span class="ms-1 font-normal text-dimmed">{{ offDuty.length }}</span></h2>
+          <ul class="grid gap-x-12 sm:grid-cols-2 xl:grid-cols-3" role="list" data-testid="off-duty">
+            <li v-for="s in offDuty" :key="s.id" class="flex min-h-14 items-center gap-3 border-b border-default" :data-staff="s.name">
+              <StaffFace :name="s.name" class="size-7.5 rounded-full text-meta" />
+              <p class="min-w-0 flex-1 truncate text-base font-medium" :title="s.name">{{ who(s) }}</p>
+              <UButton v-if="canOperate" size="sm" color="neutral" variant="ghost" :disabled="busy" @click="join(s)">到岗</UButton>
             </li>
           </ul>
-        </div>
+        </section>
 
         <EmptyState v-if="!onDuty.length && !offDuty.length" title="队列暂无成员">
-          <UButton v-if="canOperate && queue" icon="i-lucide-users" @click="members?.start(queue)">选成员</UButton>
+          <UButton v-if="canOperate && queue" @click="members?.start(queue)">选成员</UButton>
         </EmptyState>
 
-        <section class="pt-4">
-          <h2 class="mb-3 flex items-baseline gap-2">
-            <span class="text-base font-semibold">今日轮次</span>
-            <span class="text-meta text-dimmed">接客记录</span>
-          </h2>
-          <ol v-if="rounds.length" class="rounds" data-testid="rotation-rounds">
-            <li v-for="r in rounds" :key="r.id" class="flex min-h-10 items-center gap-3 text-sm">
-              <span class="w-12 shrink-0 text-end text-meta text-muted tabular-nums">{{ formatAttendanceTime(r.at) }}</span>
-              <span class="rail" aria-hidden="true"><i /></span>
-              <span class="min-w-0 truncate" :title="`${r.staff.name} ${roundText(r).who} ${roundText(r).items}`">
-                {{ who(r.staff) }}
+        <section class="mt-12">
+          <h2 class="mb-3 text-section font-semibold">今日接客<span v-if="rounds.length" class="ms-2 text-base font-normal text-dimmed tabular-nums">{{ rounds.length }}</span></h2>
+          <ol v-if="rounds.length" class="row-list" data-testid="rotation-rounds">
+            <li v-for="r in rounds" :key="r.id" class="flex min-h-14 items-center gap-3 text-sm">
+              <span class="w-12 shrink-0 text-muted tabular-nums">{{ formatAttendanceTime(r.at) }}</span>
+              <StaffFace :name="r.staff.name" class="size-7.5 rounded-full text-meta" />
+              <span class="min-w-0 flex-1 truncate" :title="`${r.staff.name} ${roundText(r).who} ${roundText(r).items}`">
+                <b class="text-base font-medium">{{ who(r.staff) }}</b>
                 <template v-if="peekId(r)">
                   接
                   <CustomerPeek :customer-id="peekId(r)!">
                     <button type="button" class="tap-area hover:underline focus-visible:underline" aria-haspopup="dialog">{{ roundText(r).name }}</button>
                   </CustomerPeek>
                 </template>
-                <template v-else>{{ roundText(r).who }}</template>
-                <span v-if="roundText(r).items" class="ms-2 text-muted">{{ roundText(r).items }}</span>
+                <template v-else>{{ ' ' }}{{ roundText(r).who }}</template>
+                <span v-if="roundText(r).items" class="ms-3 text-muted">{{ roundText(r).items }}</span>
               </span>
-              <span class="tag bg-tag-gray"><span class="sr-only">{{ r.designated ? '点客' : '轮牌' }}</span><span aria-hidden="true">{{ r.designated ? '点' : '轮' }}</span></span>
+              <span class="shrink-0 text-meta text-muted">{{ r.designated ? '点客' : '轮牌' }}</span>
             </li>
           </ol>
           <EmptyState v-else title="今日暂无接客记录" />
 
           <!-- 跳过、休息、调顺序这些也都记着，收在下面，要查再展开。 -->
-          <details v-if="events.length" class="mt-4 text-meta">
-            <summary class="cursor-pointer text-muted hover:text-default">全部记录 {{ events.length }} 条</summary>
-            <ul class="mt-2 space-y-2" data-testid="rotation-events">
+          <details v-if="events.length" class="mt-6">
+            <summary class="unfold">全部记录 {{ events.length }} 条</summary>
+            <ul class="mt-3 space-y-2 text-sm" data-testid="rotation-events">
               <li v-for="e in shownEvents" :key="e.id" class="flex gap-3">
-                <span class="w-12 shrink-0 text-end text-muted tabular-nums">{{ formatAttendanceTime(e.created_at) }}</span>
+                <span class="w-12 shrink-0 text-muted tabular-nums">{{ formatAttendanceTime(e.created_at) }}</span>
                 <span>
-                  <b class="font-medium">{{ who(e.staff) }}</b> {{ eventText(e) }}
-                  <span v-if="e.kind === 'skip' || e.kind === 'drag'" class="text-muted"> · {{ who(e.actor) }} 操作</span>
+                  <b class="font-medium">{{ who(e.staff) }}</b> {{ eventText(e) }}<span v-if="e.kind === 'skip' || e.kind === 'drag'" class="text-muted">，{{ who(e.actor) }} 操作</span>
                 </span>
               </li>
             </ul>
-            <UButton v-if="events.length > 8" size="sm" color="neutral" variant="ghost" class="mt-1" @click="showAllEvents = !showAllEvents">
+            <UButton v-if="events.length > 8" size="sm" color="neutral" variant="ghost" class="mt-3" @click="showAllEvents = !showAllEvents">
               {{ showAllEvents ? '收起' : `显示全部 ${events.length} 条` }}
             </UButton>
           </details>
@@ -706,7 +682,7 @@ function onMembersSaved() {
       <div ref="restEl">
         <UFormField label="休息时长（分钟）" :error="formErrors.restMinutes || undefined">
           <div class="flex flex-wrap items-center gap-2">
-            <button v-for="m in REST_PRESETS" :key="m" type="button" :aria-pressed="restMinutes === m" class="h-8 rounded-md px-3 text-meta tabular-nums transition-colors" :class="restMinutes === m ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'" @click="pickRestMinutes(m)">{{ m }}</button>
+            <button v-for="m in REST_PRESETS" :key="m" type="button" :aria-pressed="restMinutes === m" class="h-8 rounded-full px-3 text-meta tabular-nums transition-colors" :class="restMinutes === m ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'" @click="pickRestMinutes(m)">{{ m }}</button>
             <UInputNumber v-model="restMinutes" :min="1" :max="240" class="w-32" data-field="restMinutes" @update:model-value="modalErrors.clear('restMinutes')" />
           </div>
         </UFormField>
@@ -740,56 +716,5 @@ function onMembersSaved() {
 </template>
 
 <style scoped>
-/* 椅子：等宽卡片一排，放不下就换行；纸面白底、细边、大圆角（DESIGN.md 卡片）。 */
-.chairs {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr));
-  gap: 16px;
-}
-
-.chair {
-  display: flex;
-  flex-direction: column;
-  min-height: 12rem;
-  padding: 16px 20px;
-  border: 1px solid var(--ui-border);
-  border-radius: var(--radius-card);
-  background: var(--ui-bg);
-}
-
-.chair-next {
-  border-color: var(--ui-text);
-  box-shadow: 0 0 0 1px var(--ui-text);
-}
-
-.chair-off {
-  background: transparent;
-  border-style: dashed;
-}
-
-/* 轮次时间线：一根竖线串起每一次接客。 */
-.rounds .rail {
-  position: relative;
-  align-self: stretch;
-  width: 10px;
-  flex-shrink: 0;
-}
-
-.rounds .rail::before {
-  content: '';
-  position: absolute;
-  inset: 0 auto 0 4px;
-  border-left: 1px solid var(--ui-border-accented);
-}
-
-.rounds .rail i {
-  position: absolute;
-  top: calc(50% - 5px);
-  left: 0;
-  width: 10px;
-  height: 10px;
-  border: 1px solid var(--ui-border-accented);
-  border-radius: 999px;
-  background: var(--ui-bg);
-}
+.wall { display: grid; grid-template-columns: repeat(auto-fill, minmax(8rem, 1fr)); gap: 32px 18px; }
 </style>

@@ -3,7 +3,7 @@ import { abortOnce, holdOp, loginOwner, releaseStale } from './fixtures/ui'
 
 test('角色页迟到的旧列表不覆盖第二次保存', async ({ page }) => {
   await loginOwner(page, '/roles')
-  await expect(page.getByText('内置 · 全部权限', { exact: true })).toBeVisible()
+  await expect(page.getByText('老板拥有全部权限', { exact: true })).toBeVisible()
   const gate = await holdOp(page, 'list_roles', { once: true })
   const first = `第一次${Date.now()}`
   const second = `${first}第二次`
@@ -26,7 +26,7 @@ test('角色页迟到的旧列表不覆盖第二次保存', async ({ page }) => 
 
 test('角色旧保存只刷新列表，不关闭另一个角色窗口', async ({ page }) => {
   await loginOwner(page, '/roles')
-  await expect(page.getByText('内置 · 全部权限', { exact: true })).toBeVisible()
+  await expect(page.getByText('老板拥有全部权限', { exact: true })).toBeVisible()
   const gate = await holdOp(page, 'create_role')
   await page.getByRole('button', { name: '新建角色', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建角色', exact: true })
@@ -48,7 +48,7 @@ test('角色旧保存只刷新列表，不关闭另一个角色窗口', async ({
 
 test('保存角色断网后恢复并可重试', async ({ page }) => {
   await loginOwner(page, '/roles')
-  await expect(page.getByText('内置 · 全部权限', { exact: true })).toBeVisible()
+  await expect(page.getByText('老板拥有全部权限', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '新建角色', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建角色', exact: true })
   const name = `重试角色${Date.now()}`
@@ -65,7 +65,7 @@ test('保存角色断网后恢复并可重试', async ({ page }) => {
 
 test('角色天数非法文本不发出保存请求', async ({ page }) => {
   await loginOwner(page, '/roles')
-  await expect(page.getByText('内置 · 全部权限', { exact: true })).toBeVisible()
+  await expect(page.getByText('老板拥有全部权限', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '新建角色', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建角色', exact: true })
   await dialog.getByLabel('角色名称', { exact: true }).fill('非法天数')
@@ -83,7 +83,7 @@ test('角色天数非法文本不发出保存请求', async ({ page }) => {
 
 test('删除角色先弹确认，不删了就留着', async ({ page }) => {
   await loginOwner(page, '/roles')
-  await expect(page.getByText('内置 · 全部权限', { exact: true })).toBeVisible()
+  await expect(page.getByText('老板拥有全部权限', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '新建角色', exact: true }).click()
   const editor = page.getByRole('dialog', { name: '新建角色', exact: true })
   const name = `待删角色${Date.now()}`

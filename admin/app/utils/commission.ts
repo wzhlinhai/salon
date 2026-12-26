@@ -11,5 +11,5 @@ export function commissionExplanation(c: Commission) {
   const e = c.explanation
   const match = e.match.override ?? e.match.cell
   const value = e.tier ? `${e.tier.mode === 'whole' ? '整笔跳档' : '超额累进'}，从 ${e.tier.level.from} 元起 ${e.tier.level.percent}%` : match?.percent !== undefined ? `${match.percent}%` : match?.fixed_amount !== undefined ? `固定 ${match.fixed_amount} 元` : '不计提成'
-  return `${baseNames[e.base.kind]} ${e.base.amount} · ${value} · 方案第 ${e.version.version} 版`
+  return `${baseNames[e.base.kind]} ${e.base.amount}，${value}，方案第 ${e.version.version} 版`
 }

@@ -32,7 +32,7 @@ const peak = computed(() => {
     </div>
     <figcaption class="mt-1 flex justify-between text-xs text-muted tabular-nums">
       <span>{{ start }}</span>
-      <span>{{ caption }}<template v-if="peak && peakLabel"> · 最高 {{ peakLabel(peak.i) }}</template></span>
+      <span>{{ caption }}<template v-if="peak && peakLabel">，最高 {{ peakLabel(peak.i) }}</template></span>
       <span>{{ end }}</span>
     </figcaption>
   </figure>

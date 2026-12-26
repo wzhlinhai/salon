@@ -4,7 +4,7 @@ import type { components } from '../app/utils/api'
 import { yuanFixed } from '../app/utils/money'
 import { createStaff, getBusinessDate, ownerToken } from './fixtures/seed'
 import { abortOnce, choose, deferred, expectTexts, holdOp, loginOwner, loginRole, previousMonth } from './fixtures/ui'
-import { api, menuAction, navLabels, showMonth, shownMonth, uniqueSuffix } from './helpers'
+import { api, menuAction, navLabels, openNav, showMonth, shownMonth, uniqueSuffix } from './helpers'
 import preparePayroll from './payroll.setup'
 
 type Schema = components['schemas']
@@ -39,9 +39,9 @@ async function selectMonth(page: Page, month: string, locked = false) {
   await expect(shownMonth(page)).toHaveText(`${label(month)}${locked ? '（已锁定）' : ''}`)
 }
 
-// 设置底薪、添加加减项、提前锁定收在顶栏的 ··· 菜单里。
+// 设置底薪、添加加减项、提前锁定收在标题右边的「更多」里。
 function payrollAction(page: Page, name: string) {
-  return menuAction(page, page.getByRole('button', { name: '更多操作', exact: true }), name)
+  return menuAction(page, page.getByRole('main').getByRole('button', { name: '更多', exact: true }), name)
 }
 
 function row(page: Page, name: string) {
@@ -214,8 +214,8 @@ test.describe('工资表全店数据 @payroll-store', () => {
     await loginOwner(page, '/payroll')
     await expect(cell(page, staff.name, 'item_commission')).toHaveText('¥10.00')
     await row(page, staff.name).click()
-    await expect(page.getByTestId('payroll-commission')).toContainText(`${today} · 项目业绩 · ¥10.00`)
-    await expect(page.getByTestId('payroll-commission')).toContainText(`实收（折后价） 100.00 · 10.00% · 方案第 ${version.version} 版`)
+    await expect(page.getByTestId('payroll-commission')).toContainText(`${today}，项目业绩，¥10.00`)
+    await expect(page.getByTestId('payroll-commission')).toContainText(`实收（折后价） 100.00，10.00%，方案第 ${version.version} 版`)
     await expect(page.getByTestId('commission-totals')).toContainText('项目业绩 ¥10.00')
   })
 
@@ -227,7 +227,7 @@ test.describe('工资表全店数据 @payroll-store', () => {
     await loginOwner(page, '/payroll')
     // 本月还没过完：不能提前锁，只写到下个月几号自动锁定（开发库用默认的 15 号）。
     await expect(page.getByText(`${nextMonth} 月 15 日自动锁定，锁定后不可修改`, { exact: true })).toBeVisible()
-    await page.getByRole('button', { name: '更多操作', exact: true }).click()
+    await page.getByRole('main').getByRole('button', { name: '更多', exact: true }).click()
     await expect(page.getByRole('menuitem', { name: '设置底薪' })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: '提前锁定' })).toHaveCount(0)
     await page.keyboard.press('Escape')
@@ -276,7 +276,7 @@ test.describe('工资表全店数据 @payroll-store', () => {
     await selectMonth(page, previous, true)
     await expect(page.getByText('已锁定', { exact: true })).toBeVisible()
     await expect(page.getByText(/^王老板 .+ 锁定$/)).toBeVisible()
-    await expect(page.getByRole('button', { name: '更多操作', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('main').getByRole('button', { name: '更多', exact: true })).toHaveCount(0)
     await row(page, staff.name).click()
     await expect(page.getByTestId('payroll-adjustment')).toContainText('上月更正')
     await expect(page.getByTestId('payroll-detail').getByRole('button', { name: '删除', exact: true })).toHaveCount(0)
@@ -381,7 +381,7 @@ test('删除加减项拒绝和断网后可重试且空备注没有前导分隔�
   await loginOwner(page, '/payroll')
   await row(page, staff.name).click()
   const entry = page.getByTestId('payroll-adjustment').filter({ hasText: '无备注' })
-  await expect(entry.getByTestId('adjustment-meta')).toHaveText(/^王老板 · /)
+  await expect(entry.getByTestId('adjustment-meta')).toHaveText(/^王老板，/)
   await entry.getByRole('button', { name: '删除', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '删除加减项「无备注」？', exact: true })
   const button = dialog.getByRole('button', { name: '删除', exact: true })
@@ -438,7 +438,7 @@ test('月份列表迟到错误不提示到其他页面', async ({ page }) => {
   const delayed = await holdOp(page, 'list_payroll_months', { times: 1, reply: conflict('旧月份列表失败') })
   await page.goto('/payroll')
   await delayed.ready
-  await page.getByTestId('page-nav').getByRole('link', { name: '考勤', exact: true }).click()
+  await openNav(page, '考勤')
   await expect(page).toHaveURL('/attendance')
   await expect(page.getByRole('heading', { level: 1, name: '考勤', exact: true })).toBeVisible()
   await finishOp(page, 'list_payroll_months', delayed.release, { discard: true })
@@ -495,7 +495,7 @@ test('工资锁定核对：有未结补录单时说明原因，不能提前锁�
   const { locks } = await lockScenario(page, true)
   await expect(page.getByText('本月还有补录单未结账，结清后才能锁定工资。', { exact: true })).toBeVisible()
   await expect(page.getByText('自动锁定，锁定后不可修改')).toHaveCount(0)
-  await page.getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.getByRole('main').getByRole('button', { name: '更多', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: '设置底薪', exact: true })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: '提前锁定', exact: true })).toHaveCount(0)
   expect(locks).toEqual([])
@@ -507,7 +507,7 @@ test('工资锁定核对：加项后的工资表未返回时不能确认旧金�
   await adjustment(page, staff.name, '奖励', '200')
   await delayed.ready
   await expect(page.getByTestId('payroll-table')).toHaveAttribute('aria-busy', 'true')
-  await page.getByRole('button', { name: '更多操作', exact: true }).click()
+  await page.getByRole('main').getByRole('button', { name: '更多', exact: true }).click()
   const action = page.getByRole('menuitem', { name: '提前锁定', exact: true })
   try {
     await expect(action).toBeDisabled()
@@ -573,7 +573,7 @@ test('工资锁定核对：加项后刷新失败或锁定前复读断网，都�
     }
     const retry = page.getByTestId('load-error')
     await expect(retry).toContainText('工资表加载失败')
-    await expect(page.getByRole('button', { name: '更多操作', exact: true })).toHaveCount(0)
+    await expect(page.getByRole('main').getByRole('button', { name: '更多', exact: true })).toHaveCount(0)
     expect(locks).toEqual([])
     await retry.getByRole('button', { name: '重试', exact: true }).click()
     await expect(pay(page, staff.name)).toHaveText('¥3,200.00')

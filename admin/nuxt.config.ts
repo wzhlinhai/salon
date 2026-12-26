@@ -17,16 +17,14 @@ export default defineNuxtConfig({
   modules: ['@nuxt/ui', '@nuxt/eslint'],
   ssr: false,
   devtools: { enabled: false },
-  // 数字和字母的字体几乎每页都用，预加载免得金额先闪一下。
+  // 字体按字切成小片（public/fonts），浏览器只取用到的；三个字重各一份。
   app: {
     head: {
       htmlAttrs: { lang: 'zh-CN' },
-      link: [
-        { rel: 'preload', href: '/fonts/archivo-latin.woff2', as: 'font', type: 'font/woff2', crossorigin: 'anonymous' }
-      ]
+      link: ['Regular', 'Medium', 'Demibold'].map(weight => ({ rel: 'stylesheet', href: `/fonts/MiSans-${weight}.min.css` }))
     }
   },
-  css: ['@fontsource-variable/noto-sans-sc/index.css', '~/assets/css/main.css'],
+  css: ['~/assets/css/main.css'],
   ui: {
     // 只做浅色（DESIGN.md）：不跟系统切深色，否则系统开了深色时底色变深、字还是墨色，看不清。
     colorMode: false,

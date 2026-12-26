@@ -141,7 +141,7 @@ const collectionsSummary = computed(() => {
   if (order.status === 'voided') parts.push('已撤单')
   parts.push(`结账金额 ${yuanFixed(order.net)}`)
   if (debt) parts.push(`结账时挂账 ${yuanFixed(money(debt))}`)
-  return parts.join(' · ')
+  return parts.join('，')
 })
 
 function showCollections(order: Order) {
@@ -205,32 +205,31 @@ async function submitVoid() {
 </script>
 
 <template>
-  <div
-    v-for="order in orders"
-    :key="order.id"
-    :data-settled-order="order.id"
-    class="group/row border-t border-default px-3 py-2 transition-colors first:border-t-0 hover:bg-hover"
-    :class="order.status === 'voided' ? 'text-muted' : ''"
-  >
-    <div class="flex items-center justify-between gap-2 text-sm">
-      <span class="truncate font-medium" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
-      <span class="font-medium tabular-nums" :class="order.status === 'voided' ? 'line-through' : ''">{{ yuanFixed(order.net) }}</span>
-    </div>
-    <div class="mt-0.5 flex flex-wrap items-center gap-x-2 text-meta text-muted sm:flex-nowrap">
-      <span v-if="order.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
-      <ItemMark v-if="order.items.some(i => !i.removed_at)" :ids="order.items.filter(i => !i.removed_at).map(i => i.item_id)" :class="order.status === 'voided' && 'opacity-30'" />
-      <span class="min-w-0 flex-1 truncate" :title="itemNames(order)">{{ itemNames(order) }}</span>
-      <!-- 手机上三个按钮放不下一行，单独占一行；宽屏跟在项目名后面。 -->
-      <div class="flex w-full flex-wrap justify-end gap-x-2 sm:-my-2 sm:w-auto sm:shrink-0 sm:flex-nowrap">
-        <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" icon="i-lucide-receipt" class="whitespace-nowrap opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
-        <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" icon="i-lucide-user-round-pen" class="whitespace-nowrap opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
-        <UButton v-if="order.status === 'paid' && order.actions?.void" size="sm" color="error" variant="ghost" icon="i-lucide-undo-2" class="whitespace-nowrap opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
+  <div class="row-list [--row-inset:8px]">
+    <div
+      v-for="order in orders"
+      :key="order.id"
+      :data-settled-order="order.id"
+      class="group/row -mx-2 rounded-md px-2 py-3 hover:bg-(--color-row-hover)"
+      :class="order.status === 'voided' && 'text-muted'"
+    >
+      <div class="flex flex-wrap items-center gap-x-6 gap-y-1">
+        <span class="w-40 truncate text-base font-medium max-sm:flex-1" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
+        <span class="min-w-0 flex-1 truncate text-sm text-muted max-sm:order-3 max-sm:basis-full" :title="itemNames(order)">{{ itemNames(order) }}</span>
+        <!-- 电脑上悬停才出来，手机上单独占一行。 -->
+        <div class="flex flex-wrap gap-2 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100 max-sm:order-4 max-sm:basis-full">
+          <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
+          <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
+          <UButton v-if="order.status === 'paid' && order.actions?.void" size="sm" color="error" variant="ghost" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
+        </div>
+        <span v-if="order.status === 'voided'" class="text-meta">已撤单</span>
+        <span class="w-24 text-right text-base font-medium tabular-nums" :class="order.status === 'voided' && 'line-through'">{{ yuanFixed(order.net) }}</span>
       </div>
+      <p v-if="order.void" class="mt-1 text-meta text-muted">撤单原因：{{ order.void.reason }}</p>
+      <p v-for="change in order.staff_changes" :key="change.id" class="mt-1 truncate text-meta text-muted" :title="changeText(order, change)">
+        改人：{{ changeText(order, change) }}
+      </p>
     </div>
-    <p v-if="order.void" class="mt-0.5 text-meta text-muted">撤单原因：{{ order.void.reason }}</p>
-    <p v-for="change in order.staff_changes" :key="change.id" class="mt-0.5 truncate text-meta text-muted" :title="changeText(order, change)">
-      改人：{{ changeText(order, change) }}
-    </p>
   </div>
   <CashierCollections
     v-model:open="collectionsOpen"
@@ -249,7 +248,7 @@ async function submitVoid() {
   >
     <template v-if="staffTarget">
       <p class="rounded-card bg-side px-3 py-2 text-sm">
-        {{ customerName(staffTarget.customer_id) }} · {{ staffTarget.business_date }} · 结账金额 {{ yuanFixed(staffTarget.net) }}
+        {{ customerName(staffTarget.customer_id) }}，{{ staffTarget.business_date }}，结账金额 {{ yuanFixed(staffTarget.net) }}
       </p>
       <div v-for="item in activeItems(staffTarget)" :key="item.id" class="space-y-2">
         <p class="text-sm font-medium">{{ item.item_name }}</p>
@@ -271,7 +270,7 @@ async function submitVoid() {
   <FormModal
     v-model:open="voidOpen"
     :title="target ? `确认撤销${customerName(target.customer_id)}的订单？` : '撤单'"
-    :description="target ? `${itemNames(target)} · 结账金额 ${yuanFixed(target.net)}` : undefined"
+    :description="target ? `${itemNames(target)}，结账金额 ${yuanFixed(target.net)}` : undefined"
     :has-body="!!target"
     submit-label="撤单"
     submit-color="error"

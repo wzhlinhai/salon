@@ -115,10 +115,6 @@ function dayTitle(value: string) {
   return `${Number(m)}月${Number(d)}日 ${weekdayOf(value)}`
 }
 
-function moveDay(delta: number) {
-  date.value = addDays(date.value, delta)
-}
-
 const summary = computed(() => {
   if (!ready.value || !total.value) return ''
   const what = status.value === 'paid' ? '已结 ' : status.value === 'voided' ? '已撤 ' : ''
@@ -140,23 +136,17 @@ const emptyTitle = computed(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-6">
     <LoadError v-if="todayFailed" title="营业日加载失败" :hint="todayFailed" @retry="start" />
     <template v-else-if="date">
-      <!-- 换日子照预约页（DESIGN.md「换日子、换月份」）：今天、‹ ›、大日期（点它选日子）；后面是看哪种单。 -->
       <div class="flex flex-wrap items-center gap-2">
-        <div class="flex items-center gap-1">
-          <UButton color="neutral" variant="ghost" size="sm" :disabled="date === today" @click="date = today">今天</UButton>
-          <UButton size="sm" icon="i-lucide-chevron-left" color="neutral" variant="ghost" aria-label="前一天" @click="moveDay(-1)" />
-          <UButton size="sm" icon="i-lucide-chevron-right" color="neutral" variant="ghost" aria-label="后一天" :disabled="date >= today" @click="moveDay(1)" />
-        </div>
-        <DayPicker v-model="date" :title="dayTitle(date)" :max="today" label="营业日" data-testid="orders-day" />
+        <DayPicker v-model="date" :title="dayTitle(date)" :max="today" :today="today" label="营业日" data-testid="orders-day" @today="date = today" />
         <span v-if="summary" class="ms-1 text-meta text-muted tabular-nums" data-testid="orders-summary">{{ summary }}</span>
         <ViewTabs v-model="status" :items="statusTabs" label="单据状态" class="ms-auto" />
       </div>
 
       <ListView :loading="!ready && !pageLoad.error.value" :error="pageLoad.error.value" :empty="!ready || !orders.length" error-title="单据加载失败" :empty-title="emptyTitle" @retry="pageLoad.load">
-        <div class="border-y border-default" :class="pageLoad.loading.value && 'opacity-60'">
+        <div :class="pageLoad.loading.value && 'opacity-60'">
           <SettledOrders
             :orders="orders"
             :customer-name="customerName"
@@ -170,8 +160,8 @@ const emptyTitle = computed(() => {
 
       <div v-if="ready && total > PAGE" class="flex items-center gap-2 text-sm text-muted" data-testid="orders-pager">
         <span class="tabular-nums">第 {{ first }} – {{ last }} 张，共 {{ total }} 张</span>
-        <UButton color="neutral" variant="ghost" icon="i-lucide-chevron-left" class="ms-auto" :disabled="page <= 1" @click="goPage(page - 1)">上一页</UButton>
-        <UButton color="neutral" variant="ghost" trailing-icon="i-lucide-chevron-right" :disabled="last >= total" @click="goPage(page + 1)">下一页</UButton>
+        <UButton color="neutral" variant="ghost" class="ms-auto" :disabled="page <= 1" @click="goPage(page - 1)">上一页</UButton>
+        <UButton color="neutral" variant="ghost" :disabled="last >= total" @click="goPage(page + 1)">下一页</UButton>
       </div>
     </template>
     <ListSkeleton v-else :rows="5" />

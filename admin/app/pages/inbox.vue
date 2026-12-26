@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 
 // 待处理（工单 #424）：AI 起草等你确认的草稿和门店 AI 写给你的提醒放在一处，分组规则见 utils/inbox.ts。
-definePageMeta({ title: '待处理', width: 'narrow' })
+definePageMeta({ title: '待处理' })
 
 type DraftDetail = components['schemas']['Detail']
 type Draft = components['schemas']['Draft']
@@ -82,12 +82,12 @@ onMounted(() => load())
   <div class="space-y-10">
     <ListView :loading="!loaded && !loadError" :error="!loaded ? loadError : ''" error-title="待处理加载失败" :empty="empty" empty-title="暂无待处理事项" empty-testid="inbox-empty" @retry="load()">
       <section v-if="groups.confirm.length" data-testid="inbox-confirm">
-        <header class="mb-3 flex items-baseline gap-2">
-          <h2 class="text-base font-semibold">待确认</h2>
-          <span class="text-meta text-dimmed tabular-nums">{{ groups.confirm.length }}</span>
+        <header class="mb-1 flex items-baseline gap-2">
+          <h2 class="text-lead font-semibold">待确认</h2>
+          <span class="text-sm text-dimmed tabular-nums">{{ groups.confirm.length }}</span>
         </header>
-        <ul class="space-y-6">
-          <li v-for="entry in groups.confirm" :key="entry.kind === 'draft' ? entry.draft.id : entry.reminder.id">
+        <ul class="row-list">
+          <li v-for="entry in groups.confirm" :key="entry.kind === 'draft' ? entry.draft.id : entry.reminder.id" class="py-4">
             <DraftCard v-if="entry.kind === 'draft'" :draft="entry.draft" @open="openDetail" />
             <InboxReminder v-else :reminder="entry.reminder" :drafts="entry.drafts" @open="openDetail" />
           </li>
@@ -96,11 +96,11 @@ onMounted(() => load())
 
       <section v-if="groups.reminders.length" data-testid="inbox-reminders">
         <header class="mb-1 flex items-baseline gap-2">
-          <h2 class="text-base font-semibold">提醒</h2>
-          <span class="text-meta text-dimmed tabular-nums">{{ groups.reminders.length }}</span>
+          <h2 class="text-lead font-semibold">提醒</h2>
+          <span class="text-sm text-dimmed tabular-nums">{{ groups.reminders.length }}</span>
         </header>
-        <ul class="divide-y divide-default border-y border-default">
-          <li v-for="entry in groups.reminders" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id" class="py-3">
+        <ul class="row-list">
+          <li v-for="entry in groups.reminders" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id" class="py-4">
             <InboxReminder v-if="entry.kind === 'reminder'" :reminder="entry.reminder" :drafts="entry.drafts" @open="openDetail" />
           </li>
         </ul>
@@ -108,37 +108,31 @@ onMounted(() => load())
 
       <section v-if="groups.mine.length" data-testid="inbox-mine">
         <header class="mb-1 flex items-baseline gap-2">
-          <h2 class="text-base font-semibold">我发起的</h2>
+          <h2 class="text-lead font-semibold">我发起的</h2>
           <span class="text-meta text-dimmed">待店长确认</span>
         </header>
-        <div class="grid gap-3 md:grid-cols-2">
-          <DraftCard v-for="draft in groups.mine" :key="draft.id" :draft="draft" @open="openDetail" />
+        <div class="row-list">
+          <DraftCard v-for="draft in groups.mine" :key="draft.id" class="py-4" :draft="draft" @open="openDetail" />
         </div>
       </section>
 
-      <details v-if="groups.seen.length" class="group" data-testid="inbox-seen">
-        <summary class="flex cursor-pointer list-none items-center gap-1 text-sm font-semibold [&::-webkit-details-marker]:hidden">
-          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
-          <span>已读 <span class="text-meta font-normal text-dimmed tabular-nums">{{ groups.seen.length }}</span></span>
-        </summary>
-        <ul class="mt-1 divide-y divide-default border-y border-default">
-          <li v-for="entry in groups.seen" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id" class="py-3">
+      <details v-if="groups.seen.length" data-testid="inbox-seen">
+        <summary class="unfold">已读 {{ groups.seen.length }}</summary>
+        <ul class="row-list mt-1">
+          <li v-for="entry in groups.seen" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id" class="py-4">
             <InboxReminder v-if="entry.kind === 'reminder'" :reminder="entry.reminder" :drafts="entry.drafts" @open="openDetail" />
           </li>
         </ul>
       </details>
     </ListView>
 
-    <details v-if="loaded" class="group" data-testid="inbox-done" @toggle="doneOpen = ($event.target as HTMLDetailsElement).open">
-      <summary class="flex cursor-pointer list-none items-center gap-1 text-sm font-semibold [&::-webkit-details-marker]:hidden">
-        <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
-        <span>已处理</span>
-      </summary>
-      <div v-if="done.items.value.length" class="mt-3 grid gap-3 md:grid-cols-2">
-        <DraftCard v-for="draft in done.items.value" :key="draft.id" :draft="draft" @open="openDetail" />
+    <details v-if="loaded" data-testid="inbox-done" @toggle="doneOpen = ($event.target as HTMLDetailsElement).open">
+      <summary class="unfold">已处理</summary>
+      <div v-if="done.items.value.length" class="row-list mt-1">
+        <DraftCard v-for="draft in done.items.value" :key="draft.id" class="py-4" :draft="draft" @open="openDetail" />
       </div>
       <EmptyState v-else-if="!done.loading.value" class="mt-1" title="暂无已处理草稿" />
-      <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
+      <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
     </details>
 
     <USlideover v-model:open="detailOpen" :modal="false" side="right" title="草稿详情" :ui="{ content: 'max-w-md' }">
@@ -146,8 +140,8 @@ onMounted(() => load())
         <div v-if="detail" class="space-y-6" data-testid="draft-detail">
           <DraftCard :draft="detail" solid />
           <section class="space-y-2">
-            <h3 class="text-sm font-medium text-muted">记录</h3>
-            <ul class="divide-y divide-default border-y border-default text-sm">
+            <h3 class="text-base font-semibold">记录</h3>
+            <ul class="row-list text-sm">
               <li v-for="event in detail.events" :key="event.id" class="flex gap-3 py-2">
                 <span class="w-10 shrink-0">{{ eventLabels[event.kind] ?? event.kind }}</span>
                 <span class="truncate text-muted">{{ staffName(event.actor_id) }}</span>

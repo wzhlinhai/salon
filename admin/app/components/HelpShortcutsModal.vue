@@ -21,11 +21,11 @@ const glossary = [
 <template>
   <UModal v-model:open="open" title="使用说明与快捷键">
     <template #body>
-      <div class="space-y-6" data-testid="help-shortcuts-modal">
+      <div class="space-y-8" data-testid="help-shortcuts-modal">
         <section>
-          <h3 class="mb-2 text-sm font-semibold text-default">常用快捷键</h3>
-          <dl class="divide-y divide-default border-y border-default">
-            <div v-for="item in shortcuts" :key="item.label" class="flex items-center justify-between gap-4 py-2 text-sm">
+          <h3 class="mb-1 text-lead font-semibold">常用快捷键</h3>
+          <dl class="row-list -mx-3 [--row-inset:12px]">
+            <div v-for="item in shortcuts" :key="item.label" class="flex items-center justify-between gap-4 px-3 py-2.5 text-base">
               <dt class="min-w-0">
                 <span class="font-medium text-default">{{ item.label }}</span>
                 <span class="block text-meta text-muted">{{ item.detail }}</span>
@@ -33,7 +33,7 @@ const glossary = [
               <dd class="flex shrink-0 items-center gap-1">
                 <template v-for="(key, index) in item.keys" :key="key">
                   <span v-if="index" class="text-xs text-dimmed">{{ item.separator ?? '+' }}</span>
-                  <kbd class="inline-flex min-w-6 items-center justify-center rounded-md bg-elevated px-2 py-0.5 font-mono text-xs font-medium text-default shadow-line">{{ key }}</kbd>
+                  <kbd class="inline-flex min-w-6 items-center justify-center rounded-md bg-fill px-2 py-0.5 font-sans text-meta font-medium text-default">{{ key }}</kbd>
                 </template>
               </dd>
             </div>
@@ -41,9 +41,9 @@ const glossary = [
         </section>
 
         <section>
-          <h3 class="mb-2 text-sm font-semibold text-default">门店术语</h3>
-          <dl class="divide-y divide-default border-y border-default">
-            <div v-for="item in glossary" :key="item.term" class="py-2 text-sm">
+          <h3 class="mb-1 text-lead font-semibold">门店术语</h3>
+          <dl class="row-list -mx-3 [--row-inset:12px]">
+            <div v-for="item in glossary" :key="item.term" class="px-3 py-2.5 text-base">
               <dt class="font-medium text-default">{{ item.term }}</dt>
               <dd class="mt-0.5 text-meta text-pretty text-muted">{{ item.detail }}</dd>
             </div>

@@ -31,13 +31,13 @@ export const RED_LINES: { key: string, label: string, hint: string, permissions:
   { key: 'books', label: '账目', hint: '封账、撤销封账和工资', permissions: ['closing.seal', 'closing.unseal', 'payroll.manage'] }
 ]
 
-// 格子里的限制：本人、当天、N 天；没有限制返回空串（画一个墨点）。
+// 格子里的限制：本人、当天、N 天；没有限制返回空串（画一个勾）。
 export function limitText(g: Pick<Grant, 'scope' | 'window_days'>): string {
   const parts: string[] = []
   if (g.scope === 'self') parts.push('本人')
   if (g.window_days === 0) parts.push('当天')
   else if (g.window_days != null) parts.push(`${g.window_days} 天`)
-  return parts.join('·')
+  return parts.join('，')
 }
 
 // 一句大白话写清这个角色能做什么：整组都有写组名「全开」，有一部分写「部分能做」，限制点出前三条。

@@ -97,8 +97,7 @@ test('待处理：底栏写要处理的件数，首页列出，「知道了」�
   expect(sent).toEqual([NOW_ID])
 
   await page.goto('/')
-  await expect(page.getByTestId('home-greeting')).toBeVisible()
-  await expect(page.getByTestId('home-inbox')).toHaveCount(0)
+  await expect(page.getByTestId('home-inbox')).toContainText('暂无待处理')
 })
 
 test('待处理：提醒没存上时退回没看过并提示；能收银的人看得到「去收银关联」', async ({ page }) => {
@@ -115,12 +114,11 @@ test('待处理：提醒没存上时退回没看过并提示；能收银的人�
   await expect(page.getByTestId('inbox-nav').getByTestId('inbox-count')).toHaveText('1 件待处理')
 })
 
-test('待处理：没有草稿也没有提醒时写一句，首页不出这一块', async ({ page }) => {
+test('待处理：没有草稿也没有提醒时，首页和待处理页都写暂无', async ({ page }) => {
   await withoutDrafts(page)
   await mockNoReminders(page)
   await loginRole(page, '发型师')
-  await expect(page.getByTestId('home-greeting')).toBeVisible()
-  await expect(page.getByTestId('home-inbox')).toHaveCount(0)
+  await expect(page.getByTestId('home-inbox')).toContainText('暂无待处理')
   await expect(page.getByTestId('inbox-nav').getByTestId('inbox-count')).toHaveCount(0)
   await page.goto('/inbox')
   await expect(page.getByText('暂无待处理事项')).toBeVisible()
@@ -177,7 +175,7 @@ test('待处理：当日汇总是一条，带上的原通知折叠在下面，�
       body: '本周有 1 张券还没关联。', sent_at: sentAt, read_at: sentAt, replies: [], notifications: []
     }]
   })
-  await loginRole(page, '店长', '/?view=list')
+  await loginRole(page, '店长', '/')
 
   const home = page.getByTestId('home-inbox')
   await expectTexts(home, '当日汇总', '昨日日结现金差 -18.00')
@@ -190,7 +188,7 @@ test('待处理：当日汇总是一条，带上的原通知折叠在下面，�
   // 没带通知的汇总不出折叠。
   await expect(page.locator(`[data-reminder="${WEEKLY_ID}"]`).getByTestId('digest-notifications')).toHaveCount(0)
   const notes = item.getByTestId('digest-notifications')
-  await expect(notes.locator('summary')).toHaveText('查看原通知（2 条）')
+  await expect(notes.locator('summary')).toHaveText('原通知 2 条')
   await expect(notes.getByText('这张券也还没关联单据')).toBeHidden()
   await notes.locator('summary').click()
   await expect(notes.getByText('这张券也还没关联单据')).toBeVisible()

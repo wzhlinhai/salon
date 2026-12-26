@@ -57,22 +57,22 @@ function displayValue(setting: Setting, value: unknown): string {
 </script>
 
 <template>
-  <div :data-setting="setting.key" class="flex flex-wrap items-start gap-x-6 gap-y-1 py-3 text-sm">
+  <div :data-setting="setting.key" class="flex flex-wrap items-start gap-x-6 gap-y-1 py-3.5 text-base">
     <div class="min-w-0 flex-1 basis-full md:basis-0">
       <p :id="`setting-label-${setting.key}`" class="font-medium">
         {{ setting.label }}<span v-if="groupLabel" class="ms-2 font-normal text-meta text-muted" data-testid="setting-group-label">{{ groupLabel }}</span>
       </p>
     </div>
     <div class="flex-1 md:w-64 md:flex-none md:text-right">
-      <p class="tabular-nums" :class="setting.is_default ? 'text-muted' : 'font-medium text-default'">{{ displayValue(setting, setting.value) }}</p>
-      <p class="text-meta" :class="setting.is_default ? 'text-dimmed' : 'text-muted'">{{ setting.is_default ? '系统默认' : `${setting.effective_from} 起` }}</p>
+      <p class="tabular-nums" :class="setting.is_default ? 'text-default' : 'font-medium text-default'">{{ displayValue(setting, setting.value) }}</p>
+      <p class="text-meta text-dimmed">{{ setting.is_default ? '系统默认' : `${setting.effective_from} 起` }}</p>
       <p v-for="u in setting.upcoming" :key="u.effective_from" class="mt-1 text-meta text-muted tabular-nums">
-        <span class="tag bg-tag-yellow">已安排</span>
+        <span>已安排</span>
         {{ u.effective_from }} 起改为 {{ displayValue(setting, u.value) }}{{ u.is_default ? '（系统默认）' : '' }}
       </p>
     </div>
     <div v-if="editable" class="flex shrink-0 justify-end md:w-20">
-      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" :aria-describedby="`setting-label-${setting.key}`" @click="$emit('edit')">修改</UButton>
+      <UButton size="sm" color="neutral" variant="ghost" :aria-describedby="`setting-label-${setting.key}`" @click="$emit('edit')">修改</UButton>
     </div>
   </div>
 </template>

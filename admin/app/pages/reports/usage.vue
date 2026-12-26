@@ -3,7 +3,7 @@
 // AI 草稿的结果、开单到结账用了多久、员工问 AI 时多快有回答和模型用了多少。只有次数和时间，不列顾客。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '使用指标', description: '草稿按起草营业日统计；开单到结账时长仅统计现场结账，不含补录和撤单。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '使用指标', description: '草稿按起草营业日统计；开单到结账时长仅统计现场结账，不含补录和撤单。' })
 
 type Metrics = components['schemas']['UsageMetrics']
 type RunKind = components['schemas']['ModelUsageKind']['run_kind']
@@ -109,9 +109,9 @@ const modelColumns = [
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-12">
     <PageActions>
-      <UButton to="/reports/ai-health" color="neutral" variant="ghost" size="sm" data-testid="link-ai-health" icon="i-lucide-activity">AI 健康度</UButton>
+      <UButton to="/reports/ai-health" color="neutral" variant="ghost" size="sm" data-testid="link-ai-health">AI 健康度</UButton>
     </PageActions>
 
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
@@ -125,16 +125,16 @@ const modelColumns = [
       <section>
         <h2 class="sec">AI 草稿处理结果</h2>
         <EmptyState v-if="!drafts?.rows.length" title="所选期间暂无草稿" />
-        <div v-else class="overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="usage-drafts">
-            <thead class="border-b border-default text-sm text-muted">
+        <div v-else class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="usage-drafts">
+            <thead>
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">任务类型</th>
                 <th v-for="c in draftColumns" :key="c.key" scope="col" class="px-3 text-right font-normal whitespace-nowrap">{{ c.label }}</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in drafts.rows" :key="row.operation" class="border-t border-default" :data-operation="row.operation">
+              <tr v-for="row in drafts.rows" :key="row.operation" :data-operation="row.operation">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ row.title }}</th>
                 <td v-for="c in draftColumns" :key="c.key" class="px-3 text-right" :class="c.dim && dimZero(row[c.key])" :data-col="c.key">{{ count(row[c.key]) }}</td>
               </tr>
@@ -152,9 +152,9 @@ const modelColumns = [
       <section>
         <h2 class="sec">开单到结账时长</h2>
         <EmptyState v-if="!checkoutDays.length" title="所选期间暂无结账订单" />
-        <div v-else class="overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="usage-checkout">
-            <thead class="border-b border-default text-sm text-muted">
+        <div v-else class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="usage-checkout">
+            <thead>
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">营业日</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">结账单数</th>
@@ -163,7 +163,7 @@ const modelColumns = [
               </tr>
             </thead>
             <tbody>
-              <tr v-for="day in checkoutDays" :key="day.day" class="border-t border-default" :data-day="day.day">
+              <tr v-for="day in checkoutDays" :key="day.day" :data-day="day.day">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ formatDate(day.day) }}</th>
                 <td class="px-3 text-right" data-col="orders">{{ count(day.orders) }}</td>
                 <td class="px-3 text-right whitespace-nowrap">{{ minutes(day.median_seconds) }}</td>
@@ -196,16 +196,16 @@ const modelColumns = [
       <section>
         <h2 class="sec">模型用量<span class="font-normal text-dimmed">token</span></h2>
         <EmptyState v-if="!usage?.by_run_kind.length" title="所选期间无模型调用" />
-        <div v-else class="overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="usage-model">
-            <thead class="border-b border-default text-sm text-muted">
+        <div v-else class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="usage-model">
+            <thead>
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">用途</th>
                 <th v-for="c in modelColumns" :key="c.key" scope="col" class="px-3 text-right font-normal whitespace-nowrap">{{ c.label }}</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in usage.by_run_kind" :key="row.run_kind" class="border-t border-default" :data-run-kind="row.run_kind">
+              <tr v-for="row in usage.by_run_kind" :key="row.run_kind" :data-run-kind="row.run_kind">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ runKindNames[row.run_kind] }}</th>
                 <td v-for="c in modelColumns" :key="c.key" class="px-3 text-right" :class="'dim' in c ? dimZero(row[c.key]) : c.cls" :data-col="c.key">{{ count(row[c.key]) }}</td>
               </tr>

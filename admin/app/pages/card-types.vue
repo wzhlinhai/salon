@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '卡类型', width: 'table' })
+definePageMeta({ permission: 'settings.manage', title: '卡类型' })
 type CardType = components['schemas']['CardType']
 type DefinitionRow = components['schemas']['CardTypeItemInput'] & { _key: number }
 let nextItemKey = 1
@@ -175,6 +175,10 @@ function validityText(item: CardType) {
   return item.validity_kind === 'fixed_date' ? item.validity_date : item.validity_kind === 'days_after_open' ? `开卡后 ${item.validity_days} 天` : '不限'
 }
 
+// 次卡、套餐里有什么：「剪发 10 次、护理 2 次」。
+const itemNames = computed(() => new Map(catalog.value.map(i => [i.id, i.name])))
+const contentText = (item: CardType) => item.items.map(x => `${itemNames.value.get(x.item_id) ?? '项目'} ${x.paid_count + x.gift_count} 次`).join('、')
+
 const ruleEditor = useModalForm()
 const { open: ruleOpen, saving: ruleSaving } = ruleEditor
 const ruleEditing = ref<components['schemas']['CardUpgradeRule'] | null>(null)
@@ -233,66 +237,43 @@ async function saveRule() {
         <UButton @click="edit(null)">新建卡类型</UButton>
       </PrimaryAction>
     </PageActions>
-    <section aria-label="卡类型" class="space-y-3">
-      <div v-if="items.length" class="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <ViewTabs v-model="kindFilter" :items="filterTabs" label="卡类型" />
-        <UInput v-model="search" variant="ghost" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '搜索卡名'" aria-label="搜索卡类型" class="ms-auto w-40" />
-      </div>
-      <div class="overflow-x-auto">
+    <!-- 左边是卡，右边是储值卡之间怎么升级。 -->
+    <div class="home-two items-start pt-2">
+      <section aria-label="卡类型">
+        <div v-if="items.length" class="mb-3 flex flex-wrap items-center gap-x-3 gap-y-3">
+          <ViewTabs v-model="kindFilter" :items="filterTabs" label="卡类型" />
+          <UInput v-model="search" icon="i-lucide-search" placeholder="卡名" aria-label="搜索卡类型" class="ms-auto w-40 max-sm:ms-0 max-sm:w-full" :ui="{ base: 'rounded-full' }" />
+        </div>
         <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="3" error-title="卡类型加载失败" empty-title="暂无卡类型" @retry="load()">
           <EmptyState v-if="!shownItems.length" title="暂无符合条件的卡类型" />
-          <template v-else>
-            <div class="hidden items-center gap-x-4 border-b border-default px-3 py-2 text-sm text-muted sm:flex">
-              <span class="min-w-40 flex-1">名称</span>
-              <span class="w-24">折扣</span>
-              <span class="w-36">有效期</span>
-              <span class="w-20 shrink-0" />
-            </div>
-            <div
-              v-for="item in shownItems"
-              :key="item.id"
-              :data-card-type="item.name"
-              class="group/row flex cursor-pointer flex-wrap items-center gap-x-4 gap-y-1 border-b border-default px-3 py-2 text-sm hover:bg-hover"
-              :class="item.active ? '' : 'text-dimmed'"
-              @click="edit(item)"
-            >
-              <div class="flex min-w-40 flex-1 items-center gap-2">
-                <button type="button" class="tap-area text-start font-medium hover:underline" @click.stop="edit(item)">{{ item.name }}</button>
-                <span class="tag bg-tag-gray">{{ kindItems.find(k => k.value === item.kind)?.label }}</span>
-                <span v-if="!item.active" class="tag bg-tag-gray">停用</span>
-              </div>
-              <span class="w-24" :class="item.discount_percent ? 'text-muted' : 'text-dimmed'">{{ item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : '无折扣' }}</span>
-              <span class="w-36" :class="item.validity_kind === 'none' ? 'text-dimmed' : 'text-muted'">{{ validityText(item) }}</span>
-              <div class="flex w-20 shrink-0 justify-end">
-                <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click.stop="edit(item)">编辑</UButton>
-              </div>
-            </div>
-          </template>
+          <table v-else class="roster">
+            <thead><tr><th>名称</th><th>折扣</th><th class="text-right">有效期</th></tr></thead>
+            <tbody>
+              <tr v-for="item in shownItems" :key="item.id" :data-card-type="item.name" class="person" :class="!item.active && 'text-dimmed'" @click="edit(item)">
+                <td>
+                  <button type="button" class="block text-start font-medium" @click.stop="edit(item)">{{ item.name }}</button>
+                  <p>{{ [kindItems.find(k => k.value === item.kind)?.label, contentText(item), item.active ? '' : '停用'].filter(Boolean).join('，') }}</p>
+                </td>
+                <td class="whitespace-nowrap" :class="!item.discount_percent && 'text-dimmed'">{{ item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : '无折扣' }}</td>
+                <td class="text-right whitespace-nowrap" :class="item.validity_kind === 'none' && 'text-dimmed'">{{ validityText(item) }}</td>
+              </tr>
+            </tbody>
+          </table>
         </ListView>
-      </div>
-    </section>
-    <section aria-label="升级规则">
-      <div class="sec">
-        <h2>升级规则</h2><span class="ms-2 font-normal text-muted">{{ upgradeRules.length }}</span>
-        <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" class="ms-auto" @click="editRule(null)">新建升级规则</UButton>
-      </div>
-      <div class="overflow-x-auto">
-        <EmptyState v-if="!loading && !upgradeRules.length" class="px-3" title="暂无升级规则" hint="累计充值或消费达到门槛后自动升级。" />
-        <div
-          v-for="rule in upgradeRules"
-          :key="rule.id"
-          data-testid="upgrade-rule"
-          class="group/row flex cursor-pointer flex-wrap items-center gap-x-4 gap-y-1 border-t border-default px-3 py-2 text-sm first:border-t-0 hover:bg-hover"
-          :class="rule.active ? '' : 'text-dimmed'"
-          @click="editRule(rule)"
-        >
-          <button type="button" class="flex-1 text-start font-medium hover:underline" @click.stop="editRule(rule)">{{ rule.from_type_name }} → {{ rule.to_type_name }}</button>
-          <span class="text-muted tabular-nums">{{ ruleConditions.find(c => c.value === rule.condition_kind)?.label }} {{ rule.threshold }}</span>
-          <span v-if="!rule.active" class="tag bg-tag-gray">停用</span>
-          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click.stop="editRule(rule)">编辑升级规则</UButton>
-        </div>
-      </div>
-    </section>
+      </section>
+
+      <section aria-label="升级规则">
+        <header class="flex h-8 items-center justify-between">
+          <h2 class="text-lead font-semibold">升级规则</h2>
+          <UButton size="sm" color="neutral" variant="ghost" @click="editRule(null)">新建升级规则</UButton>
+        </header>
+        <EmptyState v-if="!loading && !upgradeRules.length" title="暂无升级规则" />
+        <button v-for="rule in upgradeRules" :key="rule.id" type="button" data-testid="upgrade-rule" class="-mx-3 block w-[calc(100%+24px)] border-b border-line px-3 py-3 text-start hover:bg-row-hover" :class="!rule.active && 'text-dimmed'" @click="editRule(rule)">
+          <span class="block text-base font-medium">{{ rule.from_type_name }} → {{ rule.to_type_name }}</span>
+          <span class="block text-meta text-dimmed tabular-nums">{{ ruleConditions.find(c => c.value === rule.condition_kind)?.label }} {{ rule.threshold }}{{ rule.active ? '' : '，停用' }}</span>
+        </button>
+      </section>
+    </div>
     <FormModal v-model:open="ruleOpen" :title="ruleEditing ? '编辑升级规则' : '新建升级规则'" body-class="" submit-label="保存" :loading="ruleSaving" :blocked="ruleBlocked" @submit="saveRule">
       <div ref="ruleFormEl" class="space-y-5">
         <div class="grid grid-cols-2 gap-4">
@@ -314,17 +295,17 @@ async function saveRule() {
           <UFormField v-if="kind !== 'count'" label="折扣率" :error="fieldErrors.discount" data-field="discount"><UInput v-model="discount" type="number" :min="0.1" :max="9.9" :step="0.1" placeholder="例如 8.8，留空无折扣" class="w-full" @update:model-value="cardValidation.clear('discount')" /></UFormField>
         </div>
         <div v-if="kind !== 'stored_value'" class="space-y-3">
-          <div v-for="(row, index) in definition" :key="row._key" data-testid="card-type-item" class="space-y-2 rounded-card bg-side p-3">
+          <div v-for="(row, index) in definition" :key="row._key" data-testid="card-type-item" class="space-y-3 border-b border-line pb-4">
             <UFormField label="项目" :error="fieldErrors[`item-${row._key}`]" :data-field="`item-${row._key}`"><USelect v-model="row.item_id" :items="catalog.filter(i => i.active || definition.some(x => x.item_id === i.id)).map(i => ({ label: i.name, value: i.id }))" class="w-full" @update:model-value="cardValidation.clear(`item-${row._key}`)" /></UFormField>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <UFormField label="购买次数" :error="fieldErrors[`paid-${row._key}`]" :data-field="`paid-${row._key}`"><UInput v-model="row.paid_count" type="number" :min="1" @update:model-value="cardValidation.clear(`paid-${row._key}`)" /></UFormField>
               <UFormField label="赠送次数" :error="fieldErrors[`gift-${row._key}`]" :data-field="`gift-${row._key}`"><UInput v-model="row.gift_count" type="number" :min="0" @update:model-value="cardValidation.clear(`gift-${row._key}`)" /></UFormField>
               <UFormField label="单次金额" :error="fieldErrors[`price-${row._key}`]" :data-field="`price-${row._key}`"><UInput v-model="row.unit_price" inputmode="decimal" @update:model-value="cardValidation.clear(`price-${row._key}`)" /></UFormField>
             </div>
-            <UButton color="error" variant="ghost" icon="i-lucide-trash-2" class="-ms-2" @click="removeDefinitionRow(index)">移除项目</UButton>
+            <UButton color="error" variant="ghost" @click="removeDefinitionRow(index)">移除项目</UButton>
           </div>
           <div data-field="items">
-            <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="definition.length >= 20" variant="ghost" icon="i-lucide-plus" @click="addDefinitionRow">添加项目</UButton>
+            <UButton color="neutral" class="self-start text-muted hover:text-default" :disabled="definition.length >= 20" variant="ghost" @click="addDefinitionRow">添加项目</UButton>
             <p v-if="fieldErrors.items" role="alert" class="mt-1 text-meta text-error">{{ fieldErrors.items }}</p>
           </div>
           <p class="text-meta text-muted">次数售价 {{ countsPrice.toFixed(2) }}。修改仅影响后续开卡。</p>

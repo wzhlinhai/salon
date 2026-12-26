@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import type { MoreAction } from '~/components/MoreMenu.vue'
 import type { components } from '~/utils/api'
 
 // 工资表：页头写「10 月工资」，顶上一句话说一共多少、比上个月、谁缺卡；下面一张明细，点一行看提成从哪来。
-definePageMeta({ permission: 'payroll.manage', title: '工资表', width: 'table' })
+definePageMeta({ permission: 'payroll.manage', title: '工资表' })
 type Schema = components['schemas']
 type Line = Schema['PayrollLine']
 const api = useApi()
@@ -35,6 +36,9 @@ const amountColumns = [
   { key: 'adjustments_total', label: '加减项', always: false }
 ] as const
 const lines = computed(() => payroll.value?.lines ?? [])
+// 长条按实发最高的那位算比例。
+const topPay = computed(() => Math.max(0, ...lines.value.map(l => Number(l.total))))
+const share = (line: Line) => topPay.value > 0 ? Math.max(0, Number(line.total)) / topPay.value * 100 : 0
 const shownColumns = computed(() => amountColumns.filter(c => c.always || lines.value.some(l => !zeroText(l[c.key]))))
 
 // 考勤缺卡：有考勤权限才取，取不到就不标。
@@ -154,10 +158,11 @@ function edit(target: 'salary' | 'adjustment') {
 }
 
 // 工资到每月设定的那天自动锁定（设置里「每月几号自动锁定上个月的工资」），平时不用人管；月份过完、前面的月份都锁了、补录单已结清，才在菜单里给「提前锁定」。
-const moreItems = computed(() => [[
-  { label: '设置底薪', icon: 'i-lucide-wallet', onSelect: () => edit('salary') },
-  { label: '添加加减项', icon: 'i-lucide-diff', onSelect: () => edit('adjustment') }
-], ...(status.value?.lockable ? [[{ label: '提前锁定', icon: 'i-lucide-lock', disabled: !canLock.value, onSelect: askLock }]] : [])])
+const moreItems = computed<MoreAction[]>(() => [
+  { label: '设置底薪', run: () => edit('salary') },
+  { label: '添加加减项', run: () => edit('adjustment') },
+  ...(status.value?.lockable ? [{ label: '提前锁定', disabled: !canLock.value, run: askLock }] : [])
+])
 
 // 「2026-12-15」写成「12 月 15 日」。
 function dayLabel(value: string) {
@@ -280,67 +285,63 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="space-y-12">
     <PageActions>
       <MonthPicker v-model="month" label="结算月" :min="months.at(-1)?.month" :max="months[0]?.month" :note="status?.locked ? '（已锁定）' : undefined" />
-      <UDropdownMenu v-if="payroll && !payroll.locked" :items="moreItems" :content="{ align: 'end' }">
-        <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="更多操作" />
-      </UDropdownMenu>
+      <MoreMenu v-if="payroll && !payroll.locked" :items="moreItems" label="更多" aria-label="更多操作" />
     </PageActions>
 
-    <ReportBrief v-if="brief.length" :parts="brief" data-testid="payroll-brief" />
-    <div class="flex flex-wrap items-center gap-2 text-meta text-muted">
-      <template v-if="payroll?.locked">
-        <span class="tag bg-tag-gray">已锁定</span>
-        <span>{{ lockedText }}</span>
-      </template>
-      <template v-else-if="payroll">
-        <span>未锁定</span>
-        <span v-if="loading && status?.lockable" role="status">正在更新工资表，更新后可提前锁定。</span>
-        <span v-if="status?.has_open_backfill" role="status" class="text-ink-yellow">本月还有补录单未结账，结清后才能锁定工资。</span>
-        <span v-else-if="payroll.auto_lock_date"><strong class="font-medium text-default">{{ dayLabel(payroll.auto_lock_date) }}</strong>自动锁定，锁定后不可修改</span>
-      </template>
+    <div>
+      <ReportBrief v-if="brief.length" :parts="brief" data-testid="payroll-brief" />
+      <div v-if="payroll" class="mt-2 flex flex-wrap items-center gap-x-2 text-sm text-muted">
+        <template v-if="payroll.locked"><span class="font-medium text-default">已锁定</span><span>{{ lockedText }}</span></template>
+        <template v-else>
+          <span>未锁定</span>
+          <span v-if="loading && status?.lockable" role="status">正在更新工资表，更新后可提前锁定。</span>
+          <span v-if="status?.has_open_backfill" role="status" class="text-default">本月还有补录单未结账，结清后才能锁定工资。</span>
+          <span v-else-if="payroll.auto_lock_date"><strong class="font-medium text-default">{{ dayLabel(payroll.auto_lock_date) }}</strong>自动锁定，锁定后不可修改</span>
+        </template>
+      </div>
     </div>
 
     <section data-testid="payroll-table" :aria-busy="loading">
-      <h2 class="sec">明细</h2>
+      <h2 class="mb-2 text-section font-semibold">员工工资</h2>
       <ListView :loading="loading || (!loadError && (!monthsRead || (!!month && !payroll)))" :error="loadError" :empty="!payroll || !payroll.lines.length" :error-title="month ? `${monthLabel(month)}的工资表加载失败` : '工资表加载失败'" :empty-title="payroll ? '本月暂无员工工资' : '暂无工资表'" @retry="month ? reload() : reloadMonths()">
-        <div v-if="payroll" class="overflow-x-auto">
-          <table class="w-full text-sm">
+        <div v-if="payroll" class="-mx-3 overflow-x-auto px-3">
+          <table class="roster middle">
             <thead>
-              <tr class="border-b border-default text-sm text-muted">
-                <th scope="col" class="px-3 py-2 text-start font-normal">员工</th>
-                <th v-for="c in shownColumns" :key="c.key" scope="col" class="px-3 py-2 text-end font-normal whitespace-nowrap">{{ c.label }}</th>
-                <th scope="col" class="px-3 py-2 text-end font-normal">实发</th>
+              <tr>
+                <th scope="col">员工</th>
+                <th scope="col" class="w-1/3 max-xl:hidden"><span class="sr-only">占比</span></th>
+                <th v-for="c in shownColumns" :key="c.key" scope="col" class="text-right">{{ c.label }}</th>
+                <th scope="col" class="text-right">实发</th>
               </tr>
             </thead>
-            <tbody class="divide-y divide-default">
-              <tr
-                v-for="line in payroll.lines"
-                :key="line.staff.id"
-                class="cursor-pointer row-hover"
-                :class="attendance.has(line.staff.id) ? 'bg-notice' : ''"
-                @click="openLine(line)"
-              >
-                <td class="px-3 py-2">
-                  <div class="flex items-center gap-2">
-                    <button type="button" class="tap-area text-start font-medium" @click.stop="openLine(line)">{{ line.staff.name }}</button>
-                    <span v-if="!line.active" class="tag bg-tag-gray">离职</span>
-                    <span v-if="attendance.has(line.staff.id)" class="tag bg-tag-red">缺卡 {{ attendance.get(line.staff.id) }} 次</span>
-                  </div>
+            <tbody>
+              <tr v-for="line in payroll.lines" :key="line.staff.id" class="person" @click="openLine(line)">
+                <td>
+                  <span class="flex items-center gap-3 whitespace-nowrap">
+                    <StaffFace :name="line.staff.name" class="size-11 rounded-photo text-base" />
+                    <span>
+                      <button type="button" class="block text-start font-medium" @click.stop="openLine(line)">{{ line.staff.name }}</button>
+                      <span v-if="!line.active || attendance.has(line.staff.id)" class="block text-meta text-dimmed">{{ [line.active ? '' : '离职', attendance.has(line.staff.id) ? `缺卡 ${attendance.get(line.staff.id)} 次` : ''].filter(Boolean).join('，') }}</span>
+                    </span>
+                  </span>
                 </td>
-                <td v-for="c in shownColumns" :key="c.key" class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :class="Number(line[c.key]) < 0 ? 'text-ink-red' : zeroText(line[c.key]) ? 'text-dimmed' : ''" :data-col="c.key">
+                <td class="max-xl:hidden" aria-hidden="true"><i class="block h-2.5 min-w-1 rounded-tick bg-bar" :style="{ width: `${share(line)}%` }" /></td>
+                <td v-for="c in shownColumns" :key="c.key" class="text-right whitespace-nowrap" :class="zeroText(line[c.key]) ? 'text-dimmed' : ''" :data-col="c.key">
                   <template v-if="c.key === 'base_pay' && line.mode === 'guarantee'"><span class="text-muted">保底 {{ yuanFixed(line.applied_amount) }}</span></template>
                   <template v-else>{{ yuanCell(line[c.key]) }}</template>
                 </td>
-                <td class="px-3 py-2 text-end font-semibold tabular-nums" :class="Number(line.total) < 0 ? 'text-ink-red' : ''" data-col="total">{{ yuanCell(line.total) }}</td>
+                <td class="text-right font-semibold whitespace-nowrap" data-col="total">{{ yuanCell(line.total) }}</td>
               </tr>
             </tbody>
             <tfoot>
-              <tr class="border-t border-default font-semibold" data-testid="payroll-totals">
-                <td class="px-3 py-2">合计</td>
-                <td v-for="c in shownColumns" :key="c.key" class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :data-col="c.key">{{ yuanCell(payroll.totals[c.key]) }}</td>
-                <td class="px-3 py-2 text-end tabular-nums" data-col="total">{{ yuanCell(payroll.totals.total) }}</td>
+              <tr class="font-semibold" data-testid="payroll-totals">
+                <td>合计</td>
+                <td class="max-xl:hidden" />
+                <td v-for="c in shownColumns" :key="c.key" class="text-right whitespace-nowrap" :data-col="c.key">{{ yuanCell(payroll.totals[c.key]) }}</td>
+                <td class="text-right whitespace-nowrap" data-col="total">{{ yuanCell(payroll.totals.total) }}</td>
               </tr>
             </tfoot>
           </table>
@@ -348,7 +349,7 @@ onBeforeUnmount(() => {
       </ListView>
     </section>
 
-    <USlideover v-model:open="detailOpen" :modal="false" :title="`${selected?.name ?? ''} · ${monthLabel(month)}`">
+    <USlideover v-model:open="detailOpen" :modal="false" :title="`${selected?.name ?? ''}，${monthLabel(month)}`">
       <template #body>
         <PayrollDetail v-if="selected && payroll" :key="`${month}:${selected.id}`" ref="detail" :month="month" :staff-id="selected.id" :locked="payroll.locked" @changed="reload" />
       </template>
@@ -366,7 +367,7 @@ onBeforeUnmount(() => {
       <p>锁定后本月提成、底薪和加减项不可修改，且不可撤销；如需更正，在后续月份用加减项处理。</p>
       <p class="mt-3">全店应发 {{ yuan(lockPreview.totals.total) }}</p>
       <!-- 还有人缺卡时锁前再提一次：锁上以后考勤不再改得进这个月的工资。 -->
-      <p v-if="lockMissing.length" class="mt-2 text-ink-red" data-testid="lock-missing">还有 {{ lockMissing.length }} 人缺卡未处理：{{ lockMissing.join('，') }}。锁定后补卡不影响本月工资。</p>
+      <p v-if="lockMissing.length" class="mt-2 font-medium" data-testid="lock-missing">还有 {{ lockMissing.length }} 人缺卡未处理：{{ lockMissing.join('，') }}。锁定后补卡不影响本月工资。</p>
     </FormModal>
   </div>
 </template>

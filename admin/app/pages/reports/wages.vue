@@ -4,7 +4,7 @@
 // 业绩合计 = 项目 + 耗卡 + 手工费 + 销售（四种来源互不重叠，见 GLOSSARY「业绩」）；没记到人的业绩不进表。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'payroll.manage', title: '业绩工资', description: '工资表锁定前为试算数。', width: 'table' })
+definePageMeta({ permission: 'payroll.manage', title: '业绩工资', description: '工资表锁定前为试算数。' })
 
 type Schema = components['schemas']
 type Perf = Schema['StaffReportRow']
@@ -163,7 +163,7 @@ const ranked = computed(() => rows.value.filter(r => r.performance > 0).slice(0,
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-12">
     <PageActions>
       <MonthPicker v-if="months.length" v-model="month" label="月份" :min="months.at(-1)?.month" :max="months[0]?.month" :note="status?.locked ? '（已锁定）' : undefined" />
     </PageActions>
@@ -178,15 +178,15 @@ const ranked = computed(() => rows.value.filter(r => r.performance > 0).slice(0,
 
       <section v-if="ranked.length > 1">
         <h2 class="sec">员工业绩及工资占比</h2>
-        <ReportRank :rows="ranked.map(r => ({ key: r.id, name: r.name, value: r.performance, display: `${yuanCents(r.performance)} · ${ratio(r.pay, r.performance) || '—'}` }))" />
+        <ReportRank people :rows="ranked.map(r => ({ key: r.id, name: r.name, value: r.performance, display: `${yuanCents(r.performance)}，${ratio(r.pay, r.performance) || '—'}` }))" />
       </section>
 
       <section>
         <h2 class="sec">明细</h2>
         <EmptyState v-if="!rows.length" title="本月暂无业绩和工资" />
-        <div v-else class="overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="wages-table">
-            <thead class="border-b border-default text-sm text-muted">
+        <div v-else class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="wages-table">
+            <thead>
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">员工</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">客数</th>
@@ -198,7 +198,7 @@ const ranked = computed(() => rows.value.filter(r => r.performance > 0).slice(0,
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in rows" :key="row.id" class="border-t border-default" :class="!row.active && 'text-muted'" :data-staff="row.name">
+              <tr v-for="row in rows" :key="row.id" :class="!row.active && 'text-muted'" :data-staff="row.name">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">
                   <span class="inline-flex items-center gap-2">{{ row.name }}<span v-if="!row.active" class="tag bg-tag-gray">离职</span></span>
                 </th>

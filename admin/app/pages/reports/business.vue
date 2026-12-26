@@ -3,7 +3,7 @@
 // 表格没竖线、金额两位小数、0 写成 —；整段时间都是 0 的收款方式和附加列不出现。合计行直接用接口的 totals，不在前端再加一遍。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '营业报表', description: '实收不含办卡充值；撤单在撤单当日冲回。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '营业报表', description: '实收不含办卡充值；撤单在撤单当日冲回。' })
 
 type BusinessReport = components['schemas']['BusinessReport']
 type Row = components['schemas']['BusinessReportRow']
@@ -129,7 +129,7 @@ const chart = computed(() => ({
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-12">
     <ReportRangeBar v-if="today" v-model="range" :today="today" />
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
@@ -144,9 +144,9 @@ const chart = computed(() => ({
 
       <section>
         <h2 class="sec">{{ byDay ? '每日明细' : '每月明细' }}</h2>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="business-table">
-            <thead class="border-b border-default text-sm text-muted">
+        <div class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="business-table">
+            <thead>
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">{{ byDay ? '日期' : '月份' }}</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">实收</th>
@@ -159,7 +159,7 @@ const chart = computed(() => ({
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in tableRows" :key="row.period" class="row-hover border-t border-default" :data-period="row.period">
+              <tr v-for="row in tableRows" :key="row.period" :data-period="row.period">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ periodText(row.period) }}</th>
                 <template v-if="idle(row)">
                   <td class="px-3 text-right text-dimmed">—</td>

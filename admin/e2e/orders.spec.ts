@@ -125,7 +125,7 @@ test('一天超过 50 张单可以翻页；收银页的「今日已结」能点�
 
   await page.goto('/cashier')
   await page.getByTestId('settled-toggle').click()
-  await page.getByTestId('settled-orders').getByRole('link', { name: '看全部单据' }).click()
+  await page.getByTestId('settled-orders').getByRole('link', { name: '全部单据' }).click()
   await expect(page).toHaveURL(/\/orders/)
   // 单据页一打开又会读单，用例到这里就结束了：拦截还在借第一页的回包时浏览器已经关了，读回包就报错（曾让这条时好时坏）。先撤掉拦截再收尾。
   await page.unrouteAll({ behavior: 'ignoreErrors' })

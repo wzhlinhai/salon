@@ -1,0 +1,93 @@
+import type { components } from './api'
+import type { ColorDay, DayBlock } from './colorDay'
+import { storeTime } from './storeClock'
+
+// 今天页的照片墙：每位员工此刻在做什么。要管的排最前（顾客没到、超时、没到岗却有约），其余按谁先空出来。
+// 轮到谁只认后端的 next_staff_id。不碰接口、不碰 Vue，单元测试直接引。
+type StaffFloor = components['schemas']['StaffFloor']
+
+export interface WallPerson {
+  id: string
+  name: string
+  // 照片左下角那句，和名字下面那句。
+  cover: string
+  line: string
+  // 要马上处理的。
+  hot: boolean
+  // 不在岗、在休息。
+  off: boolean
+  current: DayBlock | null
+  // 同时在做的其他几位，和已经超时还没到的。
+  others: DayBlock[]
+  next: DayBlock | null
+  rank: number
+}
+
+export interface WallInput {
+  floor: StaffFloor | null
+  day: ColorDay
+  now: number
+  // 本人只看自己时排第一，写「轮到你」「第几位」。
+  me?: string
+  customerName: (id: string) => string
+}
+
+const minutesUntil = (at: string, now: number) => Math.ceil((Date.parse(at) - now) / 60_000)
+
+// 上墙的人：设了岗位的，和没设岗位但排进了轮牌的。
+export function onWall(floor: StaffFloor | null) {
+  const queued = new Set((floor?.queues ?? []).flatMap(queue => queue.entries.map(turn => turn.staff_id)))
+  return (floor?.staff ?? []).filter(person => person.position_id || queued.has(person.staff.id))
+}
+
+export function floorWall({ floor, day, now, me, customerName }: WallInput): WallPerson[] {
+  const blocksOf = new Map(day.columns.map(column => [column.staff.id, column.blocks]))
+  const people = onWall(floor).map(person => ({ ...person.staff, floor: person }))
+  // 名单读不到、或今天做过单但没设岗位的人，照着排班补上。
+  for (const column of day.columns) {
+    if (!people.some(person => person.id === column.staff.id)) people.push({ ...column.staff, floor: undefined as never })
+  }
+
+  return people.map((person): WallPerson => {
+    const blocks = blocksOf.get(person.id) ?? []
+    const servings = blocks.filter(block => block.state === 'serving').sort((a, b) => b.end - a.end)
+    const serving = servings[0]
+    const late = blocks.find(block => block.state === 'late')
+    const current = serving ?? late ?? null
+    const others = [...servings, ...blocks.filter(block => block.state === 'late')].filter(block => block !== current)
+    const next = blocks.filter(block => (block.state === 'waiting' || block.state === 'pending') && block !== late).sort((a, b) => a.start - b.start)[0] ?? null
+    const order = person.floor?.open_orders.toSorted((a, b) => Date.parse(b.ends_at) - Date.parse(a.ends_at))[0]
+    const turns = (floor?.queues ?? []).flatMap(queue => queue.entries.filter(turn => turn.staff_id === person.id).map(turn => ({ queue, turn })))
+    const turn = (floor?.queues ?? []).some(queue => queue.next_staff_id === person.id)
+    const upcoming = next?.startsAt ?? person.floor?.next_appointment_at ?? null
+    const later = upcoming ? `${storeTime(upcoming)} 有约` : '暂无预约'
+    const base = { id: person.id, name: person.name, current, others, next, hot: false, off: false }
+    const mine = person.id === me
+    const place = (rank: number) => mine ? -1 : rank
+
+    if (late && !serving) {
+      return { ...base, cover: `未到 ${-minutesUntil(late.startsAt, now)} 分`, line: `${late.title} ${storeTime(late.startsAt)}`, hot: true, rank: place(0) }
+    }
+    const endsAt = serving?.endsAt ?? order?.ends_at
+    if (endsAt) {
+      const left = minutesUntil(endsAt, now)
+      const more = servings.length > 1 ? `，另 ${servings.length - 1} 位` : ''
+      const who = (serving?.title || (order && customerName(order.customer_id)) || '服务中') + more
+      return left < 0
+        ? { ...base, cover: `超时 ${-left} 分`, line: who, hot: true, rank: place(1) }
+        : { ...base, cover: `剩 ${left} 分`, line: turn ? `${who}，轮到` : who, rank: place(100 + left) }
+    }
+    if (turn) return { ...base, cover: mine ? '轮到你' : '轮到', line: later, rank: place(700) }
+    const resting = turns.find(entry => entry.turn.status === 'resting')
+    if (resting) return { ...base, cover: '休息', line: resting.turn.rest_until ? `${storeTime(resting.turn.rest_until)} 回来` : later, off: true, rank: place(900) }
+    if (turns.some(entry => entry.turn.status === 'serving')) return { ...base, cover: '服务中', line: later, rank: place(600) }
+    if (turns.some(entry => entry.turn.status === 'covered')) return { ...base, cover: '盖牌', line: later, off: true, rank: place(910) }
+    const waiting = turns.find(entry => entry.turn.status === 'waiting')
+    if (turns.length && !waiting) return { ...base, cover: '未到岗', line: later, hot: !!upcoming, off: true, rank: place(upcoming ? 2 : 950) }
+    if (mine && waiting) {
+      const queue = waiting.queue.entries.filter(entry => entry.status === 'waiting')
+      return { ...base, cover: `第 ${queue.indexOf(waiting.turn) + 1} 位`, line: later, rank: -1 }
+    }
+    return { ...base, cover: '空闲', line: later, rank: place(800) }
+  }).sort((a, b) => a.rank - b.rank)
+}

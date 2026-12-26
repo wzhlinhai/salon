@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import type { DropdownMenuItem } from '@nuxt/ui'
+import type { MoreAction } from './MoreMenu.vue'
 import type { components } from '~/utils/api'
 
 // 首页的「今日回访」：门店 AI 每天早上挑出卡里还有余量、或好久没来的顾客，交给负责的员工，每位附一句话术。
-// 员工复制话术发给顾客，发完点「已回访」再选顾客的反应，不打算联系的在 ··· 里点「跳过」；处理过的收起来，只在标题旁计数。
-// 今天没有分到回访时整块不出。
+// 点「查看话术」在原位展开：复制话术发给顾客，发完点「已回访」再选顾客的反应，不打算联系的在 ··· 里点「跳过」。
+// 处理过的收起来，只在标题旁计数。
 type MyRevisit = components['schemas']['MyRevisit']
 type Mark = 'done' | 'skipped'
 type Reaction = NonNullable<components['schemas']['MarkRevisitInput']['reaction']>
@@ -30,6 +30,8 @@ const marking = ref<Record<string, Mark | undefined>>({})
 const copied = ref<string | null>(null)
 // 点了「已回访」、正在选反应的那一条。
 const choosing = ref<string | null>(null)
+const unfolded = ref('')
+const loaded = ref(false)
 const guard = useRequestGuard()
 
 async function load() {
@@ -38,6 +40,7 @@ async function load() {
   // 读不出来时留着已显示的；第一次就没读出来，这一块不出，不在首页上报错。
   if (!current() || !data) return
   items.value = data.items
+  loaded.value = true
 }
 
 watch(() => props.date, load, { immediate: true })
@@ -52,9 +55,9 @@ function helpBook(item: MyRevisit) {
 }
 
 // 常用的「复制话术」「已回访」露在外面，其余收进 ···。
-function moreActions(item: MyRevisit): DropdownMenuItem[] {
-  const skip = { label: '跳过', icon: 'i-lucide-skip-forward', onSelect: () => void mark(item, 'skipped') }
-  return can('booking.manage') ? [{ label: '代预约', icon: 'i-lucide-calendar-plus', onSelect: () => helpBook(item) }, skip] : [skip]
+function moreActions(item: MyRevisit): MoreAction[] {
+  const skip = { label: '跳过', run: () => void mark(item, 'skipped') }
+  return can('booking.manage') ? [{ label: '代预约', run: () => helpBook(item) }, skip] : [skip]
 }
 
 const open = computed(() => items.value.filter(item => item.status === 'open'))
@@ -104,51 +107,31 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
 </script>
 
 <template>
-  <HomeWidget v-if="items.length" title="今日回访" :count="open.length" data-testid="home-revisits">
+  <HomeWidget v-if="loaded" title="今日回访" data-testid="home-revisits">
     <template v-if="handled" #aside>已处理 {{ handled }}</template>
-    <EmptyState v-if="!open.length" title="今日回访已全部处理" />
-    <ul v-else class="divide-y divide-default">
-      <li v-for="item in open" :key="item.id" class="py-3" :data-revisit="item.id">
-        <p class="flex flex-wrap items-baseline gap-x-2 text-sm">
-          <NuxtLink :to="`/customers/${item.customer_id}`" class="tap-area font-medium underline-offset-4 hover:underline">{{ item.customer_name }}</NuxtLink>
-          <span class="text-meta text-muted tabular-nums">{{ fact(item) }}</span>
-        </p>
-        <p class="mt-1 flex gap-2 text-sm text-pretty">
-          <AiMark class="mt-0.5 size-4 shrink-0" />
-          <span class="min-w-0" data-testid="revisit-script">{{ item.script }}</span>
-        </p>
-        <div class="-ms-2 mt-1 flex items-center gap-1">
-          <UButton
-            size="sm"
-            color="neutral"
-            variant="ghost"
-            :icon="copied === item.id ? 'i-lucide-check' : 'i-lucide-copy'"
-            @click="copy(item)"
-          >
-            {{ copied === item.id ? '已复制' : '复制话术' }}
-          </UButton>
-          <template v-if="choosing !== item.id">
-            <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-check" :disabled="!!marking[item.id]" @click="choosing = item.id">已回访</UButton>
-            <UDropdownMenu :items="moreActions(item)" :content="{ align: 'end' }">
-              <UButton class="ms-auto" size="sm" color="neutral" variant="ghost" icon="i-lucide-ellipsis" :aria-label="`${item.customer_name} 的回访操作`" :loading="marking[item.id] === 'skipped'" :disabled="!!marking[item.id]" />
-            </UDropdownMenu>
-          </template>
+    <EmptyState v-if="!open.length" class="mt-3" :title="items.length ? '今日回访已全部处理' : '暂无回访'" />
+    <ul v-else class="mt-1">
+      <li v-for="item in open" :key="item.id" class="border-b border-line py-3.5 last:border-0" :data-revisit="item.id">
+        <div class="flex items-start gap-4">
+          <div class="min-w-0 flex-1">
+            <NuxtLink :to="`/customers/${item.customer_id}`" class="tap-area text-base font-medium underline-offset-4 hover:underline">{{ item.customer_name }}</NuxtLink>
+            <p class="mt-0.5 text-meta text-dimmed tabular-nums">{{ fact(item) }}</p>
+          </div>
+          <UButton size="sm" color="neutral" variant="ghost" class="shrink-0" :aria-expanded="unfolded === item.id" @click="unfolded = unfolded === item.id ? '' : item.id">{{ unfolded === item.id ? '收起' : '查看话术' }}</UButton>
         </div>
-        <div v-if="choosing === item.id" class="mt-2 flex flex-wrap items-center gap-1" data-testid="revisit-reactions">
-          <span class="me-1 text-meta text-muted">回访结果</span>
-          <UButton
-            v-for="r in reactions"
-            :key="r.value"
-            size="sm"
-            color="neutral"
-            variant="ghost"
-            :disabled="!!marking[item.id]"
-            @click="mark(item, 'done', r.value)"
-          >
-            {{ r.label }}
-          </UButton>
-          <UButton class="ms-auto" size="sm" color="neutral" variant="ghost" :disabled="!!marking[item.id]" @click="choosing = null">取消</UButton>
-        </div>
+        <template v-if="unfolded === item.id">
+          <p class="mt-3 text-base leading-relaxed text-pretty" data-testid="revisit-script">{{ item.script }}</p>
+          <div v-if="choosing !== item.id" class="mt-3 flex flex-wrap items-center gap-2">
+            <UButton size="sm" color="neutral" variant="ghost" @click="copy(item)">{{ copied === item.id ? '已复制' : '复制话术' }}</UButton>
+            <UButton size="sm" color="neutral" variant="ghost" :disabled="!!marking[item.id]" @click="choosing = item.id">已回访</UButton>
+            <MoreMenu :items="moreActions(item)" :aria-label="`${item.customer_name} 的回访操作`" :loading="marking[item.id] === 'skipped'" :disabled="!!marking[item.id]" />
+          </div>
+          <div v-else class="mt-3 flex flex-wrap items-center gap-2" data-testid="revisit-reactions">
+            <span class="me-1 text-meta text-dimmed">回访结果</span>
+            <UButton v-for="r in reactions" :key="r.value" size="sm" color="neutral" variant="ghost" :disabled="!!marking[item.id]" @click="mark(item, 'done', r.value)">{{ r.label }}</UButton>
+            <button type="button" class="tap-area ms-1 text-meta text-dimmed hover:text-default" :disabled="!!marking[item.id]" @click="choosing = null">取消</button>
+          </div>
+        </template>
       </li>
     </ul>
   </HomeWidget>

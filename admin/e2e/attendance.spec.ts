@@ -18,6 +18,8 @@ function tableRow(page: Page, testId: string, name: string) {
   return page.getByTestId(testId).locator('tbody tr').filter({ hasText: name })
 }
 
+const shiftRow = (page: Page, name: string) => page.getByTestId('shifts-table').locator(`[data-shift="${name}"]`)
+
 async function expectCells(row: Locator, cells: [number, string][]) {
   for (const [index, text] of cells) await expect(row.locator('td').nth(index)).toHaveText(text)
 }
@@ -102,8 +104,8 @@ test('班次可以新建、指定和停用', async ({ page }) => {
   await openShifts(page)
   await createShift(page, shiftName, '08:00', '17:00')
 
-  const shift = tableRow(page, 'shifts-table', shiftName)
-  await expectCells(shift, [[1, '08:00'], [2, '17:00'], [3, '启用']])
+  const shift = shiftRow(page, shiftName)
+  await expect(shift).toContainText('08:00–17:00')
 
   await assignShift(page, staff.name, `${shiftName} 08:00–17:00`, today, today)
   const staffShift = tableRow(page, 'staff-shifts-table', staff.name)
@@ -113,9 +115,8 @@ test('班次可以新建、指定和停用', async ({ page }) => {
 
   await shift.getByRole('button', { name: '停用', exact: true }).click()
   await confirmDialog(page, `停用班次「${shiftName}」？`, '停用', { texts: ['已指定的员工继续执行'] })
-  await expect(shift.locator('td').nth(3)).toHaveText('已停用')
+  await expect(shift).toContainText('已停用')
   await expect(shift.getByRole('button', { name: '停用', exact: true })).toHaveCount(0)
-  await expect(shift.locator('td').last()).toHaveText('')
 
   await staffShift.getByRole('button', { name: '指定班次', exact: true }).click()
   const assignDialog = page.getByRole('dialog', { name: `指定班次：${staff.name}`, exact: true })
@@ -146,7 +147,7 @@ test('补卡、核准、撤销和作废后统计更新', async ({ page }) => {
 
   await addPunch(page, staff.name, yesterday, '10:00', '忘记打卡', shanghaiCalendarDate())
   const row = tableRow(page, 'attendance-table', staff.name)
-  await expectCells(row, [[1, '1'], [4, '1 次']])
+  await expectCells(row, [[1, '1 天'], [4, '1 次']])
   await row.click()
 
   const detail = page.getByTestId('attendance-detail')
@@ -158,7 +159,7 @@ test('补卡、核准、撤销和作废后统计更新', async ({ page }) => {
   await approveBtn.click()
   await confirmDialog(page, '核准', '核准', { texts: [yesterday, '缺卡'], fill: ['原因', '确认补卡有效'] })
   await expectCells(row, [[4, '—'], [5, '1 次']])
-  await expect(day).toContainText('已核准 · 确认补卡有效')
+  await expect(day).toContainText('已核准，确认补卡有效')
   await expect(approveBtn).toHaveCount(0)
   await expect(revokeBtn).toBeVisible()
 
@@ -174,10 +175,10 @@ test('补卡、核准、撤销和作废后统计更新', async ({ page }) => {
   await expect(row.locator('td').nth(4)).toHaveText('—')
   await expect(approveBtn).toHaveCount(0)
   const closingPunch = detail.getByTestId('attendance-punch').filter({ hasText: '19:00' })
-  await expect(closingPunch).toContainText('补卡 · 补下班卡')
+  await expect(closingPunch).toContainText('补卡，补下班卡')
   await closingPunch.getByRole('button', { name: '作废', exact: true }).click()
   await confirmDialog(page, '作废补卡', '作废', { texts: ['补下班卡'], fill: ['作废原因', '补错了'] })
-  await expect(closingPunch).toContainText('已作废 · 补错了')
+  await expect(closingPunch).toContainText('已作废，补错了')
   await expect(closingPunch.getByRole('button', { name: '作废', exact: true })).toHaveCount(0)
   await expect(row.locator('td').nth(4)).toHaveText('1 次')
   await expect(day.getByText('缺卡', { exact: true })).toBeVisible()
@@ -196,7 +197,7 @@ test('迟到按班次的上班时间计算', async ({ page }) => {
   await openShifts(page)
   await assignShift(page, staff.name, `${shiftName} 00:00–23:59`, today, today)
   await page.getByRole('button', { name: '月度考勤', exact: true }).click()
-  await expect(row.locator('td').nth(2)).toHaveText('1 次 / 1 分钟')
+  await expect(row.locator('td').nth(2)).toHaveText('1 次1 分钟')
   await row.click()
   await expect(page.getByTestId('attendance-detail').locator(`[data-testid="attendance-day"][data-date="${today}"]`)).toContainText('迟到 1 分钟')
 })
@@ -292,7 +293,7 @@ test('班次列表迟到的旧响应不覆盖新班次', async ({ page }) => {
   await held.ready
   await openShifts(page)
   await createShift(page, shiftName, '08:00', '17:00')
-  const row = tableRow(page, 'shifts-table', shiftName)
+  const row = shiftRow(page, shiftName)
   await expect(row).toBeVisible()
   await releaseStale(page, 'list_shifts', held)
   await expect(row).toBeVisible()
@@ -325,15 +326,15 @@ test('考勤统计切月后丢弃迟到的旧统计', async ({ page }) => {
   await api(await apiLogin(staff.account, staff.password), 'clock_in', {})
   await loginOwner(page, '/attendance')
   const row = tableRow(page, 'attendance-table', staff.name)
-  await expect(row.locator('td').nth(1)).toHaveText('1')
+  await expect(row.locator('td').nth(1)).toHaveText('1 天')
 
   const held = await holdOp(page, 'list_attendance_summary', { match: b => b.month === previous })
   await showMonth(page, previous)
   await held.ready
   await showMonth(page, month)
-  await expect(row.locator('td').nth(1)).toHaveText('1')
+  await expect(row.locator('td').nth(1)).toHaveText('1 天')
   await releaseStale(page, 'list_attendance_summary', held, b => b.month === previous)
-  await expect(row.locator('td').nth(1)).toHaveText('1')
+  await expect(row.locator('td').nth(1)).toHaveText('1 天')
   await expect(shownMonth(page)).toHaveAttribute('data-month', month)
 })
 

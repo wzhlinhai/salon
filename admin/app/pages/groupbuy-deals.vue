@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '团购商品', width: 'table' })
+definePageMeta({ permission: 'settings.manage', title: '团购商品' })
 
 type Deal = components['schemas']['Deal']
 type Item = components['schemas']['Item']
@@ -28,6 +28,9 @@ const { loading, error: loadError, load } = usePageLoad({
 })
 
 onMounted(load)
+
+// 按平台分组。
+const groups = computed(() => [...new Set(deals.value.map(d => d.platform))].map(key => ({ title: platformLabel(key), rows: deals.value.filter(d => d.platform === key) })))
 
 const editor = useModalForm()
 const { open, saving } = editor
@@ -72,26 +75,21 @@ async function save() {
         <UButton @click="openEditor(null)">新建团购商品</UButton>
       </PrimaryAction>
     </PageActions>
-    <div class="overflow-x-auto">
-      <ListView :loading="loading" :error="loadError" :empty="!deals.length" :rows="3" error-title="团购商品加载失败" empty-title="暂无团购商品" @retry="load()">
-        <div
-          v-for="deal in deals"
-          :key="deal.id"
-          :data-deal="deal.name"
-          class="group/row flex flex-wrap items-center gap-x-4 gap-y-1 border-t border-default px-3 py-2 text-sm first:border-t-0 hover:bg-hover"
-          :class="deal.active ? '' : 'text-dimmed'"
-        >
-          <div class="flex min-w-48 flex-1 items-center gap-2">
-            <span class="font-medium">{{ deal.name }}</span>
-            <span class="tag bg-tag-gray">{{ platformLabel(deal.platform) }}</span>
-            <span v-if="!deal.active" class="tag bg-tag-gray">停用</span>
-          </div>
-          <span class="w-48 text-muted">对应项目 {{ deal.item_name }}</span>
-          <span class="w-24 text-right font-medium tabular-nums">{{ yuanFixed(deal.purchase_price) }}</span>
-          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="openEditor(deal)">编辑</UButton>
-        </div>
-      </ListView>
-    </div>
+    <ListView :loading="loading" :error="loadError" :empty="!deals.length" :rows="3" error-title="团购商品加载失败" empty-title="暂无团购商品" @retry="load()">
+      <table class="roster">
+        <thead><tr><th>商品</th><th>对应项目</th><th class="text-right">平台购买价</th></tr></thead>
+        <template v-for="group in groups" :key="group.title">
+          <thead><tr class="group-title"><th colspan="3" scope="rowgroup">{{ group.title }} {{ group.rows.length }} 个</th></tr></thead>
+          <tbody>
+            <tr v-for="deal in group.rows" :key="deal.id" :data-deal="deal.name" class="person" :class="!deal.active && 'text-dimmed'" @click="openEditor(deal)">
+              <td><button type="button" class="block text-start font-medium" @click.stop="openEditor(deal)">{{ deal.name }}</button><p v-if="!deal.active">停用</p></td>
+              <td>{{ deal.item_name }}</td>
+              <td class="text-right font-medium">{{ yuanFixed(deal.purchase_price) }}</td>
+            </tr>
+          </tbody>
+        </template>
+      </table>
+    </ListView>
 
     <FormModal v-model:open="open" :title="editing ? '编辑团购商品' : '新建团购商品'" submit-label="保存" :loading="saving" @submit="save">
       <div class="grid grid-cols-2 gap-4">

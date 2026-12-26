@@ -1,122 +1,139 @@
 @import "tailwindcss";
 @import "@nuxt/ui";
 
-/* 设计系统见 DESIGN.md。白底、墨字、四种项目色：颜色说的是做什么项目，长度说的是时间；没有侧栏、没有卡片堆。
+/* 设计系统见 DESIGN.md。白底、墨字、冷灰：颜色只用来说状态，红色只给紧急的事。
    写成 static：图表和行内样式直接用 var(--color-*)，工具类扫不到的也要输出。 */
-@font-face {
-  /* 只管数字、字母、¥ 和间隔号（中文字体的间隔号占整格，太宽）：中文标点仍由中文字体画，宽度才对。 */
-  font-family: "Archivo";
-  src: url("/fonts/archivo-latin.woff2") format("woff2");
-  font-weight: 100 900;
-  font-display: swap;
-  unicode-range: U+0020-007E, U+00A5, U+00B7;
-}
-
 @theme static {
-  /* 四种项目色：剪吹、染、烫、护理。只给顾客的色块、月度柱和项目标记用，上面一律压墨字（都过 4.5:1）。 */
-  --color-cut: #7d9bff;
-  --color-dye: #ff7f5c;
-  --color-perm: #38c495;
-  --color-care: #ffcd45;
+  /* 四种项目：同一族冷灰从深到浅，只给收入构成和项目标记用，色块上不压字。 */
+  --color-dye: #23262f;
+  --color-perm: #6d7894;
+  --color-care: #a9b4ca;
+  --color-cut: #d7deea;
   /* 同样的颜色深一档，只用来在浅底上描边：对白底和泳道都 ≥ 3:1。 */
-  --color-cut-edge: #5b7cf0;
-  --color-dye-edge: #e8552e;
-  --color-perm-edge: #1f9d74;
-  --color-care-edge: #ad820e;
-  --color-goods-edge: #7c7e88;
+  --color-cut-edge: #6480b8;
+  --color-dye-edge: #8a78b0;
+  --color-perm-edge: #4c8a83;
+  --color-care-edge: #7a8091;
+  --color-goods-edge: #7a8091;
   /* 主按钮悬停、按下。 */
-  --color-ink-soft: #3c3e45;
+  --color-ink-soft: #3a3e4a;
 
+  /* 灰底控件：次要按钮、输入框、菜单；悬停深一档。--color-bar 给柱状图。 */
+  --color-fill: #f1f3f7;
+  --color-fill-hover: #e4e8ef;
+  --color-bar: #dde2ea;
+  /* 排班和「今天」的色块按状态分：服务中、已约、已结、超时未到、超出预计的那一段。 */
+  --color-serving: #c5d5f0;
+  --color-booked: #e2eaf8;
+  --color-booked-line: #c3cde0;
+  --color-settled: #e6e9ee;
+  --color-late: #fbe7e3;
+  --color-over: #f2b9af;
+  --color-working: #f4f6f9;
+  --color-now: #7a8091;
   --color-page: #ffffff;
-  --color-side: #f7f7f8;
-  --color-ai-soft: #f1f1f4;
-  --color-tag-gray: #e6e6ea;
-  --color-tag-brown: #ecdfd8;
-  --color-tag-orange: #fbdcc6;
-  --color-tag-yellow: #fdebbd;
-  --color-tag-green: #d3ecdc;
-  --color-tag-blue: #d3e4f4;
-  --color-tag-purple: #e6dcf3;
-  --color-tag-pink: #f8dbe6;
-  --color-tag-red: #ffdfd6;
-  --color-tag-yellow-text: #704700;
-  --color-tag-red-text: #97260f;
-  --color-ai-blush: #ff7f5c;
-  --color-ink-green: #23734a;
-  --color-ink-red: #bf3414;
-  --color-ink-yellow: #8a5d06;
-  --color-ink-orange: #a8520a;
-  --color-ink: #1f2024;
-  /* 图表五色，按顺序取、不循环：墨、蓝、橙、绿、深黄，后四种是项目色的深一档，对白底都过 3:1。深黄压得比别的深，色觉障碍下才和橙分得开。 */
-  --color-goods: #a9abb5;
-  --color-chart-1: #1f2024;
-  --color-chart-2: #5b7cf0;
-  --color-chart-3: #f0623c;
-  --color-chart-4: #1f9d74;
-  --color-chart-5: #704e00;
+  --color-side: #f3f5f9;
+  --color-ai-soft: #f1f3f7;
+  --color-tag-gray: #eceef3;
+  --color-tag-brown: #e9e7e6;
+  --color-tag-orange: #f3e8df;
+  --color-tag-yellow: #eceef3;
+  --color-tag-green: #e2eeea;
+  --color-tag-blue: #e2eaf8;
+  --color-tag-purple: #e9e4f3;
+  --color-tag-pink: #f1e6ec;
+  --color-tag-red: #fbe7e3;
+  --color-tag-yellow-text: #23262f;
+  --color-tag-red-text: #b5301d;
+  --color-ai-blush: #c5d5f0;
+  --color-ink-green: #2f6f5f;
+  --color-ink-red: #c42f1c;
+  --color-ink-yellow: #5f6574;
+  --color-ink-orange: #5f6574;
+  --color-ink: #23262f;
+  /* 图表五色，按顺序取、不循环：墨、蓝、灰、青、紫，对白底都过 3:1。 */
+  --color-goods: #eaedf3;
+  --color-chart-1: #23262f;
+  --color-chart-2: #6480b8;
+  --color-chart-3: #8a93a5;
+  --color-chart-4: #4c8a83;
+  --color-chart-5: #8a78b0;
   /* 选中的收款方式、手机底栏当前区域。 */
-  --color-picked: #ececef;
-  --color-picked-text: #1f2024;
-  --color-picked-line: #1f2024;
-  --color-lane: #f3f3f6;
-  --color-card-hover: #fafafb;
+  --color-picked: #eceef3;
+  --color-picked-text: #23262f;
+  --color-picked-line: #23262f;
+  --color-lane: #ffffff;
+  --color-card-hover: #f6f7fa;
   /* 表格悬停行：不透明，固定首列横向滚动时不透出底下的格子。 */
-  --color-row-hover: #f7f7f9;
-  --color-line: rgba(31, 32, 36, 0.12);
-  --color-hover: rgba(31, 32, 36, 0.05);
-  --color-selected: rgba(31, 32, 36, 0.08);
-  --color-notice: #fff3d1;
-  --color-hatch: #ededf1;
-  --color-scrim: rgba(31, 32, 36, 0.45);
-  --color-field: #ffffff;
+  --color-row-hover: #f6f7fa;
+  --color-line: #eceef3;
+  --color-hover: rgba(28, 38, 64, 0.05);
+  --color-selected: rgba(28, 38, 64, 0.09);
+  --color-notice: #f1f3f7;
+  --color-hatch: #e6e9ee;
+  --color-scrim: rgba(35, 38, 47, 0.4);
+  --color-field: #f1f3f7;
 
-  /* 字号：标题 32 text-title · 输入和当前位置 22 text-lead · 数字 20 text-figure · 区块 16 text-base · 正文 14 text-sm · 次要 13 text-meta · 注 12 text-xs；
-     要收的钱、月合计单独一档 56 text-amount，极细，一屏只出现一次。色块画面里的大名字按窗口算，写在组件里。 */
+  /* 字号：标题 22 text-title，分区 18 text-lead，首屏以下的大分区 24 text-section，次级数字 26 text-item，姓名 38 text-name，
+     数字 20 text-figure，列表主文字 15 text-base，正文 14 text-sm，次要 13 text-meta，注 12 text-xs；主数字 46 text-amount，一屏只出现一次。 */
   --text-meta: 0.8125rem;
   --text-figure: 1.25rem;
   --text-figure--line-height: 1.3;
-  --text-lead: 1.375rem;
+  --text-lead: 1.125rem;
   --text-lead--line-height: 1.3;
-  --text-title: 2rem;
-  --text-title--line-height: 1.2;
-  --text-amount: 3.5rem;
-  --text-amount--line-height: 1.05;
-  /* 画面主角的大字（月度实收），随屏宽放大。 */
-  --text-poster: clamp(3.5rem, 11.5vw, 10.5rem);
+  --text-title: 1.375rem;
+  --text-title--line-height: 1.4;
+  --text-section: 1.5rem;
+  --text-section--line-height: 1.35;
+  --text-item: 1.625rem;
+  --text-item--line-height: 1.35;
+  --text-name: 2.375rem;
+  --text-name--line-height: 1.2;
+  --text-amount: 2.875rem;
+  --text-amount--line-height: 1.2;
+  /* 画面主角的大字（月度实收）。 */
+  --text-poster: 2.875rem;
 
-  --font-sans: "Archivo", "Noto Sans SC Variable", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
-  /* 名字、标题、时钟和大金额，和正文同一套随包字体；数字也用它，不用 Archivo。 */
-  --font-display: "Noto Sans SC Variable", "PingFang SC", "Noto Sans SC", "Microsoft YaHei UI", sans-serif;
+  --font-sans: "MiSans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-sans);
 
-  /* 粗细两头各收一档：特粗 700，极细 300。 */
-  --font-weight-extrabold: 700;
-  --font-weight-extralight: 300;
-  --font-weight-thin: 300;
+  /* 字重只有 400、500、600：更粗的收到 600，更细的收到 400。 */
+  --font-weight-bold: 600;
+  --font-weight-extrabold: 600;
+  --font-weight-extralight: 400;
+  --font-weight-thin: 400;
 
-  /* 圆角：控件 10（--ui-radius）、卡片和菜单 14、弹窗和气泡 20、勾选框 5。 */
-  --radius-card: 14px;
-  --radius-sheet: 20px;
+  /* 圆角：输入框和行 8（--ui-radius）、列表和菜单 12、弹窗 16、气泡 20、勾选框 5；按钮全圆。 */
+  --radius-card: 12px;
+  --radius-sheet: 16px;
+  --radius-photo: 10px;
   --radius-tick: 5px;
   --radius-bubble: 20px;
 
   --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
   --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
 
-  /* 面靠底色和线分开，不投影；浮在上面的东西（弹窗、菜单、侧滑）描一道深一点的细线。 */
+  /* 面靠底色和线分开；浮层是一圈细线加一层很淡的影（float），弹窗的影再大一些（sheet）；选中项只有一丝影（picked）。 */
   --shadow-line: 0 0 0 1px var(--edge-line);
   --shadow-paper: 0 0 0 1px var(--edge-line);
-  --shadow-lift: 0 0 0 var(--lift-width) var(--lift-line);
+  --shadow-lift: 0 0 0 1px rgba(28, 38, 64, 0.09), 0 3px 12px rgba(28, 38, 64, 0.06);
+  --shadow-sheet: 0 24px 70px rgba(28, 38, 64, 0.25);
+  --shadow-picked: 0 1px 3px rgba(28, 38, 64, 0.06);
+  /* 底部输入框。 */
+  --shadow-dock: 0 0 0 1px rgba(28, 38, 64, 0.09), 0 4px 16px rgba(28, 38, 64, 0.08);
 }
 
 :root {
   /* 只做浅色：表单控件、滚动条也按浅色画，不跟系统深色。 */
   color-scheme: light;
   --chart-grid: var(--color-line);
-  --ui-radius: 0.41667rem;
+  --ui-radius: 0.33333rem;
   /* 阴影类会把值直接写进样式，能换的只有里面的变量。 */
-  --edge-line: rgba(31, 32, 36, 0.12);
-  --lift-line: rgba(31, 32, 36, 0.2);
-  --lift-width: 1px;
+  --edge-line: #e4e8ef;
+  /* 外壳的尺寸：侧栏宽、页面左右留白、底部输入框那一条的高。手机没有侧栏，底栏 64。 */
+  --side: 0px;
+  --gutter: 16px;
+  --dock: 64px;
   --ui-primary: var(--color-ink);
   --ui-ai: var(--color-ink);
   --ui-success: var(--color-ink-green);
@@ -124,19 +141,39 @@
   --ui-warning: var(--color-ink-yellow);
   --ui-text-highlighted: var(--color-ink);
   --ui-text: var(--color-ink);
-  --ui-text-toned: #33353f;
-  --ui-text-muted: #4d4f5a;
-  --ui-text-dimmed: #5e606b;
-  --ui-bg-muted: #f4f4f6;
-  --ui-bg-elevated: #ededf1;
-  --ui-bg-accented: #dfdfe5;
+  --ui-text-toned: #3a3e4a;
+  --ui-text-muted: #5f6574;
+  --ui-text-dimmed: #686e7e;
+  --ui-bg-muted: #f6f7fa;
+  --ui-bg-elevated: #f1f3f7;
+  --ui-bg-accented: #e4e8ef;
   --ui-bg-inverted: var(--color-ink);
   --ui-border: var(--color-line);
   --ui-border-muted: var(--color-line);
-  --ui-border-accented: rgba(31, 32, 36, 0.24);
+  --ui-border-accented: #d5dae3;
   --ui-border-inverted: var(--color-ink);
-  /* 输入框的边：对白底 3:1，看得出是能填的。 */
-  --ui-border-field: #8e8f96;
+  /* 勾选框的边。 */
+  --ui-border-field: #aab2c0;
+}
+
+@media (width >= 40rem) {
+  :root {
+    --side: 72px;
+    --gutter: 30px;
+    --dock: 72px;
+  }
+}
+@media (width > 1150px) {
+  :root {
+    --side: 200px;
+    --gutter: 48px;
+  }
+}
+@media (width >= 1700px) {
+  :root {
+    --side: 216px;
+    --gutter: 72px;
+  }
 }
 
 body {
@@ -145,7 +182,7 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 ::selection {
-  background: var(--color-care);
+  background: var(--color-serving);
   color: var(--color-ink);
 }
 /* 键盘焦点：全站同一圈 2px 墨线，鼠标点击不出现。写在 base 层，组件自己定了焦点样式的（Nuxt UI 控件、分段选择器）照旧以自己的为准；
@@ -161,7 +198,7 @@ body {
   h1,
   h2 {
     font-family: var(--font-display);
-    font-weight: 700;
+    font-weight: 600;
     overflow-wrap: break-word;
   }
 }
@@ -207,7 +244,7 @@ body {
   mask: radial-gradient(circle 7px at 50% 100%, #0000 98%, #000) 0 0 / 16px 100% repeat-x;
 }
 @utility receipt-drop {
-  filter: drop-shadow(0 0 1px rgba(31, 32, 36, 0.4)) drop-shadow(0 6px 18px rgba(31, 32, 36, 0.1));
+  filter: drop-shadow(0 0 1px rgba(28, 38, 64, 0.4)) drop-shadow(0 6px 18px rgba(28, 38, 64, 0.1));
 }
 
 /* 指标条：不包卡片，上下各一条细线，数字直接放在页面上。 */
@@ -216,24 +253,25 @@ body {
   padding: 16px 0;
 }
 
-/* 区块标题：墨色特粗；右边可跟一句灰色说明（说明自己写 font-normal text-dimmed）。 */
+/* 区块标题：18 号半粗；右边可跟一句灰色说明（说明自己写 font-normal text-dimmed）。 */
 @utility sec {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 1rem;
+  font-size: var(--text-lead);
   line-height: 1.4;
   color: var(--color-ink);
-  font-weight: 700;
+  font-weight: 600;
   margin: 28px 0 8px;
   /* 标题后面的灰色说明（写 font-normal）用正文字号。 */
   & > .font-normal {
-    font-size: 0.875rem;
+    font-size: 14px;
   }
 }
 
-/* 一行一条的列表（顾客、员工、项目、欠款、卡余额）：行本身往两边各伸 12px（-mx-3 px-3），悬停底色才不贴着字。
-   分隔线不能画在行上（divide-y），否则线跟着行伸出正文 12px、两头还被圆角弯掉；这里改成在行里缩进 12px 画，线和标题、搜索框左右对齐。
+/* 一行一条的列表：分隔线和行里的文字左右对齐。
+   整行可点的，行往两边各伸一截（-mx-3 px-3）让悬停底色不贴着字，同时在列表上写明伸了多少（[--row-inset:12px]），线就不跟着伸出去；
+   所以线不能画在行上（divide-y）。
    悬停的那行上下两条线收掉，底色不被线切开。 */
 @utility row-list {
   & > * {
@@ -243,8 +281,7 @@ body {
     content: '';
     position: absolute;
     top: 0;
-    /* 行往左伸得更多的（顾客名册）自己给 --row-inset。 */
-    inset-inline: var(--row-inset, 12px) 12px;
+    inset-inline: var(--row-inset, 0px);
     border-top: 1px solid var(--ui-border);
     pointer-events: none;
   }
@@ -254,12 +291,40 @@ body {
   }
 }
 
+/* 事实行：左边名目，右边数和操作，每行上方一道细线。 */
+@utility fact {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding-block: 10px;
+  border-top: 1px solid var(--color-line);
+  font-size: var(--text-sm);
+}
+
+/* 展开、收起一段内容的灰字；只用来切换显示，操作一律用胶囊。 */
+@utility unfold {
+  display: block;
+  min-height: 32px;
+  font-size: var(--text-sm);
+  color: var(--ui-text-muted);
+  &:is(summary) {
+    display: flex;
+    width: fit-content;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+  }
+  &:hover {
+    color: var(--ui-text);
+  }
+}
+
 /* 属性列表：左列灰字属性名 160px，右列值，每行 36px，没有分隔线。 */
 @utility props {
   display: grid;
   grid-template-columns: minmax(0, 160px) minmax(0, 1fr);
   column-gap: 8px;
-  font-size: 0.875rem;
+  font-size: 14px;
   line-height: 1.5;
   & > dt {
     display: flex;
@@ -302,26 +367,34 @@ body {
   & thead tr:last-child, & tbody tr {
     border-bottom: 1px solid var(--ui-border);
   }
+  & tbody tr:hover, & tbody tr:hover > .sticky {
+    background: var(--color-row-hover);
+  }
+  & tfoot :is(th, td) {
+    color: var(--color-ink);
+    font-weight: 600;
+  }
 }
 
-/* 标签：最小 20px 高，控件圆角；字号放大时随内容撑高。 */
+/* 状态字：跟在名字后面的一小段字，不画底。平常灰字；要处理的（黄）墨字；急的（红）红字。底色类名只用来说明是哪一种。 */
 @utility tag {
   display: inline-flex;
   align-items: center;
-  min-height: 1.25rem;
-  padding: 0.125rem 8px;
-  border-radius: var(--ui-radius);
-  font-size: 0.75rem;
-  line-height: 1.3333;
+  font-size: var(--text-meta);
+  font-weight: 400;
+  line-height: 1.4;
   white-space: nowrap;
+  color: var(--ui-text-muted);
+}
+.tag[class*="bg-"] {
+  background: none;
+}
+.tag.bg-tag-yellow,
+.tag.bg-tag-pink {
   color: var(--color-ink);
 }
-/* 黄、红两种提醒签的字随底色同色相加深（oklch 0.45）：比黑字温和，又一眼看出是提醒。对底色 6:1 以上。 */
-.tag.bg-tag-yellow {
-  color: var(--color-tag-yellow-text);
-}
 .tag.bg-tag-red {
-  color: var(--color-tag-red-text);
+  color: var(--color-ink-red);
 }
 
 /* 输入框里的金额、电话、时间也用等宽数字，和表格里的数对得齐。 */
@@ -484,4 +557,31 @@ button[role="switch"]::after {
 .row-hover:hover,
 .row-hover:hover > .sticky {
   background: var(--color-row-hover);
+}
+
+/* 今天页：照片墙和下面两栏的对照。 */
+.home-two { display: grid; grid-template-columns: minmax(0, 1fr); gap: 48px 40px; }
+@media (width >= 60rem) { .home-two { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); } }
+@media (width > 1150px) { .home-two { column-gap: 72px; } }
+
+/* 名册：顾客、员工这类一人一行的表，第一行主信息、第二行小字，整行可点。
+   两边各多出 12px，悬停底色不贴着字，正文仍和标题对齐。 */
+.roster { width: calc(100% + 24px); margin: 0 -12px; border-collapse: separate; border-spacing: 0; font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.roster th { padding: 8px 12px; text-align: left; font-size: 13px; font-weight: 400; color: var(--ui-text-dimmed); white-space: nowrap; }
+.roster .text-right { text-align: right; }
+/* 整行外伸 12px 给悬停底色用，分隔线仍和文字对齐，所以首尾两格的线各缩回一段。 */
+.roster td { padding: 12px; vertical-align: top; background: linear-gradient(var(--color-line), var(--color-line)) 0 100% / 100% 1px no-repeat; }
+.roster td:first-child { background-position-x: 100%; background-size: calc(100% - 12px) 1px; }
+.roster td:last-child { background-size: calc(100% - 12px) 1px; }
+.roster td:only-child { background-position-x: 50%; background-size: calc(100% - 24px) 1px; }
+.roster td p { font-size: 13px; color: var(--ui-text-dimmed); }
+.roster .group-title th { padding-top: 20px; }
+.roster .person { cursor: pointer; }
+.roster tbody tr:not(.group-title):hover td { background-color: var(--color-row-hover); }
+.roster.middle td { vertical-align: middle; }
+@media (width < 1150px) {
+  .roster { font-size: 14px; }
+  .roster :is(th, td) { padding-inline: 8px; }
+  .roster :is(th, td):first-child { padding-inline-start: 12px; }
+  .roster :is(th, td):last-child { padding-inline-end: 12px; }
 }

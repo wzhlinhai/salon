@@ -241,7 +241,7 @@ export function formatToolErrorKinds(
   return entries
     .slice(0, maxKinds)
     .map(([kind, count]) => `${ERROR_KIND_LABELS[kind] ?? kind} ${formatCount(count)}`)
-    .join(' · ')
+    .join('，')
 }
 
 // 排序工具表：calls 按调用量降序，errors 按报错数与报错率降序；不改原数组。

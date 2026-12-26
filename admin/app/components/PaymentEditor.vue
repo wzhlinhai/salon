@@ -111,21 +111,21 @@ function remove(index: number) {
 <template>
   <div class="space-y-2" data-testid="sale-payments">
     <div v-if="!counter" class="flex items-baseline justify-between">
-      <p class="text-sm font-semibold text-highlighted">收款方式</p>
+      <p class="text-base font-semibold">收款方式</p>
       <p class="text-meta text-muted tabular-nums">应收合计 {{ yuanFixed(expected) }}</p>
     </div>
     <div v-if="collapsed" data-testid="payment-single">
       <MethodPicker v-if="cents(expected) > 0" v-model="single" :items="methods" counter @pick="pickSingle" />
     </div>
     <template v-else>
-      <div v-for="(payment, index) in payments" :key="keyOf(payment)" class="flex flex-wrap items-center gap-2" :class="index ? 'border-t border-default pt-2' : ''" data-testid="payment-row">
+      <div v-for="(payment, index) in payments" :key="keyOf(payment)" class="flex flex-wrap items-center gap-2" data-testid="payment-row">
         <MethodPicker v-model="payment.method" :items="methods" :counter="counter" @pick="change" />
         <UInput v-model="payment.amount" aria-label="金额" inputmode="decimal" :size="counter ? 'lg' : 'md'" class="min-w-32 flex-1 tabular-nums" @update:model-value="change">
           <template #leading><span class="text-meta text-muted">¥</span></template>
         </UInput>
         <UButton v-if="!counter || payments.length > 1" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="删除" @click="remove(index)" />
       </div>
-      <UButton color="neutral" variant="ghost" class="-ms-2 text-muted hover:text-default" @click="add">添加收款方式</UButton>
+      <UButton color="neutral" variant="ghost" size="sm" @click="add">添加收款方式</UButton>
     </template>
     <!-- 金额是预填的。这里只说录入情况，结账成功由收银台收到回执后提示。 -->
     <div class="flex items-center justify-between gap-2">
@@ -137,7 +137,7 @@ function remove(index: number) {
         <template v-else-if="!total">无需补款，待结账</template>
         <template v-else>{{ collapsed ? '待结账' : '金额已配齐，待结账' }}</template>
       </p>
-      <UButton v-if="collapsed && cents(expected) > 0" color="neutral" variant="ghost" icon="i-lucide-split" size="sm" class="-me-2 shrink-0 text-muted hover:text-default" @click="split">拆分支付</UButton>
+      <UButton v-if="collapsed && cents(expected) > 0" color="neutral" variant="ghost" size="sm" class="shrink-0" @click="split">拆分支付</UButton>
     </div>
   </div>
 </template>

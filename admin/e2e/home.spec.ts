@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Response } from '@playwright/test'
 import type { components } from '../app/utils/api'
 import { commissionExplanation } from '../app/utils/commission'
 import { yuan } from '../app/utils/money'
@@ -48,14 +48,14 @@ test('从个人菜单打卡后，首页的打卡按钮随即消失', async ({ pa
   await expect(page.getByTestId('home-punch-time')).toContainText('已打卡')
 })
 
-test('店长首页的今日门店进度分清营业报表和预约入口', async ({ page }) => {
+test('店长首页：今天实收去营业报表，稍后到店去预约', async ({ page }) => {
   await seedCheckout()
   await loginRole(page, '店长')
-  await page.goto('/?view=list')
   const next = page.getByTestId('home-next')
-  await expect(next.getByRole('heading', { name: '今日门店进度' })).toBeVisible()
+  await expect(next.getByRole('heading', { name: '稍后到店' })).toBeVisible()
   await expect(next.getByRole('link', { name: '打开预约' })).toHaveAttribute('href', '/bookings')
-  await next.getByRole('link', { name: /已完成 [\d.]+ 位/ }).click()
+  await expect(page.getByText(/已结 [\d.]+ 位/)).toBeVisible()
+  await page.getByTestId('home-today').click()
   await expect(page).toHaveURL(/\/reports\/business(\?|$)/)
 })
 
@@ -66,22 +66,19 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
   await api(token, 'open_order', { gender: 'male', designated: false, items })
 
   await login(page, stylist.account, stylist.password)
-  const next = page.getByTestId('home-next')
-  await expect(next.getByRole('heading', { name: '今日服务' })).toBeVisible()
-  const rows = next.getByTestId('next-row')
-  await expect(rows).toHaveCount(2)
-  await expect(rows.filter({ hasText: customer.name })).toHaveCount(1)
-  await expect(rows.filter({ hasText: '散客' })).toHaveCount(1)
-  for (const row of await rows.all()) await expect(row).toHaveAttribute('data-state', 'serving')
-  // 单上做的项目写出来，散客也写。
-  for (const row of await rows.all()) await expect(row).toContainText(item.name)
-  // 自己的首页写做到几点，不写自己的名字。
-  await expect(rows.filter({ hasText: '散客' })).toContainText(/预计 \d{2}:\d{2} 完成/)
-  await expect(rows.filter({ hasText: '散客' })).not.toContainText(stylist.name)
+  // 自己排在最前；两张单一张写在照片上，另一张点开看。
+  const mine = page.getByTestId('floor-row').first()
+  await expect(mine).toContainText(`${stylist.name}（我）`)
+  await expect(mine).toContainText(/剩 \d+ 分/)
+  await expect(mine).toContainText('另 1 位')
+  await mine.getByRole('button').first().click()
+  const pane = mine.getByRole('group', { name: stylist.name })
+  await expectTexts(pane, customer.name, '散客', item.name)
+  await expect(pane).toContainText(/\d{2}:\d{2} 到 \d{2}:\d{2}/)
 })
 
 // 迟到要过去的时间，后端不让约过去的时段：这一条固定浏览器时钟，预约列表和服务记录用假数据，只测首页怎么排、怎么写。
-test('前台首页的接下来按时间排：正在做的写配方、谁做到几点，过时没到的提醒打电话，两小时后的收成一行', async ({ page }) => {
+test('前台首页：稍后到店按时间排、超时未到写明，正在做的在照片墙，点开看时段和配方', async ({ page }) => {
   const front = await hire('前台')
   const today = await getBusinessDate(await ownerToken())
   const at = (clock: string) => `${today}T${clock}:00+08:00`
@@ -133,42 +130,41 @@ test('前台首页的接下来按时间排：正在做的写配方、谁做到�
     await route.fulfill({ json: { items, total: items.length } })
   })
 
-  await login(page, front.account, front.password)
-  await page.goto('/?view=list')
-  const next = page.getByTestId('home-next')
-  await expect(next.getByTestId('next-done')).toHaveText('之前已完成 1 个预约')
-  const rows = next.getByTestId('next-row')
-  // 到店的单两段、私约占位各一行。
-  await expect(rows).toHaveCount(6)
-  const walkRows = rows.filter({ hasText: '散客' })
-  await expect(walkRows.filter({ hasText: '阿杰 预计 15:40 完成 · 剩余 40 分钟' })).toHaveCount(1)
-  await expect(walkRows.filter({ hasText: '小美 预计 14:50 完成 · 超时 10 分钟' })).toHaveCount(1)
-  await expect(rows.filter({ hasText: '午休' })).toContainText('小美 占用')
-  const served = rows.filter({ hasText: '王女士' })
-  await expect(served).toHaveAttribute('data-state', 'serving')
-  await expect(served).toContainText('上次 9/12 染发，配方 7/1 + 6% 双氧 1:1.5')
-  // 设计审查 P1-13：谁做、做到几点写出来，等着的写约了谁。
-  await expect(served).toContainText('阿杰 预计 15:50 完成 · 剩余 50 分钟')
-  const late = rows.filter({ hasText: '林小姐' })
-  await expectTexts(late, '已结 2 单', '预约阿杰', '超时 30 分钟未到店 · 需联系')
-  await expect(rows.filter({ hasText: '新客' })).toContainText('待确认')
-  await expect(next.getByTestId('next-later')).toHaveText('之后还有 1 位 · 18:30 张女士')
+  await page.route('**/api/ops/get_customer', async (route) => {
+    const { id } = route.request().postDataJSON() as { id: string }
+    if (!id.startsWith('c-')) return route.fallback()
+    await route.fulfill({ json: { id, name: '王女士' } })
+  })
+  await page.route('**/api/ops/list_customer_cards', route => route.fulfill({ json: { items: [] } }))
 
-  // 换到色块：占位是斜纹块，没有项目色条。
-  await page.goto('/')
-  const hold = page.locator('[data-testid="day-block"][data-state="hold"]')
-  await expect(hold).toContainText('午休')
-  await expect(hold.locator('.hatch')).toHaveCSS('background-image', /repeating-linear-gradient/)
-  // 键盘停在色块上看得到焦点框：框画在块里面，不和选中的外圈混在一起。
-  const block = hold.getByRole('button')
-  await page.keyboard.press('Tab')
-  await block.focus()
-  await expect(block).toHaveCSS('outline-style', 'solid')
-  await expect(block).toHaveCSS('outline-width', '2px')
-  await expect(block).toHaveCSS('outline-offset', '-2px')
+  await login(page, front.account, front.password)
+  const next = page.getByTestId('home-next')
+  await expect(next.getByTestId('next-done')).toHaveText('今日已完成 1 个预约')
+  // 还没开单的预约和占位按时间一行一位。
+  const rows = next.getByTestId('next-row')
+  await expect(rows).toHaveCount(4)
+  await expect(rows.nth(0)).toContainText('林小姐')
+  await expect(rows.nth(3)).toContainText('张女士')
+  await expectTexts(rows.filter({ hasText: '林小姐' }), '14:30', '已结 2 单', '阿杰', '超时 30 分钟未到店')
+  await expectTexts(rows.filter({ hasText: '午休' }), '占位', '小美')
+  await expect(rows.filter({ hasText: '新客' })).toContainText('待确认')
+
+  // 正在做的在照片墙：谁做、还剩几分、超时几分；点开看时段和上次配方。
+  const floor = page.getByTestId('home-floor')
+  const helperTile = floor.locator(`[data-staff="${helper.id}"]`)
+  await expectTexts(helperTile, '小美', '超时 10 分', '散客')
+  const tile = floor.locator(`[data-staff="${staff.id}"]`)
+  await expectTexts(tile, '阿杰', '剩 50 分', '王女士')
+  await tile.getByRole('button').first().click()
+  const pane = tile.getByRole('group', { name: '阿杰' })
+  await expectTexts(pane, '染发', '14:00 到 15:50', '9/12 染发配方', '7/1 + 6% 双氧 1:1.5', '服务中 散客', '超时未到 林小姐', '下一位 16:00 新客')
+  // 键盘能走、Esc 收起后焦点回到照片。
+  await page.keyboard.press('Escape')
+  await expect(pane).toHaveCount(0)
+  await expect(tile.getByRole('button').first()).toBeFocused()
 })
 
-test('发型师首页的在店里按轮牌顺序列人，写出自己排第几', async ({ page }) => {
+test('发型师首页自己排第一并写出排第几，轮到的人写轮到', async ({ page }) => {
   const token = await ownerToken()
   const first = await hire('发型师')
   const me = await hire('发型师')
@@ -176,33 +172,36 @@ test('发型师首页的在店里按轮牌顺序列人，写出自己排第几',
   async function seedFloor() {
     const queue = await api<{ id: string }>(token, 'create_rotation_queue', { name: `首页牌${uniqueSuffix()}`.slice(0, 20) })
     await api(token, 'set_queue_members', { queue_id: queue.id, staff_ids: [first.id, me.id] })
-    const joined = await api<Schema['Rotation']>(token, 'join_rotation', { queue_id: queue.id, staff_id: first.id })
+    await api(token, 'join_rotation', { queue_id: queue.id, staff_id: first.id })
     await api(token, 'join_rotation', { queue_id: queue.id, staff_id: me.id })
-    return { id: queue.id, date: joined.business_date }
+    return queue.id
   }
 
-  function readFloor(id: string) {
-    return page.waitForResponse(r => r.url().endsWith('/api/ops/get_rotation') && r.request().postDataJSON().queue_id === id)
+  // 收到的牌面里有没有这一对。
+  async function seated(id: string, reading: Promise<Response>) {
+    const { queues } = await (await reading).json() as Schema['StaffFloor']
+    return !!queues.find(queue => queue.id === id)?.entries.some(turn => turn.staff_id === me.id && turn.status === 'waiting')
   }
 
-  const floor = await seedFloor()
-  const read = readFloor(floor.id)
+  const readFloor = () => page.waitForResponse(r => r.url().endsWith('/api/ops/get_staff_floor'))
+
+  const id = await seedFloor()
+  const read = readFloor()
   await login(page, me.account, me.password)
-  const shown: Schema['Rotation'] = await (await read).json()
-  if (shown.business_date !== floor.date) {
+  if (!await seated(id, read)) {
     // 跑到营业日切换时，新日还没有这一对轮牌。用新队列按原顺序重新到岗，不重试当日的真实断言。
-    await api(token, 'update_rotation_queue', { id: floor.id, active: false })
-    const newFloor = await seedFloor()
-    const reload = readFloor(newFloor.id)
+    await api(token, 'update_rotation_queue', { id, active: false })
+    const again = await seedFloor()
+    const reload = readFloor()
     await page.reload()
-    expect((await (await reload).json()).business_date).toBe(newFloor.date)
+    expect(await seated(again, reload)).toBe(true)
   }
-  const rows = page.getByTestId('home-floor').getByTestId('floor-row')
-  await expect(rows).toHaveCount(2)
-  await expect(rows.nth(0)).toContainText(first.name)
-  await expect(rows.nth(0)).toContainText('轮到')
-  await expect(rows.nth(1)).toContainText(`${me.name}（我）`)
-  await expect(rows.nth(1)).toContainText('第 2 位')
+  const tiles = page.getByTestId('home-floor').locator('[data-staff]')
+  await expect(tiles.first()).toHaveAttribute('data-staff', me.id)
+  await expect(tiles.first()).toContainText('第 2 位')
+  const all = page.getByRole('button', { name: /^展开全部/ })
+  if (await all.count()) await all.click()
+  await expect(page.getByTestId('home-floor').locator(`[data-staff="${first.id}"]`)).toContainText('轮到')
 })
 
 test('打卡还没回来就切到别的页，回来后打卡按钮还能按', async ({ page }) => {
@@ -210,7 +209,7 @@ test('打卡还没回来就切到别的页，回来后打卡按钮还能按', as
   const gate = await holdOp(page, 'clock_in', { times: 1, abort: true })
   await page.getByTestId('home-punch').click()
   await gate.ready
-  const nav = page.getByTestId('page-nav')
+  const nav = page.getByTestId('side-nav')
   await nav.locator('a:not([href="/"])').first().click()
   await expect(page).not.toHaveURL(/\/$/)
   gate.release()
@@ -219,9 +218,9 @@ test('打卡还没回来就切到别的页，回来后打卡按钮还能按', as
   await expect(page.getByTestId('home-punch')).toBeEnabled()
 })
 
-// 设计审查 P1-6：首页时间线上，正在做的那一行也写「会晚 N 分（15:00 某某）」，和收银同一句。
+// 设计审查 P1-6：首页照片墙上，正在做的那位也写「会晚 N 分（15:00 某某）」，和收银同一句。
 // 后端不让约已经过去的时段，这里把撞上的预约塞进真的列表，只测首页怎么写。
-test('正在做的单撞上后面的预约时，时间线那一行写会晚几分和约的是谁', async ({ page }) => {
+test('正在做的单撞上后面的预约时，照片下写将延迟，点开写晚几分和约的是谁', async ({ page }) => {
   const { token, suffix, staff: stylist, item, customer } = await seedShop('撞单')
   const order = await openOrder(token, { customerId: customer.id, itemId: item.id, staffId: stylist.id })
   const appointmentID = crypto.randomUUID()
@@ -244,6 +243,8 @@ test('正在做的单撞上后面的预约时，时间线那一行写会晚几�
   })
 
   await login(page, stylist.account, stylist.password)
-  const row = page.getByTestId('home-next').getByTestId('next-row').filter({ hasText: customer.name })
+  const row = page.getByTestId('floor-row').first()
+  await expect(row).toContainText(`将延迟，${customer.name}`)
+  await row.getByRole('button').first().click()
   await expect(row.getByTestId('clash')).toHaveText(new RegExp(`^将延迟 20 分钟（\\d\\d:\\d\\d 约好的${suffix}）$`))
 })

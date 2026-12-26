@@ -313,7 +313,7 @@ test('历史岗位和离职员工在编辑后保留', async ({ page }) => {
   await expectTexts(detail, position.name, '指定', '散客')
   const dialog = await openEditor(page)
   const cell = dialog.locator(`[data-position="${position.id}"]`).filter({ has: page.getByLabel('比例', { exact: true }) })
-  await expect(cell).toContainText(`${position.name} · 指定 · 散客`)
+  await expect(cell).toContainText(`${position.name}，指定，散客`)
   await expect(cell.getByLabel('比例', { exact: true })).toHaveValue('13.00')
   await expect(dialog.getByRole('combobox', { name: '不计提成的员工', exact: true })).toContainText(`${staff.name}（离职）`)
   const next = await saved(page)

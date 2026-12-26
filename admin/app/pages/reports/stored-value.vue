@@ -4,7 +4,7 @@
 // 撤单、售后退回卡里的钱算负的耗卡。可以仅本金、仅赠送或两样合起来；合计行取接口的 totals，只是按选的那样加起来。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '储值余额', description: '撤单和售后退回卡内的金额计为负耗卡。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '储值余额', description: '撤单和售后退回卡内的金额计为负耗卡。' })
 
 type Report = components['schemas']['StoredValueReport']
 type Day = components['schemas']['StoredValueDay']
@@ -53,11 +53,10 @@ const brief = computed(() => {
   const { parts: out, say, bold } = briefWriter()
   const open = cents(t.opening_principal) + cents(t.opening_bonus)
   const close = cents(t.closing_principal) + cents(t.closing_bonus)
-  say('卡内余额由 ')
-  bold(yuan(money(open)))
-  say(' 变为 ')
+  say('期末卡内余额 ')
   bold(yuan(money(close)), undefined, 'closing')
-  if (Number(t.closing_bonus)) say(`（本金 ${yuan(t.closing_principal)}，赠送 ${yuan(t.closing_bonus)}）`)
+  if (Number(t.closing_bonus)) say(`，本金 ${yuan(t.closing_principal)}，赠送 ${yuan(t.closing_bonus)}`)
+  say(`，期初 ${yuan(money(open))}`)
   const added = cents(t.added_principal) + cents(t.added_bonus) + cents(t.upgrade_principal) + cents(t.upgrade_bonus)
   const used = cents(t.consumed_principal) + cents(t.consumed_bonus)
   const bits = []
@@ -84,8 +83,8 @@ const cellText = (amount: number) => yuanCell(money(amount))
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div v-if="today" class="flex flex-wrap items-start justify-between gap-2">
+  <div class="space-y-12">
+    <div v-if="today">
       <ReportRangeBar v-model="range" :today="today" day-only />
       <ViewTabs v-model="part" :items="parts" label="统计口径" testid="stored-value-part" />
     </div>
@@ -102,16 +101,16 @@ const cellText = (amount: number) => yuanCell(money(amount))
 
       <section>
         <h2 class="sec" data-testid="stored-value-heading">每天<span class="font-normal text-dimmed">{{ parts.find(p => p.key === part)?.label }}</span></h2>
-        <div class="overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="stored-value-table">
-            <thead class="border-b border-default text-sm text-muted">
+        <div class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="stored-value-table">
+            <thead>
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">日期</th>
                 <th v-for="f in shownFlows" :key="f.key" scope="col" class="px-3 text-right font-normal whitespace-nowrap">{{ f.label }}</th>
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in days" :key="row.business_date" class="row-hover border-t border-default" :data-day="row.business_date">
+              <tr v-for="row in days" :key="row.business_date" :data-day="row.business_date">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ row.business_date.slice(5) }} {{ weekdayOf(row.business_date) }}</th>
                 <template v-if="idle(row)">
                   <td class="px-3 text-right whitespace-nowrap" :class="dimZero(value(row, 'opening'))" data-col="opening">{{ cellText(value(row, 'opening')) }}</td>

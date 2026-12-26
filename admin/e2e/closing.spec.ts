@@ -79,7 +79,6 @@ test('日结昨天，重新日结后留下两版记录 @closing', async ({ page 
   await expect(page.getByTestId('close-brief')).not.toContainText('须重新日结')
 
   const versions = page.getByTestId('close-versions')
-  await versions.locator('summary').click()
   await expectTexts(versions, '第 2 版', '第 1 版', `现金 +${yuan(5)}`)
 })
 
@@ -99,7 +98,7 @@ test('提前封账到一个月前那天，只有下一天能接着封，老板�
   const shop = await seedShop('封账')
   const order = await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id, paper_date: day })
   await checkoutOrder(shop.token, order.id, cash('88.00'))
-  const sealButton = page.getByRole('button', { name: '提前封账…', exact: true })
+  const sealButton = page.getByRole('button', { name: '提前封账', exact: true })
   const writes: string[] = []
   page.on('request', (request) => {
     const op = request.url().split('/').pop()!
@@ -139,14 +138,14 @@ test('提前封账到一个月前那天，只有下一天能接着封，老板�
   const managerPage = await browser.newPage()
   await login(managerPage, manager.account, manager.password)
   await managerPage.goto(`/closing?date=${next}`)
-  await expect(managerPage.getByRole('button', { name: '提前封账…', exact: true })).toBeVisible()
+  await expect(managerPage.getByRole('button', { name: '提前封账', exact: true })).toBeVisible()
   await managerPage.goto(`/closing?date=${day}`)
   await expect(managerPage.getByTestId('sealed-through')).toHaveText(`已封账至 ${day}`)
-  await expect(managerPage.getByRole('button', { name: '撤销封账…', exact: true })).toHaveCount(0)
+  await expect(managerPage.getByRole('button', { name: '撤销封账', exact: true })).toHaveCount(0)
   await managerPage.close()
 
   await page.goto(`/closing?date=${day}`)
-  await page.getByRole('button', { name: '撤销封账…', exact: true }).click()
+  await page.getByRole('button', { name: '撤销封账', exact: true }).click()
   const unseal = page.getByRole('dialog', { name: `撤销 ${day} 的封账`, exact: true })
   await unseal.getByRole('button', { name: '撤销封账', exact: true }).click()
   await expect(page.getByText('请填写撤销封账的原因', { exact: true })).toBeVisible()
@@ -168,7 +167,7 @@ test('无营业日的实点和备注要单独保存，清零可以直接提前�
   const cashInput = page.getByLabel('现金实点金额', { exact: true })
   const note = page.getByLabel('备注', { exact: true })
   const save = page.getByRole('button', { name: '保存日结', exact: true })
-  const seal = page.getByRole('button', { name: '提前封账…', exact: true })
+  const seal = page.getByRole('button', { name: '提前封账', exact: true })
   const confirm = page.getByRole('dialog', { name: /^提前封账到/ })
 
   await cashInput.fill('50')
@@ -215,14 +214,14 @@ test('日结已保存但详情没读到，重试只核对，不重复日结也�
   const failed = page.getByTestId('load-error')
   await expect(failed).toContainText('日结已保存')
   await expect(page.getByRole('dialog', { name: /^提前封账到/ })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: '提前封账…', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '提前封账', exact: true })).toHaveCount(0)
   await failed.getByRole('button', { name: '重试' }).click()
   await expect(note).toHaveValue('核对实点后保存')
-  await expect(page.getByRole('button', { name: '提前封账…', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '提前封账', exact: true })).toBeVisible()
   expect(writes).toEqual(['close_day'])
 })
 
-test('没日结的日子只写还有几天，点开才列出来，点一天跳过去', async ({ page }) => {
+test('没日结的日子写明还有几天并列出来，点一天跳过去', async ({ page }) => {
   const today = await getBusinessDate(await ownerToken())
   const days = [-5, -4, -3, -2].map(offset => addDays(today, offset))
   await page.route('**/api/ops/list_day_closes', async (route) => {
@@ -232,10 +231,8 @@ test('没日结的日子只写还有几天，点开才列出来，点一天跳�
   await loginOwner(page, '/closing')
   const pending = page.getByTestId('pending-days')
   const target = pending.getByRole('button', { name: days[0]!.slice(5), exact: true })
-  await expect(pending).toContainText('还有 4 天未日结')
-  await expect(target).toBeHidden()
-  await pending.getByText('还有 4 天未日结').click()
+  await expect(pending).toContainText('还有 4 天')
   await target.click()
   await expect(page).toHaveURL(new RegExp(`date=${days[0]}`))
-  await expect(pending).toContainText('还有 3 天未日结')
+  await expect(pending).toContainText('还有 3 天')
 })

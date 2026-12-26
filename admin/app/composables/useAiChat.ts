@@ -1,7 +1,4 @@
-import { createAiChatSession, createAiChatState, MAX_MESSAGE, type AiChatState, type ChatEntry, type DraftEditing, type StreamSlot } from '~/utils/aiChat'
-
-export { MAX_MESSAGE }
-export type { ChatEntry, DraftEditing }
+import { createAiChatSession, createAiChatState, type AiChatState, type StreamSlot } from '~/utils/aiChat'
 
 const EXPANDED_KEY = 'salon-ai-expanded'
 

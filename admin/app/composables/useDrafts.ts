@@ -1,6 +1,4 @@
-import { departedDraftIds, mergeDraftState, type Draft, type DraftState, type DraftView } from '~/utils/draftList'
-
-export type { Draft, DraftView }
+import { departedDraftIds, mergeDraftState, type Draft, type DraftState } from '~/utils/draftList'
 
 // AI 草稿收件箱：底栏计数、待处理页和 AI 对话面板共用一份列表，任一处确认或拒绝后各处同时更新。
 // 列表只拉待确认的（工单 #251：已处理的越积越多，每分钟全拉一遍太重）；已处理的在待处理页底下分页看。

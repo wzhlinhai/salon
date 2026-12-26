@@ -26,9 +26,9 @@ const { error, load } = usePageLoad({
 onMounted(load)
 
 const STATUS: Record<Connection['status'], { text: string, tag: string }> = {
-  connected: { text: '已连接', tag: 'bg-tag-green' },
-  needs_reconnect: { text: '需重新连接', tag: 'bg-tag-yellow' },
-  not_connected: { text: '未连接', tag: 'bg-tag-gray' }
+  connected: { text: '已连接', tag: 'text-default' },
+  needs_reconnect: { text: '需重新连接', tag: 'text-default' },
+  not_connected: { text: '未连接', tag: 'text-dimmed' }
 }
 
 // 断开：删掉本店存的登录信息，AI 就读不了这个平台了；连回来要重新扫码或收短信，所以先确认。
@@ -173,28 +173,28 @@ onBeforeUnmount(() => {
 
 <template>
   <section data-setting="platform_connections" data-testid="platform-connections">
-    <h2 class="sec mt-0! min-h-7">商家后台</h2>
+    <h2 class="mb-2 text-section font-semibold">商家后台</h2>
     <p class="-mt-1 mb-2 text-meta text-muted text-pretty">AI 仅可查看，不回复、不核销、不改价。登录信息加密保存。</p>
     <LoadError v-if="error" title="商家后台连接加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="!state" :rows="2" />
     <template v-else>
       <p v-if="!state.enabled" class="mb-2 text-sm text-muted" data-testid="platform-disabled">{{ state.disabled_reason || '连接商家后台暂不可用' }}</p>
-      <div class="divide-y divide-default border-y border-default">
-        <div v-for="c in state.platforms" :key="c.platform" class="flex flex-wrap items-center gap-x-6 gap-y-1 py-3 text-sm" :data-platform="c.platform">
+      <div class="row-list">
+        <div v-for="c in state.platforms" :key="c.platform" class="flex flex-wrap items-center gap-x-6 gap-y-1 py-3.5 text-base" :data-platform="c.platform">
           <div class="min-w-0 flex-1">
             <p class="flex items-center gap-2 font-medium">
               {{ c.label }}
-              <span class="tag" :class="STATUS[c.status].tag" data-testid="platform-status">{{ STATUS[c.status].text }}</span>
+              <span class="text-meta font-normal" :class="STATUS[c.status].tag" data-testid="platform-status">{{ STATUS[c.status].text }}</span>
             </p>
-            <p class="text-meta text-muted tabular-nums">
+            <p class="text-meta text-dimmed tabular-nums">
               <template v-if="c.connected_at">{{ storeDateTime(c.connected_at) }} 连接</template>
-              <template v-if="c.last_ok_at"> · 上次可用 {{ storeDateTime(c.last_ok_at) }}</template>
-              <template v-if="c.status === 'needs_reconnect'"> · 登录已失效，请重新连接</template>
+              <template v-if="c.last_ok_at">，上次可用 {{ storeDateTime(c.last_ok_at) }}</template>
+              <template v-if="c.status === 'needs_reconnect'">，登录已失效，请重新连接</template>
             </p>
           </div>
-          <div class="flex gap-1">
-            <UButton v-if="c.status !== 'not_connected'" size="sm" color="neutral" variant="ghost" icon="i-lucide-unplug" :aria-label="`断开${c.label}`" @click="confirming = c">断开</UButton>
-            <UButton v-if="state.enabled" size="sm" color="neutral" variant="ghost" icon="i-lucide-plug" :aria-label="`连接${c.label}`" @click="startLogin(c)">{{ c.status === 'not_connected' ? '连接' : '重新连接' }}</UButton>
+          <div class="flex gap-2">
+            <UButton v-if="c.status !== 'not_connected'" size="sm" color="neutral" variant="ghost" :aria-label="`断开${c.label}`" @click="confirming = c">断开</UButton>
+            <UButton v-if="state.enabled" size="sm" color="neutral" variant="ghost" :aria-label="`连接${c.label}`" @click="startLogin(c)">{{ c.status === 'not_connected' ? '连接' : '重新连接' }}</UButton>
           </div>
         </div>
       </div>

@@ -53,48 +53,33 @@ const orders = computed(() => {
 </script>
 
 <template>
-  <HomeWidget v-if="today" title="今日业绩" data-testid="home-my-day" class="@container">
-    <div class="grid grid-cols-2 gap-x-4 gap-y-3 tabular-nums @2xl:grid-cols-4">
-      <div>
-        <p class="text-xs text-muted">业绩</p>
-        <p class="figure" :class="zeroText(yuan(itemAmount)) && 'text-dimmed'">{{ yuan(itemAmount) }}</p>
-        <p class="text-xs text-muted">
-          <template v-if="change !== null"><span :class="change >= 0 ? 'text-ink-green' : 'text-ink-red'">{{ change >= 0 ? '↑' : '↓' }} {{ Math.abs(change) }}%</span> 较上周同日</template>
-        </p>
-      </div>
-      <button
-        v-if="commissions"
-        type="button"
-        data-testid="home-my-commission"
-        class="-m-2 rounded-md p-2 text-start hover:bg-side"
-        @click="showCommissions = true"
-      >
-        <p class="flex items-center gap-1 text-xs text-muted">提成<UIcon name="i-lucide-chevron-right" class="size-3.5" aria-hidden="true" /></p>
-        <p class="figure" :class="zeroText(yuan(commissions.total)) && 'text-dimmed'">{{ yuan(commissions.total) }}</p>
-        <p v-if="tiered" class="text-xs text-muted">含阶梯提成，月末确定</p>
-      </button>
-      <div>
-        <p class="text-xs text-muted">售卡</p>
-        <p class="figure" :class="zeroText(yuan(total(today, 'sale'))) && 'text-dimmed'">{{ yuan(total(today, 'sale')) }}</p>
-      </div>
-      <div>
-        <p class="text-xs text-muted">单数</p>
-        <p class="figure" :class="zeroText(orders) && 'text-dimmed'">{{ orders }}</p>
-      </div>
-    </div>
+  <HomeWidget v-if="today" title="今日业绩" data-testid="home-my-day">
+    <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums">{{ yuan(itemAmount) }}</p>
+    <p class="text-base text-dimmed tabular-nums">{{ orders ? `${orders} 单` : '暂无结账' }}<template v-if="change !== null">，较上周同日{{ change >= 0 ? '多' : '少' }} {{ Math.abs(change) }}%</template></p>
+    <ul class="mt-6 text-base tabular-nums">
+      <li v-if="commissions" class="border-b border-line">
+        <button type="button" data-testid="home-my-commission" class="flex w-full items-baseline gap-3 py-3 text-start" @click="showCommissions = true">
+          <span class="text-dimmed">提成</span>
+          <small v-if="tiered" class="text-meta text-dimmed">含阶梯提成，月末确定</small>
+          <b class="ms-auto font-medium">{{ yuan(commissions.total) }}</b>
+          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 self-center text-dimmed" aria-hidden="true" />
+        </button>
+      </li>
+      <li class="flex items-baseline justify-between py-3"><span class="text-dimmed">售卡</span><b class="font-medium">{{ yuan(total(today, 'sale')) }}</b></li>
+    </ul>
 
     <USlideover v-model:open="showCommissions" :title="`今日提成 ${commissions ? yuan(commissions.total) : ''}`">
       <template #body>
         <EmptyState v-if="!commissions?.entries.length" title="今日暂无提成" />
-        <ul v-else class="divide-y divide-default text-sm" data-testid="home-commission-list">
-          <li v-for="c in commissions.entries" :key="c.id" class="py-2">
-            <p class="flex items-center gap-2">
+        <ul v-else class="text-base" data-testid="home-commission-list">
+          <li v-for="c in commissions.entries" :key="c.id" class="border-b border-line py-3 last:border-0">
+            <p class="flex items-baseline gap-2">
               <span class="font-medium">{{ commissionSourceNames[c.source] }}</span>
               <span v-if="c.explanation.origin.item" class="truncate text-muted">{{ c.explanation.origin.item.name }}</span>
-              <span v-if="c.reversal" class="tag bg-tag-gray">冲回</span>
-              <span class="ms-auto tabular-nums" :class="c.reversal && 'text-ink-red'">{{ yuanFixed(c.amount) }}</span>
+              <span v-if="c.reversal" class="text-meta text-dimmed">冲回</span>
+              <span class="ms-auto tabular-nums">{{ yuanFixed(c.amount) }}</span>
             </p>
-            <p class="text-meta text-muted">{{ commissionExplanation(c) }}</p>
+            <p class="text-meta text-dimmed">{{ commissionExplanation(c) }}</p>
           </li>
         </ul>
       </template>

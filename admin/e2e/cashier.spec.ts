@@ -65,7 +65,7 @@ async function chooseItem(page: Page, itemName: string, staffName: string) {
 
 async function rechargeOnCashier(page: Page, cardTypeName: string, staffName: string, amount = '100.00') {
   await page.getByTestId('cashier-sell-card').click()
-  const recharge = page.getByRole('dialog', { name: `充值 · ${cardTypeName}` })
+  const recharge = page.getByRole('dialog', { name: `充值，${cardTypeName}` })
   await recharge.getByLabel('本金', { exact: true }).fill(amount)
   await choose(page, recharge, '业绩归属人', staffName)
   await page.keyboard.press('Escape')
@@ -141,8 +141,7 @@ test('补录单有标记且超出补录天数被拒绝', async ({ page }) => {
   await loginCashier(page)
   await expect(page.locator(`[data-order-id="${normal.id}"]`)).toBeVisible()
   await expect(page.locator(`[data-order-id="${normal.id}"]`).getByTestId('backfill-badge')).toHaveCount(0)
-  // 没选单时「开单」只在右栏空白小票上，页面上只有这一个。
-  await expect(page.getByTestId('blank-receipt').getByRole('button', { name: '开单', exact: true })).toBeVisible()
+  // 「开单」始终在标题行，选没选单都只有这一个。
   await expect(page.getByRole('button', { name: '开单', exact: true })).toHaveCount(1)
 
   const submitBackfill = async (date: string) => {
@@ -159,8 +158,6 @@ test('补录单有标记且超出补录天数被拒绝', async ({ page }) => {
   await expect(dialog).not.toBeVisible()
   await expect(page.getByTestId('backfill-badge')).toBeVisible()
   await expect(page.getByTestId('selected-backfill')).toBeVisible()
-  // 选着单时空白小票不在，「开单」回到顶栏，仍只有一个。
-  await expect(page.getByTestId('blank-receipt')).toHaveCount(0)
   await expect(page.getByRole('button', { name: '开单', exact: true })).toHaveCount(1)
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
   await payWith(page)
@@ -262,6 +259,9 @@ test('切换挂单丢弃旧单的迟到响应', async ({ page }) => {
   await requests.idle()
   await expect(page.getByTestId('selected-order')).toContainText(second.name)
   await expect(page.getByTestId('selected-order').locator(`[data-order-item="${s.item.name}"]`)).toHaveCount(0)
+  // 点标题里的顾客名弹小窗。
+  await page.getByTestId('selected-order').getByRole('button', { name: second.name, exact: true }).click()
+  await expect(page.getByTestId('customer-peek')).toContainText(second.name)
 })
 
 test('团购核销结果未知时查询状态沿用同一个幂等键', async ({ page }) => {
@@ -459,7 +459,7 @@ test('桌面滚到 52 张挂单末尾，点单仍能看到当前小票', async (
     await expect(openOrders).toHaveCount(52)
     const last = openOrders.last()
     await last.scrollIntoViewIfNeeded()
-    await expect(page.getByTestId('blank-receipt')).not.toBeInViewport()
+    await expect(page.getByTestId('order-receipt')).toHaveCount(0)
     await last.click()
     await expect(last).toHaveAttribute('aria-current', 'true')
     const heading = page.getByTestId('order-receipt').getByRole('heading', { name: s.customer.name })
@@ -1120,7 +1120,7 @@ test('同名顾客分开选单：空回车不另开，返回原单保留分开�
   await picked.getByRole('button', { name: '新开订单' }).click()
   await expect(page.getByRole('dialog', { name: '开单' })).toContainText(number)
   await page.keyboard.press('Escape')
-  await picked.getByRole('button', { name: `返回原单 · 尾号 ${secondNumber.slice(-4)}` }).click()
+  await picked.getByRole('button', { name: `返回原单，尾号 ${secondNumber.slice(-4)}` }).click()
   await expect(page.getByTestId('checkout')).toBeVisible()
   await expect(amounts.first()).toHaveValue('42.00')
   await expect(amounts.last()).toHaveValue('46.00')
@@ -1155,7 +1155,7 @@ test('同名顾客分开选单：空回车不另开，返回原单保留分开�
   await expect(page.getByTestId('checkout')).toBeHidden()
   await choice(dye.id).click()
   await expect(page.getByText('本单已结账', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('blank-receipt')).toBeVisible()
+  await expect(page.getByTestId('order-receipt')).toBeHidden()
   await expect(scan).toBeFocused()
   await expect(row(dye.id)).toHaveCount(0)
   await expect(page.getByTestId('receipt')).toHaveCount(0)
@@ -1316,7 +1316,7 @@ test('发型师能开单加项，看不到结账和团购券，也没有 403 或
   await page.locator(`[data-order-id="${order.id}"]`).click()
   const itemRows = page.locator(`[data-order-item="${s.item.name}"]`)
   await expect(itemRows).toHaveCount(1)
-  await expect(page.getByTestId('order-receipt')).toContainText('应收 ¥88.00 · 未结账')
+  await expect(page.getByTestId('order-receipt')).toContainText('应收 ¥88.00，未结账')
   await expect(page.getByTestId('order-receipt')).not.toContainText('实收')
   await expect(page.getByText('结账', { exact: true })).toHaveCount(0)
   await expect(page.getByTestId('unlinked-coupons')).toBeHidden()
@@ -1351,12 +1351,12 @@ test('发型师点开旧挂单时前台已结账：刷新列表，不再显示�
   await row.click()
   await expect(page.getByText('本单已结账', { exact: true })).toBeVisible()
   await expect(row).toHaveCount(0)
-  await expect(page.getByTestId('blank-receipt')).toBeVisible()
+  await expect(page.getByTestId('order-receipt')).toBeHidden()
   await expect(page.getByTestId('receipt')).toHaveCount(0)
   await showSettled(page)
   await expect(page.locator(`[data-settled-order="${closed.id}"]`)).toBeVisible()
   await page.locator(`[data-order-id="${other.id}"]`).click()
-  await expect(page.getByTestId('order-receipt')).toContainText('应收 ¥88.00 · 未结账')
+  await expect(page.getByTestId('order-receipt')).toContainText('应收 ¥88.00，未结账')
 })
 
 test('发型师打开别人的单，看不到去掉和换员工', async ({ page }) => {
@@ -1446,7 +1446,7 @@ test('未识别顾客没有挂账；挂账结账后在顾客详情收还款', as
   await methods.getByRole('radio', { name: '微信', exact: true }).click()
   await dialog.getByRole('button', { name: '收款', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await expectTexts(debts, '未还 ¥38.00', '还 ¥50.00 · 微信')
+  await expectTexts(debts, '未还 ¥38.00', '还 ¥50.00，微信')
 
   // 已还了一部分，原单仍应写结账时挂的 88，不拿未还余额替代，也不当成已收款。
   await page.goto('/orders')
@@ -1454,7 +1454,7 @@ test('未识别顾客没有挂账；挂账结账后在顾客详情收还款', as
   await row.hover()
   await row.getByRole('button', { name: /^收款记录/ }).click()
   const collections = page.getByRole('dialog', { name: '收款记录' })
-  await expect(collections).toContainText('结账金额 ¥88.00 · 结账时挂账 ¥88.00')
+  await expect(collections).toContainText('结账金额 ¥88.00，结账时挂账 ¥88.00')
   await expect(collections).not.toContainText('实收')
   await expect(collections.getByTestId('empty-state')).toHaveText('本单无现金或银联收款记录')
 })
@@ -1730,7 +1730,7 @@ test('今日已结和收款记录断网时原地重试，挂账和现金分别�
   await row.getByRole('button', { name: /^收款记录/ }).click()
   const dialog = page.getByRole('dialog', { name: '收款记录' })
   const list = dialog.getByTestId('collections')
-  await expect(dialog).toContainText('结账金额 ¥88.00 · 结账时挂账 ¥38.00')
+  await expect(dialog).toContainText('结账金额 ¥88.00，结账时挂账 ¥38.00')
   await expect(dialog).not.toContainText('实收')
   await expect(list.getByRole('alert')).toContainText('收款记录加载失败')
   await expect(list.getByTestId('empty-state')).toHaveCount(0)

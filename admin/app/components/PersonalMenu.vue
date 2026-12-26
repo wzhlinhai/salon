@@ -3,6 +3,9 @@ import type { components } from '~/utils/api'
 
 type AttendanceDay = components['schemas']['AttendanceDay']
 
+// docked：侧栏左下角的那一行，菜单从这一行原位往上展开；不带时是手机顶条右边的菜单图标。
+const { docked = false } = defineProps<{ docked?: boolean }>()
+
 const api = useApi()
 const { me, can } = useMe()
 
@@ -52,17 +55,16 @@ const roleLine = computed(() => {
   return staff.position?.name || staff.roles.map(role => role.name).join('、') || (me.value?.is_owner ? '老板' : '')
 })
 
-// 顶条只写名字，岗位和门店写在菜单顶上。手机底栏放不下「规则」，它又偶尔才用，也收在这里，按钮换成菜单图标。
-const phone = usePhone()
+// 手机顶条只有一个菜单图标，姓名、岗位和门店写在菜单顶上；底栏放不下「规则」，它又偶尔才用，也收在这里。
+const menuOpen = ref(false)
 const storeName = useState('store-name', () => '')
 
 const menuItems = computed(() => {
   const main = []
-  const who = [me.value?.staff.name, roleLine.value, storeName.value].filter(Boolean).join(' · ')
-  const top = [
-    [{ label: who, type: 'label' as const }],
-    ...(phone.value ? [[{ label: '规则', icon: AREA_ICONS['规则'], to: RULES_PATH }]] : [])
-  ]
+  const who = [me.value?.staff.name, roleLine.value, storeName.value].filter(Boolean).join('，')
+  const top = docked
+    ? []
+    : [[{ label: who, type: 'label' as const }], [{ label: '规则', icon: AREA_ICONS['规则'], to: RULES_PATH }]]
   if (can('attendance.clock')) {
     main.push({ label: clockIn.value ? `打卡（${clockTime(clockIn.value)} 已打）` : '打卡', icon: 'i-lucide-clock-3', onSelect: punch })
     main.push({ label: '我的考勤', icon: 'i-lucide-calendar-check', onSelect: openAttendance })
@@ -74,17 +76,40 @@ const menuItems = computed(() => {
 </script>
 
 <template>
-  <UDropdownMenu :items="menuItems" :content="{ align: 'end' }">
+  <!-- 侧栏里：菜单盖在这一行上，底下留着同一行，看着是这一行往上长开；再点一下收起。 -->
+  <UDropdownMenu
+    v-model:open="menuOpen"
+    :items="menuItems"
+    :content="docked ? { side: 'top', align: 'start', sideOffset: -44, collisionPadding: 0 } : { align: 'end' }"
+    :ui="docked ? { content: 'min-w-46 w-(--reka-dropdown-menu-trigger-width) origin-bottom p-0', viewport: 'p-1' } : undefined"
+  >
     <button
+      v-if="docked"
       type="button"
       data-testid="personal-menu"
-      class="flex min-h-9 shrink-0 items-center gap-1 rounded-md px-2 text-sm hover:bg-hover max-sm:size-11 max-sm:justify-center"
+      class="group flex h-11 w-full shrink-0 items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-fill-hover max-[1150px]:justify-center"
+      :aria-label="`${me?.staff.name ?? ''}，个人菜单`"
+    >
+      <StaffFace :name="me?.staff.name ?? ''" class="size-7 rounded-full bg-fill-hover text-meta" />
+      <span class="min-w-0 flex-1 truncate font-medium max-[1150px]:sr-only">{{ me?.staff.name }}<span class="ms-2 text-xs font-normal text-muted">{{ roleLine }}</span></span>
+      <UIcon name="i-lucide-chevron-up" class="size-4 shrink-0 text-dimmed group-hover:text-default max-[1150px]:hidden" aria-hidden="true" />
+    </button>
+    <button
+      v-else
+      type="button"
+      data-testid="personal-menu"
+      class="grid size-11 shrink-0 place-items-center rounded-md hover:bg-hover"
       :aria-label="me?.staff.name || '个人菜单'"
     >
-      <UIcon name="i-lucide-menu" class="size-5 sm:hidden" aria-hidden="true" />
-      <span class="max-w-24 truncate font-medium max-sm:hidden">{{ me?.staff.name }}</span>
-      <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted max-sm:hidden" aria-hidden="true" />
+      <UIcon name="i-lucide-menu" class="size-5" aria-hidden="true" />
     </button>
+    <template v-if="docked" #content-bottom>
+      <div class="flex h-11 cursor-pointer items-center gap-2 px-2 text-sm" aria-hidden="true" @click="menuOpen = false">
+        <StaffFace :name="me?.staff.name ?? ''" class="size-7 rounded-full bg-page text-meta" />
+        <span class="min-w-0 flex-1 truncate font-medium">{{ me?.staff.name }}<span class="ms-2 text-xs font-normal text-muted">{{ roleLine }}</span></span>
+        <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0" />
+      </div>
+    </template>
   </UDropdownMenu>
 
   <UModal v-model:open="attendanceOpen" title="我的考勤">

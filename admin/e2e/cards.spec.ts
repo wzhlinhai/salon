@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { api, cardAction, cash, uniqueSuffix } from './helpers'
+import { api, cardAction, cash, customerAction, uniqueSuffix } from './helpers'
 import { createCardType, createCustomer, createItem, getBusinessDate, openCard, ownerToken, seedCountCard, seedCustomerAndStaff, seedValueCard } from './fixtures/seed'
 import { choose, expectTexts, holdOp, loginOwner, loginRole, pushRoute, releaseStale } from './fixtures/ui'
 
@@ -40,7 +40,9 @@ async function submitOpenCard(page: Page, detail: Locator, opts: {
   staffNames: string[]
   beforeSubmit?: (modal: Locator) => Promise<void>
 }) {
-  await detail.getByRole('button', { name: '开卡', exact: true }).click()
+  // 右上角的「更多」里一直有开卡，卡列表没读出来时也能开。
+  await expect(detail).toBeVisible()
+  await customerAction(page, '开卡')
   const opening = page.getByRole('dialog', { name: '开卡', exact: true })
   await choose(page, opening, '卡类型', opts.typeName)
   if (opts.beforeSubmit) await opts.beforeSubmit(opening)
@@ -53,7 +55,7 @@ async function submitOpenCard(page: Page, detail: Locator, opts: {
 
 async function submitRecharge(page: Page, scope: Locator, opts: { principal: string, bonus?: string, staff: string, beforeSubmit?: (modal: Locator) => Promise<void> }) {
   await scope.getByRole('button', { name: '充值', exact: true }).click()
-  const modal = page.getByRole('dialog', { name: /^充值 · / })
+  const modal = page.getByRole('dialog', { name: /^充值，/ })
   await modal.getByLabel('本金', { exact: true }).fill(opts.principal)
   if (opts.bonus !== undefined) await modal.getByLabel('赠送金', { exact: true }).fill(opts.bonus)
   if (opts.beforeSubmit) await opts.beforeSubmit(modal)
@@ -330,7 +332,7 @@ test('调整余额、记录原因并清除有效期', async ({ page }) => {
     }
   })
   await expect(secondModal).not.toBeVisible()
-  await expect(shown).toContainText('有效期 不限')
+  await expect(shown).toContainText('长期有效')
   expect(submitted).toEqual({ card_id: card.id, reason: '原卡不限期', expiry: { expires_on: null } })
   await cardAction(page, shown, '调整记录')
   await expect(page.getByTestId('card-adjustment-entry').first()).toContainText('2030-01-01 → 不限')
@@ -378,7 +380,7 @@ test('次卡和套餐：两个项目、开卡、调整赠送次数及记录', as
       principal: kind === '次卡' ? undefined : '100.00',
       staffNames: [staff.name],
       beforeSubmit: async (opening) => {
-        await expect(opening).toContainText('购买 10 · 赠送 3')
+        await expect(opening).toContainText('购买 10，赠送 3')
         if (kind === '次卡') await expect(opening.getByLabel('本金', { exact: true })).toHaveCount(0)
       }
     })
@@ -451,7 +453,7 @@ test('次卡历史余额异常：先核对并明确勾选，才能提交清零',
   expect((await submitted).postDataJSON()).toEqual({ card_id: card.id, reason: '核对原始单据，纠正旧余额', principal: '0.00', bonus: '0.00' })
   await expect(modal).not.toBeVisible()
   await expect(shown).not.toContainText('次卡余额异常')
-  await expect(shown.getByTestId('remaining-counts')).toContainText('购买 10 · 赠送 3')
+  await expect(shown.getByTestId('remaining-counts')).toContainText('购买 10，赠送 3')
 })
 
 test('次数流水 A→B→A 丢弃旧响应', async ({ page }) => {
@@ -499,7 +501,7 @@ test('升级规则累计充值、自动升级、补差价升级及转余额流�
   await cardAction(page, shown, '流水')
   const ledgerFirst = page.getByTestId('card-ledger-entry').first()
   await expectTexts(ledgerFirst, '升级', '150.00 + 20.00 = 170.00', staff.name)
-  await expect(await submitTransfer(page, shown, { target: `${types[0]!.name} · ${second.id}`, principal: '10.00', bonus: '1.00', reason: '同顾客余额归集' })).not.toBeVisible()
+  await expect(await submitTransfer(page, shown, { target: `${types[0]!.name}，${second.id}`, principal: '10.00', bonus: '1.00', reason: '同顾客余额归集' })).not.toBeVisible()
   await expect(shown).toContainText('本金 ¥160.00')
   await cardAction(page, shown, '流水')
   await expectTexts(ledgerFirst, '转出', '同顾客余额归集')
@@ -574,7 +576,7 @@ test('卡类型折扣率创建、清空及次卡隐藏', async ({ page }) => {
   await expect(dialog).not.toBeVisible()
   const row = page.locator(`[data-card-type="${name}"]`)
   await expect(row).toContainText('8.8 折')
-  await row.getByRole('button', { name: '编辑', exact: true }).click()
+  await row.getByRole('button', { name, exact: true }).click()
   const editing = page.getByRole('dialog', { name: '编辑卡类型', exact: true })
   await expect(editing.getByLabel('折扣率', { exact: true })).toHaveValue('8.8')
   await editing.getByLabel('折扣率', { exact: true }).fill('')

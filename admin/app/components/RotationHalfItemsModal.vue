@@ -85,7 +85,7 @@ function save() {
             type="button"
             role="checkbox"
             :aria-checked="chosen.has(it.id)"
-            class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors"
+            class="inline-flex min-h-8 items-center rounded-full px-3 py-1 text-meta transition-colors"
             :class="chosen.has(it.id) ? 'bg-picked text-picked-text' : 'text-default hover:bg-hover'"
             @click="toggle(it.id, !chosen.has(it.id))"
           >

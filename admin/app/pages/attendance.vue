@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import type { TableColumn, TableRow } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'attendance.manage', title: '考勤', width: 'table' })
+definePageMeta({ permission: 'attendance.manage', title: '考勤' })
 type Schema = components['schemas']
 
 const api = useApi()
@@ -39,29 +38,20 @@ function saveAttendanceModal<R extends { data?: unknown, error?: unknown }>(
   }, { onSaved })
 }
 
-const summaryColumns: TableColumn<Schema['AttendanceSummary']>[] = [
-  { accessorKey: 'staff', header: '员工' },
-  { accessorKey: 'attendance_days', header: '出勤天数', meta: { class: { th: 'text-right', td: 'text-right tabular-nums' } } },
-  { accessorKey: 'late_count', header: '迟到', meta: { class: { th: 'text-right', td: 'text-right tabular-nums' } } },
-  { accessorKey: 'early_count', header: '早退', meta: { class: { th: 'text-right', td: 'text-right tabular-nums' } } },
-  { accessorKey: 'missing_count', header: '缺卡', meta: { class: { th: 'text-right', td: 'text-right tabular-nums' } } },
-  { accessorKey: 'approved_count', header: '已核准', meta: { class: { th: 'text-right', td: 'text-right tabular-nums' } } }
-]
-
-const shiftColumns: TableColumn<Schema['Shift']>[] = [
-  { accessorKey: 'name', header: '名称' },
-  { accessorKey: 'start_time', header: '上班' },
-  { accessorKey: 'end_time', header: '下班' },
-  { accessorKey: 'active', header: '状态' },
-  { id: 'actions', header: '' }
-]
-
-const staffShiftColumns: TableColumn<Schema['StaffShiftEntry']>[] = [
-  { accessorKey: 'staff', header: '员工' },
-  { id: 'current', header: '当前班次' },
-  { id: 'upcoming', header: '即将生效' },
-  { id: 'actions', header: '' }
-]
+// 有迟到、早退、缺卡的排在前面，其余按原顺序跟在后面。
+const odd = (row: Schema['AttendanceSummary']) => row.late_count + row.early_count + row.missing_count > 0
+const groups = computed(() => {
+  const flagged = summary.value.filter(odd)
+  const fine = summary.value.filter(row => !odd(row))
+  if (!flagged.length) return [{ title: '', rows: fine }]
+  return [{ title: `待核对 ${flagged.length} 人`, rows: flagged }, { title: `正常 ${fine.length} 人`, rows: fine }].filter(group => group.rows.length)
+})
+const countColumns = [
+  { count: 'late_count', minutes: 'late_minutes', label: '迟到' },
+  { count: 'early_count', minutes: 'early_minutes', label: '早退' },
+  { count: 'missing_count', minutes: null, label: '缺卡' },
+  { count: 'approved_count', minutes: null, label: '已核准' }
+] as const
 
 async function reloadSummary() {
   if (!month.value) {
@@ -80,10 +70,6 @@ async function reloadSummary() {
 function openSummary(summary: Schema['AttendanceSummary']) {
   selected.value = summary
   detailOpen.value = true
-}
-
-function selectSummary(_event: Event, row: TableRow<Schema['AttendanceSummary']>) {
-  openSummary(row.original)
 }
 
 const addPunchForm = useModalForm()
@@ -249,7 +235,7 @@ onMounted(start)
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-6">
     <ViewTabs v-model="tab" :items="tabs" label="考勤视图" />
 
     <LoadError v-if="dayError && !today" title="考勤加载失败" :hint="dayError" @retry="start()" />
@@ -260,35 +246,38 @@ onMounted(start)
           <UButton @click="openAddPunch()">补卡</UButton>
         </PrimaryAction>
       </PageActions>
-      <div class="overflow-x-auto">
-        <UTable
-          :data="summary"
-          :columns="summaryColumns"
-          :loading="summaryLoading"
-          :aria-busy="summaryLoading"
-          data-testid="attendance-table"
-          @select="selectSummary"
-        >
-          <!-- 整行可点；名字做成按钮，键盘也能打开这个人的打卡明细。 -->
-          <template #staff-cell="{ row }">
-            <span class="inline-flex items-center gap-2">
-              <button type="button" class="inline-flex min-h-6 items-center font-medium hover:underline" @click.stop="openSummary(row.original)">{{ row.original.staff.name }}</button>
-              <span v-if="!row.original.active" class="text-muted">（离职）</span>
-            </span>
-          </template>
-          <!-- 0 写淡色「—」，和别的表一样。 -->
-          <template #attendance_days-cell="{ row }"><span v-if="row.original.attendance_days">{{ row.original.attendance_days }}</span><span v-else class="text-dimmed">—</span></template>
-          <template #late_count-cell="{ row }"><span v-if="row.original.late_count" class="text-ink-red">{{ row.original.late_count }} 次 / {{ row.original.late_minutes }} 分钟</span><span v-else class="text-dimmed">—</span></template>
-          <template #early_count-cell="{ row }"><span v-if="row.original.early_count" class="text-ink-orange">{{ row.original.early_count }} 次 / {{ row.original.early_minutes }} 分钟</span><span v-else class="text-dimmed">—</span></template>
-          <template #missing_count-cell="{ row }"><span v-if="row.original.missing_count" class="text-ink-red">{{ row.original.missing_count }} 次</span><span v-else class="text-dimmed">—</span></template>
-          <template #approved_count-cell="{ row }"><span v-if="row.original.approved_count">{{ row.original.approved_count }} 次</span><span v-else class="text-dimmed">—</span></template>
-          <template #empty><EmptyState v-if="!summaryLoading" title="本月暂无考勤记录" /></template>
-          <template #loading>
-            <ListSkeleton />
-          </template>
-        </UTable>
+      <div data-testid="attendance-table" :aria-busy="summaryLoading">
+        <ListSkeleton v-if="summaryLoading && !summary.length" />
+        <EmptyState v-else-if="!summary.length" title="本月暂无考勤记录" />
+        <div v-else class="-mx-3 overflow-x-auto px-3">
+          <table class="roster middle">
+            <thead>
+              <tr>
+                <th>员工</th><th class="text-right">出勤</th><th v-for="c in countColumns" :key="c.count" class="text-right">{{ c.label }}</th>
+              </tr>
+            </thead>
+            <template v-for="group in groups" :key="group.title">
+              <thead v-if="group.title"><tr class="group-title"><th colspan="6" scope="rowgroup">{{ group.title }}</th></tr></thead>
+              <tbody>
+                <tr v-for="row in group.rows" :key="row.staff.id" class="person" @click="openSummary(row)">
+                  <td>
+                    <span class="flex items-center gap-3 whitespace-nowrap">
+                      <StaffFace :name="row.staff.name" class="size-9 rounded-photo text-sm" />
+                      <span><button type="button" class="font-medium" @click.stop="openSummary(row)">{{ row.staff.name }}</button><span v-if="!row.active" class="text-meta text-dimmed">（离职）</span></span>
+                    </span>
+                  </td>
+                  <td class="text-right whitespace-nowrap" :class="!row.attendance_days && 'text-dimmed'">{{ row.attendance_days ? `${row.attendance_days} 天` : '—' }}</td>
+                  <td v-for="c in countColumns" :key="c.count" class="text-right whitespace-nowrap">
+                    <template v-if="row[c.count]"><span class="font-medium">{{ row[c.count] }} 次</span><p v-if="c.minutes">{{ row[c.minutes] }} 分钟</p></template>
+                    <span v-else class="text-dimmed">—</span>
+                  </td>
+                </tr>
+              </tbody>
+            </template>
+          </table>
+        </div>
       </div>
-      <USlideover v-model:open="detailOpen" :modal="false" :title="`${selected?.staff.name ?? ''} · ${monthLabel(month)}`">
+      <USlideover v-model:open="detailOpen" :modal="false" :title="`${selected?.staff.name ?? ''}，${monthLabel(month)}`">
         <template #body>
           <AttendanceDetail
             v-if="selected"
@@ -303,51 +292,46 @@ onMounted(start)
       </USlideover>
     </section>
 
-    <section v-else class="space-y-8">
-      <div class="space-y-3">
-        <div class="sec">
-          <h2>班次</h2>
-          <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-plus" class="ms-auto" @click="openCreateShift">新建班次</UButton>
+    <!-- 左边给人排班，右边是班次本身。 -->
+    <div v-else class="home-two items-start pt-2">
+      <section data-testid="staff-shifts-table" :aria-busy="staffShiftsLoading">
+        <h2 class="text-lead font-semibold">员工班次</h2>
+        <ListSkeleton v-if="staffShiftsLoading && !staffShifts.length" />
+        <EmptyState v-else-if="!staffShifts.length" title="暂无员工" />
+        <div v-else class="-mx-3 overflow-x-auto px-3">
+          <table class="roster middle">
+            <thead><tr><th>员工</th><th>当前班次</th><th>即将生效</th><th><span class="sr-only">操作</span></th></tr></thead>
+            <tbody>
+              <tr v-for="row in staffShifts" :key="row.staff.id">
+                <td><span class="flex items-center gap-3"><StaffFace :name="row.staff.name" class="size-9 rounded-photo text-sm" /><span class="font-medium">{{ row.staff.name }}<span v-if="!row.active" class="text-meta font-normal text-dimmed">（离职）</span></span></span></td>
+                <td :class="!row.current && 'text-dimmed'">{{ row.current ? shiftText(row.current.shift) : '未指定' }}</td>
+                <td>
+                  <div v-for="upcoming in row.upcoming" :key="`${upcoming.effective_from}:${upcoming.shift?.id ?? 'none'}`" class="text-sm">{{ shortDate(upcoming.effective_from) }}起 {{ shiftText(upcoming.shift) }}</div>
+                  <span v-if="!row.upcoming.length" class="text-dimmed">—</span>
+                </td>
+                <td class="text-right"><UButton v-if="row.active" size="sm" color="neutral" variant="ghost" class="whitespace-nowrap" @click="askAssign(row)">指定班次</UButton></td>
+              </tr>
+            </tbody>
+          </table>
         </div>
-        <div class="overflow-x-auto">
-          <UTable :data="shifts" :columns="shiftColumns" :loading="shiftsLoading" :aria-busy="shiftsLoading" :ui="{ tr: 'group/row' }" data-testid="shifts-table">
-            <template #active-cell="{ row }"><span v-if="row.original.active" class="text-muted">启用</span><span v-else class="tag bg-tag-gray">已停用</span></template>
-            <template #actions-cell="{ row }">
-              <UButton v-if="row.original.active" size="sm" color="error" variant="ghost" icon="i-lucide-ban" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askDeactivate(row.original)">停用</UButton>
-            </template>
-            <template #empty><EmptyState title="暂无班次" /></template>
-            <template #loading>
-              <ListSkeleton />
-            </template>
-          </UTable>
-        </div>
-      </div>
+      </section>
 
-      <div class="space-y-3">
-        <h2 class="sec">员工班次</h2>
-        <div class="overflow-x-auto">
-          <UTable :data="staffShifts" :columns="staffShiftColumns" :loading="staffShiftsLoading" :aria-busy="staffShiftsLoading" data-testid="staff-shifts-table">
-            <template #staff-cell="{ row }">
-              {{ row.original.staff.name }}{{ row.original.active ? '' : '（离职）' }}
-            </template>
-            <template #current-cell="{ row }">{{ row.original.current ? shiftText(row.original.current.shift) : '未指定' }}</template>
-            <template #upcoming-cell="{ row }">
-              <div v-for="upcoming in row.original.upcoming" :key="`${upcoming.effective_from}:${upcoming.shift?.id ?? 'none'}`" class="text-sm">
-                {{ shortDate(upcoming.effective_from) }}起 {{ shiftText(upcoming.shift) }}
-              </div>
-              <span v-if="!row.original.upcoming.length" class="text-dimmed">—</span>
-            </template>
-            <template #actions-cell="{ row }">
-              <UButton v-if="row.original.active" size="sm" color="neutral" variant="ghost" icon="i-lucide-calendar" @click="askAssign(row.original)">指定班次</UButton>
-            </template>
-            <template #empty><EmptyState title="暂无员工" /></template>
-            <template #loading>
-              <ListSkeleton />
-            </template>
-          </UTable>
-        </div>
-      </div>
-    </section>
+      <section data-testid="shifts-table" :aria-busy="shiftsLoading">
+        <header class="flex items-center justify-between">
+          <h2 class="text-lead font-semibold">班次</h2>
+          <UButton size="sm" color="neutral" variant="ghost" @click="openCreateShift">新建班次</UButton>
+        </header>
+        <ListSkeleton v-if="shiftsLoading && !shifts.length" />
+        <EmptyState v-else-if="!shifts.length" title="暂无班次" />
+        <ul v-else class="mt-1">
+          <li v-for="shift in shifts" :key="shift.id" class="flex min-h-15 items-center gap-3 border-b border-line py-2" :class="!shift.active && 'text-dimmed'" :data-shift="shift.name">
+            <span class="min-w-0 flex-1 truncate text-base font-medium">{{ shift.name }}</span>
+            <span class="text-base tabular-nums">{{ shift.start_time }}–{{ shift.end_time }}</span>
+            <span class="flex w-16 justify-end"><UButton v-if="shift.active" size="sm" color="neutral" variant="ghost" @click="askDeactivate(shift)">停用</UButton><span v-else class="text-meta">已停用</span></span>
+          </li>
+        </ul>
+      </section>
+    </div>
 
     <FormModal v-model:open="addPunchOpen" title="补卡" description="营业日结束时间前的补卡计入前一营业日。" submit-label="补卡" :loading="addPunchSaving" @submit="savePunch">
       <UFormField label="员工"><USelect v-model="punchForm.staff_id" :items="addPunchStaffItems" :disabled="!!addPunchTarget" aria-label="员工" class="w-full" /></UFormField>

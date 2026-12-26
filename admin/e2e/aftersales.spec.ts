@@ -49,7 +49,7 @@ for (const role of ['老板', '店长']) {
       await dialog.getByRole('combobox', { name: '原单' }).click()
       const receipt = `单号 ${row.order.id.slice(0, 8)}`
       const clock = new Date(row.order.opened_at).toLocaleTimeString('zh-CN', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
-      const pair = page.getByRole('option').filter({ hasText: `${row.name} · ${item.name}` })
+      const pair = page.getByRole('option').filter({ hasText: `${row.name}，${item.name}` })
       await expect(pair).toHaveCount(2)
       const option = pair.filter({ hasText: receipt })
       await expect(option).toHaveAccessibleName(new RegExp(receipt))
@@ -75,7 +75,7 @@ test('部分退款：从原单办起，批准后挪到已批准', async ({ page 
   await page.getByTestId('aftersale-new').click()
   const dialog = page.getByRole('dialog', { name: '新建售后单' })
   await dialog.getByRole('combobox', { name: '原单' }).click()
-  await page.getByRole('option', { name: new RegExp(`${customer.name} · ${item.name}`) }).click()
+  await page.getByRole('option', { name: new RegExp(`${customer.name}，${item.name}`) }).click()
   // 挑好的原单收成一条灰底条，下拉不再出现。
   await expect(dialog.getByTestId('aftersale-order-strip')).toContainText(customer.name)
   await expect(dialog.getByRole('combobox', { name: '原单' })).toHaveCount(0)
@@ -153,7 +153,7 @@ test('弹窗关掉再开仍能挑原单；修补单不填退款，批准后写�
   // 第二次打开，营业日没变也要重新读那天的单。
   await page.getByTestId('aftersale-new').click()
   await dialog.getByRole('combobox', { name: '原单' }).click()
-  await page.getByRole('option', { name: new RegExp(`${customer.name} · ${item.name}`) }).click()
+  await page.getByRole('option', { name: new RegExp(`${customer.name}，${item.name}`) }).click()
   await expect(dialog.getByTestId('aftersale-order-strip')).toContainText(customer.name)
   await expect(dialog.getByTestId('refund-line')).toHaveCount(0)
   await expect(dialog.getByTestId('aftersale-submit')).toBeDisabled()

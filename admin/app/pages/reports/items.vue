@@ -4,7 +4,7 @@
 import type { components } from '~/utils/api'
 import { MONEY_KIND_LABELS, moneyByKind } from '~/utils/colorDay'
 
-definePageMeta({ permission: 'report.view', title: '项目报表', description: '实收为折后金额；撤单在撤单当日冲回。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '项目报表', description: '实收为折后金额；撤单在撤单当日冲回。' })
 
 type ItemReport = components['schemas']['ItemReport']
 type Row = components['schemas']['ItemReportRow']
@@ -52,7 +52,7 @@ const brief = computed(() => {
   say(`所选期间${what}实收 `)
   bold(yuan(t.paid), undefined, 'paid')
   const discount = cents(t.line_price) - cents(t.paid)
-  say(`（原价 ${yuan(t.line_price)}${discount ? `，折扣 ${yuan(discount / 100)}` : ''}），${{ all: '共', service: '服务', goods: '销售' }[kind.value]} `)
+  say(`，原价 ${yuan(t.line_price)}${discount ? `，折扣 ${yuan(discount / 100)}` : ''}，${{ all: '共', service: '服务', goods: '销售' }[kind.value]} `)
   bold(String(t.times))
   say(`${t.designated ? ` 次，其中指定 ${t.designated} 次` : ' 次'}；业绩 `)
   bold(yuan(t.performance))
@@ -67,8 +67,8 @@ const mix = computed(() => moneyByKind(rows.value, itemKinds.value).map(part => 
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div v-if="today" class="flex flex-wrap items-start justify-between gap-2">
+  <div class="space-y-12">
+    <div v-if="today">
       <ReportRangeBar v-model="range" :today="today" day-only />
       <ViewTabs v-model="kind" :items="kinds" label="项目类型" />
     </div>
@@ -87,9 +87,9 @@ const mix = computed(() => moneyByKind(rows.value, itemKinds.value).map(part => 
       <section>
         <h2 class="sec">明细</h2>
         <EmptyState v-if="!rows.length" title="所选期间无项目记录" />
-        <div v-else class="overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="item-table">
-            <thead class="border-b border-default text-sm text-muted">
+        <div v-else class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="item-table">
+            <thead>
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">项目</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">次数</th>
@@ -98,9 +98,9 @@ const mix = computed(() => moneyByKind(rows.value, itemKinds.value).map(part => 
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in rows" :key="row.item_id" class="border-t border-default" :data-item="row.item_name">
+              <tr v-for="row in rows" :key="row.item_id" :data-item="row.item_name">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">
-                  <ItemMark :ids="[row.item_id]" :goods="row.item_kind === 'goods'" class="me-2 inline-block align-text-bottom" />{{ row.item_name }}<span v-if="row.item_kind === 'goods'" class="tag ms-2 bg-tag-gray">卖品</span>
+                  {{ row.item_name }}<span v-if="row.item_kind === 'goods'" class="tag ms-2 bg-tag-gray">卖品</span>
                 </th>
                 <td class="px-3 text-right" :class="dimZero(row.times)" data-col="times">{{ row.times }}</td>
                 <td class="px-3 text-right" :class="dimZero(row.designated)" data-col="designated">{{ row.designated }}</td>

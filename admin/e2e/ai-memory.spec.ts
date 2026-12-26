@@ -97,7 +97,7 @@ test('AI 自己记下的展开能看，记错的删掉', async ({ page }) => {
 
   const note = list.locator('[data-memory-file="notes/coupon_rules.md"]')
   await expect(note).toContainText('AI 自动记录')
-  await note.getByText('笔记 · coupon rules').click()
+  await note.getByText('笔记，coupon rules').click()
   await expect(note.getByTestId('memory-file-content')).toContainText('店长说券先找核销的人')
 
   // 「已经告诉过的」只能看，不能删。
@@ -245,7 +245,7 @@ test('夜间整理的主题页保留已替代条目，可看版本和恢复', as
 
   await loginOwner(page, '/ai-memory')
   const row = page.locator(`[data-memory-file="${path}"]`)
-  await expect(row).toContainText('主题页 · 夜间整理')
+  await expect(row).toContainText('主题页，夜间整理')
   await row.locator('summary').click()
   const content = row.getByTestId('memory-file-content')
   await expectTexts(content, '已替代（2026-11-28）', '临近撤销先找店长')

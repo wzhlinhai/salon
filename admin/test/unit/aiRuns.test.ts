@@ -4,11 +4,11 @@ import { runCostText, runPlanText, runTitle, runUsageText } from '~/utils/aiRuns
 describe('runTitle', () => {
   it('对象在前，事件按出现顺序接在后面', () => {
     expect(runTitle({ subject: { kind: 'aftersale' }, events: { kinds: ['aftersale_created', 'draft_resolved'] } }))
-      .toBe('售后单 · 新售后单、草稿已处理')
+      .toBe('售后单，新售后单、草稿已处理')
   })
 
   it('认不出的种类原样显示', () => {
-    expect(runTitle({ subject: { kind: 'new_thing' }, events: { kinds: ['new_event'] } })).toBe('new_thing · new_event')
+    expect(runTitle({ subject: { kind: 'new_thing' }, events: { kinds: ['new_event'] } })).toBe('new_thing，new_event')
   })
 
   it('没有对象也没有事件时有个叫法', () => {
@@ -42,7 +42,7 @@ describe('runCostText', () => {
 describe('runUsageText', () => {
   it('写调用次数、输入（含缓存命中）、输出和花费', () => {
     expect(runUsageText({ calls: 3, input_tokens: 12000, cached_input_tokens: 8000, output_tokens: 450, estimated_cost: '0.0050' }))
-      .toBe('模型调用 3 次 · 输入 12,000 token（缓存命中 8,000） · 输出 450 token · ¥0.0050')
+      .toBe('模型调用 3 次，输入 12,000 token（缓存命中 8,000），输出 450 token，¥0.0050')
   })
 
   it('没调过模型不写', () => {

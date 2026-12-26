@@ -52,11 +52,11 @@ test('老板看门店的运行，翻页带上游标，点开看经过和存档�
   const list = page.getByTestId('runs-list')
   await expect(list.locator('[data-run]')).toHaveCount(50)
   const row = list.locator(`[data-run="${failed.id}"]`)
-  await expect(row.getByTestId('run-title')).toHaveText('售后单 · 新售后单、草稿已处理')
+  await expect(row.getByTestId('run-title')).toHaveText('售后单，新售后单、草稿已处理')
   await expect(row.getByTestId('run-failed')).toBeVisible()
   await expect(row.getByTestId('run-status')).toHaveText('等待中')
   await expect(row.getByTestId('run-waiting')).toHaveText('等待：店长回话')
-  await expect(row.getByTestId('run-meta')).toHaveText('2 个事件 · 计划 1/3 · ¥0.0050')
+  await expect(row.getByTestId('run-meta')).toHaveText('2 个事件，计划 1/3，¥0.0050')
 
   await page.getByTestId('runs-more').click()
   await expect(list.locator('[data-run]')).toHaveCount(51)
@@ -70,7 +70,7 @@ test('老板看门店的运行，翻页带上游标，点开看经过和存档�
   await expect(detail.getByTestId('run-detail-failure')).toHaveText('错误：模型超时')
   await expect(detail.getByTestId('run-detail-verify')).toHaveText('收尾校验未通过 1 次，最近一次：还没问店长')
   await expect(detail.getByTestId('run-detail-plan').locator('li')).toHaveCount(3)
-  await expect(detail.getByTestId('run-detail-usage')).toHaveText('模型调用 3 次 · 输入 12,000 token（缓存命中 8,000） · 输出 450 token · ¥0.0050')
+  await expect(detail.getByTestId('run-detail-usage')).toHaveText('模型调用 3 次，输入 12,000 token（缓存命中 8,000），输出 450 token，¥0.0050')
   await expect(detail.getByTestId('run-detail-tools')).toHaveText('调用 1 次工具，1 次失败')
   await expect(detail.getByTestId('run-call-failed')).toHaveText('失败')
   await expect(detail.getByTestId('run-step-failed')).toHaveText('失败')
@@ -112,7 +112,7 @@ test('老板看每次运行怎么结束的，以及最近 7 天的统计', async
 
   await loginOwner(page, '/ai-runs')
   const list = page.getByTestId('runs-list')
-  await expect(list.locator(`[data-run="${wrapped.id}"]`).getByTestId('run-meta')).toHaveText('1 个事件 · 接近时限收尾')
+  await expect(list.locator(`[data-run="${wrapped.id}"]`).getByTestId('run-meta')).toHaveText('1 个事件，接近时限收尾')
   await expect(list.locator(`[data-run="${natural.id}"]`).getByTestId('run-meta')).toHaveText('1 个事件')
 
   const ends = page.getByTestId('runs-ends')

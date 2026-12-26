@@ -4,7 +4,7 @@
 // 要看顾客（customer.view）才列得出是谁的卡；可以只看一种卡、只看 30 天或 90 天内到期的（已过期的也在里面）。点一行进顾客档案。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '卡结余和到期', description: '统计截至今日有余额或剩余次数的卡；价值按本金和购买次数计算，不含赠送。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '卡结余和到期', description: '统计截至今日有余额或剩余次数的卡；价值按本金和购买次数计算，不含赠送。' })
 
 type Report = components['schemas']['CardBalanceReport']
 type Row = components['schemas']['CardBalanceRow']
@@ -62,10 +62,10 @@ const brief = computed(() => {
     say(`当前无${when}有余额或剩余次数的${what}。`)
     return parts
   }
-  say(`当前${when}有余额或剩余次数的${what}有 `)
-  bold(`${t.cards} 张`, undefined, 'cards')
-  say('，总值 ')
+  say(`${when}有余额或剩余次数的${what}，总值 `)
   bold(yuan(t.remaining_value), undefined, 'remaining_value')
+  say('，共 ')
+  bold(`${t.cards} 张`, undefined, 'cards')
   const bits = []
   if (t.remaining_counts) bits.push(`剩 ${t.remaining_counts} 次`)
   if (t.remaining_counts && Number(t.principal)) bits.push(`其中本金 ${yuan(t.principal)}`)
@@ -96,14 +96,14 @@ function itemsText(row: Row) {
 }
 
 function rowMeta(row: Row) {
-  return [row.card_type.name, `${dateText(row.opened_on)} 开卡`, itemsText(row)].filter(Boolean).join(' · ')
+  return [row.card_type.name, `${dateText(row.opened_on)} 开卡`, itemsText(row)].filter(Boolean).join('，')
 }
 
 function expiryText(row: Row) {
   if (row.days_left === null || !row.expires_on) return '不过期'
   if (row.days_left < 0) return `已过期 ${-row.days_left} 天`
   if (row.days_left === 0) return '今天到期'
-  return `${dateText(row.expires_on)} 到期 · 还有 ${row.days_left} 天`
+  return `${dateText(row.expires_on)} 到期，还有 ${row.days_left} 天`
 }
 
 function soon(row: Row) {
@@ -115,15 +115,15 @@ function moneyText(row: Row) {
   if (row.remaining_counts) bits.push(`剩 ${row.remaining_counts} 次`)
   if (row.remaining_counts && Number(row.principal)) bits.push(`本金 ${yuan(row.principal)}`)
   if (Number(row.bonus)) bits.push(`送 ${yuan(row.bonus)}`)
-  return bits.join(' · ')
+  return bits.join('，')
 }
 </script>
 
 <template>
-  <div class="space-y-4">
-    <div class="flex flex-wrap items-start justify-between gap-2">
-      <ViewTabs v-model="within" :items="withins" label="到期" testid="balance-within" />
+  <div class="space-y-12">
+    <div class="flex flex-wrap gap-x-12 gap-y-1">
       <ViewTabs v-model="kind" :items="kinds" label="卡种" testid="balance-kind" />
+      <ViewTabs v-model="within" :items="withins" label="到期" testid="balance-within" />
     </div>
 
     <EmptyState v-if="!canCustomers" title="无查看顾客权限，无法列出持卡人" hint="请联系店长在角色中授予「看顾客」" />
@@ -135,22 +135,22 @@ function moneyText(row: Row) {
 
       <section v-if="report.rows.length" data-testid="balance-list" :class="loading && 'opacity-60'">
         <h2 class="sec">有余额或次数的卡</h2>
-        <div class="row-list">
+        <div class="row-list [--row-inset:12px]">
           <NuxtLink
             v-for="row in report.rows"
             :key="row.card_id"
             :to="`/customers/${row.customer.id}`"
             data-testid="balance-row"
             :data-kind="row.card_type.kind"
-            class="-mx-3 flex items-center gap-3 rounded-card px-3 py-3 hover:bg-hover"
+            class="-mx-3 flex items-center gap-3 px-3 py-3 hover:bg-row-hover"
           >
             <div class="min-w-0 flex-1">
-              <p class="font-medium">{{ row.customer.name || UNNAMED_CUSTOMER }}</p>
+              <p class="text-base font-medium">{{ row.customer.name || UNNAMED_CUSTOMER }}</p>
               <p class="text-meta text-muted text-pretty">{{ rowMeta(row) }}</p>
             </div>
             <div class="shrink-0 text-right">
-              <p class="tabular-nums font-medium" data-col="remaining_value">{{ yuan(row.remaining_value) }}</p>
-              <p class="text-meta tabular-nums" :class="soon(row) ? 'text-ink-red' : 'text-muted'" data-col="expiry">{{ [moneyText(row), expiryText(row)].filter(Boolean).join(' · ') }}</p>
+              <p class="text-base font-medium tabular-nums" data-col="remaining_value">{{ yuan(row.remaining_value) }}</p>
+              <p class="text-meta tabular-nums" :class="soon(row) ? 'text-default' : 'text-muted'" data-col="expiry">{{ [moneyText(row), expiryText(row)].filter(Boolean).join('，') }}</p>
             </div>
           </NuxtLink>
         </div>

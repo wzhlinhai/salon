@@ -309,9 +309,9 @@ onMounted(loadSources)
 <!-- 左边一列分组目录（上面是搜索框），右边一次一组属性行；窄屏目录变成顶上一行横向滚动的分组标签。 -->
 <template>
   <div>
-    <div class="md:grid md:grid-cols-[192px_minmax(0,720px)] md:gap-12">
+    <div class="pt-2 md:grid md:grid-cols-[176px_minmax(0,1fr)] md:gap-18 max-xl:md:gap-10">
       <aside class="mb-6 space-y-3 md:sticky md:top-4 md:mb-0 md:self-start">
-        <UInput v-model="term" variant="ghost" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" size="sm" class="w-full" data-testid="settings-search" />
+        <UInput v-model="term" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" class="w-full" :ui="{ base: 'rounded-full' }" data-testid="settings-search" />
         <div class="relative -mx-4 md:mx-0">
           <nav
             ref="nav"
@@ -322,15 +322,15 @@ onMounted(loadSources)
             <div
               v-for="cat in navCategories"
               :key="cat.key"
-              class="contents md:mt-4 md:flex md:flex-col md:gap-0.5 md:first:mt-0"
+              class="contents md:mt-6 md:flex md:flex-col md:gap-0.5 md:first:mt-0"
             >
-              <p class="hidden px-2 pb-1 text-xs font-medium text-dimmed md:block">{{ cat.label }}</p>
+              <p class="hidden pb-1 text-meta text-dimmed md:block">{{ cat.label }}</p>
               <button
                 v-for="s in cat.items"
                 :key="s.key"
                 type="button"
-                class="inline-flex min-h-8 shrink-0 items-center gap-2 rounded-md px-2 py-1 text-sm whitespace-nowrap transition-colors"
-                :class="!searching && section?.key === s.key ? 'bg-selected font-medium text-default' : 'text-muted hover:bg-hover hover:text-default'"
+                class="inline-flex min-h-8 shrink-0 items-center gap-2 py-1 text-base whitespace-nowrap max-md:px-2 max-md:text-sm"
+                :class="!searching && section?.key === s.key ? 'font-semibold text-default' : 'text-dimmed hover:text-default'"
                 :aria-current="!searching && section?.key === s.key ? 'page' : undefined"
                 :data-testid="`settings-section-${s.key}`"
                 @click="openSection(s.key)"
@@ -353,34 +353,34 @@ onMounted(loadSources)
         <LoadError v-if="loadError && !settings.length" title="门店设置加载失败" :hint="loadError" @retry="load()" />
 
         <section v-else-if="searching" data-testid="settings-results">
-          <h2 class="sec mt-0! min-h-7">搜索结果<span class="ms-auto font-normal text-dimmed tabular-nums">{{ hits.length }} 项</span></h2>
+          <h2 class="mb-2 flex items-baseline text-section font-semibold [&>span]:text-sm">搜索结果<span class="ms-auto font-normal text-dimmed tabular-nums">{{ hits.length }} 项</span></h2>
           <EmptyState v-if="!hits.length" :title="`未找到与「${term.trim()}」相关的设置`" />
-          <div v-else class="divide-y divide-default border-y border-default">
+          <div v-else class="set-rows">
             <SettingRow v-for="s in hits" :key="s.key" :setting="s" :group-label="groupLabel(s.group)" :editable="can('settings.manage')" @edit="openEditor(s)" />
           </div>
         </section>
 
         <section v-else-if="section?.key === 'store'" data-setting="store_name">
-          <h2 class="sec mt-0! min-h-7">门店</h2>
-          <div class="border-y border-default">
-            <div class="flex flex-wrap items-start gap-x-6 gap-y-1 py-3 text-sm">
+          <h2 class="mb-2 flex items-baseline text-section font-semibold [&>span]:text-sm">门店</h2>
+          <div class="set-rows">
+            <div class="flex flex-wrap items-start gap-x-6 gap-y-1 py-3.5 text-base">
               <div class="min-w-0 flex-1 basis-full md:basis-0">
                 <p class="font-medium">门店名</p>
               </div>
               <p class="flex-1 md:w-64 md:flex-none md:text-right">{{ storeName }}</p>
               <div v-if="can('settings.manage')" class="flex shrink-0 justify-end md:w-20">
-                <UButton v-if="storeName" size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="修改门店名" @click="editName">修改</UButton>
+                <UButton v-if="storeName" size="sm" color="neutral" variant="ghost" aria-label="修改门店名" @click="editName">修改</UButton>
               </div>
             </div>
           </div>
         </section>
 
         <section v-else-if="section?.key === 'sources'" data-setting="customer_sources">
-          <h2 class="sec mt-0! min-h-7">顾客来源</h2>
-          <div class="divide-y divide-default border-y border-default">
-            <div v-for="source in sources" :key="source.id" class="flex min-h-12 items-center gap-2 px-2 py-2 hover:bg-hover">
+          <h2 class="mb-2 flex items-baseline text-section font-semibold [&>span]:text-sm">顾客来源</h2>
+          <div class="set-rows">
+            <div v-for="source in sources" :key="source.id" class="flex min-h-13 items-center gap-3">
               <template v-if="can('settings.manage')">
-                <UInput v-model="source.name" variant="ghost" :aria-label="`顾客来源 ${source.name}`" class="min-w-0 flex-1" :ui="{ base: source.active ? '' : 'text-muted' }" @change="saveSource(source)" />
+                <UInput v-model="source.name" variant="none" :aria-label="`顾客来源 ${source.name}`" class="min-w-0 flex-1" :ui="{ base: `px-0 text-base font-medium ${source.active ? '' : 'text-dimmed'}` }" @change="saveSource(source)" />
                 <USwitch v-model="source.active" size="sm" :label="source.active ? '启用' : '停用'" :ui="{ label: source.active ? 'sr-only' : 'text-muted' }" @update:model-value="saveSource(source)" />
               </template>
               <template v-else>
@@ -388,9 +388,9 @@ onMounted(loadSources)
                 <span v-if="!source.active" class="tag bg-tag-gray">停用</span>
               </template>
             </div>
-            <form v-if="can('settings.manage')" class="flex min-h-12 items-center gap-2 px-2 py-2" @submit.prevent="addSource">
-              <UInput v-model="sourceName" variant="ghost" icon="i-lucide-plus" aria-label="新顾客来源" placeholder="新顾客来源" class="min-w-0 flex-1" />
-              <UButton v-if="sourceName || sourceSaving" type="submit" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" :loading="sourceSaving">添加</UButton>
+            <form v-if="can('settings.manage')" class="flex items-center gap-2 pt-3" @submit.prevent="addSource">
+              <UInput v-model="sourceName" aria-label="新顾客来源" placeholder="新顾客来源" class="w-56" />
+              <UButton v-if="sourceName || sourceSaving" type="submit" size="sm" color="neutral" variant="ghost" :loading="sourceSaving">添加</UButton>
             </form>
           </div>
         </section>
@@ -400,10 +400,10 @@ onMounted(loadSources)
         <PlatformConnections v-else-if="section?.key === 'platforms'" />
 
         <section v-else-if="section?.key === 'changes'" data-testid="settings-changes">
-          <h2 class="sec mt-0! min-h-7">修改记录</h2>
-          <div class="overflow-x-auto">
+          <h2 class="mb-2 flex items-baseline text-section font-semibold [&>span]:text-sm">修改记录</h2>
+          <div class="-mx-3 overflow-x-auto px-3">
             <EmptyState v-if="!changes.items.value.length" title="暂无修改记录" />
-            <table v-else class="data-table">
+            <table v-else class="roster">
               <thead class="text-left">
                 <tr><th scope="col">时间</th><th scope="col" class="whitespace-nowrap">修改人</th><th scope="col">设置</th><th scope="col">改前</th><th scope="col">改后</th><th scope="col">生效日期</th></tr>
               </thead>
@@ -418,21 +418,21 @@ onMounted(loadSources)
                 </tr>
               </tbody>
             </table>
-            <UButton v-if="changes.hasMore.value" :loading="changes.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" @click="changes.loadMore">加载更多</UButton>
+            <UButton v-if="changes.hasMore.value" :loading="changes.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="changes.loadMore">加载更多</UButton>
           </div>
         </section>
 
         <template v-else-if="section">
           <section :data-setting-group="section.label">
-            <h2 class="sec mt-0! min-h-7">
+            <h2 class="mb-2 flex items-baseline text-section font-semibold [&>span]:text-sm">
               {{ section.label }}
               <span class="ms-auto font-normal text-dimmed tabular-nums" data-testid="settings-changed">{{ changedBySection[section.key] ? `已修改 ${changedBySection[section.key]} 项` : '均为系统默认' }}</span>
             </h2>
-            <div v-if="section.key === 'ai'" class="space-y-6">
+            <div v-if="section.key === 'ai'" class="space-y-9 pt-4">
               <div v-for="sub in aiPrimarySubgroups" :key="sub.key" :data-ai-subgroup="sub.key">
-                <h3 class="mb-2 text-meta font-medium text-muted">{{ sub.label }}</h3>
-                <div class="divide-y divide-default border-y border-default">
-                  <SettingRow v-for="s in sub.items" :key="s.key" :setting="s" :editable="can('settings.manage')" :class="flashKey === s.key ? 'bg-hover' : ''" @edit="openEditor(s)" />
+                <h3 class="mb-1 text-lead font-semibold">{{ sub.label }}</h3>
+                <div class="set-rows">
+                  <SettingRow v-for="s in sub.items" :key="s.key" :setting="s" :editable="can('settings.manage')" :class="flashKey === s.key ? 'bg-row-hover' : ''" @edit="openEditor(s)" />
                 </div>
               </div>
               <div v-if="aiAdvancedSubgroup" data-ai-subgroup="budget">
@@ -451,39 +451,39 @@ onMounted(loadSources)
                   />
                   <span>高级参数</span>
                   <span class="ms-auto font-normal text-dimmed tabular-nums">
-                    {{ aiAdvancedSubgroup.items.length }} 项<template v-if="aiAdvancedChanged"> · 改过 {{ aiAdvancedChanged }} 项</template>
+                    {{ aiAdvancedSubgroup.items.length }} 项<template v-if="aiAdvancedChanged">，改过 {{ aiAdvancedChanged }} 项</template>
                   </span>
                 </button>
-                <div v-if="aiAdvancedOpen" class="mt-1 divide-y divide-default border-y border-default">
-                  <SettingRow v-for="s in aiAdvancedSubgroup.items" :key="s.key" :setting="s" :editable="can('settings.manage')" :class="flashKey === s.key ? 'bg-hover' : ''" @edit="openEditor(s)" />
+                <div v-if="aiAdvancedOpen" class="set-rows mt-1">
+                  <SettingRow v-for="s in aiAdvancedSubgroup.items" :key="s.key" :setting="s" :editable="can('settings.manage')" :class="flashKey === s.key ? 'bg-row-hover' : ''" @edit="openEditor(s)" />
                 </div>
               </div>
             </div>
-            <div v-else class="divide-y divide-default border-y border-default">
+            <div v-else class="set-rows">
               <template v-for="row in rows" :key="row.kind === 'setting' ? row.setting.key : 'ratios'">
-                <SettingRow v-if="row.kind === 'setting'" :setting="row.setting" :editable="can('settings.manage')" :class="flashKey === row.setting.key ? 'bg-hover' : ''" @edit="openEditor(row.setting)" />
-                <div v-else data-setting="performance_ratios" class="py-3 text-sm">
+                <SettingRow v-if="row.kind === 'setting'" :setting="row.setting" :editable="can('settings.manage')" :class="flashKey === row.setting.key ? 'bg-row-hover' : ''" @edit="openEditor(row.setting)" />
+                <div v-else data-setting="performance_ratios" class="py-3.5 text-base">
                   <div class="flex items-start gap-6">
                     <div class="min-w-0 flex-1">
                       <p class="font-medium">各支付方式业绩比例</p>
                     </div>
                     <div v-if="can('settings.manage')" class="flex shrink-0 justify-end md:w-20">
-                      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="修改各支付方式业绩比例" @click="openRatios">修改</UButton>
+                      <UButton size="sm" color="neutral" variant="ghost" aria-label="修改各支付方式业绩比例" @click="openRatios">修改</UButton>
                     </div>
                   </div>
-                  <div class="mt-2 overflow-x-auto">
-                    <table class="data-table w-full" data-testid="ratio-table">
+                  <div class="-mx-3 mt-2 overflow-x-auto px-3">
+                    <table class="roster" data-testid="ratio-table">
                       <thead class="text-left">
                         <tr><th scope="col">支付方式</th><th scope="col" class="text-right">比例</th><th scope="col">生效日期</th></tr>
                       </thead>
                       <tbody>
-                        <tr v-for="s in ratios" :key="s.key" :data-setting="s.key" :class="flashKey === s.key ? 'bg-hover' : ''">
+                        <tr v-for="s in ratios" :key="s.key" :data-setting="s.key" :class="flashKey === s.key ? 'bg-row-hover' : ''">
                           <td>{{ ratioName(s.label) }}</td>
                           <td class="text-right tabular-nums">{{ s.value }}%</td>
                           <td class="text-muted">
                             {{ s.is_default ? '系统默认' : `${s.effective_from} 起` }}
                             <span v-for="u in s.upcoming" :key="u.effective_from" class="ms-2 whitespace-nowrap">
-                              <span class="tag bg-tag-yellow">已安排</span> {{ u.effective_from }} 起改为 {{ u.value }}%{{ u.is_default ? '（系统默认）' : '' }}
+                              <span>已安排</span> {{ u.effective_from }} 起改为 {{ u.value }}%{{ u.is_default ? '（系统默认）' : '' }}
                             </span>
                           </td>
                         </tr>
@@ -536,12 +536,12 @@ onMounted(loadSources)
         <UFormField label="生效日期"><DateInput v-model="form.from" :min="today" /></UFormField>
       </template>
       <template #leading>
-        <UButton color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" :disabled="settingSaving" @click="save(true)">恢复系统默认</UButton>
+        <UButton color="neutral" variant="ghost" :disabled="settingSaving" @click="save(true)">恢复系统默认</UButton>
       </template>
     </FormModal>
 
     <FormModal v-model:open="ratioOpen" title="修改各支付方式业绩比例" description="按支付金额的比例计入业绩；次卡按单次金额的比例计入耗卡业绩。" submit-label="保存" :loading="ratioSaving" :disabled="!ratioChanges.length" @submit="saveRatios">
-      <div class="overflow-x-auto">
+      <div class="-mx-2 overflow-x-auto">
         <table class="data-table w-full">
           <thead class="text-left">
             <tr><th scope="col">支付方式</th><th scope="col" class="text-right">比例（%）</th><th scope="col">系统默认</th></tr>
@@ -568,6 +568,7 @@ onMounted(loadSources)
 </template>
 
 <style scoped>
+.set-rows > :not(form) { border-bottom: 1px solid var(--color-line); }
 .settings-strip {
   scrollbar-width: none;
 }

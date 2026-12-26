@@ -76,7 +76,7 @@ function turnFacts(turn: Turn): string {
   const parts: string[] = []
   if (turn.duration_ms !== null && turn.duration_ms !== undefined) parts.push(turnDurationText(turn.duration_ms))
   if (turn.tool_calls) parts.push(`${turn.tool_calls} 次工具`)
-  return parts.join(' · ')
+  return parts.join('，')
 }
 </script>
 
@@ -95,7 +95,7 @@ function turnFacts(turn: Turn): string {
       <p v-if="loadError" class="text-sm text-muted" data-testid="ai-trace-error">{{ loadError }}</p>
       <ListSkeleton v-else-if="loading" :rows="3" />
       <EmptyState v-else-if="!turns.length" title="暂无调用过程" data-testid="ai-trace-empty" />
-      <ol v-else class="divide-y divide-default border-y border-default text-sm" data-testid="ai-trace-turns">
+      <ol v-else class="row-list text-sm" data-testid="ai-trace-turns">
         <li v-for="turn in turns" :key="turn.id" class="py-2" data-testid="ai-trace-turn">
           <details @toggle="onToggle($event, turn)">
             <summary class="flex cursor-pointer items-center gap-3">

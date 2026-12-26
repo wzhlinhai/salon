@@ -137,7 +137,7 @@ function go(to: Parameters<typeof navigateTo>[0]) {
 }
 
 function customerLine(row: Overview) {
-  return [row.customer.phone, settledOrderCount(row), lastOrderMeta(row)].filter(Boolean).join(' · ')
+  return [row.customer.phone, settledOrderCount(row), lastOrderMeta(row)].filter(Boolean).join('，')
 }
 
 const customerName = (row: Overview) => row.customer.name || '未填写姓名'
@@ -239,7 +239,7 @@ function searchGroups(): Group[] {
       ignoreFilter: true,
       items: people.map(person => ({
         label: person.name,
-        description: [person.position?.name, person.active ? '' : '已停用'].filter(Boolean).join(' · ') || undefined,
+        description: [person.position?.name, person.active ? '' : '已停用'].filter(Boolean).join('，') || undefined,
         slot: 'person',
         hint: '打开详情',
         onSelect: () => go(`/staff/${person.id}`)
@@ -323,7 +323,7 @@ const emptyTitle = computed(() => {
     :loading="searching && !picking"
     title="搜索"
     :placeholder="picking?.placeholder ?? '搜索顾客、员工、设置、页面，或向 AI 发送指令'"
-    :ui="{ input: '[&>input]:pe-20 [&>input]:text-ellipsis', modal: 'sm:h-auto sm:max-h-[min(70dvh,520px)]', label: 'text-meta font-normal text-muted', viewport: 'divide-y-0 pb-2', itemDescription: 'text-meta', footer: 'shrink-0', empty: 'px-3 py-1' }"
+    :ui="{ input: '[&>input]:pe-20 [&>input]:text-ellipsis', modal: 'bg-fill sm:h-auto sm:max-h-[min(70dvh,520px)] sm:max-w-140', item: 'min-h-8 items-center px-3 before:rounded-md data-highlighted:not-data-disabled:before:bg-page data-highlighted:not-data-disabled:before:shadow-picked', itemLeadingIcon: 'size-4.5', label: 'text-meta font-normal text-muted', viewport: 'divide-y-0 pb-2', itemDescription: 'text-meta', footer: 'shrink-0', empty: 'px-3 py-1' }"
   >
     <template #empty>
       <EmptyState :title="emptyTitle" role="status" @vue:mounted="clearRemovedOption" />
