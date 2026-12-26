@@ -16,7 +16,7 @@ import (
 )
 
 // MaxStopContinues 是 BeforeStop 连续要求继续的次数上限：模型每次都不调工具、BeforeStop 每次又都要它继续时，
-// 撞上限以 ErrStopLimit 结束，不假装完成。有工具调用的一轮会把计数清零；循环本身不设轮数上限（#423）。
+// 撞上限以 ErrStopLimit 结束，不假装完成。有工具调用的一轮会把计数清零；整次运行另有轮数上限 DefaultMaxRounds。
 const MaxStopContinues = 20
 
 // StopNotice 是 BeforeTool 要求停止却没给理由时，被拦下的调用和本批其余调用的工具结果。
@@ -28,14 +28,8 @@ var ErrStopLimit = errors.New("ai loop: before-stop asked to continue too many t
 // DefaultMaxRounds 是一次运行默认的模型调用轮数硬上限（#728）。
 const DefaultMaxRounds = 32
 
-// DefaultMaxToolCalls 是一次运行默认的工具调用次数硬上限（#728）。
-const DefaultMaxToolCalls = 64
-
 // ErrRoundLimit 表示一次运行的模型轮数达到硬上限，运行按失败结束。
 var ErrRoundLimit = errors.New("ai loop: round limit reached")
-
-// ErrToolCallLimit 表示一次运行的工具调用次数达到硬上限，运行按失败结束。
-var ErrToolCallLimit = errors.New("ai loop: tool call limit reached")
 
 // MaxContinuations 是一条回答因长度被截断（Message.Truncated）时最多续写几次；续写后仍被截断就按现有的用。
 const MaxContinuations = 2
@@ -87,7 +81,7 @@ type Hooks struct {
 // Loop 是员工对话和后台运行共用的工具循环：组上下文 → 压缩 → 调模型 → 没有工具调用就准备结束，
 // 有就逐个执行、每个调用都补一条工具结果 → 下一轮。工具列表里有 LoopTools 时，read_tool_result 和 compact 由循环自己执行。
 // 工具列表里有 delegate 时，由循环自己开只读子运行（Delegate）。
-// 工具结果进 history 前统一限长（超长的存档，见 Archive）。不设轮数和 token 上限，结束靠模型不再调工具、钩子要求结束、ctx 中止。
+// 工具结果进 history 前统一限长（超长的存档，见 Archive）。结束靠模型不再调工具、钩子要求结束、ctx 中止，兜底是轮数上限（MaxRounds）；token 和工具调用次数不设上限。
 // 两边的差异写成下面的配置字段和 Hooks。
 type Loop struct {
 	Model Model
@@ -143,8 +137,6 @@ type Loop struct {
 	Stream StreamFunc
 	// MaxRounds 是模型调用轮数硬上限；0 使用 DefaultMaxRounds，负数不限。
 	MaxRounds int
-	// MaxToolCalls 是工具调用次数硬上限；0 使用 DefaultMaxToolCalls，负数不限。
-	MaxToolCalls int
 	Hooks
 
 	stats LoopStats
@@ -178,10 +170,6 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 	maxRounds := l.MaxRounds
 	if maxRounds == 0 {
 		maxRounds = DefaultMaxRounds
-	}
-	maxToolCalls := l.MaxToolCalls
-	if maxToolCalls == 0 {
-		maxToolCalls = DefaultMaxToolCalls
 	}
 	rounds := 0
 	for {
@@ -259,9 +247,6 @@ func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 		}
 		for _, call := range message.ToolCalls {
 			l.stats.ToolSteps++
-			if maxToolCalls > 0 && l.stats.ToolSteps > maxToolCalls {
-				return history, ErrToolCallLimit
-			}
 			elapsed := stopwatch()
 			result := ToolResult{Blocked: true, Text: notice}
 			if !stopBatch && !truncatedCalls {

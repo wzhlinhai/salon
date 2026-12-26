@@ -62,6 +62,11 @@ func TestOpenAIRequestAndToolCalls(t *testing.T) {
 	if _, ok := request["thinking"]; ok {
 		t.Fatal("DeepSeek-specific thinking must not be sent")
 	}
+	for _, key := range []string{"max_tokens", "max_completion_tokens"} {
+		if _, ok := request[key]; ok {
+			t.Fatalf("request must not cap output tokens, got %s = %v", key, request[key])
+		}
+	}
 	tools := request["tools"].([]any)
 	function := tools[0].(map[string]any)["function"].(map[string]any)
 	if tools[0].(map[string]any)["type"] != "function" || function["name"] != "list_performance" {

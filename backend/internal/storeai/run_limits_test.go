@@ -335,7 +335,8 @@ func (l *logBuffer) String() string {
 	return l.buf.String()
 }
 
-func TestRunHasNoModelCallLimit(t *testing.T) {
+// 轮数上限以内的长任务照常办完。
+func TestRunWithinRoundLimitCompletes(t *testing.T) {
 	f := newLimitFixture(t)
 	turns := []ai.Message{}
 	for i := range 20 {
@@ -348,6 +349,19 @@ func TestRunHasNoModelCallLimit(t *testing.T) {
 	if len(events) != 1 || events[0].Status != "done" || model.calls != 21 || f.counter.Load() != 20 {
 		t.Fatalf("events = %+v, calls = %d, tool runs = %d", events, model.calls, f.counter.Load())
 	}
+}
+
+// 撞上轮数上限按运行上限失败：事件不重试，老板收到提醒，已做的工具调用留在会话里。
+func TestRunRoundLimitFailsWithoutRetry(t *testing.T) {
+	f := newLimitFixture(t)
+	turns := []ai.Message{}
+	for i := range ai.DefaultMaxRounds + 1 {
+		turns = append(turns, countTurn(fmt.Sprintf(`{"key":"k%d"}`, i)))
+	}
+	model := &scriptedModel{turns: turns}
+	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
+	f.requireRunFailed(t, model, ai.DefaultMaxRounds, "模型调用满 32 轮还没办完")
+	requireEveryToolCallAnswered(t, sessionMessages(t, allSessions(t, f.shop, storeInbox(t, f.shop).ID)[0].Messages))
 }
 
 func TestRunFinishHookStopsLoop(t *testing.T) {
