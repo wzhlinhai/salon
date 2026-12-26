@@ -26,7 +26,7 @@ export const RUN_SUBJECT_LABELS: Record<string, string> = {
   aftersale: '售后单',
   payroll_month: '月度工资',
   digest: '汇总',
-  ai_failure: 'AI 出错',
+  ai_failure: 'AI 异常',
   ai_alert_check: 'AI 告警检查',
   ai_alert: 'AI 告警'
 }
@@ -89,7 +89,7 @@ export function runUsageText(usage: RunUsage): string {
   if (!usage.calls) return ''
   const input = `输入 ${tokenFormat.format(usage.input_tokens)} token`
   const cached = usage.cached_input_tokens ? `（缓存命中 ${tokenFormat.format(usage.cached_input_tokens)}）` : ''
-  return `调了 ${usage.calls} 次模型 · ${input}${cached} · 输出 ${tokenFormat.format(usage.output_tokens)} token · ${runCostText(usage)}`
+  return `模型调用 ${usage.calls} 次 · ${input}${cached} · 输出 ${tokenFormat.format(usage.output_tokens)} token · ${runCostText(usage)}`
 }
 
 // 工具名后面跟参数原文；参数是 JSON 时排开显示（运行记录和对话调用过程共用）。

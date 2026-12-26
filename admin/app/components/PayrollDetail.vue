@@ -64,7 +64,7 @@ onMounted(() => Promise.all([commissions.reload(), adjustments.reload()]))
           <p class="flex items-center gap-2"><span class="tabular-nums">{{ c.business_date }} · {{ commissionSourceNames[c.source] }} · {{ yuanFixed(c.amount) }}</span><span v-if="c.reversal" class="tag bg-tag-gray">冲回</span></p>
           <p class="text-meta text-muted">{{ commissionExplanation(c) }}</p>
         </div>
-        <EmptyState v-if="!commissions.loading.value && !commissions.items.value.length" class="px-3" title="本月还没有提成" />
+        <EmptyState v-if="!commissions.loading.value && !commissions.items.value.length" class="px-3" title="本月暂无提成" />
       </div>
       <UButton v-if="commissions.hasMore.value" :loading="commissions.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-1" @click="commissions.loadMore">加载更多</UButton>
     </section>
@@ -78,7 +78,7 @@ onMounted(() => Promise.all([commissions.reload(), adjustments.reload()]))
           </div>
           <p data-testid="adjustment-meta" class="text-meta text-muted"><template v-if="a.note">{{ a.note }} · </template>{{ a.created_by.name }} · {{ storeDateTime(a.created_at) }}</p>
         </div>
-        <EmptyState v-if="!adjustments.loading.value && !adjustments.items.value.length" class="px-3" title="本月没有加减项" />
+        <EmptyState v-if="!adjustments.loading.value && !adjustments.items.value.length" class="px-3" title="本月暂无加减项" />
       </div>
       <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-1" @click="adjustments.loadMore">加载更多</UButton>
     </section>

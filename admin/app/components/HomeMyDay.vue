@@ -59,8 +59,7 @@ const orders = computed(() => {
         <p class="text-xs text-muted">业绩</p>
         <p class="figure" :class="zeroText(yuan(itemAmount)) && 'text-dimmed'">{{ yuan(itemAmount) }}</p>
         <p class="text-xs text-muted">
-          <template v-if="change === null">我做的项目</template>
-          <template v-else><span :class="change >= 0 ? 'text-ink-green' : 'text-ink-red'">{{ change >= 0 ? '↑' : '↓' }} {{ Math.abs(change) }}%</span> 较上周同日</template>
+          <template v-if="change !== null"><span :class="change >= 0 ? 'text-ink-green' : 'text-ink-red'">{{ change >= 0 ? '↑' : '↓' }} {{ Math.abs(change) }}%</span> 较上周同日</template>
         </p>
       </div>
       <button
@@ -72,23 +71,21 @@ const orders = computed(() => {
       >
         <p class="flex items-center gap-1 text-xs text-muted">提成<UIcon name="i-lucide-chevron-right" class="size-3.5" aria-hidden="true" /></p>
         <p class="figure" :class="zeroText(yuan(commissions.total)) && 'text-dimmed'">{{ yuan(commissions.total) }}</p>
-        <p class="text-xs text-muted">{{ tiered ? '含阶梯提成，月底才定' : '点开看每笔怎么算' }}</p>
+        <p v-if="tiered" class="text-xs text-muted">含阶梯提成，月末确定</p>
       </button>
       <div>
         <p class="text-xs text-muted">售卡</p>
         <p class="figure" :class="zeroText(yuan(total(today, 'sale'))) && 'text-dimmed'">{{ yuan(total(today, 'sale')) }}</p>
-        <p class="text-xs text-muted">办卡、充值和升级</p>
       </div>
       <div>
         <p class="text-xs text-muted">单数</p>
         <p class="figure" :class="zeroText(orders) && 'text-dimmed'">{{ orders }}</p>
-        <p class="text-xs text-muted">有我参与的单</p>
       </div>
     </div>
 
-    <USlideover v-model:open="showCommissions" :title="`今日提成 ${commissions ? yuan(commissions.total) : ''}`" description="每笔按做单那天生效的提成方案算；阶梯提成随当月累计变化，月底锁定后才固定。">
+    <USlideover v-model:open="showCommissions" :title="`今日提成 ${commissions ? yuan(commissions.total) : ''}`">
       <template #body>
-        <EmptyState v-if="!commissions?.entries.length" title="今天还没有提成" />
+        <EmptyState v-if="!commissions?.entries.length" title="今日暂无提成" />
         <ul v-else class="divide-y divide-default text-sm" data-testid="home-commission-list">
           <li v-for="c in commissions.entries" :key="c.id" class="py-2">
             <p class="flex items-center gap-2">

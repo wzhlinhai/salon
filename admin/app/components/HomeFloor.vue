@@ -4,7 +4,7 @@ import type { StaffStatus } from '~/utils/staffFloor'
 
 // 首页的「在店里」：轮牌队列里今天来了的人，按轮牌顺序一人一行，右边写他现在在干什么。
 // 右边那句用在岗状态（get_staff_floor，见 utils/staffFloor.ts）：轮到谁只认后端（轮牌视图的 next_staff_id），
-// 有约占着的人会被跳过；有挂单的写「服务中·做谁·至几点」。传 staffId 时取这个人所在的队列，并标出「我」。
+// 有约占着的人会被跳过；有挂单的写「服务中·谁·至几点」。传 staffId 时取这个人所在的队列，并标出「我」。
 // 没有启用的队列（或这个人不在任何队列里）就整块不显示。
 type Rotation = components['schemas']['Rotation']
 type Turn = components['schemas']['Turn']
@@ -57,11 +57,11 @@ function status(turn: Turn): StaffStatus {
   if (floor && mine && floor.text === '轮到') return { text: '轮到你', strong: true }
   const next = turn.staff.id === rotation.value?.next_staff_id
   if (!floor && next) return { text: mine ? '轮到你' : '轮到', strong: true }
-  if (mine && turn.status === 'waiting' && (!floor || floor.text === '在等')) {
+  if (mine && turn.status === 'waiting' && (!floor || floor.text === '等待中')) {
     return { text: `第 ${turns.value.filter(row => row.status === 'waiting').findIndex(row => row.staff.id === props.staffId) + 1} 位`, strong: false }
   }
   if (floor) return floor
-  if (turn.status === 'waiting') return { text: '在等', strong: false }
+  if (turn.status === 'waiting') return { text: '等待中', strong: false }
   if (turn.status === 'serving') {
     const name = turn.serving_order_id ? props.serving?.[turn.serving_order_id] : undefined
     return { text: name ? `做${name}` : '服务中', strong: true }

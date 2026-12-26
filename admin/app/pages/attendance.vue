@@ -156,7 +156,7 @@ function saveShift() {
   return saveAttendanceModal(
     createShiftForm,
     () => api.POST('/api/ops/create_shift', { body: { ...newShift } }),
-    '已新建班次，可以给员工排上了',
+    '班次已新建',
     () => void reloadShifts()
   )
 }
@@ -254,7 +254,6 @@ onMounted(start)
 
     <LoadError v-if="dayError && !today" title="考勤加载失败" :hint="dayError" @retry="start()" />
     <section v-else-if="tab === 'monthly'" class="space-y-4">
-      <p class="text-sm text-muted">点一行看这个人每天的打卡</p>
       <PageActions>
         <MonthPicker v-model="month" label="月份" :max="currentMonth" />
         <PrimaryAction>
@@ -283,7 +282,7 @@ onMounted(start)
           <template #early_count-cell="{ row }"><span v-if="row.original.early_count" class="text-ink-orange">{{ row.original.early_count }} 次 / {{ row.original.early_minutes }} 分钟</span><span v-else class="text-dimmed">—</span></template>
           <template #missing_count-cell="{ row }"><span v-if="row.original.missing_count" class="text-ink-red">{{ row.original.missing_count }} 次</span><span v-else class="text-dimmed">—</span></template>
           <template #approved_count-cell="{ row }"><span v-if="row.original.approved_count">{{ row.original.approved_count }} 次</span><span v-else class="text-dimmed">—</span></template>
-          <template #empty><EmptyState v-if="!summaryLoading" title="本月还没有考勤记录" /></template>
+          <template #empty><EmptyState v-if="!summaryLoading" title="本月暂无考勤记录" /></template>
           <template #loading>
             <ListSkeleton />
           </template>
@@ -312,11 +311,11 @@ onMounted(start)
         </div>
         <div class="overflow-x-auto">
           <UTable :data="shifts" :columns="shiftColumns" :loading="shiftsLoading" :aria-busy="shiftsLoading" :ui="{ tr: 'group/row' }" data-testid="shifts-table">
-            <template #active-cell="{ row }"><span v-if="row.original.active" class="text-muted">在用</span><span v-else class="tag bg-tag-gray">已停用</span></template>
+            <template #active-cell="{ row }"><span v-if="row.original.active" class="text-muted">启用</span><span v-else class="tag bg-tag-gray">已停用</span></template>
             <template #actions-cell="{ row }">
               <UButton v-if="row.original.active" size="sm" color="error" variant="ghost" icon="i-lucide-ban" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askDeactivate(row.original)">停用</UButton>
             </template>
-            <template #empty><EmptyState title="还没有班次" /></template>
+            <template #empty><EmptyState title="暂无班次" /></template>
             <template #loading>
               <ListSkeleton />
             </template>
@@ -341,7 +340,7 @@ onMounted(start)
             <template #actions-cell="{ row }">
               <UButton v-if="row.original.active" size="sm" color="neutral" variant="ghost" icon="i-lucide-calendar" @click="askAssign(row.original)">指定班次</UButton>
             </template>
-            <template #empty><EmptyState title="还没有员工" /></template>
+            <template #empty><EmptyState title="暂无员工" /></template>
             <template #loading>
               <ListSkeleton />
             </template>
@@ -350,7 +349,7 @@ onMounted(start)
       </div>
     </section>
 
-    <FormModal v-model:open="addPunchOpen" title="补卡" description="在营业日结束时间前补卡，会算到前一个营业日。" submit-label="补卡" :loading="addPunchSaving" @submit="savePunch">
+    <FormModal v-model:open="addPunchOpen" title="补卡" description="营业日结束时间前的补卡计入前一营业日。" submit-label="补卡" :loading="addPunchSaving" @submit="savePunch">
       <UFormField label="员工"><USelect v-model="punchForm.staff_id" :items="addPunchStaffItems" :disabled="!!addPunchTarget" aria-label="员工" class="w-full" /></UFormField>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <UFormField label="日期"><DateInput v-model="punchForm.date" :max="calendarToday" class="w-full" /></UFormField>
@@ -359,7 +358,7 @@ onMounted(start)
       <UFormField label="原因"><UInput v-model="punchForm.reason" :maxlength="100" class="w-full" /></UFormField>
     </FormModal>
 
-    <FormModal v-model:open="createShiftOpen" title="新建班次" description="班次建好后不能改时间，要改就新建一个再改指定。" submit-label="新建" :loading="createShiftSaving" @submit="saveShift">
+    <FormModal v-model:open="createShiftOpen" title="新建班次" description="班次时间创建后不可修改。" submit-label="新建" :loading="createShiftSaving" @submit="saveShift">
       <UFormField label="名称"><UInput v-model="newShift.name" :maxlength="20" class="w-full" /></UFormField>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <UFormField label="上班时间" :error="timeError(newShift.start_time)"><TimeInput v-model="newShift.start_time" class="w-full" /></UFormField>
@@ -368,12 +367,12 @@ onMounted(start)
     </FormModal>
 
     <FormModal v-model:open="deactivateOpen" :title="`停用班次「${deactivateTarget?.name ?? ''}」？`" body-class="" submit-label="停用" submit-color="error" :loading="deactivateSaving" @submit="deactivateShift">
-      <p>已经指定的员工照常执行，直到改指定；停用后不能再指定给员工。</p>
+      <p>已指定的员工继续执行，停用后不可再指定。</p>
     </FormModal>
 
-    <FormModal v-model:open="assignOpen" :title="`指定班次：${assignTarget?.staff.name ?? ''}`" :description="`当前班次：${currentShiftText}`" submit-label="指定" :loading="assignSaving" :blocked="assign.shift_id ? '' : '先选班次'" @submit="saveAssign">
+    <FormModal v-model:open="assignOpen" :title="`指定班次：${assignTarget?.staff.name ?? ''}`" :description="`当前班次：${currentShiftText}`" submit-label="指定" :loading="assignSaving" :blocked="assign.shift_id ? '' : '请选择班次'" @submit="saveAssign">
       <UFormField label="班次"><USelect v-model="assign.shift_id" :items="activeShiftItems" placeholder="选择班次" aria-label="班次" class="w-full" /></UFormField>
-      <UFormField label="生效日期" :help="'之前的日子仍按原来的班次计算'"><DateInput v-model="assign.effective_from" :min="today" class="w-full" /></UFormField>
+      <UFormField label="生效日期" :help="'生效日之前按原班次计算'"><DateInput v-model="assign.effective_from" :min="today" class="w-full" /></UFormField>
     </FormModal>
   </div>
 </template>

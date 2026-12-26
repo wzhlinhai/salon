@@ -24,8 +24,8 @@ export function datasetLabel(name: string): string {
 // 折叠那一行的话：「AI 写代码分析了订单、收款数据」，没跑成的补一句为什么。
 export function analysisSummary(a: Pick<AiAnalysis, 'datasets' | 'exit_code' | 'timed_out'>): string {
   const names = a.datasets.map(datasetLabel).join('、')
-  const head = names ? `AI 写代码分析了${names}数据` : 'AI 写代码分析了数据'
-  if (a.timed_out) return `${head}（超时没跑完）`
-  if (a.exit_code !== 0) return `${head}（代码出错）`
+  const head = names ? `AI 代码分析：${names}数据` : 'AI 代码分析'
+  if (a.timed_out) return `${head}（执行超时）`
+  if (a.exit_code !== 0) return `${head}（代码错误）`
   return head
 }

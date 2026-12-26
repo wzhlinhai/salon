@@ -23,7 +23,7 @@ test('Ctrl K 搜索页面和顾客并导航', async ({ page }) => {
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
   await expect(dialog).toBeVisible()
-  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('搜索顾客、员工、设置、页面，或向 AI 发送指令')
   await input.fill('团购对账')
   await dialog.getByRole('option', { name: '团购对账', exact: true }).click()
   await expect(page).toHaveURL('/groupbuy-month')
@@ -69,7 +69,7 @@ test.describe('手机上的搜索', () => {
     await input.fill(phone)
     await lookup
     try {
-      await expect(search.getByRole('status')).toHaveText('正在查找顾客…')
+      await expect(search.getByRole('status')).toHaveText('顾客查询中…')
       await expect(input).not.toHaveAttribute('aria-activedescendant', /.+/)
       await input.press('Enter')
       await expect(input).toHaveValue(phone)
@@ -97,7 +97,7 @@ test('搜索失败、查无匹配和改词后回车不发消息，Tab 到问 AI 
   const input = search.locator('input')
   const ai = search.getByRole('button', { name: /^问 AI：/ })
   await input.fill('查找失败甲')
-  await expect(search.getByRole('status')).toContainText('顾客没查出来')
+  await expect(search.getByRole('status')).toContainText('顾客查询失败')
   await input.press('Enter')
   await expect(input).toBeFocused()
 
@@ -105,7 +105,7 @@ test('搜索失败、查无匹配和改词后回车不发消息，Tab 到问 AI 
     const lookup = page.waitForResponse(r => r.url().endsWith('/list_customer_overview') && r.request().postDataJSON().query === words)
     await input.fill(words)
     await lookup
-    await expect(search.getByRole('status')).toHaveText('没有匹配结果')
+    await expect(search.getByRole('status')).toHaveText('无匹配结果')
     await expect(input).not.toHaveAttribute('aria-activedescendant', /.+/)
     await input.press('Enter')
     await expect(input).toBeFocused()
@@ -134,7 +134,7 @@ test('没有查看顾客权限时 Ctrl K 不查顾客', async ({ page }) => {
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
   await expect(dialog).toBeVisible()
-  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('搜索顾客、员工、设置、页面，或向 AI 发送指令')
   await input.fill('今天')
   await expect(dialog.getByText('页面', { exact: true })).toBeVisible()
   await page.clock.runFor(1000)
@@ -157,7 +157,7 @@ test('Ctrl K 换了词立即清掉上一词的顾客结果', async ({ page }) =>
   await loginOwner(page)
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
-  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('搜索顾客、员工、设置、页面，或向 AI 发送指令')
   await input.fill(customer.name)
   const option = dialog.getByRole('option').filter({ hasText: phoneNumber })
   await expect(option).toBeVisible()
@@ -176,7 +176,7 @@ test('Ctrl K 直接做：给搜到的顾客开单；搜不到的手机号就地�
 
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
-  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('搜索顾客、员工、设置、页面，或向 AI 发送指令')
   // 粘贴来的号码带空格也按手机号找到这位，不提示新建。
   await input.fill(`${number.slice(0, 3)} ${number.slice(3, 7)} ${number.slice(7)}`)
   await expect(dialog.getByRole('option').filter({ hasText: number })).toBeVisible()
@@ -214,15 +214,15 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
 
   await page.keyboard.press('Control+k')
   const dialog = page.getByRole('dialog', { name: '搜索' })
-  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('搜索顾客、员工、设置、页面，或向 AI 发送指令')
   await input.fill(suffix)
   for (const person of people) await expect(dialog.getByRole('option').filter({ hasText: person.phone })).toBeVisible()
   // 动作行不写某一位的名字：写了名字，高亮停在另一位那行时就对不上（外部审查报的问题）。
   await expect(dialog.getByRole('option', { name: /^给点名.+开单/ })).toHaveCount(0)
   await expect(dialog.getByText('Tab 切换顾客')).toHaveCount(0)
 
-  // 方向键走到「选一位顾客开单」，回车列出搜到的人（带手机号），再选第二位回车。
-  const order = dialog.getByRole('option', { name: /^选一位顾客开单/ })
+  // 方向键走到「选择顾客开单」，回车列出搜到的人（带手机号），再选第二位回车。
+  const order = dialog.getByRole('option', { name: /^选择顾客开单/ })
   await highlightByKeys(page, order)
   await page.keyboard.press('Enter')
   const pick = dialog.getByRole('option').filter({ hasText: chosen.phone })
@@ -231,13 +231,13 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
   // 点名的框里不带原来的搜索词；退回来（空框按退格，或点「返回搜索结果」）还是刚才的词和结果，不用重新输。
   const box = dialog.locator('input').first()
   await expect(box).toHaveValue('')
-  await expect(box).toHaveAttribute('placeholder', '选给哪位开单')
+  await expect(box).toHaveAttribute('placeholder', '选择顾客开单')
   await box.press('Backspace')
   await expect(box).toHaveValue(suffix)
   await expect(order).toBeVisible()
   for (const person of people) await expect(dialog.getByRole('option').filter({ hasText: person.phone }).first()).toBeVisible()
   await order.click()
-  await expect(box).toHaveAttribute('placeholder', '选给哪位开单')
+  await expect(box).toHaveAttribute('placeholder', '选择顾客开单')
   await dialog.getByRole('option', { name: '返回搜索结果' }).click()
   await expect(box).toHaveValue(suffix)
   await expect(order).toBeVisible()
@@ -245,7 +245,7 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
   await box.click()
   await highlightByKeys(page, order)
   await page.keyboard.press('Enter')
-  await expect(box).toHaveAttribute('placeholder', '选给哪位开单')
+  await expect(box).toHaveAttribute('placeholder', '选择顾客开单')
   await highlightByKeys(page, pick)
   await page.keyboard.press('Enter')
   await expect(page).toHaveURL(/\/cashier/)
@@ -255,8 +255,8 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
   // 约时间同样先点名。
   await page.keyboard.press('Control+k')
   await input.fill(suffix)
-  await dialog.getByRole('option', { name: /^选一位顾客约时间/ }).click()
-  await expect(box).toHaveAttribute('placeholder', '选给哪位约时间')
+  await dialog.getByRole('option', { name: /^选择顾客新建预约/ }).click()
+  await expect(box).toHaveAttribute('placeholder', '选择顾客新建预约')
   await dialog.getByRole('option').filter({ hasText: chosen.phone }).click()
   await expect(page).toHaveURL(/\/bookings/)
   await expect(page.getByRole('dialog', { name: '新建预约', exact: true })).toContainText(chosen.phone)
@@ -265,7 +265,7 @@ test('Ctrl K 搜到不止一位顾客时，「直接做」先列出搜到的人�
 test('Ctrl K 每次打开都重读员工；读不出来时说一声，手上的名单照样能找', async ({ page }) => {
   await loginOwner(page)
   const dialog = page.getByRole('dialog', { name: '搜索' })
-  const input = dialog.getByPlaceholder('找顾客、员工、设置、页面，或说一句话交给 AI')
+  const input = dialog.getByPlaceholder('搜索顾客、员工、设置、页面，或向 AI 发送指令')
   await page.keyboard.press('Control+k')
   await input.fill('王老板')
   await expect(dialog.getByRole('option', { name: /王老板/ }).first()).toBeVisible()

@@ -80,7 +80,7 @@ onMounted(() => load())
 
 <template>
   <div class="space-y-10">
-    <ListView :loading="!loaded && !loadError" :error="!loaded ? loadError : ''" error-title="待处理加载失败" :empty="empty" empty-title="没有要处理的事" empty-testid="inbox-empty" @retry="load()">
+    <ListView :loading="!loaded && !loadError" :error="!loaded ? loadError : ''" error-title="待处理加载失败" :empty="empty" empty-title="暂无待处理事项" empty-testid="inbox-empty" @retry="load()">
       <section v-if="groups.confirm.length" data-testid="inbox-confirm">
         <header class="mb-3 flex items-baseline gap-2">
           <h2 class="text-base font-semibold">待确认</h2>
@@ -109,7 +109,7 @@ onMounted(() => load())
       <section v-if="groups.mine.length" data-testid="inbox-mine">
         <header class="mb-1 flex items-baseline gap-2">
           <h2 class="text-base font-semibold">我发起的</h2>
-          <span class="text-meta text-dimmed">等店长确认</span>
+          <span class="text-meta text-dimmed">待店长确认</span>
         </header>
         <div class="grid gap-3 md:grid-cols-2">
           <DraftCard v-for="draft in groups.mine" :key="draft.id" :draft="draft" @open="openDetail" />
@@ -137,7 +137,7 @@ onMounted(() => load())
       <div v-if="done.items.value.length" class="mt-3 grid gap-3 md:grid-cols-2">
         <DraftCard v-for="draft in done.items.value" :key="draft.id" :draft="draft" @open="openDetail" />
       </div>
-      <EmptyState v-else-if="!done.loading.value" class="mt-1" title="还没有处理过的草稿。" />
+      <EmptyState v-else-if="!done.loading.value" class="mt-1" title="暂无已处理草稿" />
       <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
     </details>
 

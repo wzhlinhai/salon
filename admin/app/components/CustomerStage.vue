@@ -35,8 +35,8 @@ const time = computed(() => {
 })
 const progress = computed(() => {
   const minutes = Math.floor((props.now - Date.parse(props.block.endsAt)) / 60_000)
-  if (props.block.state === 'serving') return minutes < 0 ? `还要 ${-minutes} 分钟` : minutes ? `超了 ${minutes} 分钟` : '时间到了'
-  if (props.block.state === 'late') return `晚了 ${Math.floor((props.now - Date.parse(props.block.startsAt)) / 60_000)} 分钟，打个电话`
+  if (props.block.state === 'serving') return minutes < 0 ? `剩余 ${-minutes} 分钟` : minutes ? `超时 ${minutes} 分钟` : '已到时'
+  if (props.block.state === 'late') return `迟到 ${Math.floor((props.now - Date.parse(props.block.startsAt)) / 60_000)} 分钟，请致电确认`
   return BLOCK_STATE_LABELS[props.block.state]
 })
 
@@ -126,7 +126,7 @@ usePageContext(() => ({
     <header class="flex shrink-0 items-start gap-2 py-3 ps-4 pe-2 text-ink sm:ps-6 sm:pe-4" :style="{ background: `color-mix(in srgb, var(--color-${block.kind}) 45%, var(--color-page))` }">
       <div class="min-w-0 flex-1">
         <h1 class="mb-1 truncate text-title" :title="block.title">{{ block.title }}</h1>
-        <p class="text-sm text-pretty"><span class="font-semibold">{{ block.items.join('、') || '还没加项目' }}</span>，{{ staffName }}</p>
+        <p class="text-sm text-pretty"><span class="font-semibold">{{ block.items.join('、') || '暂无项目' }}</span>，{{ staffName }}</p>
         <p class="text-sm tabular-nums">{{ time }}，<span class="font-semibold">{{ progress }}</span></p>
       </div>
       <button ref="closeButton" type="button" class="flex min-h-9 shrink-0 items-center gap-2 rounded-md px-2 text-sm font-semibold hover:bg-hover pointer-coarse:min-h-11" data-testid="stage-close" :disabled="busy" @click="close">
@@ -141,7 +141,7 @@ usePageContext(() => ({
           <dd class="text-pretty">{{ glance.formula.formula }}</dd>
         </div>
         <div v-if="glance.last" class="flex gap-3">
-          <dt class="shrink-0 text-muted">上次来</dt>
+          <dt class="shrink-0 text-muted">上次到店</dt>
           <dd>{{ monthDay(glance.last.date) }}，{{ [glance.last.staff, glance.last.items].filter(Boolean).join('做') }}</dd>
         </div>
         <div v-if="glance.balance || glance.counts" class="flex gap-3">

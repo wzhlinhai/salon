@@ -59,9 +59,9 @@ const { open: historyOpen, saving: historySaving } = historyForm
 const history = reactive({ amount: '', incurredOn: '', note: '' })
 // 按钮为什么点不了（DESIGN.md 按钮），写在按钮栏左边。
 const historyBlocked = computed(() => {
-  if (!history.amount.trim() && !history.incurredOn) return '先填欠款金额和日期'
-  if (!history.amount.trim()) return '先填欠款金额'
-  if (!history.incurredOn) return '先填欠款日期'
+  if (!history.amount.trim() && !history.incurredOn) return '请填写欠款金额和日期'
+  if (!history.amount.trim()) return '请填写欠款金额'
+  if (!history.incurredOn) return '请填写欠款日期'
   return ''
 })
 
@@ -107,12 +107,12 @@ defineExpose({ editHistory })
       <UButton v-if="can('payment.collect') && debt.status === 'outstanding'" size="sm" color="neutral" variant="ghost" icon="i-lucide-banknote" class="-mx-2" :aria-label="`收还款 ${debt.business_date} 未还 ${yuanFixed(debt.outstanding)}`" @click="editRepay(debt)">收还款</UButton>
     </div>
   </section>
-  <FormModal v-model:open="historyOpen" title="登记历史欠款" description="上线前欠下、不关联单的钱" submit-label="登记" :loading="historySaving" :blocked="historyBlocked" @submit="registerHistory">
+  <FormModal v-model:open="historyOpen" title="登记历史欠款" description="系统上线前产生、无关联订单的欠款" submit-label="登记" :loading="historySaving" :blocked="historyBlocked" @submit="registerHistory">
     <UFormField label="欠款金额" required><UInput v-model="history.amount" inputmode="decimal" class="w-full" /></UFormField>
     <UFormField label="欠款日期" required><DateInput v-model="history.incurredOn" :max="today" /></UFormField>
     <UFormField label="备注"><UTextarea v-model="history.note" :maxlength="200" class="w-full" placeholder="例如：旧账本第 3 页" /></UFormField>
   </FormModal>
-  <FormModal v-model:open="repayOpen" title="收还款" :description="target ? `这笔还欠 ${yuanFixed(target.outstanding)}，可以只还一部分` : undefined" submit-label="收款" :loading="repaying" :blocked="amount.trim() ? '' : '先填还款金额'" @submit="repay">
+  <FormModal v-model:open="repayOpen" title="收还款" :description="target ? `剩余欠款 ${yuanFixed(target.outstanding)}，可部分还款` : undefined" submit-label="收款" :loading="repaying" :blocked="amount.trim() ? '' : '请填写还款金额'" @submit="repay">
     <UFormField label="还款金额" required><UInput v-model="amount" inputmode="decimal" class="w-full" /></UFormField>
     <UFormField label="收款方式"><MethodPicker v-model="method" :items="methodItems" label="收款方式" /></UFormField>
   </FormModal>

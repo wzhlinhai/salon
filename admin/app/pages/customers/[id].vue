@@ -172,7 +172,7 @@ const memoryFields: { key: MemoryField, label: string, empty: string }[] = [
   { key: 'hair_texture', label: '发质', empty: '未记录' },
   { key: 'preferences', label: '偏好', empty: '未记录' },
   { key: 'dislikes', label: '禁忌', empty: '未记录' },
-  { key: 'note', label: '备注', empty: '没有备注' }
+  { key: 'note', label: '备注', empty: '无备注' }
 ]
 const memoryEditing = ref<MemoryField | null>(null)
 const memoryDraft = ref('')
@@ -187,7 +187,7 @@ async function saveMemory() {
   if (!key) return
   if (await act(id => api.POST('/api/ops/update_customer_profile', {
     body: profileBody(id, { [key]: memoryDraft.value.trim() })
-  }), '已记下', () => load(false))) {
+  }), '已记录', () => load(false))) {
     memoryEditing.value = null
   }
 }
@@ -600,7 +600,7 @@ onBeforeUnmount(() => {
           <div class="min-w-0 flex-1">
             <div class="flex items-baseline gap-2 max-sm:flex-wrap">
               <h1 class="font-display text-amount font-thin tracking-tighter max-sm:max-w-[calc(100%-3.25rem)] max-sm:text-title max-sm:wrap-anywhere sm:truncate">{{ customerName(customer) }}</h1>
-              <span v-if="customer.aliases.length" class="truncate text-sm text-muted max-sm:order-last max-sm:basis-full" data-testid="customer-aliases">也叫 {{ customer.aliases.join('、') }}</span>
+              <span v-if="customer.aliases.length" class="truncate text-sm text-muted max-sm:order-last max-sm:basis-full" data-testid="customer-aliases">别名：{{ customer.aliases.join('、') }}</span>
               <UButton v-if="!customer.merged_into && can('customer.edit')" size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="修改资料" @click="edit" />
             </div>
             <p class="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted" data-testid="customer-summary">
@@ -635,7 +635,7 @@ onBeforeUnmount(() => {
           </div>
         </header>
 
-        <UAlert v-if="customer.merged_into" class="mt-6" title="已合并到另一位顾客" color="warning" variant="subtle">
+        <UAlert v-if="customer.merged_into" class="mt-6" title="已合并到其他顾客" color="warning" variant="subtle">
           <template #description>
             <UButton size="sm" color="neutral" variant="ghost" class="mt-1" :to="`/customers/${customer.merged_into}`" icon="i-lucide-arrow-right">查看保留的顾客</UButton>
           </template>
@@ -647,7 +647,7 @@ onBeforeUnmount(() => {
               <section data-testid="customer-last">
                 <h2 class="sec mt-0!">做过的项目</h2>
                 <ListSkeleton v-if="historyLoading && !visits.length" :rows="2" />
-                <EmptyState v-else-if="!openVisit" title="还没有服务记录" />
+                <EmptyState v-else-if="!openVisit" title="暂无服务记录" />
                 <template v-else>
                   <!-- 一次来店一块，新的在左边；多了往右滑。只来过一次就不用挑，直接写在下面。 -->
                   <div v-if="visits.length > 1" class="-mx-3 mb-6 flex gap-1 overflow-x-auto p-1" role="group" aria-label="来店日期">
@@ -758,7 +758,7 @@ onBeforeUnmount(() => {
     <USlideover v-model:open="logsOpen" title="修改记录">
       <template #body>
         <div data-testid="customer-logs" class="text-sm">
-          <EmptyState v-if="!logs.items.value.length" title="还没有修改记录" />
+          <EmptyState v-if="!logs.items.value.length" title="暂无修改记录" />
           <div v-for="{ entry, changes } in logEntries" :key="entry.id" data-testid="customer-log-entry" class="space-y-1 border-t border-default py-2 first:border-t-0">
             <p class="flex flex-wrap items-center gap-x-2 text-meta text-muted">
               <span class="font-medium text-default">{{ actions[entry.action] || entry.action }}</span>
@@ -776,7 +776,7 @@ onBeforeUnmount(() => {
               <span data-testid="log-after">{{ change.after }}</span>
             </p>
             <!-- empty-state-exempt: 一条修改记录里的说明，不是列表空了 -->
-            <p v-if="!changes.length" class="text-muted">资料没有变化</p>
+            <p v-if="!changes.length" class="text-muted">资料无变化</p>
           </div>
           <UButton v-if="logs.hasMore.value" :loading="logs.loading.value" size="xs" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" @click="logs.loadMore">加载更多</UButton>
         </div>
@@ -830,7 +830,7 @@ onBeforeUnmount(() => {
     <FormModal
       :open="!!revokeTarget"
       :title="`撤销「${labelNames[revokeTarget?.kind ?? ''] ?? ''}」标签？`"
-      description="以前的记录照样留着。"
+      description="历史记录保留。"
       submit-label="撤销"
       submit-color="error"
       :loading="saving"
@@ -840,15 +840,15 @@ onBeforeUnmount(() => {
     <!-- 先挑人、再确认，两步在同一个弹窗里换内容（Apple HIG：一次只开一个弹窗）。 -->
     <FormModal
       v-model:open="mergeOpen"
-      :title="mergeConfirm ? '合并这两位顾客？' : '合并重复顾客'"
-      :description="mergeConfirm ? '合并后不能撤销，被合并顾客的安全标签等记录都归到保留的顾客名下。' : undefined"
+      :title="mergeConfirm ? '合并两位顾客？' : '合并重复顾客'"
+      :description="mergeConfirm ? '合并后不可撤销，被合并顾客的全部记录归入保留的顾客。' : undefined"
       :ui="{ content: 'sm:max-w-2xl' }"
       body-class=""
       :cancel-label="mergeConfirm ? '返回' : '取消'"
       :submit-label="mergeConfirm ? '合并' : '继续合并'"
       submit-color="error"
       :loading="mergeConfirm && saving"
-      :blocked="!mergeConfirm && !other ? '先选要合并的另一位顾客' : ''"
+      :blocked="!mergeConfirm && !other ? '请选择要合并的顾客' : ''"
       @submit="mergeConfirm ? merge() : (mergeConfirm = true)"
     >
       <div v-if="mergeConfirm && customer && other" class="divide-y divide-default border-y border-default text-sm">
@@ -856,8 +856,8 @@ onBeforeUnmount(() => {
         <p class="flex items-baseline justify-between gap-4 py-2"><span class="text-muted">被合并</span><span>{{ customerName(keepID === id ? other : customer) }}</span></p>
       </div>
       <div v-else class="space-y-5">
-        <UInput v-model="mergeQuery" icon="i-lucide-search" placeholder="手机号、后四位或姓名" aria-label="搜索另一位顾客" :loading="searching" class="w-full" @keydown.enter="!isImeKey($event) && searchCandidates()" />
-        <div v-if="candidates.length" class="-mx-2 max-h-48 overflow-y-auto" role="group" aria-label="另一位顾客">
+        <UInput v-model="mergeQuery" icon="i-lucide-search" placeholder="手机号、后四位或姓名" aria-label="搜索其他顾客" :loading="searching" class="w-full" @keydown.enter="!isImeKey($event) && searchCandidates()" />
+        <div v-if="candidates.length" class="-mx-2 max-h-48 overflow-y-auto" role="group" aria-label="其他顾客">
           <button
             v-for="c in candidates"
             :key="c.id"
@@ -873,7 +873,7 @@ onBeforeUnmount(() => {
             <span class="shrink-0 text-muted tabular-nums">{{ storeDateTime(c.created_at) }}</span>
           </button>
         </div>
-        <p v-else-if="!searching" class="text-sm text-muted">没找到别的顾客</p>
+        <p v-else-if="!searching" class="text-sm text-muted">未找到其他顾客</p>
         <div v-if="mergeOffset > 0 || mergeHasNext" class="flex items-center gap-2 text-sm text-muted">
           <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-chevron-left" aria-label="上一页" :disabled="mergeOffset === 0 || searching" @click="changeMergePage(-1)" />
           <span class="tabular-nums">第 {{ mergeOffset / 50 + 1 }} 页</span>
@@ -893,7 +893,7 @@ onBeforeUnmount(() => {
                 <span v-for="l in c.active_safety_labels" :key="l.id" class="tag mr-1 bg-tag-red">{{ labelNames[l.kind] }}</span>
               </dd>
             </dl>
-            <UButton class="mt-3" color="neutral" variant="ghost" :icon="keepID === c.id ? 'i-lucide-check' : undefined" :class="keepID === c.id && 'bg-selected'" :aria-pressed="keepID === c.id" @click="keepID = c.id">保留这位顾客</UButton>
+            <UButton class="mt-3" color="neutral" variant="ghost" :icon="keepID === c.id ? 'i-lucide-check' : undefined" :class="keepID === c.id && 'bg-selected'" :aria-pressed="keepID === c.id" @click="keepID = c.id">保留该顾客</UButton>
           </div>
         </div>
       </div>

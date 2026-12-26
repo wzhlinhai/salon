@@ -88,7 +88,7 @@ async function start() {
   todayFailed.value = ''
   const before = queryKey.value
   if (!today.value && !await loadToday()) {
-    todayFailed.value = todayError.value || '营业日没读出来'
+    todayFailed.value = todayError.value || '营业日加载失败'
     return
   }
   // 读到营业日后日期变了的话，下面的 watch 已经去读了，这里不再读一遍。
@@ -121,8 +121,8 @@ function moveDay(delta: number) {
 
 const summary = computed(() => {
   if (!ready.value || !total.value) return ''
-  const what = status.value === 'paid' ? '已结 ' : status.value === 'voided' ? '撤了 ' : ''
-  return `${what}${total.value} 张单`
+  const what = status.value === 'paid' ? '已结 ' : status.value === 'voided' ? '已撤 ' : ''
+  return `${what}${total.value} 单`
 })
 
 const first = computed(() => (page.value - 1) * PAGE + 1)
@@ -133,15 +133,15 @@ function goPage(n: number) {
 }
 
 const emptyTitle = computed(() => {
-  if (status.value === 'voided') return '这天没有撤掉的单'
-  if (status.value === 'paid') return '这天没有结账的单'
-  return date.value === today.value ? '今天还没有结账的单' : '这天没有单'
+  if (status.value === 'voided') return '当日无已撤订单'
+  if (status.value === 'paid') return '当日无已结账订单'
+  return date.value === today.value ? '今日暂无已结账订单' : '当日无订单'
 })
 </script>
 
 <template>
   <div class="space-y-4">
-    <LoadError v-if="todayFailed" title="营业日没读出来" :hint="todayFailed" @retry="start" />
+    <LoadError v-if="todayFailed" title="营业日加载失败" :hint="todayFailed" @retry="start" />
     <template v-else-if="date">
       <!-- 换日子照预约页（DESIGN.md「换日子、换月份」）：今天、‹ ›、大日期（点它选日子）；后面是看哪种单。 -->
       <div class="flex flex-wrap items-center gap-2">
@@ -155,7 +155,7 @@ const emptyTitle = computed(() => {
         <ViewTabs v-model="status" :items="statusTabs" label="单据状态" class="ms-auto" />
       </div>
 
-      <ListView :loading="!ready && !pageLoad.error.value" :error="pageLoad.error.value" :empty="!ready || !orders.length" error-title="单据没读出来" :empty-title="emptyTitle" @retry="pageLoad.load">
+      <ListView :loading="!ready && !pageLoad.error.value" :error="pageLoad.error.value" :empty="!ready || !orders.length" error-title="单据加载失败" :empty-title="emptyTitle" @retry="pageLoad.load">
         <div class="border-y border-default" :class="pageLoad.loading.value && 'opacity-60'">
           <SettledOrders
             :orders="orders"

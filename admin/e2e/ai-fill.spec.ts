@@ -39,7 +39,7 @@ test('最新草稿明确本人不能确认时，对话里保留待确认状态�
   await loginOwner(page)
   const panel = await openAiConversation(page)
   const card = panel.getByTestId('draft-card')
-  await expectTexts(card, '草稿 · 待确认', '你目前不能确认这张草稿')
+  await expectTexts(card, '草稿 · 待确认', '无权确认此草稿')
   await expect(card.getByTestId('draft-confirm')).toHaveCount(0)
   await expect(card.getByTestId('draft-modify')).toBeVisible()
   await expect(card.getByTestId('draft-reject')).toBeVisible()
@@ -60,7 +60,7 @@ test('同名顾客出点选卡片，点一下带着选中的顾客提交，卡�
 
   const card = panel.getByTestId('ai-choice-card')
   await expect(card).toHaveAttribute('data-state', 'choose')
-  await expect(card).toContainText('「王姐」是哪位？')
+  await expect(card).toContainText('请选择「王姐」对应的人员')
   const options = card.getByTestId('ai-choice-option')
   await expect(options).toHaveCount(2)
   await expect(options.nth(1)).toContainText('王姐 138****0002')

@@ -35,27 +35,27 @@ export function staffStatus(floor: StaffFloor | null | undefined, staffID: strin
   if (busy.length) {
     const names = [...new Set(busy.map(s => options.customerName?.(s.customer_id) ?? '').filter(Boolean))]
     const end = busy.reduce((latest, s) => (Date.parse(s.ends_at) > Date.parse(latest) ? s.ends_at : latest), busy[0]?.ends_at ?? '')
-    return { text: ['服务中', names.length ? `做${names.join('、')}` : '', `至 ${storeTime(end)}`].filter(Boolean).join('·'), strong: true }
+    return { text: ['服务中', names.length ? names.join('、') : '', `至 ${storeTime(end)}`].filter(Boolean).join('·'), strong: true }
   }
   // 牌上是服务中、但没有挂单（接了散客还没开单）。
   if (turns.some(t => t.status === 'serving')) return { text: '服务中', strong: true }
   const resting = turns.find(t => t.status === 'resting')
   if (resting) return { text: resting.rest_until ? `休息到 ${storeTime(resting.rest_until)}` : '休息', strong: false }
   if (turns.some(t => t.status === 'covered')) return { text: '盖牌', strong: false }
-  if (person?.next_appointment_at) return { text: `${storeTime(person.next_appointment_at)} 有约`, strong: false }
-  if (turns.some(t => t.status === 'waiting')) return { text: '在等', strong: false }
+  if (person?.next_appointment_at) return { text: `${storeTime(person.next_appointment_at)} 有预约`, strong: false }
+  if (turns.some(t => t.status === 'waiting')) return { text: '等待中', strong: false }
   if (turns.length) return { text: '未到岗', strong: false }
   return null
 }
 
-// 正在做的单写成一句「阿杰做到 15:50」：首页时间线、收银进行中列表共用（设计审查视觉统一：同一种状态全站一个说法）。
+// 正在做的单写成一句「阿杰 预计 15:50 完成」：首页时间线、收银进行中列表共用（设计审查视觉统一：同一种状态全站一个说法）。
 // 给了 now（页面每分钟走一次钟）再写还要多久、超出几分钟；不走钟的页面不写，免得放着不动的数字过时。
 export function servingText(who: string, endsAt: string, now?: number): string {
-  const head = `${who}做到 ${storeTime(endsAt)}`
+  const head = `${who ? `${who} ` : ''}预计 ${storeTime(endsAt)} 完成`
   if (now === undefined) return head
   const left = -Math.floor((now - Date.parse(endsAt)) / 60_000)
-  if (left > 0) return `${head} · 还要 ${left} 分钟`
-  return left < 0 ? `${head} · 超出 ${-left} 分钟` : head
+  if (left > 0) return `${head} · 剩余 ${left} 分钟`
+  return left < 0 ? `${head} · 超时 ${-left} 分钟` : head
 }
 
 // 这张单上谁在做、各做到几点（取在岗状态里的挂单）：一人做几段取最晚的。

@@ -222,7 +222,7 @@ test('代约搜项目：摆在前面的常用项目也搜得到，已选的一�
   await openSlot(page, staff.id, clockAt(hours, 60), '代约')
   const booking = page.getByRole('dialog', { name: '代约', exact: true })
   const search = booking.getByLabel('搜索项目', { exact: true })
-  const missing = booking.getByText('没有这个项目')
+  const missing = booking.getByText('未找到该项目')
 
   const common = (await booking.getByRole('checkbox').first().getByTestId('item-option-name').innerText()).trim()
   await search.fill(common)
@@ -255,7 +255,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   // 选填的结束时间打错了不能悄悄当成没填：不用等离开框就标红报错，点保存也不发请求。
   const endInput = booking.getByLabel('结束时间', { exact: true })
   await endInput.fill('25:00')
-  await expect(booking.getByText('写成 14:30 这样的钟点')).toBeVisible()
+  await expect(booking.getByText('时间格式须为 14:30')).toBeVisible()
   await expect(endInput).toHaveAttribute('aria-invalid', 'true')
   // 从这里一直数到下面保存成功：挡住时一次都不发，改对之后只发一次。
   let creates = 0
@@ -266,7 +266,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   await expect(booking).toBeVisible()
   await expect(endInput).toHaveValue('25:00')
   await endInput.fill(end)
-  await expect(booking.getByText('写成 14:30 这样的钟点')).toBeHidden()
+  await expect(booking.getByText('时间格式须为 14:30')).toBeHidden()
   // 新建的项目不在常用的几个里，要先搜出来；项目少到全摆出来时没有搜索框。
   const itemSearch = booking.getByLabel('搜索项目', { exact: true })
   if (await itemSearch.isVisible()) await itemSearch.fill(item.name)
@@ -476,12 +476,12 @@ test('新建预约先找老顾客：没找到时不能约上，点「新顾客�
   const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   const submit = booking.getByRole('button', { name: '约上', exact: true })
   await booking.getByLabel('搜索顾客').fill(name)
-  await expect(booking).toContainText(`没有找到「${name}」`)
+  await expect(booking).toContainText(`未找到「${name}」`)
   await expect(submit).toBeDisabled()
   await booking.getByRole('button', { name: '新顾客', exact: true }).click()
   await expect(booking.getByLabel('姓名', { exact: true })).toHaveValue(name)
   await expect(submit).toBeEnabled()
-  await booking.getByRole('button', { name: '找老顾客', exact: true }).click()
+  await booking.getByRole('button', { name: '搜索已有顾客', exact: true }).click()
   await expect(booking.getByLabel('搜索顾客')).toBeVisible()
 })
 
@@ -594,7 +594,7 @@ test('只管本人预约时不显示同事的空档，新建预约直接约给�
   const mine = (text: string) => agenda.locator(`[data-entry-staff="${staff.id}"]`).filter({ hasText: text })
   await expect(agenda.locator('[data-gap]')).toHaveCount(1)
   await expect(agenda.locator('[data-entry]')).toHaveCount(0)
-  await expect(page.getByTestId('booking-day-empty')).toContainText('我这天还没有预约')
+  await expect(page.getByTestId('booking-day-empty')).toContainText('暂无预约')
 
   await page.getByRole('button', { name: '新建预约' }).click()
   const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
@@ -603,7 +603,7 @@ test('只管本人预约时不显示同事的空档，新建预约直接约给�
   const name = `本人预约${suffix}`
   await submitNewCustomerBooking(booking, name)
   await expect(mine(name)).toHaveAttribute('data-entry-status', 'confirmed')
-  await expect(page.getByTestId('booking-day-summary')).toHaveText('我有 1 个预约')
+  await expect(page.getByTestId('booking-day-summary')).toHaveText('本人 1 个预约')
 
   await agenda.locator('[data-gap]').last().click()
   await page.getByRole('dialog', { name: '新增预约', exact: true }).getByRole('button', { name: '私约占位', exact: true }).click()
@@ -763,7 +763,7 @@ test('换一天读失败时原地给重试，不留着前一天的预约', async
   const error = page.getByTestId('load-error')
   await expect(error).toContainText('当日预约加载失败')
   await expect(page.locator('[data-booking-grid]')).toHaveCount(0)
-  await expect(page.getByTestId('booking-day-summary')).not.toContainText('没有预约')
+  await expect(page.getByTestId('booking-day-summary')).not.toContainText('暂无预约')
   await error.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('[data-booking-grid]')).toBeVisible()
   await expect(error).toHaveCount(0)
@@ -909,7 +909,7 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   await expect(page).toHaveURL(/\/cashier$/)
   const dialog = page.getByRole('dialog', { name: '开单', exact: true })
   await expect(dialog.getByTestId('open-order-customer')).toContainText(customer.name)
-  await expect(dialog).toContainText(`约了${staff.name}，开好单这条预约记为完成`)
+  await expect(dialog).toContainText(`预约${staff.name}，开单后预约自动完成`)
   await expect(dialog.getByTestId('open-order-find-customer')).toHaveCount(0)
   await expect(dialog.getByRole('combobox', { name: '项目1岗位2员工' })).toContainText(staff.name)
   await expect(dialog.getByRole('combobox', { name: '项目2岗位1员工' })).toContainText(staff.name)
@@ -929,7 +929,7 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
     ]
   })
   const order = await response.json() as { id: string }
-  await expect(page.getByText('已开单，预约已挂上这张单').first()).toBeVisible()
+  await expect(page.getByText('已开单并关联预约').first()).toBeVisible()
   expect(arrivals).toHaveLength(1)
   await expect(page.getByTestId('selected-order')).toContainText(cut.name)
 
@@ -965,11 +965,11 @@ test('从「来了一位」认出今天有约的顾客，可以按预约开单�
   await loginOwner(page, '/cashier?open=walkin')
   const dialog = page.getByRole('dialog', { name: '开单', exact: true })
   const hint = dialog.getByTestId('open-order-appointment')
-  const finder = dialog.getByRole('textbox', { name: '认出顾客' })
+  const finder = dialog.getByRole('textbox', { name: '识别顾客' })
   await expect(finder).toBeFocused()
   await finder.fill(booked.name)
   await finder.press('Enter')
-  await expect(hint).toContainText(`${clockAt(hours, 120)} 约了${staff.name}`)
+  await expect(hint).toContainText(`${clockAt(hours, 120)} 预约${staff.name}`)
   // 换成没约的人，提示跟着没有；换回来又有。
   await dialog.getByTestId('open-order-find-customer').click()
   await finder.fill(walkIn.name)
@@ -981,7 +981,7 @@ test('从「来了一位」认出今天有约的顾客，可以按预约开单�
   await finder.press('Enter')
 
   await hint.getByRole('button', { name: '按预约开单', exact: true }).click()
-  await expect(hint).toContainText('开好单这条预约记为完成')
+  await expect(hint).toContainText('开单后预约自动完成')
   await expect(dialog.getByRole('combobox', { name: '项目1岗位1员工' })).toContainText(staff.name)
   // 点错了可以退回普通开单。
   await hint.getByRole('button', { name: '不按预约', exact: true }).click()
@@ -993,7 +993,7 @@ test('从「来了一位」认出今天有约的顾客，可以按预约开单�
   expect((await opened).postDataJSON()).toMatchObject({
     appointment_id: 'booked', customer_id: booked.id, items: [{ item_id: item.id, staff: [{ slot: 1, staff_id: staff.id }] }]
   })
-  await expect(page.getByText('已开单，预约已挂上这张单').first()).toBeVisible()
+  await expect(page.getByText('已开单并关联预约').first()).toBeVisible()
 })
 
 // 到店开单时预约就完成了：挂着的单还开着写服务中，结了写已结账，撤了写单已撤（单的状态后端带在 order 上）。

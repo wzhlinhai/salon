@@ -16,8 +16,8 @@ export function fillCardState(card: FillCard): FillCardState {
 // 每个要点选的槽位问一句：后端给了问话（点完项目后补选谁做）就用它；否则顾客问「是哪位」，性别问「男客还是女客」，项目和员工问「是哪个」。
 export function fieldQuestion(field: FillField): string {
   if (field.question) return field.question
-  if (field.path === 'gender') return '是男客还是女客？'
-  if (field.path === 'customer' || field.path === 'staff') return `「${field.text}」是哪位？`
-  if (/\.who$/.test(field.path)) return `「${field.text}」是哪位？`
-  return `「${field.text}」是哪个？`
+  if (field.path === 'gender') return '请选择男客或女客'
+  if (field.path === 'customer' || field.path === 'staff') return `请选择「${field.text}」对应的人员`
+  if (/\.who$/.test(field.path)) return `请选择「${field.text}」对应的人员`
+  return `请选择「${field.text}」对应的选项`
 }

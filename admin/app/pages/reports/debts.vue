@@ -1,6 +1,6 @@
 <script setup lang="ts">
-// 欠款对账：先一句话说到今天一共欠过多少、还了多少、还差多少，一根已还/还差的条；
-// 下面「还没还的」按欠的天数从久到近，一行一笔：谁欠的、哪天怎么欠的、还差多少、欠了几天。
+// 欠款对账：先一句话说到今天一共欠过多少、还了多少、未还多少，一根已还/未还的条；
+// 下面「还没还的」按欠的天数从久到近，一行一笔：谁欠的、哪天怎么欠的、未还多少、欠了几天。
 // 按来源（单上挂账、历史欠款）的合计表收在最下面。撤单作废的挂账不计。逐笔列表要 customer.view，没有就只看合计。
 import type { components } from '~/utils/api'
 
@@ -18,7 +18,7 @@ const { businessDate: today, load: loadToday } = useStoreToday()
 const failed = ref(false)
 const guard = useRequestGuard()
 
-// 欠了这么多天以上，还差的数字写红。
+// 欠了这么多天以上，未还的数字写红。
 const OLD_DAYS = 30
 
 async function load() {
@@ -56,20 +56,20 @@ const brief = computed(() => {
   if (!s) return []
   const { parts, say, bold } = briefWriter()
   if (!Number(s.amount)) {
-    say('还没有过欠款。')
+    say('暂无欠款记录。')
     return parts
   }
-  say(`到今天一共欠过 ${yuan(s.amount)}，已经还了 ${yuan(s.repaid)}，`)
+  say(`累计欠款 ${yuan(s.amount)}，已还 ${yuan(s.repaid)}，`)
   if (!Number(s.outstanding)) {
-    say('都还清了。')
+    say('已全部结清。')
     return parts
   }
-  say('还差 ')
+  say('剩余欠款 ')
   bold(yuan(s.outstanding), 'down', 'outstanding')
-  say(debts.value ? `，是 ${customers.value} 位顾客的。` : '。')
+  say(debts.value ? `，涉及 ${customers.value} 位顾客。` : '。')
   const first = oldest.value
   if (first && daysOwed(first) > 0) {
-    say('最久那笔欠了 ')
+    say('最长欠款时间 ')
     bold(`${daysOwed(first)} 天`)
     say('。')
   }
@@ -111,19 +111,19 @@ const rows = computed(() => summary.value
       <ReportBrief :parts="brief" />
 
       <div v-if="Number(summary.amount)" data-testid="debt-bar">
-        <div class="flex h-2 gap-1 overflow-hidden rounded-full" role="img" :aria-label="`已还 ${yuan(summary.repaid)}，还差 ${yuan(summary.outstanding)}`">
+        <div class="flex h-2 gap-1 overflow-hidden rounded-full" role="img" :aria-label="`已还 ${yuan(summary.repaid)}，未还 ${yuan(summary.outstanding)}`">
           <div v-if="Number(summary.repaid)" class="bg-chart-4" :style="{ flexGrow: repaidShare, flexBasis: 0 }" />
           <div v-if="Number(summary.outstanding)" class="bg-chart-5" :style="{ flexGrow: 1 - repaidShare, flexBasis: 0 }" />
         </div>
         <div class="mt-2 flex gap-4 text-meta text-muted">
           <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-chart-4" />已还 {{ yuan(summary.repaid) }}</span>
-          <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-chart-5" />还差 {{ yuan(summary.outstanding) }}</span>
+          <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-chart-5" />未还 {{ yuan(summary.outstanding) }}</span>
         </div>
       </div>
 
       <section v-if="debts && Number(summary.amount)" data-testid="debt-list">
-        <h2 class="sec">未还款 <span class="font-normal text-dimmed">按欠款天数</span></h2>
-        <EmptyState v-if="!debts.length" title="没有未还款的欠款" />
+        <h2 class="sec">未还款</h2>
+        <EmptyState v-if="!debts.length" title="暂无未结欠款" />
         <div v-else class="row-list">
           <NuxtLink
             v-for="d in debts"

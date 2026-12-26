@@ -107,8 +107,8 @@ describe('createDraftDecision', () => {
     expect(await decision.reject('d1', '   ', { onSuccess })).toBe(false)
     expect(ctx.rejectDraft).not.toHaveBeenCalled()
 
-    expect(await decision.reject('d1', '  顾客改约了  ', { onSuccess })).toBe(true)
-    expect(ctx.rejectDraft).toHaveBeenCalledWith('d1', '顾客改约了')
+    expect(await decision.reject('d1', '  顾客已改期  ', { onSuccess })).toBe(true)
+    expect(ctx.rejectDraft).toHaveBeenCalledWith('d1', '顾客已改期')
     expect(ctx.toasts).toEqual([{ title: '已拒绝', color: 'success' }])
     expect(ctx.refreshChat).toHaveBeenCalledTimes(1)
     expect(onSuccess).toHaveBeenCalledTimes(1)

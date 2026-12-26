@@ -33,9 +33,9 @@ const staff = ref<components['schemas']['StaffOption'][]>([])
 // 按钮为什么点不了（DESIGN.md 按钮）：说第一个没填的，写在按钮栏左边。
 const issueBlocked = computed(() => {
   if (staffLoading.value) return '员工加载中'
-  if (!faceValue.value && !expiresOn.value) return '先填面额和有效期'
-  if (!expiresOn.value) return '先填有效期'
-  if (!faceValue.value) return '先填面额'
+  if (!faceValue.value && !expiresOn.value) return '请填写面额和有效期'
+  if (!expiresOn.value) return '请填写有效期'
+  if (!faceValue.value) return '请填写面额'
   if (kind.value === 'sold' && !price.value) return '填售价'
   if (kind.value === 'sold' && !sales.value.length) return '选业绩归属人'
   return ''
@@ -140,7 +140,7 @@ defineExpose({ editIssue })
       <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" :expected="price" />
     </template>
   </FormModal>
-  <FormModal v-model:open="revokeOpen" title="撤回红包" body-class="" submit-label="撤回" submit-color="error" :loading="revoking" :blocked="reason.trim() ? '' : '先写撤回原因'" @submit="revoke">
+  <FormModal v-model:open="revokeOpen" title="撤回红包" body-class="" submit-label="撤回" submit-color="error" :loading="revoking" :blocked="reason.trim() ? '' : '请填写撤回原因'" @submit="revoke">
     <UFormField label="撤回原因" required><UTextarea v-model="reason" :maxlength="200" class="w-full" /></UFormField>
   </FormModal>
 </template>

@@ -94,6 +94,6 @@ describe('reminderSubjectLink & reminderAiPrompt', () => {
       body: '原提醒',
       replies: [{ id: 'rep1', body: '已过 15 分钟仍未到店', sent_at: '2026-12-14T06:15:00Z', read_at: null }]
     })
-    expect(reminderAiPrompt(item)).toBe('帮我处理这条提醒：已过 15 分钟仍未到店')
+    expect(reminderAiPrompt(item)).toBe('处理该提醒：已过 15 分钟仍未到店')
   })
 })

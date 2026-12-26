@@ -27,7 +27,7 @@ onMounted(load)
 
 const STATUS: Record<Connection['status'], { text: string, tag: string }> = {
   connected: { text: '已连接', tag: 'bg-tag-green' },
-  needs_reconnect: { text: '要重新连接', tag: 'bg-tag-yellow' },
+  needs_reconnect: { text: '需重新连接', tag: 'bg-tag-yellow' },
   not_connected: { text: '未连接', tag: 'bg-tag-gray' }
 }
 
@@ -174,7 +174,7 @@ onBeforeUnmount(() => {
 <template>
   <section data-setting="platform_connections" data-testid="platform-connections">
     <h2 class="sec mt-0! min-h-7">商家后台</h2>
-    <p class="-mt-1 mb-2 text-meta text-muted text-pretty">连接后，AI 可以替你翻美团、点评商家后台（只看不改：不回复、不核销、不改价）。登录在这里由你自己完成，登录信息加密存在本店。</p>
+    <p class="-mt-1 mb-2 text-meta text-muted text-pretty">AI 仅可查看，不回复、不核销、不改价。登录信息加密保存。</p>
     <LoadError v-if="error" title="商家后台连接加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="!state" :rows="2" />
     <template v-else>
@@ -205,7 +205,7 @@ onBeforeUnmount(() => {
       :open="login.open"
       :dismissible="false"
       :title="`连接${login.label}`"
-      description="在截图上点击、在下面输入，照平台的提示登录；登录好后点「完成连接」。"
+      description="在画面中点击、在下方输入，按平台提示登录，完成后点「完成连接」。"
       :ui="{ content: 'sm:max-w-4xl' }"
       @update:open="v => { if (!v) closeLogin() }"
     >
@@ -232,7 +232,7 @@ onBeforeUnmount(() => {
             >
           </button>
           <form v-if="login.session" class="flex flex-wrap items-center gap-2" @submit.prevent="sendText">
-            <UInput v-model="login.text" placeholder="要输入的文字，例如短信验证码" aria-label="输入到登录页" :maxlength="200" class="min-w-0 flex-1" autocomplete="off" />
+            <UInput v-model="login.text" placeholder="输入内容，例如短信验证码" aria-label="输入到登录页" :maxlength="200" class="min-w-0 flex-1" autocomplete="off" />
             <UButton type="submit" size="sm" color="neutral" variant="ghost" :disabled="!login.text || login.busy" :loading="login.busy">输入</UButton>
             <UButton size="sm" color="neutral" variant="ghost" :disabled="login.busy" @click="press('Enter')">回车</UButton>
             <UButton size="sm" color="neutral" variant="ghost" :disabled="login.busy" @click="press('Tab')">Tab</UButton>
@@ -249,7 +249,7 @@ onBeforeUnmount(() => {
     </UModal>
 
     <FormModal :open="!!confirming" :title="`断开${confirming?.label ?? ''}`" body-class="" submit-label="断开" submit-color="error" :loading="disconnecting" @update:open="v => { if (!v) confirming = null }" @submit="disconnect">
-      <p class="text-sm">断开后 AI 读不了{{ confirming?.label }}商家后台，本店存的登录信息会删掉；要再用得重新扫码或收短信登录。</p>
+      <p class="text-sm">断开后 AI 无法读取{{ confirming?.label }}商家后台，已存登录信息将删除，再次使用须重新登录。</p>
     </FormModal>
   </section>
 </template>

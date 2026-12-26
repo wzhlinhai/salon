@@ -4,7 +4,7 @@
 // 点一个人从右侧滑出这段时间的每笔业绩和每笔提成。合计行直接用接口的 totals。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'performance.view', title: '员工业绩', description: '业绩按做单那天计；撤单在撤单那天冲回。', width: 'table' })
+definePageMeta({ permission: 'performance.view', title: '员工业绩', description: '业绩按服务当日计入；撤单在撤单当日冲回。', width: 'table' })
 
 type StaffReport = components['schemas']['StaffReport']
 type Row = components['schemas']['StaffReportRow']
@@ -24,7 +24,7 @@ const brief = computed(() => {
   const t = report.value?.totals
   if (!t) return []
   const { parts, say, bold } = briefWriter()
-  say(self.value ? '你这段时间项目业绩 ' : '这段时间项目业绩 ')
+  say(self.value ? '本人所选期间项目业绩 ' : '所选期间项目业绩 ')
   bold(yuan(t.item_performance), undefined, 'item_performance')
   // 每句只在有数时说，不写「耗卡业绩 ¥0」这种零。
   if (Number(t.card_performance)) say(`（现金 ${yuan(t.cash_performance)}，卡金 ${yuan(t.card_performance)}）`)
@@ -35,7 +35,7 @@ const brief = computed(() => {
   if (Number(t.guest_designated)) say(`，其中指定 ${formatGuest(t.guest_designated)}`)
   say('。提成 ')
   bold(yuan(t.commission_total))
-  say('（阶梯提成月底才定）。')
+  say('（阶梯提成月末确定）。')
   if (!self.value && ranked.value.length > 1) say(`员工里项目业绩最高的是${nameOf(ranked.value[0]!)}。`)
   return parts
 })
@@ -116,18 +116,18 @@ function signed(amount: string, reversal: boolean) {
 
     <ListSkeleton v-if="loading || pending" :rows="5" />
     <template v-else-if="report && !rangeProblem(range, true)">
-      <p v-if="self" class="text-meta text-muted">只显示你自己的业绩。</p>
+      <p v-if="self" class="text-meta text-muted">仅显示本人业绩</p>
 
       <ReportBrief :parts="brief" />
 
       <section v-if="ranked.length > 1">
-        <h2 class="sec">员工业绩排行<span class="font-normal text-muted">项目业绩前 {{ RANK_TOP }} 名</span></h2>
+        <h2 class="sec">项目业绩前 {{ RANK_TOP }} 名</h2>
         <ReportRank :rows="ranked.map(r => ({ key: r.staff!.id, name: r.staff!.name, value: Number(r.item_performance), display: yuan(r.item_performance) }))" />
       </section>
 
       <section>
-        <h2 class="sec">明细<span class="ms-auto font-normal text-muted">点一行看每笔业绩和提成</span></h2>
-        <EmptyState v-if="!rows.length" title="这段时间没有业绩" />
+        <h2 class="sec">明细</h2>
+        <EmptyState v-if="!rows.length" title="所选期间暂无业绩" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="staff-table">
             <thead class="border-b border-default text-sm text-muted">
@@ -150,7 +150,7 @@ function signed(amount: string, reversal: boolean) {
               >
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">
                   <button v-if="row.staff" type="button" class="tap-area font-medium hover:underline" @click.stop="openDetail(row)">{{ row.staff.name }}</button>
-                  <span v-else class="text-muted" title="结账时没记到员工的业绩，没有个人明细">未分配</span>
+                  <span v-else class="text-muted" title="未归属员工的业绩，无个人明细">未分配</span>
                 </th>
                 <td v-for="c in shownMoneyColumns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="dimZero(row[c.key])" :data-col="c.key">{{ yuanCell(row[c.key]) }}</td>
                 <td v-for="c in guestColumns" :key="c.key" class="px-3 text-right" :class="dimZero(row[c.key])" :data-col="c.key">{{ Number(row[c.key]) ? formatGuest(row[c.key]) : '—' }}</td>
@@ -176,7 +176,7 @@ function signed(amount: string, reversal: boolean) {
       v-model:open="open"
       :modal="false"
       :title="picked?.staff ? `${picked.staff.name} 的业绩和提成` : ''"
-      :description="`${range.from} 至 ${range.to}；冲回是撤单或售后在那天写的负数。`"
+      :description="`${range.from} 至 ${range.to}；冲回为撤单或售后产生的负数。`"
     >
       <template #body>
         <div v-if="picked" class="space-y-5" data-testid="staff-detail">
@@ -188,7 +188,7 @@ function signed(amount: string, reversal: boolean) {
 
           <LoadError v-if="detailFailed" title="明细加载失败" @retry="openDetail(picked)" />
           <template v-else-if="tab === 'performance'">
-            <EmptyState v-if="!perfList.items.value.length && !perfList.loading.value" title="这段时间没有业绩" />
+            <EmptyState v-if="!perfList.items.value.length && !perfList.loading.value" title="所选期间暂无业绩" />
             <ul v-else class="divide-y divide-default text-sm" data-testid="staff-performance-list">
               <li v-for="e in perfList.items.value" :key="e.id" class="py-2">
                 <p class="flex items-center gap-2">
@@ -207,7 +207,7 @@ function signed(amount: string, reversal: boolean) {
           </template>
 
           <template v-else>
-            <EmptyState v-if="!commList.items.value.length && !commList.loading.value" title="这段时间没有提成" />
+            <EmptyState v-if="!commList.items.value.length && !commList.loading.value" title="所选期间暂无提成" />
             <ul v-else class="divide-y divide-default text-sm" data-testid="staff-commission-list">
               <li v-for="c in commList.items.value" :key="c.id" class="py-2">
                 <p class="flex items-center gap-2">

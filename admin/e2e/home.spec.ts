@@ -55,7 +55,7 @@ test('店长首页的今日门店进度分清营业报表和预约入口', async
   const next = page.getByTestId('home-next')
   await expect(next.getByRole('heading', { name: '今日门店进度' })).toBeVisible()
   await expect(next.getByRole('link', { name: '打开预约' })).toHaveAttribute('href', '/bookings')
-  await next.getByRole('link', { name: /做完 [\d.]+ 位/ }).click()
+  await next.getByRole('link', { name: /已完成 [\d.]+ 位/ }).click()
   await expect(page).toHaveURL(/\/reports\/business(\?|$)/)
 })
 
@@ -76,7 +76,7 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
   // 单上做的项目写出来，散客也写。
   for (const row of await rows.all()) await expect(row).toContainText(item.name)
   // 自己的首页写做到几点，不写自己的名字。
-  await expect(rows.filter({ hasText: '散客' })).toContainText(/做到 \d{2}:\d{2}/)
+  await expect(rows.filter({ hasText: '散客' })).toContainText(/预计 \d{2}:\d{2} 完成/)
   await expect(rows.filter({ hasText: '散客' })).not.toContainText(stylist.name)
 })
 
@@ -141,16 +141,16 @@ test('前台首页的接下来按时间排：正在做的写配方、谁做到�
   // 到店的单两段、私约占位各一行。
   await expect(rows).toHaveCount(6)
   const walkRows = rows.filter({ hasText: '散客' })
-  await expect(walkRows.filter({ hasText: '阿杰做到 15:40 · 还要 40 分钟' })).toHaveCount(1)
-  await expect(walkRows.filter({ hasText: '小美做到 14:50 · 超出 10 分钟' })).toHaveCount(1)
-  await expect(rows.filter({ hasText: '午休' })).toContainText('小美占着')
+  await expect(walkRows.filter({ hasText: '阿杰 预计 15:40 完成 · 剩余 40 分钟' })).toHaveCount(1)
+  await expect(walkRows.filter({ hasText: '小美 预计 14:50 完成 · 超时 10 分钟' })).toHaveCount(1)
+  await expect(rows.filter({ hasText: '午休' })).toContainText('小美 占用')
   const served = rows.filter({ hasText: '王女士' })
   await expect(served).toHaveAttribute('data-state', 'serving')
   await expect(served).toContainText('上次 9/12 染发，配方 7/1 + 6% 双氧 1:1.5')
   // 设计审查 P1-13：谁做、做到几点写出来，等着的写约了谁。
-  await expect(served).toContainText('阿杰做到 15:50 · 还要 50 分钟')
+  await expect(served).toContainText('阿杰 预计 15:50 完成 · 剩余 50 分钟')
   const late = rows.filter({ hasText: '林小姐' })
-  await expectTexts(late, '已结 2 单', '约了阿杰', '超时 30 分钟未到店 · 需联系')
+  await expectTexts(late, '已结 2 单', '预约阿杰', '超时 30 分钟未到店 · 需联系')
   await expect(rows.filter({ hasText: '新客' })).toContainText('待确认')
   await expect(next.getByTestId('next-later')).toHaveText('之后还有 1 位 · 18:30 张女士')
 
@@ -245,5 +245,5 @@ test('正在做的单撞上后面的预约时，时间线那一行写会晚几�
 
   await login(page, stylist.account, stylist.password)
   const row = page.getByTestId('home-next').getByTestId('next-row').filter({ hasText: customer.name })
-  await expect(row.getByTestId('clash')).toHaveText(new RegExp(`^会晚 20 分（\\d\\d:\\d\\d 约好的${suffix}）$`))
+  await expect(row.getByTestId('clash')).toHaveText(new RegExp(`^将延迟 20 分钟（\\d\\d:\\d\\d 约好的${suffix}）$`))
 })

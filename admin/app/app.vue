@@ -267,7 +267,7 @@ onBeforeUnmount(() => {
             :class="route.meta.canvas ? 'fixed inset-x-0 top-12 z-30 sm:px-8' : 'mb-4'"
           >
             <AiMark class="size-4 shrink-0" />
-            <span class="tag shrink-0 bg-tag-yellow">要马上处理</span>
+            <span class="tag shrink-0 bg-tag-yellow">紧急</span>
             <span class="min-w-0 flex-1 text-pretty">{{ urgentNotice.body }}</span>
             <UButton :to="urgentNotice.to" size="xs" color="neutral" variant="ghost" data-testid="urgent-inbox-action" @click="dismissNotice">
               {{ urgentNotice.actionLabel }}
@@ -279,20 +279,26 @@ onBeforeUnmount(() => {
           </p>
           <!-- 页头：标题一行，主操作靠右；工作台页（收银、预约、轮牌）的大标题只留给读屏（顶条已经写了是哪页），首屏让给下面的列。 -->
           <!-- #title-actions 给 <PageActions> 用：主操作和标题同一行、靠右；窄屏折到标题下面。工作台页用 ms-auto 把它推到右边。 -->
-          <!-- 用 v-show 不用 v-if：切到首页时路由先变、旧页面后卸，v-if 会先拆掉 #title-actions、#page-description，旧页面传送过去的按钮再更新就找不到节点（Vue 报 nextSibling / emitsOptions 为 null）。 -->
+          <!-- 用 v-show 不用 v-if：切到首页时路由先变、旧页面后卸，v-if 会先拆掉 #title-actions，旧页面传送过去的按钮再更新就找不到节点（Vue 报 nextSibling / emitsOptions 为 null）。 -->
           <header
             v-show="showPageHeader"
-            :class="quietHeader ? 'mb-0 has-[#title-actions:not(:empty)]:mb-3 has-[#page-description:not(:empty)]:mb-3' : 'mb-6'"
+            :class="quietHeader ? 'mb-0 has-[#title-actions:not(:empty)]:mb-3' : 'mb-6'"
             data-testid="page-header"
           >
             <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
               <h1 v-if="showPageHeader && quietHeader" class="sr-only">{{ pageTitle }}</h1>
               <div v-else-if="showPageHeader" class="flex min-w-0 flex-1 basis-80 items-center gap-2">
                 <h1 class="text-title text-balance">{{ pageTitle }}</h1>
+                <!-- 报表的统计口径不铺在页面上，点图标看。 -->
+                <UPopover v-if="pageDescription" :content="{ align: 'start' }">
+                  <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-info" aria-label="统计口径" data-testid="page-basis" />
+                  <template #content>
+                    <p class="max-w-xs p-3 text-sm text-pretty" data-testid="page-basis-text">{{ pageDescription }}</p>
+                  </template>
+                </UPopover>
               </div>
               <div id="title-actions" class="flex items-center gap-2 empty:hidden" :class="quietHeader && 'ms-auto'" />
             </div>
-            <p id="page-description" class="mt-1 text-muted text-pretty empty:hidden" data-testid="page-description"><span v-if="pageDescription">{{ pageDescription }}</span></p>
           </header>
           <NuxtPage />
         </main>
@@ -317,7 +323,7 @@ onBeforeUnmount(() => {
         <NuxtLink to="/inbox" data-testid="inbox-nav" :class="tabClass(route.path === '/inbox')" :aria-current="route.path === '/inbox' ? 'page' : undefined">
           <span class="relative">
             <UIcon :name="INBOX_ICON" class="block size-6" aria-hidden="true" />
-            <span v-if="inboxGroups.count" data-testid="inbox-count" class="absolute -top-1 left-4 grid h-4 min-w-4 place-items-center rounded-tick bg-inverted px-1 text-xs leading-none font-semibold text-inverted tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件要处理</span></span>
+            <span v-if="inboxGroups.count" data-testid="inbox-count" class="absolute -top-1 left-4 grid h-4 min-w-4 place-items-center rounded-tick bg-inverted px-1 text-xs leading-none font-semibold text-inverted tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件待处理</span></span>
           </span>
           待处理
         </NuxtLink>
@@ -342,14 +348,14 @@ onBeforeUnmount(() => {
             v-model="said"
             :maxlength="MAX_MESSAGE"
             class="h-11 w-full max-w-xl min-w-0 rounded-card bg-muted px-4 text-base placeholder:text-dimmed focus-visible:outline-2 focus-visible:outline-primary max-md:hidden"
-            placeholder="说一声，AI 去办"
-            aria-label="跟 AI 说一声"
+            placeholder="输入指令，交给 AI"
+            aria-label="向 AI 发送指令"
             enterkeyhint="send"
             data-testid="say-input"
           >
         </form>
         <NuxtLink to="/inbox" data-testid="inbox-nav" class="inline-flex min-h-8 shrink-0 items-center font-display text-base hover:underline" :aria-current="route.path === '/inbox' ? 'page' : undefined" :class="route.path === '/inbox' && 'underline underline-offset-4'">
-          <span v-if="inboxGroups.count" data-testid="inbox-count" class="font-semibold tabular-nums">{{ inboxGroups.count }}<span class="max-sm:sr-only"> 件要处理</span></span>
+          <span v-if="inboxGroups.count" data-testid="inbox-count" class="font-semibold tabular-nums">{{ inboxGroups.count }}<span class="max-sm:sr-only"> 件待处理</span></span>
           <span v-else class="text-muted">待处理</span>
         </NuxtLink>
         <nav class="flex items-center gap-4 max-md:ms-auto sm:gap-6" aria-label="区域" data-testid="area-nav">

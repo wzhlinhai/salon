@@ -20,12 +20,12 @@ export function money(value: number) {
 export function paymentAmountIssue(payments: { amount: string }[], expected: string) {
   // 按接口的 money.Amount 校验原文，不能先四舍五入后误把 1.001 当成 1.00。
   const invalid = payments.findIndex(p => p.amount && !/^(0|[1-9]\d{0,7})(\.\d{1,2})?$/.test(p.amount))
-  if (invalid !== -1) return `第 ${invalid + 1} 笔金额格式不对，请填写正数，最多两位小数`
+  if (invalid !== -1) return `第 ${invalid + 1} 笔金额格式不正确，请填写正数，最多两位小数`
   const total = payments.reduce((sum, p) => sum + cents(p.amount), 0)
   const difference = cents(expected) - total
-  if (difference) return `已录入 ${yuanFixed(money(total))}，${difference > 0 ? '还差' : '多了'} ${yuanFixed(money(Math.abs(difference)))}`
+  if (difference) return `已录入 ${yuanFixed(money(total))}，${difference > 0 ? '尚差' : '超出'} ${yuanFixed(money(Math.abs(difference)))}`
   const empty = payments.findIndex(p => cents(p.amount) === 0)
-  if (empty !== -1) return `请填写第 ${empty + 1} 笔金额，或删除这行`
+  if (empty !== -1) return `请填写第 ${empty + 1} 笔金额，或删除该行`
   return ''
 }
 

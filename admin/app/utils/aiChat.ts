@@ -269,7 +269,7 @@ export function createAiChatSession(
       await adapter.sleep(POLL_MS)
       if (current !== s.generation) return
     }
-    s.entries.push({ role: 'assistant', content: 'AI 还在处理，稍后从历史对话里打开这个对话查看。', failed: true })
+    s.entries.push({ role: 'assistant', content: 'AI 处理中，请稍后在历史对话中查看。', failed: true })
   }
 
   const isBusy = () => s.sending || s.syncing || s.loadingConversation || s.rewinding

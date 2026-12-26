@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import { aiSettingSubgroups, changedCount, currentSection, isRatio, matchSettings, ratioName, settingIntegerError, settingSections, settingValueText } from '~/utils/settingsPages'
 
-definePageMeta({ title: '门店设置', description: '修改从选定的日期开始执行，之前的业务和已经下的单不受影响。' })
+definePageMeta({ title: '门店设置' })
 
 // 所有员工都能查看设置和系统默认做法；修改需要门店设置权限，以后端检查为准。
 type Setting = components['schemas']['Setting']
@@ -309,8 +309,6 @@ onMounted(loadSources)
 <!-- 左边一列分组目录（上面是搜索框），右边一次一组属性行；窄屏目录变成顶上一行横向滚动的分组标签。 -->
 <template>
   <div>
-    <PageDescriptionTail v-if="today">今天是营业日 {{ today }}。</PageDescriptionTail>
-
     <div class="md:grid md:grid-cols-[192px_minmax(0,720px)] md:gap-12">
       <aside class="mb-6 space-y-3 md:sticky md:top-4 md:mb-0 md:self-start">
         <UInput v-model="term" variant="ghost" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" size="sm" class="w-full" data-testid="settings-search" />
@@ -356,7 +354,7 @@ onMounted(loadSources)
 
         <section v-else-if="searching" data-testid="settings-results">
           <h2 class="sec mt-0! min-h-7">搜索结果<span class="ms-auto font-normal text-dimmed tabular-nums">{{ hits.length }} 项</span></h2>
-          <EmptyState v-if="!hits.length" :title="`没有找到和「${term.trim()}」有关的设置`" />
+          <EmptyState v-if="!hits.length" :title="`未找到与「${term.trim()}」相关的设置`" />
           <div v-else class="divide-y divide-default border-y border-default">
             <SettingRow v-for="s in hits" :key="s.key" :setting="s" :group-label="groupLabel(s.group)" :editable="can('settings.manage')" @edit="openEditor(s)" />
           </div>
@@ -368,7 +366,6 @@ onMounted(loadSources)
             <div class="flex flex-wrap items-start gap-x-6 gap-y-1 py-3 text-sm">
               <div class="min-w-0 flex-1 basis-full md:basis-0">
                 <p class="font-medium">门店名</p>
-                <p class="text-meta text-muted">显示在右上角菜单和小票上，改了立即生效</p>
               </div>
               <p class="flex-1 md:w-64 md:flex-none md:text-right">{{ storeName }}</p>
               <div v-if="can('settings.manage')" class="flex shrink-0 justify-end md:w-20">
@@ -380,7 +377,6 @@ onMounted(loadSources)
 
         <section v-else-if="section?.key === 'sources'" data-setting="customer_sources">
           <h2 class="sec mt-0! min-h-7">顾客来源</h2>
-          <p class="-mt-1 mb-2 text-meta text-muted">新建顾客时选的「从哪儿来」</p>
           <div class="divide-y divide-default border-y border-default">
             <div v-for="source in sources" :key="source.id" class="flex min-h-12 items-center gap-2 px-2 py-2 hover:bg-hover">
               <template v-if="can('settings.manage')">
@@ -406,7 +402,7 @@ onMounted(loadSources)
         <section v-else-if="section?.key === 'changes'" data-testid="settings-changes">
           <h2 class="sec mt-0! min-h-7">修改记录</h2>
           <div class="overflow-x-auto">
-            <EmptyState v-if="!changes.items.value.length" title="还没有修改过设置" />
+            <EmptyState v-if="!changes.items.value.length" title="暂无修改记录" />
             <table v-else class="data-table">
               <thead class="text-left">
                 <tr><th scope="col">时间</th><th scope="col" class="whitespace-nowrap">修改人</th><th scope="col">设置</th><th scope="col">改前</th><th scope="col">改后</th><th scope="col">生效日期</th></tr>
@@ -430,7 +426,7 @@ onMounted(loadSources)
           <section :data-setting-group="section.label">
             <h2 class="sec mt-0! min-h-7">
               {{ section.label }}
-              <span class="ms-auto font-normal text-dimmed tabular-nums" data-testid="settings-changed">{{ changedBySection[section.key] ? `改过 ${changedBySection[section.key]} 项` : '都是系统默认' }}</span>
+              <span class="ms-auto font-normal text-dimmed tabular-nums" data-testid="settings-changed">{{ changedBySection[section.key] ? `已修改 ${changedBySection[section.key]} 项` : '均为系统默认' }}</span>
             </h2>
             <div v-if="section.key === 'ai'" class="space-y-6">
               <div v-for="sub in aiPrimarySubgroups" :key="sub.key" :data-ai-subgroup="sub.key">
@@ -453,7 +449,7 @@ onMounted(loadSources)
                     :class="aiAdvancedOpen ? 'rotate-90' : ''"
                     aria-hidden="true"
                   />
-                  <span>高级参数（一般不用改）</span>
+                  <span>高级参数</span>
                   <span class="ms-auto font-normal text-dimmed tabular-nums">
                     {{ aiAdvancedSubgroup.items.length }} 项<template v-if="aiAdvancedChanged"> · 改过 {{ aiAdvancedChanged }} 项</template>
                   </span>
@@ -470,7 +466,6 @@ onMounted(loadSources)
                   <div class="flex items-start gap-6">
                     <div class="min-w-0 flex-1">
                       <p class="font-medium">各支付方式业绩比例</p>
-                      <p class="text-meta text-pretty text-muted">每种支付方式付的钱按百分之几计入业绩；次卡按单次金额的百分之几计入耗卡业绩</p>
                     </div>
                     <div v-if="can('settings.manage')" class="flex shrink-0 justify-end md:w-20">
                       <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" aria-label="修改各支付方式业绩比例" @click="openRatios">修改</UButton>
@@ -519,7 +514,7 @@ onMounted(loadSources)
     <FormModal
       :open="!!editing"
       :title="`修改${editing?.label ?? ''}`"
-      :description="editing ? `系统默认：${editingDefaultText}` : undefined"
+      :description="editing ? `${editing.hint ? `${editing.hint}。` : ''}系统默认：${editingDefaultText}` : undefined"
       :has-body="!!editing"
       submit-label="保存"
       :loading="settingSaving"
@@ -533,7 +528,7 @@ onMounted(loadSources)
           <UFormField label="关门" :error="timeError(form.close)"><TimeInput v-model="form.close" class="w-full" /></UFormField>
         </div>
         <UFormField v-else-if="editing.kind === 'choice'" label="选项"><USelect v-model="form.choice" aria-label="选项" :items="editing.options" value-key="value" label-key="label" class="w-full" /></UFormField>
-        <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label" :error="integerError" :help="editingIntegerHelp ?? (form.integer === 0 ? editing.hint : undefined)">
+        <UFormField v-else-if="editing.kind === 'integer'" :label="editing.label" :error="integerError" :help="editingIntegerHelp">
           <UInput v-model.number="form.integer" type="number" :min="editing.min" :max="editing.max" :step="1" class="w-full" />
         </UFormField>
         <UFormField v-else-if="editing.kind === 'text'" :label="editing.label"><UInput v-model="form.text" :maxlength="editing.max" :aria-label="editing.label" class="w-full" /></UFormField>
@@ -545,7 +540,7 @@ onMounted(loadSources)
       </template>
     </FormModal>
 
-    <FormModal v-model:open="ratioOpen" title="修改各支付方式业绩比例" submit-label="保存" :loading="ratioSaving" :disabled="!ratioChanges.length" @submit="saveRatios">
+    <FormModal v-model:open="ratioOpen" title="修改各支付方式业绩比例" description="按支付金额的比例计入业绩；次卡按单次金额的比例计入耗卡业绩。" submit-label="保存" :loading="ratioSaving" :disabled="!ratioChanges.length" @submit="saveRatios">
       <div class="overflow-x-auto">
         <table class="data-table w-full">
           <thead class="text-left">
@@ -566,7 +561,7 @@ onMounted(loadSources)
       </div>
       <UFormField label="生效日期"><DateInput v-model="ratioFrom" :min="today" /></UFormField>
       <template #leading>
-        <span class="text-meta text-muted" data-testid="ratio-dirty">{{ ratioError || (ratioChanges.length ? `已修改 ${ratioChanges.length} 项` : '没有修改') }}</span>
+        <span class="text-meta text-muted" data-testid="ratio-dirty">{{ ratioError || (ratioChanges.length ? `已修改 ${ratioChanges.length} 项` : '未修改') }}</span>
       </template>
     </FormModal>
   </div>

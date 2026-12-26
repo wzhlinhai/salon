@@ -6,7 +6,7 @@ defineProps<{ placeholder?: string }>()
 </script>
 
 <template>
-  <UFormField label="别名" hint="选填" description="店里平时怎么叫，回车加一个；搜索和 AI 都认">
+  <UFormField label="别名" hint="选填">
     <UInputTags
       v-model="aliases"
       :placeholder="placeholder ?? '例如：张姐'"

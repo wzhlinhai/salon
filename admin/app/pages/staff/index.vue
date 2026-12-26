@@ -91,7 +91,7 @@ const labelledId = computed(() => groups.value[0]?.rows[0]?.id)
 function shiftText(s: Staff) {
   if (!s.active || !shifts.value.has(s.id)) return ''
   const shift = shifts.value.get(s.id)
-  return shift ? `今天${shift.name}` : '未排班'
+  return shift ? `今日${shift.name}` : '未排班'
 }
 </script>
 
@@ -111,8 +111,8 @@ function shiftText(s: Staff) {
     </div>
 
     <div data-testid="staff-list" :aria-busy="loading">
-      <ListView :loading="loading" :error="loadError" :empty="!staff.length" error-title="员工名册加载失败" empty-title="还没有员工" @retry="load()">
-        <EmptyState v-if="!shown.length" :title="search.trim() ? '没有找到这位员工' : filterKey === 'active' ? '没有在职员工' : '没有停用的员工'" />
+      <ListView :loading="loading" :error="loadError" :empty="!staff.length" error-title="员工名册加载失败" empty-title="暂无员工" @retry="load()">
+        <EmptyState v-if="!shown.length" :title="search.trim() ? '未找到员工' : filterKey === 'active' ? '暂无在职员工' : '暂无停用的员工'" />
         <section v-for="group in groups" :key="group.key" class="mb-4" :data-position="group.title">
           <h2 class="mb-1 text-meta text-muted">{{ group.title }}</h2>
           <div class="row-list">

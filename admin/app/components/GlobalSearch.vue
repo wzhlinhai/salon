@@ -76,7 +76,7 @@ async function searchCustomers(query: string) {
   searching.value = false
   // 没查成（断网、出错）不算「搜不到」：不出「用这个号新建」，说一声。
   if (!data) {
-    toast.add({ title: '顾客没有查出来', description: '检查网络后再搜一次', color: 'error' })
+    toast.add({ title: '顾客查询失败', description: '请检查网络后重试', color: 'error' })
     return
   }
   customers.value = data.items
@@ -104,7 +104,7 @@ watch(open, async (value) => {
   const { data } = await api.POST('/api/ops/list_staff', { body: {} })
   if (!open.value) return
   if (!data) {
-    toast.add({ title: '员工加载失败', description: '可先搜索顾客和页面，关闭后重新打开将重新加载', color: 'warning' })
+    toast.add({ title: '员工加载失败', description: '仍可搜索顾客和页面，重新打开后再次加载', color: 'warning' })
     return
   }
   staff.value = data.staff
@@ -152,7 +152,7 @@ const createPhone = ref('')
 function customerAction(verb: string, icon: string, to: (row: Overview) => Parameters<typeof navigateTo>[0]): SearchItem {
   const [only] = customers.value
   if (only && customers.value.length === 1) return { label: `给${customerName(only)}${verb}`, icon, onSelect: () => go(to(only)) }
-  const label = `选一位顾客${verb}`
+  const label = `选择顾客${verb}`
   const items = customers.value.map(row => ({
     label: customerName(row),
     description: customerLine(row),
@@ -166,7 +166,7 @@ function customerAction(verb: string, icon: string, to: (row: Overview) => Param
     onSelect: (event) => {
       // 拦下选中：不然搜索框当成选完了，会关掉。
       event.preventDefault()
-      picking.value = { label, placeholder: `选给哪位${verb}`, items }
+      picking.value = { label, placeholder: `选择顾客${verb}`, items }
     }
   }
 }
@@ -228,7 +228,7 @@ function searchGroups(): Group[] {
     })
     const quickActions: SearchItem[] = []
     if (can('order.create')) quickActions.push(customerAction('开单', 'i-lucide-receipt-text', row => ({ path: '/cashier', query: { open: 'customer', customer: row.customer.id } })))
-    if (can('booking.manage')) quickActions.push(customerAction('约时间', 'i-lucide-clock', row => ({ path: '/bookings', query: { book: row.customer.id } })))
+    if (can('booking.manage')) quickActions.push(customerAction('新建预约', 'i-lucide-clock', row => ({ path: '/bookings', query: { book: row.customer.id } })))
     if (quickActions.length) list.push({ id: 'actions', label: '快捷操作', ignoreFilter: true, items: quickActions })
   }
   const people = said.value ? staff.value.filter(person => person.name.includes(said.value) || person.aliases.some(a => a.includes(said.value))).slice(0, 5) : []
@@ -305,10 +305,10 @@ function clearRemovedOption() {
 
 const emptyTitle = computed(() => {
   if (!picking.value && said.value && can('customer.view')) {
-    if (searching.value) return '正在查找顾客…'
-    if (!searchedFor.value) return '顾客没查出来，请检查网络后再搜'
+    if (searching.value) return '顾客查询中…'
+    if (!searchedFor.value) return '顾客查询失败，请检查网络后重试'
   }
-  return '没有匹配结果'
+  return '无匹配结果'
 })
 </script>
 
@@ -322,7 +322,7 @@ const emptyTitle = computed(() => {
     :search-delay="0"
     :loading="searching && !picking"
     title="搜索"
-    :placeholder="picking?.placeholder ?? '找顾客、员工、设置、页面，或说一句话交给 AI'"
+    :placeholder="picking?.placeholder ?? '搜索顾客、员工、设置、页面，或向 AI 发送指令'"
     :ui="{ input: '[&>input]:pe-20 [&>input]:text-ellipsis', modal: 'sm:h-auto sm:max-h-[min(70dvh,520px)]', label: 'text-meta font-normal text-muted', viewport: 'divide-y-0 pb-2', itemDescription: 'text-meta', footer: 'shrink-0', empty: 'px-3 py-1' }"
   >
     <template #empty>

@@ -226,7 +226,7 @@ test.describe('工资表全店数据 @payroll-store', () => {
     const nextMonth = Number(month.split('-')[1]) % 12 + 1
     await loginOwner(page, '/payroll')
     // 本月还没过完：不能提前锁，只写到下个月几号自动锁定（开发库用默认的 15 号）。
-    await expect(page.getByText(`${nextMonth} 月 15 日自动锁定，之后不能再改`, { exact: true })).toBeVisible()
+    await expect(page.getByText(`${nextMonth} 月 15 日自动锁定，锁定后不可修改`, { exact: true })).toBeVisible()
     await page.getByRole('button', { name: '更多操作', exact: true }).click()
     await expect(page.getByRole('menuitem', { name: '设置底薪' })).toBeVisible()
     await expect(page.getByRole('menuitem', { name: '提前锁定' })).toHaveCount(0)
@@ -249,7 +249,7 @@ test.describe('工资表全店数据 @payroll-store', () => {
 
     await payrollAction(page, '提前锁定')
     // 弹窗里的句子整数不带小数，表格里一律两位。
-    await expectTexts(dialog, `全店应发 ${total.replace(/\.00$/, '')}`, '锁定不能撤销')
+    await expectTexts(dialog, `全店应发 ${total.replace(/\.00$/, '')}`, '不可撤销')
     await cancelBtn.click()
     await expect(page.getByText('未锁定', { exact: true })).toBeVisible()
     await payrollAction(page, '提前锁定')
@@ -494,7 +494,7 @@ async function triggerLockRecheck(page: Page, dialog: Locator, lock: Locator, mu
 test('工资锁定核对：有未结补录单时说明原因，不能提前锁定', async ({ page }) => {
   const { locks } = await lockScenario(page, true)
   await expect(page.getByText('本月还有补录单未结账，结清后才能锁定工资。', { exact: true })).toBeVisible()
-  await expect(page.getByText('自动锁定，之后不能再改')).toHaveCount(0)
+  await expect(page.getByText('自动锁定，锁定后不可修改')).toHaveCount(0)
   await page.getByRole('button', { name: '更多操作', exact: true }).click()
   await expect(page.getByRole('menuitem', { name: '设置底薪', exact: true })).toBeVisible()
   await expect(page.getByRole('menuitem', { name: '提前锁定', exact: true })).toHaveCount(0)

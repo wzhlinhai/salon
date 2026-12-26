@@ -86,16 +86,16 @@ async function submitChange() {
   <UModal
     v-model:open="open"
     :title="changeOpen ? (action === 'refund' ? '登记退款' : '撤销收款') : '收款记录'"
-    :description="changeOpen ? (target ? `${channelNames[target.channel] ?? target.channel} ${yuanFixed(target.amount)}，改了不能恢复` : undefined) : '这里的退款、撤销只改收款记录，不改结账金额和业绩；退钱给顾客走撤单或售后。'"
+    :description="changeOpen ? (target ? `${channelNames[target.channel] ?? target.channel} ${yuanFixed(target.amount)}，操作后不可恢复` : undefined) : '仅更改收款记录，不影响结账金额和业绩；向顾客退款须走撤单或售后。'"
   >
     <template #body>
       <UFormField v-if="changeOpen" :label="action === 'refund' ? '退款原因' : '撤销原因'" :required="action === 'refund'">
-        <UTextarea ref="reasonInput" v-model="reason" :maxlength="200" class="w-full" :placeholder="action === 'refund' ? '例如：通道那边已原路退回' : '可不填'" />
+        <UTextarea ref="reasonInput" v-model="reason" :maxlength="200" class="w-full" :placeholder="action === 'refund' ? '例如：支付通道已原路退回' : '可不填'" />
       </UFormField>
       <div v-else class="space-y-4">
         <p class="rounded-card bg-side px-3 py-2 text-sm">{{ summary }}</p>
         <div data-testid="collections" class="box overflow-hidden p-0">
-          <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="2" error-title="收款记录没读出来" empty-class="px-3" empty-title="这张单没有现金或银联收款记录" @retry="load()">
+          <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="2" error-title="收款记录加载失败" empty-class="px-3" empty-title="本单无现金或银联收款记录" @retry="load()">
             <div v-for="c in items" :key="c.id" :data-collection="c.id" class="border-t border-default px-3 py-2 text-sm first:border-t-0">
               <p class="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span>{{ channelNames[c.channel] ?? c.channel }}</span>
@@ -115,8 +115,8 @@ async function submitChange() {
     </template>
     <template v-if="changeOpen" #footer>
       <ModalActions cancel-label="返回" @cancel="changeOpen = false">
-        <template v-if="action === 'refund' && !reason.trim()" #leading><span class="text-meta text-muted">先写退款原因</span></template>
-        <UButton color="error" :loading="changing" :disabled="action === 'refund' && !reason.trim()" :title="action === 'refund' && !reason.trim() ? '先写退款原因' : undefined" @click="submitChange">{{ action === 'refund' ? '退款' : '撤销' }}</UButton>
+        <template v-if="action === 'refund' && !reason.trim()" #leading><span class="text-meta text-muted">请填写退款原因</span></template>
+        <UButton color="error" :loading="changing" :disabled="action === 'refund' && !reason.trim()" :title="action === 'refund' && !reason.trim() ? '请填写退款原因' : undefined" @click="submitChange">{{ action === 'refund' ? '退款' : '撤销' }}</UButton>
       </ModalActions>
     </template>
   </UModal>

@@ -42,7 +42,7 @@ describe('runCostText', () => {
 describe('runUsageText', () => {
   it('写调用次数、输入（含缓存命中）、输出和花费', () => {
     expect(runUsageText({ calls: 3, input_tokens: 12000, cached_input_tokens: 8000, output_tokens: 450, estimated_cost: '0.0050' }))
-      .toBe('调了 3 次模型 · 输入 12,000 token（缓存命中 8,000） · 输出 450 token · ¥0.0050')
+      .toBe('模型调用 3 次 · 输入 12,000 token（缓存命中 8,000） · 输出 450 token · ¥0.0050')
   })
 
   it('没调过模型不写', () => {

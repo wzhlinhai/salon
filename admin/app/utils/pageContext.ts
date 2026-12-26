@@ -34,10 +34,10 @@ function pickAllowed(items: Array<QuickStarter | false>): QuickStarter[] {
 
 function defaultStarters(can: (permission: string) => boolean): QuickStarter[] {
   return pickAllowed([
-    can('order.create') && { label: '开单', icon: 'i-lucide-receipt-text', prefix: '开单：', hint: '说顾客、项目和做的人，比如「陈女士 剪发 小王做」' },
-    can('booking.manage') && { label: '预约', icon: 'i-lucide-calendar-plus', prefix: '预约：', hint: '说顾客、时间和项目，比如「陈女士 明天下午 3 点 剪发」' },
-    can('card.sell') && { label: '会员卡充值', icon: 'i-lucide-credit-card', prefix: '充值：', hint: '说顾客和金额，比如「陈女士 充 1000」' },
-    can('report.view') && { label: '今天收了多少', icon: 'i-lucide-chart-column', ask: '今天实收多少？按付款方式分开说' }
+    can('order.create') && { label: '开单', icon: 'i-lucide-receipt-text', prefix: '开单：', hint: '输入顾客、项目和服务人员，例如「陈女士 剪发 小王」' },
+    can('booking.manage') && { label: '预约', icon: 'i-lucide-calendar-plus', prefix: '预约：', hint: '输入顾客、时间和项目，例如「陈女士 明天下午 3 点 剪发」' },
+    can('card.sell') && { label: '会员卡充值', icon: 'i-lucide-credit-card', prefix: '充值：', hint: '输入顾客和金额，例如「陈女士 充 1000」' },
+    can('report.view') && { label: '今日实收', icon: 'i-lucide-chart-column', ask: '查询今日实收，按付款方式列出' }
   ])
 }
 
@@ -50,9 +50,9 @@ export function contextualStarters(
   const isCustomer = ctx?.kind === 'customer' || /^\/customers\/[^/]+$/.test(routePath)
   if (isCustomer) {
     const list = pickAllowed([
-      can('customer.view') && { label: '总结她上次配方和偏好', icon: 'i-lucide-file-text', ask: '总结这位顾客上次做的项目、配方和偏好' },
-      can('booking.manage') && { label: '帮她预约', icon: 'i-lucide-calendar-plus', prefix: '帮这位顾客预约：', hint: '说时间和项目，比如「明天下午 3 点 剪发」' },
-      can('customer.view') && { label: '查看卡余额', icon: 'i-lucide-credit-card', ask: '查看这位顾客的会员卡余额和剩余次数' }
+      can('customer.view') && { label: '上次配方与偏好', icon: 'i-lucide-file-text', ask: '总结该顾客上次的服务项目、配方和偏好' },
+      can('booking.manage') && { label: '为该顾客预约', icon: 'i-lucide-calendar-plus', prefix: '为该顾客预约：', hint: '输入时间和项目，例如「明天下午 3 点 剪发」' },
+      can('customer.view') && { label: '查看卡余额', icon: 'i-lucide-credit-card', ask: '查询该顾客的会员卡余额和剩余次数' }
     ])
     if (list.length) return list
   }
@@ -60,9 +60,9 @@ export function contextualStarters(
   const isCashier = ctx?.page === '收银台' || routePath === '/cashier'
   if (isCashier) {
     const list = pickAllowed([
-      can('order.create') && { label: '帮这张单选最优结账方式', icon: 'i-lucide-wallet', ask: '帮当前这张单看看最合适的结账方式和可用卡券' },
-      can('order.create') && { label: '开单', icon: 'i-lucide-receipt-text', prefix: '开单：', hint: '说顾客、项目和做的人，比如「陈女士 剪发 小王做」' },
-      can('report.view') && { label: '今天收了多少', icon: 'i-lucide-chart-column', ask: '今天实收多少？按付款方式分开说' }
+      can('order.create') && { label: '本单最优结账方式', icon: 'i-lucide-wallet', ask: '查询当前订单的最优结账方式和可用卡券' },
+      can('order.create') && { label: '开单', icon: 'i-lucide-receipt-text', prefix: '开单：', hint: '输入顾客、项目和服务人员，例如「陈女士 剪发 小王」' },
+      can('report.view') && { label: '今日实收', icon: 'i-lucide-chart-column', ask: '查询今日实收，按付款方式列出' }
     ])
     if (list.length) return list
   }
@@ -70,9 +70,9 @@ export function contextualStarters(
   const isBookings = ctx?.page === '预约看板' || routePath === '/bookings'
   if (isBookings) {
     const list = pickAllowed([
-      can('booking.manage') && { label: '查今天冲突和空档', icon: 'i-lucide-calendar-clock', ask: '查一下今天预约有没有撞时间，以及各发型师的空档' },
-      can('booking.manage') && { label: '预约', icon: 'i-lucide-calendar-plus', prefix: '预约：', hint: '说顾客、时间和项目，比如「陈女士 明天下午 3 点 剪发」' },
-      can('booking.manage') && { label: '今天还有几位没到', icon: 'i-lucide-clock', ask: '今天预约里还有哪几位顾客还没到店？' }
+      can('booking.manage') && { label: '今日预约冲突与空档', icon: 'i-lucide-calendar-clock', ask: '查询今日预约冲突，以及各发型师的空档' },
+      can('booking.manage') && { label: '预约', icon: 'i-lucide-calendar-plus', prefix: '预约：', hint: '输入顾客、时间和项目，例如「陈女士 明天下午 3 点 剪发」' },
+      can('booking.manage') && { label: '今日未到店预约', icon: 'i-lucide-clock', ask: '查询今日未到店的预约顾客' }
     ])
     if (list.length) return list
   }
@@ -80,8 +80,8 @@ export function contextualStarters(
   const isClosing = ctx?.page === '日结' || routePath === '/closing'
   if (isClosing) {
     const list = pickAllowed([
-      can('closing.daily') && { label: '核对今日异常单据', icon: 'i-lucide-calculator', ask: '帮我核对今天有没有异常单据、未结单或未关联团购券' },
-      can('report.view') && { label: '今天收了多少', icon: 'i-lucide-chart-column', ask: '今天实收多少？按付款方式分开说' }
+      can('closing.daily') && { label: '核对今日异常单据', icon: 'i-lucide-calculator', ask: '核对今日异常单据、未结订单和未关联团购券' },
+      can('report.view') && { label: '今日实收', icon: 'i-lucide-chart-column', ask: '查询今日实收，按付款方式列出' }
     ])
     if (list.length) return list
   }
@@ -89,8 +89,8 @@ export function contextualStarters(
   const isReports = routePath === '/reports' || routePath.startsWith('/reports/')
   if (isReports) {
     const list = pickAllowed([
-      can('report.view') && { label: '对比本周和上周营收', icon: 'i-lucide-trending-up', ask: '对比一下本周和上周的营收和客单价变化' },
-      can('report.view') && { label: '哪些项目卖得最好', icon: 'i-lucide-chart-column', ask: '最近一个月哪些服务项目做得最多、营收最高？' }
+      can('report.view') && { label: '本周与上周营收对比', icon: 'i-lucide-trending-up', ask: '对比本周与上周的营收和客单价' },
+      can('report.view') && { label: '畅销项目', icon: 'i-lucide-chart-column', ask: '查询近一个月服务次数和营收最高的项目' }
     ])
     if (list.length) return list
   }

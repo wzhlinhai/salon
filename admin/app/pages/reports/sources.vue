@@ -3,7 +3,7 @@
 // 只有人数和金额，不列顾客。未识别顾客认不出是不是新客，单独写一句有几单。合计行用接口的 totals。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '新客来源', description: '新客是第一次在本店结账的顾客；导入的老顾客不算。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '新客来源', description: '新客指首次在本店结账的顾客，不含导入顾客。', width: 'table' })
 
 type SourceReport = components['schemas']['CustomerSourceReport']
 type Row = components['schemas']['CustomerSourceReportRow']
@@ -25,12 +25,12 @@ const brief = computed(() => {
   const t = report.value?.totals
   if (!t) return []
   const { parts, say, bold } = briefWriter()
-  say('这段时间来了 ')
+  say('所选期间新客 ')
   bold(String(t.new_customers), undefined, 'new_customers')
   say(' 位新客')
   // 人数最多的来源没填时不说「最多从哪来」，免得把第二名说成第一。
   const top = ranked.value[0]?.source_name
-  if (top) say(`，最多从「${top}」来`)
+  if (top) say(`，主要来源「${top}」`)
   if (!t.new_customers) {
     say('。')
     return parts
@@ -38,9 +38,9 @@ const brief = computed(() => {
   if (t.returning) {
     say('；其中 ')
     bold(String(t.returning))
-    say(` 位后来又来了（回头率 ${percent(t.returning, t.new_customers)}）`)
-  } else say('，还没有人回头')
-  say('。新客一共花了 ')
+    say(` 位再次到店（回头率 ${percent(t.returning, t.new_customers)}）`)
+  } else say('，暂无回头客')
+  say('。新客累计消费 ')
   bold(yuan(t.revenue))
   say(`，人均 ${yuan(Number(t.revenue) / t.new_customers)}。`)
   return parts
@@ -57,7 +57,7 @@ const brief = computed(() => {
     <template v-if="report">
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
       <p v-if="report.unidentified_orders" class="text-meta text-muted" data-testid="unidentified-orders">
-        另有 {{ report.unidentified_orders }} 单是未识别顾客（档案里没有手机号），认不出是不是新客，不在上面。
+        另有 {{ report.unidentified_orders }} 单是未识别顾客（档案里无手机号），无法判定是否新客，未计入。
       </p>
 
       <section v-if="ranked.length > 1">
@@ -67,7 +67,7 @@ const brief = computed(() => {
 
       <section>
         <h2 class="sec">明细</h2>
-        <EmptyState v-if="!rows.length" title="这段时间没有新客" />
+        <EmptyState v-if="!rows.length" title="所选期间暂无新客" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="source-table">
             <thead class="border-b border-default text-sm text-muted">

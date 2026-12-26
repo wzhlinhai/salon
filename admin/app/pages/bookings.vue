@@ -185,14 +185,18 @@ const activeStaffItems = computed(() => staff.value.filter(person => person.acti
 // 页头的「约了 N 位 · N 位没到」：没取消的预约，私约占位不算。
 const dayBooked = computed(() => [...bookedCount.value.values()].reduce((sum, n) => sum + n, 0))
 const dayLate = computed(() => entries.value.filter(entry => lateMinutes(entry)).length)
+// 没约直接来的客人按单算：一张单两位员工做，网格上是两块，摘要里算一位。
+const walkInOrders = computed(() => new Set(walkIns.value.map(walk => walk.order_id)).size)
 const daySummary = computed(() => {
-  if (selfOnly.value) return dayBooked.value ? `我有 ${dayBooked.value} 个预约` : '我这天没有预约'
-  return dayBooked.value ? `${dayBooked.value} 个预约` : '没有预约'
+  const parts = [
+    dayBooked.value ? `${dayBooked.value} 个预约` : '',
+    walkInOrders.value ? `${walkInOrders.value} 位未预约到店` : ''
+  ].filter(Boolean)
+  return parts.length ? `${selfOnly.value ? '本人 ' : ''}${parts.join(' · ')}` : '暂无预约'
 })
 
 const agendaEmpty = computed(() => {
-  if (selfOnly.value) return '我这天还没有预约'
-  return agendaStaff.value ? `${agendaStaff.value.name}这天还没有预约` : '这天还没有预约'
+  return agendaStaff.value && !selfOnly.value ? `${agendaStaff.value.name}暂无预约` : '暂无预约'
 })
 
 // 清单一行点了去哪：预约开详情，到店占用去收银这张单（没有开单权限的只能看）。
@@ -295,6 +299,7 @@ function laneOf(staffID: string, key: string): Lane {
   return lanesByStaff.value.get(staffID)?.get(key) ?? { lane: 0, lanes: 1 }
 }
 
+// 名字钉在列头（h-11）下面：块的上半截滚出去了，还看得到是谁。块用 overflow-clip，hidden 会让 sticky 失效。
 // 并排时块窄，名字换行写全，不截成「欧阳…」；整列宽的照旧一行。
 function nameClass(staffID: string, key: string) {
   return laneOf(staffID, key).lanes > 1 ? 'break-all' : 'truncate'
@@ -531,7 +536,7 @@ const customerPicker = useTemplateRef('customerPicker')
 // 先找老顾客，点了「新顾客」才出姓名、手机号两格：一上来就给空格，容易给老顾客再建一份档案。
 const newCustomer = ref(false)
 // 找了人却没选定时不让约：搜索框里的名字不会跟着预约存下来。
-const customerBlocked = computed(() => !selectedCustomer.value && !newCustomer.value && customerPicker.value?.query.trim() ? '先选一位顾客，或点「新顾客」' : '')
+const customerBlocked = computed(() => !selectedCustomer.value && !newCustomer.value && customerPicker.value?.query.trim() ? '请选择顾客或新建顾客' : '')
 // 从「新建预约」按钮来的叫「新建预约」，点时间格选「代约」来的叫「代约」。
 const bookingTitle = ref('代约')
 
@@ -573,7 +578,7 @@ function openBooking(staffID: string, time: string, title = '代约') {
 function newBooking() {
   const first = activeStaffItems.value[0]
   if (!first) {
-    toast.add({ title: '还没有在职的发型师', description: '先到「员工」页添加员工，再来约', color: 'warning' })
+    toast.add({ title: '暂无在职发型师', description: '请在「员工」页添加员工', color: 'warning' })
     return
   }
   let minutes = openMinutes.value
@@ -586,8 +591,8 @@ function newBooking() {
   openBooking(first.value, clockText(minutes), '新建预约')
 }
 
-// 这天一个有效预约都没有时，网格上浮一句提示，告诉人从哪儿开始。
-const dayEmpty = computed(() => !loading.value && !entries.value.some(entry => entry.status !== 'cancelled'))
+// 这天既没有有效预约、也没有直接到店的客人时，网格上浮一句提示，告诉人从哪儿开始。
+const dayEmpty = computed(() => !loading.value && !walkIns.value.length && !entries.value.some(entry => entry.status !== 'cancelled'))
 
 const itemChecked = (itemID: string) => booking.item_ids.includes(itemID)
 const toggleItem = (itemID: string, value: boolean | 'indeterminate') => {
@@ -633,7 +638,7 @@ async function saveBooking() {
     if (booking.customer_name.trim()) body.customer_name = booking.customer_name.trim()
     if (booking.customer_phone.trim()) body.customer_phone = booking.customer_phone.trim()
   }
-  await submitBookingAction(bookingEditor, () => api.POST('/api/ops/create_appointment', { body }), '已约好，到店时间前会出现在首页「接下来」')
+  await submitBookingAction(bookingEditor, () => api.POST('/api/ops/create_appointment', { body }), '预约已创建')
 }
 
 const blockEditor = useModalForm()
@@ -665,7 +670,7 @@ async function saveBlock() {
     ends_at: storeInstant(blockDay.value, blockForm.end_time)
   }
   if (blockForm.note.trim()) body.note = blockForm.note.trim()
-  await submitBookingAction(blockEditor, () => api.POST('/api/ops/create_block', { body }), '已占上这段时间，别人约不进来')
+  await submitBookingAction(blockEditor, () => api.POST('/api/ops/create_block', { body }), '时段已占用')
 }
 
 const detailEditor = useModalForm()
@@ -884,7 +889,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       </div>
     </div>
 
-    <div v-if="phone && !selfOnly && staffColumns.length > 1" class="people -mx-4 flex shrink-0 gap-1 overflow-x-auto px-4" role="group" aria-label="只看谁" data-testid="booking-people">
+    <div v-if="phone && !selfOnly && staffColumns.length > 1" class="people -mx-4 flex shrink-0 gap-1 overflow-x-auto px-4" role="group" aria-label="筛选员工" data-testid="booking-people">
       <button
         v-for="person in [{ id: '', name: '全店' }, ...staffColumns]"
         :key="person.id"
@@ -903,13 +908,13 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
     <ListSkeleton v-else-if="!businessDate" :rows="8" />
     <template v-else-if="businessDate && phone">
       <ListSkeleton v-if="!appointments" :rows="5" />
-      <EmptyState v-else-if="!staffColumns.length" title="还没有在职员工" />
+      <EmptyState v-else-if="!staffColumns.length" title="暂无在职员工" />
       <template v-else>
         <!-- empty-state-exempt: 下面还有空档可以点，这里只说一句这天没人约 -->
         <p v-if="!agenda.some(row => row.kind === 'entry')" class="text-sm text-muted" data-testid="booking-day-empty">{{ agendaEmpty }}</p>
         <ol v-if="agenda.length" class="border-t border-default" role="list" data-testid="booking-agenda">
           <li v-for="row in agenda" :key="row.key" class="border-b border-default">
-            <button v-if="row.kind === 'gap'" type="button" class="flex min-h-11 w-full items-center gap-3 text-left text-sm text-muted" :data-gap="clockText(row.start)" :aria-label="`${agendaStaff!.name} ${clockText(row.start)} 到 ${clockText(row.end)} 空着，新增`" @click="chooseSlot(agendaStaff!.id, clockText(row.start))">
+            <button v-if="row.kind === 'gap'" type="button" class="flex min-h-11 w-full items-center gap-3 text-left text-sm text-muted" :data-gap="clockText(row.start)" :aria-label="`${agendaStaff!.name} ${clockText(row.start)} 到 ${clockText(row.end)} 空闲，新增`" @click="chooseSlot(agendaStaff!.id, clockText(row.start))">
               <span class="w-12 shrink-0 tabular-nums">{{ clockText(row.start) }}</span>
               <span class="flex-1">空到 {{ clockText(row.end) }}</span>
               <UIcon name="i-lucide-plus" class="size-5 shrink-0" aria-hidden="true" />
@@ -940,7 +945,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <div v-if="dayEmpty" class="pointer-events-none sticky top-16 left-0 z-40 flex h-0 justify-center">
         <!-- empty-state-exempt: 浮在空排班格子上的一张小纸条，格子本身还要能点 -->
         <p class="h-fit rounded-md bg-white px-3 py-2 text-meta text-muted shadow-paper" data-testid="booking-day-empty">
-          {{ selfOnly ? '我这天还没有预约。点空白时段，或点「新建预约」' : '这天还没有预约。点空白时段，或右上角「新建预约」' }}
+          暂无预约
         </p>
       </div>
       <div class="flex min-w-max">
@@ -985,7 +990,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               v-for="entry in visibleEntries(person.id)"
               :key="entry.id"
               type="button"
-              class="grid-cell absolute z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
+              class="grid-cell absolute z-10 flex flex-col justify-start overflow-clip rounded-md px-2 py-1 text-left text-xs text-ink"
               :title="`${storeTime(entry.starts_at)}–${storeTime(entry.ends_at)}`"
               :class="entryClass(entry)"
               :style="{ ...entryStyle(entry, person.id, entry.id), '--kind': kindColor(entry.items.map(item => item.item_id)) }"
@@ -994,7 +999,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               :data-entry-kind="entry.kind"
               @click.stop="openDetail(entry.id)"
             >
-              <span class="block text-sm font-medium" :class="nameClass(person.id, entry.id)">{{ entryTitle(entry) }}</span>
+              <span class="sticky top-12 block text-sm font-medium" :class="nameClass(person.id, entry.id)">{{ entryTitle(entry) }}</span>
               <span v-if="entryLine(entry)" class="block truncate" :class="entry.status === 'no_show' ? 'text-ink-red' : serving(entry) ? '' : 'text-muted'">{{ entryLine(entry) }}</span>
               <span class="sr-only">{{ storeTime(entry.starts_at) }}–{{ storeTime(entry.ends_at) }} · {{ statusLabels[entry.status] }}</span>
             </button>
@@ -1003,18 +1008,18 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               v-for="walk in visibleWalkIns(person.id)"
               :key="walkInKey(walk)"
               :to="can('order.create') ? `/cashier?order=${walk.order_id}` : undefined"
-              class="entry entry-serving absolute z-10 flex flex-col justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs text-ink"
+              class="entry entry-serving absolute z-10 flex flex-col justify-start overflow-clip rounded-md px-2 py-1 text-left text-xs text-ink"
               :title="`${storeTime(walk.starts_at)}–${storeTime(walk.ends_at)}`"
               :style="{ ...entryStyle(walk, person.id, walkInKey(walk)), '--kind': walkInColor(walk) }"
               :data-walkin="walk.order_id"
             >
-              <span class="block text-sm font-medium" :class="nameClass(person.id, walkInKey(walk))">{{ walkInTitle(walk) }}</span>
+              <span class="sticky top-12 block text-sm font-medium" :class="nameClass(person.id, walkInKey(walk))">{{ walkInTitle(walk) }}</span>
               <span class="block truncate">到店 · 服务中</span>
               <span class="sr-only">{{ storeTime(walk.starts_at) }}–{{ storeTime(walk.ends_at) }}</span>
             </component>
           </div>
         </div>
-        <EmptyState v-if="!staffColumns.length" class="px-6" title="还没有在职员工" />
+        <EmptyState v-if="!staffColumns.length" class="px-6" title="暂无在职员工" />
       </div>
     </div>
 
@@ -1024,8 +1029,8 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <div class="-my-2 space-y-2">
           <button
             v-for="choice in [
-              { label: '代约', hint: '替顾客约这个时段，到店后开单', icon: 'i-lucide-calendar-plus', kind: 'booking' as const },
-              { label: '私约占位', hint: '员工自己约的客或私事，先占住时段', icon: 'i-lucide-lock', kind: 'block' as const }
+              { label: '代约', hint: '为顾客预约该时段', icon: 'i-lucide-calendar-plus', kind: 'booking' as const },
+              { label: '私约占位', hint: '员工自约顾客或私人事务占用时段', icon: 'i-lucide-lock', kind: 'block' as const }
             ]"
             :key="choice.label"
             type="button"
@@ -1054,17 +1059,17 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <UFormField label="项目">
         <div v-if="bookableItems.length" class="space-y-2">
           <UInput v-if="bookableItems.length > COMMON_ITEMS" v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
-          <EmptyState v-if="itemQuery.trim() && !itemMatches.length" title="没有这个项目" />
+          <EmptyState v-if="itemQuery.trim() && !itemMatches.length" title="未找到该项目" />
           <div class="-mx-3 space-y-0.5">
             <ItemOption v-for="item in shownItems" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
           </div>
         </div>
-        <EmptyState v-else title="没有可预约的服务项目" />
+        <EmptyState v-else title="暂无可预约的服务项目" />
       </UFormField>
       <UFormField label="顾客">
         <div v-if="selectedCustomer" class="flex items-center gap-3 rounded-card bg-side px-3 py-2">
           <p class="min-w-0 flex-1 truncate text-sm"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums"> · {{ selectedCustomer.phone }}</span></p>
-          <UButton color="neutral" variant="ghost" icon="i-lucide-repeat" size="sm" class="text-muted hover:text-default" @click="selectedCustomer = null">换一位</UButton>
+          <UButton color="neutral" variant="ghost" icon="i-lucide-repeat" size="sm" class="text-muted hover:text-default" @click="selectedCustomer = null">更换</UButton>
         </div>
         <CustomerPicker v-else-if="!newCustomer" ref="customerPicker" mode="list" @picked="pickCustomer" @create="startNewCustomer" />
         <div v-else class="space-y-2">
@@ -1072,7 +1077,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
             <UInput v-model="booking.customer_name" autofocus aria-label="姓名" placeholder="新顾客姓名" class="w-full" />
             <UInput v-model="booking.customer_phone" aria-label="手机号" placeholder="新顾客手机号" inputmode="tel" class="w-full" />
           </div>
-          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-search" @click="findCustomer">找老顾客</UButton>
+          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-search" @click="findCustomer">搜索已有顾客</UButton>
         </div>
       </UFormField>
       <UFormField label="备注"><UInput v-model="booking.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
@@ -1122,8 +1127,8 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
             <template v-if="detail.order_id">
               <dt>收银单</dt>
               <dd>
-                <NuxtLink v-if="can('order.create') && detail.order?.status === 'open'" :to="`/cashier?order=${detail.order.id}`" class="tap-area inline-flex items-center underline" data-testid="booking-order-link">在做，去收银</NuxtLink>
-                <template v-else-if="detail.order">{{ detail.order.status === 'open' ? '在做' : linkedOrderText(detail) }}</template>
+                <NuxtLink v-if="can('order.create') && detail.order?.status === 'open'" :to="`/cashier?order=${detail.order.id}`" class="tap-area inline-flex items-center underline" data-testid="booking-order-link">服务中，前往收银</NuxtLink>
+                <template v-else-if="detail.order">{{ detail.order.status === 'open' ? '服务中' : linkedOrderText(detail) }}</template>
                 <template v-else>已关联收银单</template>
               </dd>
             </template>
@@ -1183,7 +1188,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       cancel-label="返回"
       submit-label="取消预约"
       submit-color="error"
-      :blocked="cancelDisabled ? '选了「其他」要写一句说明' : ''"
+      :blocked="cancelDisabled ? '选择「其他」时须填写说明' : ''"
       :loading="cancelSaving"
       @submit="saveCancel"
     >
@@ -1203,7 +1208,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
     >
       <div class="space-y-2" data-testid="complete-orders">
         <p class="text-sm text-muted">关联当日订单（选填）</p>
-        <ListView :loading="completeLoading" :error="completeOrdersFailed" :empty="!completeOrders.length" :rows="2" error-title="当日订单加载失败" empty-title="这位顾客这天还没有结账的单，可以先直接完成。" @retry="detail && loadCompleteOrders(detail)">
+        <ListView :loading="completeLoading" :error="completeOrdersFailed" :empty="!completeOrders.length" :rows="2" error-title="当日订单加载失败" empty-title="该顾客当日无已结账订单，可直接完成。" @retry="detail && loadCompleteOrders(detail)">
           <!-- 至多选一张、再点一下取消：用切换按钮（aria-pressed），不用不能取消的单选。 -->
           <div role="group" aria-label="关联的单" class="-mx-2">
             <button

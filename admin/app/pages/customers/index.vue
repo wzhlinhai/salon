@@ -59,7 +59,7 @@ const tiles = computed(() => {
   const s = segments.value
   return [
     { key: 'all' as const, label: '全部', count: s?.all.count, hint: s ? `本月有结账记录 ${s.all.visited_this_month} 位` : '' },
-    { key: 'today' as const, label: '今天要来', count: s?.today.count, hint: s?.today.count ? `${s.today.arrived} 位已开单` : '' },
+    { key: 'today' as const, label: '今日预约', count: s?.today.count, hint: s?.today.count ? `${s.today.arrived} 位已开单` : '' },
     { key: 'due' as const, label: '待回访', count: s?.due.count, hint: s?.due.count ? `${s.due.with_balance} 位有储值余额` : '' },
     { key: 'balance' as const, label: '有储值余额', count: s?.balance.count, hint: s?.balance.count ? `合计 ${yuanFixed(s.balance.stored_total)}` : '' },
     { key: 'new' as const, label: '30 天新客', count: s?.new.count, hint: s?.new.count ? `${s.new.single_visit} 位仅结 1 单` : '' },
@@ -72,12 +72,12 @@ const activeHint = computed(() => query.value.trim() ? '' : tiles.value.find(t =
 const totalLine = computed(() => [query.value.trim() || responsible.value !== NONE ? `${total.value} 位` : '', activeHint.value].filter(Boolean).join(' · '))
 
 const emptyTexts: Record<SegmentKey, { title: string, hint: string }> = {
-  all: { title: '还没有顾客', hint: '顾客第一次到店开单时会自动建档，也可以点「新建顾客」' },
-  today: { title: '今天没有预约的顾客', hint: '' },
-  due: { title: '没有待回访的顾客', hint: '按每位顾客的平均消费间隔算，过了间隔还没约的会出现在这里' },
-  balance: { title: '没有储值余额的顾客', hint: '' },
-  new: { title: '最近 30 天没有新客', hint: '' },
-  sleeping: { title: '没有沉睡顾客', hint: '上次结账超过 90 天的顾客会出现在这里' }
+  all: { title: '暂无顾客', hint: '首次到店开单时自动建档' },
+  today: { title: '今日无预约顾客', hint: '' },
+  due: { title: '暂无待回访顾客', hint: '按顾客平均消费间隔计算，超期且无预约的列入' },
+  balance: { title: '暂无储值余额的顾客', hint: '' },
+  new: { title: '近 30 天无新客', hint: '' },
+  sleeping: { title: '暂无沉睡顾客', hint: '上次结账超过 90 天的顾客' }
 }
 
 // 读失败原地给「重试」，别写成「还没有顾客」让人以为名册空了。
@@ -463,7 +463,7 @@ async function handover() {
       </section>
       <LoadError v-if="loadError && !loading" title="顾客名册加载失败" :hint="loadError" @retry="load()" />
       <template v-else-if="!items.length && !loading">
-        <EmptyState v-if="query || responsible !== NONE" title="没有找到顾客">
+        <EmptyState v-if="query || responsible !== NONE" title="未找到顾客">
           <UButton color="neutral" variant="ghost" icon="i-lucide-filter-x" class="-ms-3" @click="clearFilters">清除筛选</UButton>
         </EmptyState>
         <EmptyState v-else v-bind="emptyTexts[segment]" />
@@ -480,7 +480,7 @@ async function handover() {
     <span class="sr-only" aria-live="polite" aria-atomic="true">{{ selected.length ? `已选 ${selected.length} 位顾客` : '' }}</span>
     <div v-if="can('customer.assign') && inSelectionMode" class="pointer-events-none fixed inset-x-0 bottom-20 sm:bottom-24 z-40 flex justify-center">
       <div class="pointer-events-auto flex items-center gap-1 rounded-card bg-inverted p-2 ps-4 text-sm text-white shadow-lift" role="toolbar" aria-label="批量操作" data-testid="bulk-bar">
-        <span class="me-2 tabular-nums">选了 {{ selected.length }} 位</span>
+        <span class="me-2 tabular-nums">已选 {{ selected.length }} 位</span>
         <button type="button" class="min-h-8 rounded-md bg-white/10 px-3 hover:bg-white/20 disabled:cursor-not-allowed disabled:opacity-50" :disabled="!selected.length" @click="openAssign">更换负责人</button>
         <button type="button" class="grid min-h-8 min-w-8 place-items-center rounded-md text-white/70 hover:bg-white/10 hover:text-white" aria-label="取消选择" @click="clearSelection">
           <UIcon name="i-lucide-x" class="size-4" aria-hidden="true" />
@@ -497,7 +497,7 @@ async function handover() {
       v-if="can('customer.assign')"
       v-model:open="handoverOpen"
       title="负责人交接"
-      description="确认后，将交出员工负责的全部顾客移交给接手员工。"
+      description="原负责人名下全部顾客移交给新负责人。"
       submit-label="交接"
       :loading="handingOver"
       :blocked="!fromStaff || !toStaff ? '请选择原负责人和新负责人' : fromStaff === toStaff ? '原负责人和新负责人不能相同' : ''"

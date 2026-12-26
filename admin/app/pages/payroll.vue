@@ -61,27 +61,27 @@ const brief = computed(() => {
   const p = payroll.value
   if (!p || !p.lines.length) return []
   const { parts, say, bold } = briefWriter()
-  say(`${p.lines.length} 个人一共 `)
+  say(`${p.lines.length} 人合计 `)
   bold(yuan(p.totals.total))
   const before = previous.value
   if (before?.lines.length) {
     const diff = (cents(p.totals.total) - cents(before.totals.total)) / 100
     if (diff) {
-      say(`，比 ${Number(before.month.slice(5))} 月${diff > 0 ? '多' : '少'} `)
+      say(`，较 ${Number(before.month.slice(5))} 月${diff > 0 ? '增加' : '减少'} `)
       bold(yuan(Math.abs(diff)))
       const last = new Map(before.lines.map(l => [l.staff.id, cents(l.total)]))
       const mover = p.lines.map(l => ({ name: l.staff.name, change: (cents(l.total) - (last.get(l.staff.id) ?? 0)) / 100 }))
         .sort((x, y) => Math.abs(y.change) - Math.abs(x.change))[0]
-      if (mover && Math.sign(mover.change) === Math.sign(diff) && Math.abs(mover.change) >= Math.abs(diff) / 2) say(`，主要是${mover.name}${mover.change > 0 ? '多了' : '少了'} ${yuan(Math.abs(mover.change))}`)
-    } else say(`，和 ${Number(before.month.slice(5))} 月一样`)
+      if (mover && Math.sign(mover.change) === Math.sign(diff) && Math.abs(mover.change) >= Math.abs(diff) / 2) say(`，主要是${mover.name}${mover.change > 0 ? '增加' : '减少'} ${yuan(Math.abs(mover.change))}`)
+    } else say(`，与 ${Number(before.month.slice(5))} 月持平`)
   }
   say('。')
   const missing = p.lines.filter(l => attendance.value.has(l.staff.id))
   if (missing.length) {
     bold(missing.map(l => `${l.staff.name}缺卡 ${attendance.value.get(l.staff.id)} 次`).join('，'))
-    say(p.locked ? '。' : '，锁定前看一下。')
+    say(p.locked ? '。' : '，请在锁定前核对。')
   }
-  if (p.locked) say(`已锁定（${lockedText.value}），之后有错只能在以后的月份用加减项更正。`)
+  if (p.locked) say(`已锁定（${lockedText.value}），之后如需更正，在后续月份用加减项处理。`)
   return parts
 })
 
@@ -296,15 +296,15 @@ onBeforeUnmount(() => {
       </template>
       <template v-else-if="payroll">
         <span>未锁定</span>
-        <span v-if="loading && status?.lockable" role="status">正在更新工资表，更新后才能提前锁定。</span>
+        <span v-if="loading && status?.lockable" role="status">正在更新工资表，更新后可提前锁定。</span>
         <span v-if="status?.has_open_backfill" role="status" class="text-ink-yellow">本月还有补录单未结账，结清后才能锁定工资。</span>
-        <span v-else-if="payroll.auto_lock_date"><strong class="font-medium text-default">{{ dayLabel(payroll.auto_lock_date) }}</strong>自动锁定，之后不能再改</span>
+        <span v-else-if="payroll.auto_lock_date"><strong class="font-medium text-default">{{ dayLabel(payroll.auto_lock_date) }}</strong>自动锁定，锁定后不可修改</span>
       </template>
     </div>
 
     <section data-testid="payroll-table" :aria-busy="loading">
-      <h2 class="sec">明细<span class="font-normal text-dimmed">点一行看每笔提成从哪来</span></h2>
-      <ListView :loading="loading || (!loadError && (!monthsRead || (!!month && !payroll)))" :error="loadError" :empty="!payroll || !payroll.lines.length" :error-title="month ? `${monthLabel(month)}的工资表加载失败` : '工资表加载失败'" :empty-title="payroll ? '本月还没有员工工资' : '还没有工资表'" @retry="month ? reload() : reloadMonths()">
+      <h2 class="sec">明细</h2>
+      <ListView :loading="loading || (!loadError && (!monthsRead || (!!month && !payroll)))" :error="loadError" :empty="!payroll || !payroll.lines.length" :error-title="month ? `${monthLabel(month)}的工资表加载失败` : '工资表加载失败'" :empty-title="payroll ? '本月暂无员工工资' : '暂无工资表'" @retry="month ? reload() : reloadMonths()">
         <div v-if="payroll" class="overflow-x-auto">
           <table class="w-full text-sm">
             <thead>
@@ -363,10 +363,10 @@ onBeforeUnmount(() => {
       <UFormField v-if="kind === 'adjustment'" label="备注"><UTextarea v-model="form.note" :maxlength="100" class="w-full" /></UFormField>
     </FormModal>
     <FormModal v-if="lockPreview" v-model:open="lockOpen" :title="`提前锁定 ${monthLabel(lockPreview.month)}`" body-class="" submit-label="锁定" submit-color="error" :disabled="!lockReady" :loading="lockSaving" @submit="lock">
-      <p>不提前锁也会在设定的日子自动锁定。锁定后本月的提成和工资表不再变化，也不能再设置底薪或增删加减项。锁定不能撤销，之后发现错误只能在以后的月份用加减项更正。</p>
+      <p>锁定后本月提成、底薪和加减项不可修改，且不可撤销；如需更正，在后续月份用加减项处理。</p>
       <p class="mt-3">全店应发 {{ yuan(lockPreview.totals.total) }}</p>
       <!-- 还有人缺卡时锁前再提一次：锁上以后考勤不再改得进这个月的工资。 -->
-      <p v-if="lockMissing.length" class="mt-2 text-ink-red" data-testid="lock-missing">还有 {{ lockMissing.length }} 人缺卡没处理：{{ lockMissing.join('，') }}。锁定后再补卡也改不了这个月的工资。</p>
+      <p v-if="lockMissing.length" class="mt-2 text-ink-red" data-testid="lock-missing">还有 {{ lockMissing.length }} 人缺卡未处理：{{ lockMissing.join('，') }}。锁定后补卡不影响本月工资。</p>
     </FormModal>
   </div>
 </template>

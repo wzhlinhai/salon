@@ -163,11 +163,11 @@ const transferTargets = computed(() => cardCards.value.filter(c => c.status === 
 const balanceBlocked = computed(() => {
   if (balanceLoading.value) return '卡类型和员工加载中'
   if (balanceMode.value === 'upgrade') {
-    if (!balanceTo.value) return '先选目标卡类型'
+    if (!balanceTo.value) return '请选择目标卡类型'
     if (hasDifference.value && !balanceSales.value.length) return '选业绩归属人'
     return ''
   }
-  if (!balanceTo.value) return '先选目标卡'
+  if (!balanceTo.value) return '请选择目标卡'
   if (!hasDifference.value) return '请填写转出的本金或赠送金'
   if (!balanceReason.value.trim()) return '请填写原因'
   return ''
@@ -263,11 +263,11 @@ async function saveRefund() {
 // 明细一次只看一种：从右侧滑出，标题写哪张卡的哪种记录。
 interface LedgerRow { id: string, head: string, at: string, changes?: { label: string, text: string }[], meta: string }
 const LEDGER_META: Record<LedgerKind, { title: string, testid: string, entryTestid: string, empty: string }> = {
-  upgrades: { title: '升级记录', testid: 'card-upgrades', entryTestid: 'card-upgrade-entry', empty: '还没有升级记录' },
-  points: { title: '积分流水', testid: 'card-points', entryTestid: 'card-points-entry', empty: '还没有积分流水' },
-  counts: { title: '次数流水', testid: 'card-counts', entryTestid: 'card-count-entry', empty: '还没有次数流水' },
-  adjustments: { title: '调整记录', testid: 'card-adjustments', entryTestid: 'card-adjustment-entry', empty: '还没有调整记录' },
-  ledger: { title: '流水', testid: 'card-ledger', entryTestid: 'card-ledger-entry', empty: '还没有流水' }
+  upgrades: { title: '升级记录', testid: 'card-upgrades', entryTestid: 'card-upgrade-entry', empty: '暂无升级记录' },
+  points: { title: '积分流水', testid: 'card-points', entryTestid: 'card-points-entry', empty: '暂无积分流水' },
+  counts: { title: '次数流水', testid: 'card-counts', entryTestid: 'card-count-entry', empty: '暂无次数流水' },
+  adjustments: { title: '调整记录', testid: 'card-adjustments', entryTestid: 'card-adjustment-entry', empty: '暂无调整记录' },
+  ledger: { title: '流水', testid: 'card-ledger', entryTestid: 'card-ledger-entry', empty: '暂无流水' }
 }
 const ledgerTitle = computed(() => {
   const name = cardCards.value.find(card => card.id === ledgerCard.value)?.card_type_name ?? '卡'
@@ -405,7 +405,7 @@ onMounted(cardLoad)
       <UButton v-if="can('card.sell')" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" class="ms-auto -me-2" @click="cardEdit(null)">开卡</UButton>
     </div>
     <ListSkeleton v-if="cardLoading && !cardCards.length" :rows="2" />
-    <EmptyState v-else-if="!cardCards.length" title="还没有卡" />
+    <EmptyState v-else-if="!cardCards.length" title="暂无卡" />
     <div class="space-y-3">
       <div
         v-for="card in cardCards"

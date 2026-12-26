@@ -4,7 +4,7 @@
 // 要看顾客（customer.view）才列得出是谁的卡；可以只看一种卡、只看 30 天或 90 天内到期的（已过期的也在里面）。点一行进顾客档案。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '卡结余和到期', description: '截至今天有余额或次数的卡，按到期日排序；价值按购买的次数和本金算，赠送的不算。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '卡结余和到期', description: '统计截至今日有余额或剩余次数的卡；价值按本金和购买次数计算，不含赠送。', width: 'table' })
 
 type Report = components['schemas']['CardBalanceReport']
 type Row = components['schemas']['CardBalanceRow']
@@ -59,12 +59,12 @@ const brief = computed(() => {
   const what = kind.value === 'all' ? '卡' : kindLabels[kind.value]
   const when = within.value === 'all' ? '' : `${within.value} 天内到期（含已过期）的`
   if (!t.cards) {
-    say(`现在没有${when}还剩余额或次数的${what}。`)
+    say(`当前无${when}有余额或剩余次数的${what}。`)
     return parts
   }
-  say(`现在${when}还剩余额或次数的${what}有 `)
+  say(`当前${when}有余额或剩余次数的${what}有 `)
   bold(`${t.cards} 张`, undefined, 'cards')
-  say('，一共值 ')
+  say('，总值 ')
   bold(yuan(t.remaining_value), undefined, 'remaining_value')
   const bits = []
   if (t.remaining_counts) bits.push(`剩 ${t.remaining_counts} 次`)
@@ -73,11 +73,11 @@ const brief = computed(() => {
   if (bits.length) say(`（${bits.join('，')}）`)
   say('。')
   if (t.expiring_in_30_days) {
-    say(`接下来 ${SOON} 天要到期的有 `)
+    say(`${SOON} 天内到期 `)
     bold(`${t.expiring_in_30_days} 张`, 'down')
-    say('，可以提醒顾客来用。')
+    say('。')
   }
-  if (report.value?.truncated) say(`下面只列到期最近的 ${report.value.rows.length} 张。`)
+  if (report.value?.truncated) say(`仅列到期最近的 ${report.value.rows.length} 张。`)
   return parts
 })
 
@@ -126,7 +126,7 @@ function moneyText(row: Row) {
       <ViewTabs v-model="kind" :items="kinds" label="卡种" testid="balance-kind" />
     </div>
 
-    <EmptyState v-if="!canCustomers" title="要能看顾客才能列出是谁的卡" hint="请店长在角色里加上「看顾客」" />
+    <EmptyState v-if="!canCustomers" title="无查看顾客权限，无法列出持卡人" hint="请联系店长在角色中授予「看顾客」" />
     <LoadError v-else-if="failed && !report" title="报表加载失败" @retry="load" />
     <ListSkeleton v-else-if="!report" />
 
@@ -134,7 +134,7 @@ function moneyText(row: Row) {
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="report.rows.length" data-testid="balance-list" :class="loading && 'opacity-60'">
-        <h2 class="sec">有余额或次数的卡 <span class="font-normal text-dimmed">按到期日排序</span></h2>
+        <h2 class="sec">有余额或次数的卡</h2>
         <div class="row-list">
           <NuxtLink
             v-for="row in report.rows"

@@ -196,9 +196,9 @@ const brief = computed(() => {
   if (!f) return []
   const { parts, say, bold } = briefWriter()
   if (emptyDayDraft.value) {
-    say('这天没有营业，实点或备注还没保存。请保存日结，或把实点改回 0 并清空备注。')
+    say('当日无营业，实点或备注未保存。请保存日结，或将实点改为 0 并清空备注。')
   } else if (!business.value && !saved.value && !f.checkout_count && !systemTotal.value) {
-    say('这天没有营业，不用日结。')
+    say('当日无营业，无需日结。')
   } else {
     say(`当日现场收款 ${yuan(systemTotal.value)}，结账 ${f.checkout_count} 单${f.void_count ? `，撤单 ${f.void_count} 单` : ''}。`)
     const off = onSite.value.filter(l => (difference(l) ?? 0) !== 0)
@@ -207,14 +207,14 @@ const brief = computed(() => {
     off.forEach((l, i) => {
       const d = difference(l)!
       say(`${i ? '；' : ''}${label(l)}应有 ${yuan(l.amount)}，${l.method === 'cash' ? '实点' : '实际到账'} ${yuan(filled(l.method)!)}，`)
-      bold(`${d > 0 ? '多了' : '少了'} ${yuan(Math.abs(d))}`, 'down')
+      bold(`${d > 0 ? '长款' : '短款'} ${yuan(Math.abs(d))}`, 'down')
     })
     if (matched.length) say(`${off.length ? '；' : ''}${matched.map(label).join('和')}与系统一致`)
     if (blank.length) say(`${off.length || matched.length ? '；' : ''}${blank.map(label).join('、')}未填写`)
     if (off.length || matched.length || blank.length) say('。')
   }
-  if (sealed.value) say('已封账，不能再改价、撤单、补录。')
-  else if (saved.value && changed.value) say('日结之后账有变动或改了数，记得重新日结。')
+  if (sealed.value) say('已封账，不可改价、撤单、补录。')
+  else if (saved.value && changed.value) say('日结后账目有变动，须重新日结。')
   return parts
 })
 
@@ -258,7 +258,7 @@ function validateActuals() {
   for (const line of onSite.value) {
     const method = line.method as Method
     if (filled(method) === null) {
-      actualErrors[method] = actual[method].trim() ? '金额格式不正确' : '请填写实点金额，没有请填 0'
+      actualErrors[method] = actual[method].trim() ? '金额格式不正确' : '请填写实点金额，无则填 0'
       if (!firstInvalid) firstInvalid = method
     }
   }
@@ -408,8 +408,8 @@ function saveUnseal() {
 
     <LoadError
       v-if="failed"
-      :title="knownVersion ? `第 ${knownVersion} 版日结已保存，账目暂时没读全` : '当日账目加载失败'"
-      :hint="knownVersion ? '请重试，不用重复保存。' : undefined"
+      :title="knownVersion ? `第 ${knownVersion} 版日结已保存，账目加载不完整` : '当日账目加载失败'"
+      :hint="knownVersion ? '请重试加载，无需重复保存。' : undefined"
       @retry="retry"
     />
     <ListSkeleton v-else-if="!figures" :rows="5" />
@@ -418,15 +418,15 @@ function saveUnseal() {
       <ReportBrief :parts="brief" data-testid="close-brief" />
 
       <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted">
-        <span data-testid="sealed-through">{{ sealedThrough ? `已封账到 ${sealedThrough}` : '还没有封账' }}</span>
+        <span data-testid="sealed-through">{{ sealedThrough ? `已封账至 ${sealedThrough}` : '未封账' }}</span>
         <span v-if="autoSealNote" data-testid="auto-seal" :class="autoSealNote.blocked ? 'text-ink-yellow' : ''">{{ autoSealNote.text }}</span>
         <!-- 默认落在昨天：今天还没营业完，后端也只收昨天及以前；不说一句，收银员会以为今天已经结过了。 -->
-        <span v-if="date === yesterday" data-testid="today-later">今天（{{ shortDate(today) }}）的账，营业日结束后再来日结</span>
-        <button v-if="sealedThrough && sealedThrough !== date && can('closing.unseal')" type="button" class="inline-flex items-center hover:underline" :disabled="busy" @click="go(sealedThrough)">去 {{ sealedThrough.slice(5) }} 撤销封账<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></button>
+        <span v-if="date === yesterday" data-testid="today-later">今天（{{ shortDate(today) }}）营业日结束后可日结</span>
+        <button v-if="sealedThrough && sealedThrough !== date && can('closing.unseal')" type="button" class="inline-flex items-center hover:underline" :disabled="busy" @click="go(sealedThrough)">前往 {{ sealedThrough.slice(5) }} 撤销封账<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></button>
         <UButton v-if="canUnseal" size="xs" color="neutral" variant="ghost" @click="openUnseal">撤销封账…</UButton>
         <!-- 只写还有几天，点开才列日子：一个月没结时手机上要占半屏。 -->
         <details v-if="otherPending.length" class="group open:basis-full" data-testid="pending-days">
-          <summary class="tap-area inline-flex cursor-pointer list-none items-center hover:underline [&::-webkit-details-marker]:hidden">还有 {{ otherPending.length }} 天没日结<UIcon name="i-lucide-chevron-right" class="size-4 transition-transform group-open:rotate-90" aria-hidden="true" /></summary>
+          <summary class="tap-area inline-flex cursor-pointer list-none items-center hover:underline [&::-webkit-details-marker]:hidden">还有 {{ otherPending.length }} 天未日结<UIcon name="i-lucide-chevron-right" class="size-4 transition-transform group-open:rotate-90" aria-hidden="true" /></summary>
           <div class="-mx-2 mt-1 flex flex-wrap">
             <UButton v-for="d in otherPending" :key="d" size="sm" color="neutral" variant="ghost" class="tabular-nums" :disabled="busy" @click="go(d)">{{ d.slice(5) }}</UButton>
           </div>
@@ -436,7 +436,7 @@ function saveUnseal() {
       <section>
         <h2 class="sec">
           按收款方式核对
-          <span v-if="idleDay" class="font-normal text-muted">无营业收款，已自动填 0，不用核对</span>
+          <span v-if="idleDay" class="font-normal text-muted">无营业收款，已自动填 0</span>
         </h2>
         <div class="overflow-x-auto">
           <table ref="closeTable" class="w-full text-sm" data-testid="close-form">
@@ -492,7 +492,7 @@ function saveUnseal() {
                 <td v-if="!sealed" />
               </tr>
               <tr v-for="line in nonSite" :key="line.method" class="text-muted" :data-method="line.method">
-                <td class="px-3 py-2">{{ line.label }}<span class="text-muted">（不进钱箱）</span></td>
+                <td class="px-3 py-2">{{ line.label }}<span class="text-muted">（不计入钱箱）</span></td>
                 <td class="px-3 py-2 text-end tabular-nums" :class="dimZero(line.amount)">{{ yuanCell(line.amount) }}</td>
                 <td class="px-3 py-2 text-end text-dimmed">—</td>
                 <td class="px-3 py-2 text-end text-dimmed">—</td>
@@ -501,25 +501,25 @@ function saveUnseal() {
             </tbody>
           </table>
         </div>
-        <p v-if="figures.unrecorded.count" class="mt-2 text-meta text-muted">另有 {{ figures.unrecorded.count }} 笔没记收款方式，共 {{ yuan(figures.unrecorded.amount) }}，单独列出不算进上面</p>
+        <p v-if="figures.unrecorded.count" class="mt-2 text-meta text-muted">另有 {{ figures.unrecorded.count }} 笔未记录收款方式，共 {{ yuan(figures.unrecorded.amount) }}，未计入上方合计</p>
       </section>
 
       <UFormField v-if="!sealed && (!idleDay || hasAnyDifference || note.trim())" label="备注">
-        <UTextarea ref="noteBox" v-model="note" :disabled="busy" :maxlength="200" :rows="2" class="w-full" placeholder="对不上的原因，例如：找零少了 5 元" />
+        <UTextarea ref="noteBox" v-model="note" :disabled="busy" :maxlength="200" :rows="2" class="w-full" placeholder="差异原因，例如：找零短少 5 元" />
       </UFormField>
       <p v-else-if="sealed && saved?.note" class="text-sm text-muted">备注：{{ saved.note }}</p>
 
       <details v-if="can('order.create') && (figures.checkout_count || figures.void_count)" :open="ordersOpen" class="border-t border-default pt-3" data-testid="close-orders" @toggle="ordersOpen = ($event.target as HTMLDetailsElement).open">
-        <summary class="cursor-pointer text-sm text-muted">这天的 {{ figures.checkout_count }} 单（点开看每单怎么付的）</summary>
+        <summary class="cursor-pointer text-sm text-muted">当日 {{ figures.checkout_count }} 单</summary>
         <ListSkeleton v-if="!orders" :rows="3" class="mt-2" />
         <ul v-else class="mt-2 divide-y divide-default text-sm">
           <li v-for="o in orders" :key="o.id" class="flex items-center gap-3 py-2">
             <span class="w-12 text-meta text-muted tabular-nums">{{ storeTime(o.opened_at) }}</span>
-            <span class="min-w-0 flex-1 truncate">{{ o.items.map(i => i.item_name).join('、') || '没有项目' }}</span>
+            <span class="min-w-0 flex-1 truncate">{{ o.items.map(i => i.item_name).join('、') || '无项目' }}</span>
             <span v-if="o.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
             <span class="text-muted tabular-nums">{{ payText(o) }}</span>
           </li>
-          <li v-if="ordersTotal > orders.length" class="py-2 text-meta text-muted">只列了前 {{ orders.length }} 单，共 {{ ordersTotal }} 单</li>
+          <li v-if="ordersTotal > orders.length" class="py-2 text-meta text-muted">仅列前 {{ orders.length }} 单，共 {{ ordersTotal }} 单</li>
         </ul>
       </details>
 
@@ -543,16 +543,15 @@ function saveUnseal() {
           <p v-if="saved.note" class="wrap-anywhere text-muted">备注：{{ saved.note }}</p>
         </template>
         <!-- empty-state-exempt: 日结结论里的一句，跟上一句并列 -->
-        <p v-else class="text-muted">这天没有营业，不用日结。</p>
+        <p v-else class="text-muted">当日无营业，无需日结。</p>
       </div>
-      <p>不提前封，过几天也会自动封账。封账后 {{ sealDate }} 及以前的单不能再改价、撤单、补录，要退钱只能走售后；改是谁做的仍然可以。</p>
-      <p v-if="!sealedThrough" class="text-muted">这是第一次封账，{{ sealDate }} 以前的日子也一起封上。</p>
-      <p class="text-muted">封错了老板可以撤销，撤销要写原因。</p>
+      <p>封账后 {{ sealDate }} 及以前的单据不可改价、撤单、补录，退款须走售后；仍可更换服务人员。</p>
+      <p v-if="!sealedThrough" class="text-muted">首次封账，{{ sealDate }} 以前的营业日一并封账。</p>
     </FormModal>
 
-    <FormModal v-model:open="unsealForm.open.value" :title="`撤销 ${sealedThrough ?? ''} 的封账`" :description="`撤销后这天的账又能改了，改完记得重新日结。${autoSeal ? `${autoSeal.days} 天后会重新自动封账。` : ''}`" body-class="" submit-label="撤销封账" submit-color="error" :loading="unsealForm.saving.value" @submit="saveUnseal">
+    <FormModal v-model:open="unsealForm.open.value" :title="`撤销 ${sealedThrough ?? ''} 的封账`" :description="`撤销后当日账目恢复可改，修改后须重新日结。${autoSeal ? `${autoSeal.days} 天后重新自动封账。` : ''}`" body-class="" submit-label="撤销封账" submit-color="error" :loading="unsealForm.saving.value" @submit="saveUnseal">
       <UFormField label="原因" required :error="unsealError || undefined">
-        <UTextarea ref="unsealBox" v-model="unsealReason" :maxlength="200" :rows="2" class="w-full" placeholder="例如：漏录了一单现金" @update:model-value="unsealError = ''" />
+        <UTextarea ref="unsealBox" v-model="unsealReason" :maxlength="200" :rows="2" class="w-full" placeholder="例如：漏录一笔现金" @update:model-value="unsealError = ''" />
       </UFormField>
     </FormModal>
   </div>

@@ -51,7 +51,7 @@ function openEditor(deal: Deal | null) {
 
 async function save() {
   const body = { name: name.value, purchase_price: purchasePrice.value, item_id: itemID.value }
-  const verb = editing.value ? '已改好' : '已新建'
+  const verb = editing.value ? '已更新' : '已新建'
   await editor.post(
     () => editing.value
       ? api.POST('/api/ops/update_groupbuy_deal', { body: { ...body, id: editing.value.id, active: active.value } })
@@ -72,9 +72,8 @@ async function save() {
         <UButton @click="openEditor(null)">新建团购商品</UButton>
       </PrimaryAction>
     </PageActions>
-    <p class="text-sm text-muted">平台购买价用于和平台月结账对账；门店标价取所对应项目的标准价。平台创建后不能修改。</p>
     <div class="overflow-x-auto">
-      <ListView :loading="loading" :error="loadError" :empty="!deals.length" :rows="3" error-title="团购商品加载失败" empty-title="还没有团购商品" @retry="load()">
+      <ListView :loading="loading" :error="loadError" :empty="!deals.length" :rows="3" error-title="团购商品加载失败" empty-title="暂无团购商品" @retry="load()">
         <div
           v-for="deal in deals"
           :key="deal.id"

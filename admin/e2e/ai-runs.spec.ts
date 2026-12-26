@@ -7,7 +7,7 @@ import { loginOwner, loginRole } from './fixtures/ui'
 test('员工没有「门店的」，自己的还没有运行时是空的', async ({ page }) => {
   await loginRole(page, '发型师', '/ai-runs')
   await expect(page.getByTestId('runs-scope-store')).toHaveCount(0)
-  await expect(page.getByText('还没有运行记录')).toBeVisible()
+  await expect(page.getByText('暂无运行记录')).toBeVisible()
 })
 
 test('老板看门店的运行，翻页带上游标，点开看经过和存档全文', async ({ page }) => {
@@ -70,8 +70,8 @@ test('老板看门店的运行，翻页带上游标，点开看经过和存档�
   await expect(detail.getByTestId('run-detail-failure')).toHaveText('错误：模型超时')
   await expect(detail.getByTestId('run-detail-verify')).toHaveText('收尾校验未通过 1 次，最近一次：还没问店长')
   await expect(detail.getByTestId('run-detail-plan').locator('li')).toHaveCount(3)
-  await expect(detail.getByTestId('run-detail-usage')).toHaveText('调了 3 次模型 · 输入 12,000 token（缓存命中 8,000） · 输出 450 token · ¥0.0050')
-  await expect(detail.getByTestId('run-detail-tools')).toHaveText('用了 1 次工具，1 次失败')
+  await expect(detail.getByTestId('run-detail-usage')).toHaveText('模型调用 3 次 · 输入 12,000 token（缓存命中 8,000） · 输出 450 token · ¥0.0050')
+  await expect(detail.getByTestId('run-detail-tools')).toHaveText('调用 1 次工具，1 次失败')
   await expect(detail.getByTestId('run-call-failed')).toHaveText('失败')
   await expect(detail.getByTestId('run-step-failed')).toHaveText('失败')
   await detail.getByTestId('run-call-failed').click()

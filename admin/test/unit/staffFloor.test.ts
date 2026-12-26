@@ -39,11 +39,11 @@ function floor(overrides: Partial<StaffFloor> = {}): StaffFloor {
 describe('staffStatus', () => {
   it('轮到只认后端给的下一位', () => {
     expect(staffStatus(floor(), '甲')).toEqual({ text: '轮到', strong: true })
-    expect(staffStatus(floor(), '丙')).toEqual({ text: '15:00 有约', strong: false })
+    expect(staffStatus(floor(), '丙')).toEqual({ text: '15:00 有预约', strong: false })
   })
 
   it('有挂单写服务中、做谁、至几点（门店钟点）', () => {
-    expect(staffStatus(floor(), '乙', { customerName: () => '黄梓涵' })).toEqual({ text: '服务中·做黄梓涵·至 15:15', strong: true })
+    expect(staffStatus(floor(), '乙', { customerName: () => '黄梓涵' })).toEqual({ text: '服务中·黄梓涵·至 15:15', strong: true })
     expect(staffStatus(floor(), '乙')).toEqual({ text: '服务中·至 15:15', strong: true })
   })
 
@@ -60,9 +60,9 @@ describe('staffStatus', () => {
   })
 
   it('给了轮牌视图的下一位就用它，不用在岗状态里旧的那份', () => {
-    expect(staffStatus(floor(), '甲', { next: '丙' })).toEqual({ text: '在等', strong: false })
+    expect(staffStatus(floor(), '甲', { next: '丙' })).toEqual({ text: '等待中', strong: false })
     expect(staffStatus(floor(), '丙', { next: '丙' })).toEqual({ text: '轮到', strong: true })
-    expect(staffStatus(floor(), '甲', { next: null })).toEqual({ text: '在等', strong: false })
+    expect(staffStatus(floor(), '甲', { next: null })).toEqual({ text: '等待中', strong: false })
   })
 
   it('只看指定的轮牌', () => {
@@ -87,12 +87,12 @@ describe('staffCandidates', () => {
 describe('servingText', () => {
   const ends = '2026-12-12T07:50:00Z' // 店里 15:50
   it('不走钟时只写谁做到几点', () => {
-    expect(servingText('阿杰', ends)).toBe('阿杰做到 15:50')
+    expect(servingText('阿杰', ends)).toBe('阿杰 预计 15:50 完成')
   })
   it('走钟时写还要多久、超出几分钟，正好到点不写', () => {
-    expect(servingText('阿杰', ends, Date.parse('2026-12-12T07:00:00Z'))).toBe('阿杰做到 15:50 · 还要 50 分钟')
-    expect(servingText('阿杰', ends, Date.parse('2026-12-12T08:00:30Z'))).toBe('阿杰做到 15:50 · 超出 10 分钟')
-    expect(servingText('', ends, Date.parse('2026-12-12T07:50:20Z'))).toBe('做到 15:50')
+    expect(servingText('阿杰', ends, Date.parse('2026-12-12T07:00:00Z'))).toBe('阿杰 预计 15:50 完成 · 剩余 50 分钟')
+    expect(servingText('阿杰', ends, Date.parse('2026-12-12T08:00:30Z'))).toBe('阿杰 预计 15:50 完成 · 超时 10 分钟')
+    expect(servingText('', ends, Date.parse('2026-12-12T07:50:20Z'))).toBe('预计 15:50 完成')
   })
 })
 

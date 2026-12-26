@@ -47,21 +47,21 @@ export interface SubjectLink {
 function linkForSubjectKind(kind: string, can: (permission: string) => boolean): SubjectLink | null {
   switch (kind) {
     case 'coupon_redemption':
-      return can('order.create') && can('groupbuy.redeem') ? { to: '/cashier', label: '去收银关联' } : null
+      return can('order.create') && can('groupbuy.redeem') ? { to: '/cashier', label: '关联订单' } : null
     case 'aftersale':
-      return can('aftersales.manage') ? { to: '/aftersales', label: '去处理售后' } : null
+      return can('aftersales.manage') ? { to: '/aftersales', label: '处理售后' } : null
     case 'payroll_month':
-      return can('payroll.manage') ? { to: '/payroll', label: '去看工资表' } : null
+      return can('payroll.manage') ? { to: '/payroll', label: '查看工资表' } : null
     case 'appointment':
-      return can('booking.manage') ? { to: '/bookings', label: '去看预约' } : null
+      return can('booking.manage') ? { to: '/bookings', label: '查看预约' } : null
     case 'order':
-      return can('order.create') ? { to: '/cashier', label: '去收银台' } : null
+      return can('order.create') ? { to: '/cashier', label: '打开收银台' } : null
     case 'closing_day':
-      return can('closing.daily') ? { to: '/closing', label: '去看日结' } : null
+      return can('closing.daily') ? { to: '/closing', label: '查看日结' } : null
     case 'ai_alert':
       return { to: '/ai-runs', label: '看 AI 记录' }
     case 'trend_brief':
-      return can('report.view') ? { to: '/reports/trends', label: '去看简报' } : null
+      return can('report.view') ? { to: '/reports/trends', label: '查看简报' } : null
     default:
       return null
   }
@@ -81,7 +81,7 @@ export function reminderSubjectLink(item: MyReminder, can: (permission: string) 
 // 点「问 AI 处理」时带入对话框的预填内容。
 export function reminderAiPrompt(item: MyReminder): string {
   const latest = item.replies.at(-1) ?? item
-  return `帮我处理这条提醒：${latest.body}`
+  return `处理该提醒：${latest.body}`
 }
 
 const TIER_ORDER: Record<MyReminder['tier'], number> = { now: 0, daily: 1, weekly: 2 }

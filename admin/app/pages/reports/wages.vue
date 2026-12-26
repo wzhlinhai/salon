@@ -4,7 +4,7 @@
 // 业绩合计 = 项目 + 耗卡 + 手工费 + 销售（四种来源互不重叠，见 GLOSSARY「业绩」）；没记到人的业绩不进表。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'payroll.manage', title: '业绩工资', description: '每人一个月的业绩和工资；工资表没锁定前是按现在的数试算。', width: 'table' })
+definePageMeta({ permission: 'payroll.manage', title: '业绩工资', description: '工资表锁定前为试算数。', width: 'table' })
 
 type Schema = components['schemas']
 type Perf = Schema['StaffReportRow']
@@ -149,7 +149,7 @@ const brief = computed(() => {
   if (rows.value.length > 1 && top && top.performance > 0) say(`业绩最高的是${top.name}（${yuanCents(top.performance)}）。`)
   const heavy = rows.value.filter(x => x.performance >= 100_000).sort((a, b) => b.pay / b.performance - a.pay / a.performance)[0]
   if (rows.value.length > 1 && heavy && heavy !== top) say(`工资占业绩最高的是${heavy.name}（${ratio(heavy.pay, heavy.performance)}）。`)
-  if (status.value && !status.value.locked) say('工资表还没锁定，月底锁定前数还会变。')
+  if (status.value && !status.value.locked) say('工资表未锁定，以月末锁定数为准。')
   return parts
 })
 
@@ -168,22 +168,22 @@ const ranked = computed(() => rows.value.filter(r => r.performance > 0).slice(0,
       <MonthPicker v-if="months.length" v-model="month" label="月份" :min="months.at(-1)?.month" :max="months[0]?.month" :note="status?.locked ? '（已锁定）' : undefined" />
     </PageActions>
 
-    <EmptyState v-if="!canPerformance" title="要能看全店员工的业绩才能对照" hint="请店长在角色里给「看业绩」选全店、不限天数" />
+    <EmptyState v-if="!canPerformance" title="缺少全店业绩查看权限，无法对照" hint="请联系店长将「看业绩」范围设为全店、不限天数" />
     <LoadError v-else-if="failed && !payroll" title="报表加载失败" @retry="retry" />
-    <EmptyState v-else-if="booted && !months.length" title="还没有工资表" />
+    <EmptyState v-else-if="booted && !months.length" title="暂无工资表" />
     <ListSkeleton v-else-if="!payroll || !perf" />
 
     <template v-else>
       <ReportBrief :parts="brief" :class="loading && 'opacity-60'" />
 
       <section v-if="ranked.length > 1">
-        <h2 class="sec">员工业绩排行<span class="font-normal text-muted">业绩合计及工资占比</span></h2>
+        <h2 class="sec">员工业绩及工资占比</h2>
         <ReportRank :rows="ranked.map(r => ({ key: r.id, name: r.name, value: r.performance, display: `${yuanCents(r.performance)} · ${ratio(r.pay, r.performance) || '—'}` }))" />
       </section>
 
       <section>
         <h2 class="sec">明细</h2>
-        <EmptyState v-if="!rows.length" title="这个月还没有人记业绩、算工资" />
+        <EmptyState v-if="!rows.length" title="本月暂无业绩和工资" />
         <div v-else class="overflow-x-auto">
           <table class="w-full text-sm tabular-nums" data-testid="wages-table">
             <thead class="border-b border-default text-sm text-muted">

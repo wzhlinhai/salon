@@ -255,7 +255,7 @@ async function save() {
       toast.add({ title: errorText(error), color: 'error' })
       return
     }
-    toast.add({ title: appointment ? '已开单，预约已挂上这张单' : '已开单', color: 'success' })
+    toast.add({ title: appointment ? '已开单并关联预约' : '已开单', color: 'success' })
     if (current()) {
       handOffFocus = true
       open.value = false
@@ -280,7 +280,7 @@ const summary = computed(() => {
 // 来自预约时标题下写一句：几点约的谁，开好单这条预约就记为完成。在弹窗里认出来的写在顾客下面那一条，不重复写。
 const appointmentLine = computed(() => {
   const appointment = pendingAppointment.value
-  return appointment && !todayAppointment.value ? `${storeTime(appointment.starts_at)} 约了${appointment.staff.name}，开好单这条预约记为完成` : undefined
+  return appointment && !todayAppointment.value ? `${storeTime(appointment.starts_at)} 预约${appointment.staff.name}，开单后预约自动完成` : undefined
 })
 
 const customerLine = computed(() => {
@@ -307,18 +307,18 @@ defineExpose({ begin, open })
             </div>
             <span v-if="customer?.active_safety_labels.length" class="tag shrink-0 bg-tag-red">有安全提醒</span>
             <div class="ms-auto flex shrink-0 items-center gap-3">
-              <UButton v-if="can('customer.view') && !finding && !pendingAppointment" size="sm" color="neutral" variant="ghost" :icon="customer ? 'i-lucide-repeat' : 'i-lucide-user-search'" data-testid="open-order-find-customer" @click="finding = true">{{ customer ? '换人' : '认出顾客' }}</UButton>
+              <UButton v-if="can('customer.view') && !finding && !pendingAppointment" size="sm" color="neutral" variant="ghost" :icon="customer ? 'i-lucide-repeat' : 'i-lucide-user-search'" data-testid="open-order-find-customer" @click="finding = true">{{ customer ? '换人' : '识别顾客' }}</UButton>
               <MethodPicker v-model="gender" label="顾客性别" :items="[{ label: '女客', value: 'female' }, { label: '男客', value: 'male' }]" />
             </div>
           </div>
           <CustomerPicker v-if="finding" class="mt-2" :closable="!!customer || !!pendingDeal" @picked="pickCustomer" @cancel="finding = false" />
           <div v-if="todayAppointment && !backfill" class="mt-2 flex items-center gap-2 rounded-md bg-notice px-3 py-2 text-sm" role="status" data-testid="open-order-appointment">
-            <span class="min-w-0 flex-1">{{ storeTime(todayAppointment.starts_at) }} 约了{{ todayAppointment.staff.name }}{{ pendingAppointment ? '，开好单这条预约记为完成' : '' }}</span>
+            <span class="min-w-0 flex-1">{{ storeTime(todayAppointment.starts_at) }} 预约{{ todayAppointment.staff.name }}{{ pendingAppointment ? '，开单后预约自动完成' : '' }}</span>
             <UButton v-if="pendingAppointment" size="sm" color="neutral" variant="ghost" @click="pendingAppointment = null">不按预约</UButton>
             <UButton v-else size="sm" color="neutral" variant="ghost" icon="i-lucide-calendar-check" @click="acceptAppointment(todayAppointment)">按预约开单</UButton>
           </div>
         </div>
-        <p v-if="lastVisit && rows.length" class="mb-2 text-meta text-muted" data-testid="open-order-last">照上次（{{ lastVisit }}）的项目填好了，可以改</p>
+        <p v-if="lastVisit && rows.length" class="mb-2 text-meta text-muted" data-testid="open-order-last">已按上次（{{ lastVisit }}）的项目预填</p>
         <OrderItemRows v-model="rows" :items="items" :staff-items="staffItems" :floor="staffFloor.floor.value" :status-of="staffFloor.statusOf" />
         <div class="flex flex-wrap items-center gap-x-6 gap-y-2">
           <UCheckbox v-model="designated" label="顾客指定" />

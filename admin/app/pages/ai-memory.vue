@@ -119,7 +119,7 @@ async function save() {
     if (!data) return void toast.add({ title: errorText(error), color: 'error' })
     saved.value = data.content
     draft.value = data.content
-    toast.add({ title: data.exists ? '已保存，AI 下次做事就按这个来' : '已清空规矩' })
+    toast.add({ title: data.exists ? '已保存，下次运行起生效' : '已清空规则' })
   }, 'hold')
 }
 
@@ -183,7 +183,7 @@ async function saveNote() {
       contents.value[path] = data.content
       void loadFiles()
       writeOpen.value = false
-      toast.add({ title: notePath.value ? '已改好，AI 以后按改过的来' : '已记下，AI 用得上时会看' })
+      toast.add({ title: notePath.value ? '已更新' : '已保存' })
     }
   )
 }
@@ -265,7 +265,7 @@ async function remove() {
     () => api.POST('/api/ops/delete_ai_memory_file', { body: { scope: scope.value, path } }),
     () => {
       deleteOpen.value = false
-      toast.add({ title: '已删除，AI 不再参考这条记忆' })
+      toast.add({ title: '已删除' })
     },
     {
       onSaved: () => {
@@ -289,17 +289,13 @@ async function remove() {
     <template v-else>
       <section data-testid="memory-instructions">
         <h2 class="sec">AI 规则</h2>
-        <p class="mb-2 text-meta text-muted">
-          {{ scope === 'store' ? '门店 AI 盯店里的事时照着办，比如「团购券先找核销的人，找不到再找店长」。' : '你的 AI 回答你、给你写提醒时照着办，比如「提醒合成一条，早上别发」。' }}
-          不写手机号。
-        </p>
         <UTextarea
           v-model="draft"
           :rows="8"
           autoresize
           class="w-full"
           aria-label="AI 规则"
-          placeholder="一条一行，写你希望 AI 怎么做。"
+          placeholder="每行一条规则，不含手机号"
           data-testid="memory-instructions-input"
         />
         <div class="mt-2 flex items-center justify-end gap-2">
@@ -312,7 +308,6 @@ async function remove() {
 
       <section v-if="rules.length" data-testid="memory-core">
         <h2 class="sec">常驻规则（AI 总结）</h2>
-        <p class="mb-2 text-meta text-muted">夜里整理时，把好几天都这么做、没人改口的做法放进这里，AI 每次做事都照着办；有人改口后会自动撤下。这里不能直接改，要定规矩就写在上面。</p>
         <ul class="list-disc space-y-1 ps-5 text-sm text-pretty" data-testid="memory-core-rules">
           <li v-for="(rule, i) in rules" :key="i">{{ rule }}</li>
         </ul>
@@ -326,8 +321,7 @@ async function remove() {
           <h2 class="sec my-0!">记忆条目</h2>
           <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" data-testid="memory-note-new" @click="openNew">新建</UButton>
         </div>
-        <p class="mb-2 text-meta text-muted">AI 做事前按这次的事挑相关的几条看；你纠正过的做法、门店的老规矩，AI 也会自己记。</p>
-        <EmptyState v-if="!noted.length" title="还没有记忆条目" />
+        <EmptyState v-if="!noted.length" title="暂无记忆条目" />
         <ul v-else class="divide-y divide-default border-y border-default">
           <li v-for="file in noted" :key="file.path" class="group py-2" :data-memory-file="file.path">
             <details @toggle="toggle(file, $event)">
@@ -364,7 +358,7 @@ async function remove() {
             <h2 class="sec my-0!">已删除（可恢复）</h2>
           </summary>
           <div class="mt-2">
-            <ListView :loading="!deleted && !deletedError" :error="deletedError" :empty="!deleted?.length" error-title="已删除的记忆加载失败" empty-title="没有已删除的记忆。" @retry="loadDeleted()">
+            <ListView :loading="!deleted && !deletedError" :error="deletedError" :empty="!deleted?.length" error-title="已删除的记忆加载失败" empty-title="暂无已删除的记忆" @retry="loadDeleted()">
               <ul class="divide-y divide-default border-y border-default">
                 <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 py-2 text-sm" :data-memory-deleted="file.path">
                   <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>
@@ -383,27 +377,27 @@ async function remove() {
     <FormModal
       v-model:open="writeOpen"
       :title="notePath ? '编辑记忆' : '新建记忆'"
-      :description="scope === 'store' ? '门店 AI 做相关的事时会看到。' : '你的 AI 做相关的事时会看到。'"
+      :description="scope === 'store' ? '供门店 AI 参考' : '供你的 AI 参考'"
       body-class="space-y-4"
       submit-label="保存"
       submit-testid="memory-note-save"
       :loading="writeSaving"
       :disabled="!noteContent.trim() || noteTooLong"
-      :blocked="noteTooLong ? '内容过长，请精简后保存' : (noteContent.trim() ? '' : '先写内容')"
+      :blocked="noteTooLong ? '内容过长，请精简后保存' : (noteContent.trim() ? '' : '请填写内容')"
       @submit="saveNote"
     >
       <UFormField label="类型"><USelect v-model="noteKind" aria-label="类型" :items="kindItems" class="w-full" data-testid="memory-note-kind" /></UFormField>
       <UFormField label="内容" help="不写手机号，顾客写编号">
         <UTextarea v-model="noteContent" :rows="6" autoresize class="w-full" aria-label="内容" data-testid="memory-note-content" />
       </UFormField>
-      <USwitch v-model="noteDurable" label="长期保留" description="关闭则为临时记忆，整理时可能被清理。" data-testid="memory-note-durable" />
+      <USwitch v-model="noteDurable" label="长期保留" description="关闭为临时记忆，可能被自动清理" data-testid="memory-note-durable" />
       <template v-if="noteTooLong" #leading><span class="text-meta text-error">内容过长，请精简后保存</span></template>
     </FormModal>
 
     <FormModal
       v-model:open="deleteOpen"
       :title="`删除「${target ? fileTitle(target) : ''}」？`"
-      description="AI 将不再参考这条记忆。删除后可在下方「已删除」中恢复。"
+      description="删除后可在「已删除」中恢复。"
       submit-label="删除"
       submit-color="error"
       submit-testid="memory-delete-confirm"

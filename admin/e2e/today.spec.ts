@@ -179,7 +179,7 @@ test('这个月：每天一根色柱，默认看最近一天，左右键换天',
   const count = await bars.count()
   await expect(bars.last()).toHaveAttribute('aria-pressed', 'true')
   await expect(bars.last()).toHaveAttribute('aria-label', /，¥[1-9]/)
-  await expect(page.getByTestId('month-day')).toContainText(/位客/)
+  await expect(page.getByTestId('month-day')).toContainText(/位顾客/)
   if (count > 1) {
     await bars.last().press('ArrowLeft')
     await expect(bars.nth(count - 2)).toHaveAttribute('aria-pressed', 'true')
@@ -194,10 +194,10 @@ test('今天：没人约也没人来时，画布上写明白并给去预约的�
   await noGuests(page)
   await loginOwner(page, '/?view=blocks')
   const empty = page.getByTestId('day-canvas').locator('..').getByTestId('empty-state')
-  await expect(empty).toContainText('今天还没有预约，也没有客人在店')
+  await expect(empty).toContainText('今日暂无预约和在店顾客')
   await expect(page.getByTestId('day-block')).toHaveCount(0)
   await expect(page.getByTestId('day-canvas')).toContainText(staff.name)
-  await empty.getByRole('link', { name: '去预约', exact: true }).click()
+  await empty.getByRole('link', { name: '打开预约', exact: true }).click()
   await expect(page).toHaveURL('/bookings')
 
   // 有员工但都没选岗位：说清楚缺什么；名单读不到时不下这个结论。
@@ -206,12 +206,12 @@ test('今天：没人约也没人来时，画布上写明白并给去预约的�
     await route.fulfill({ response, json: { ...await response.json(), staff: [] } })
   })
   await page.goto('/?view=blocks')
-  await expect(empty).toContainText('还没有员工设岗位')
-  await expect(empty.getByRole('link', { name: '去设岗位', exact: true })).toBeVisible()
+  await expect(empty).toContainText('未设置员工岗位')
+  await expect(empty.getByRole('link', { name: '设置岗位', exact: true })).toBeVisible()
   await page.unroute('**/api/ops/get_staff_floor')
   await page.route('**/api/ops/get_staff_floor', route => route.abort())
   await page.reload()
-  await expect(empty).toContainText('今天还没有预约，也没有客人在店')
+  await expect(empty).toContainText('今日暂无预约和在店顾客')
 })
 
 test('今天：发型师多到一屏放不下时写「还有几位」，点了滚过去，看到最后一位就不写了', async ({ page }) => {

@@ -95,7 +95,7 @@ defineExpose({ query, reset })
         icon="i-lucide-search"
         :loading="loading"
         placeholder="姓名、手机号或尾号"
-        :aria-label="mode === 'identify' ? '认出顾客' : '搜索顾客'"
+        :aria-label="mode === 'identify' ? '识别顾客' : '搜索顾客'"
         class="min-w-0 flex-1"
         @compositionstart="composing = true"
         @compositionend="onCompositionEnd"
@@ -108,13 +108,13 @@ defineExpose({ query, reset })
         <span class="min-w-0 flex-1 truncate">{{ customerLabel(customer) }}</span>
         <span class="shrink-0 text-muted tabular-nums">{{ customer.phone || '无手机号' }}</span>
       </button>
-      <p v-if="matches.length === LIMIT" class="px-2 pt-1 text-meta text-muted">先列出 {{ LIMIT }} 位，没有要找的就多输几个字</p>
+      <p v-if="matches.length === LIMIT" class="px-2 pt-1 text-meta text-muted">已列出 {{ LIMIT }} 位，请输入更多字符缩小范围</p>
     </div>
     <div v-if="mode === 'list' || (searched && !matches.length)" class="flex flex-wrap items-center gap-2">
       <!-- empty-state-exempt: 搜索没对上的一句状态，旁边紧跟新顾客 -->
-      <span v-if="searched && !matches.length" class="text-meta text-muted">没有找到「{{ searched }}」</span>
+      <span v-if="searched && !matches.length" class="text-meta text-muted">未找到「{{ searched }}」</span>
       <UButton v-if="mode === 'list'" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" @click="emit('create', query.trim())">新顾客</UButton>
-      <UButton v-else-if="can('customer.edit')" size="sm" color="neutral" variant="ghost" icon="i-lucide-user-plus" data-testid="customer-picker-create" @click="create">{{ phone ? '用这个号新建顾客' : '新建顾客' }}</UButton>
+      <UButton v-else-if="can('customer.edit')" size="sm" color="neutral" variant="ghost" icon="i-lucide-user-plus" data-testid="customer-picker-create" @click="create">{{ phone ? '用该号码新建顾客' : '新建顾客' }}</UButton>
     </div>
     <NewCustomerModal v-if="mode === 'identify'" v-model:open="createOpen" :phone="createPhone" pick @created="c => emit('picked', c)" />
   </div>

@@ -33,14 +33,14 @@ describe('utf8Bytes', () => {
 
 describe('memoryVersionLabel', () => {
   it('写出谁做了什么', () => {
-    expect(memoryVersionLabel({ action: 'overwrite', origin: 'manual', actor_name: '店长', existed: true })).toBe('店长修改了')
-    expect(memoryVersionLabel({ action: 'consolidate', origin: 'consolidate', actor_name: '', existed: true })).toBe('AI 整理记忆时改写了')
-    expect(memoryVersionLabel({ action: 'delete', origin: 'tool', actor_name: '', existed: true })).toBe('AI 做事时删除了')
-    expect(memoryVersionLabel({ action: 'overwrite', origin: 'auto', actor_name: '', existed: true })).toBe('AI 记新内容时修改了')
+    expect(memoryVersionLabel({ action: 'overwrite', origin: 'manual', actor_name: '店长', existed: true })).toBe('店长修改')
+    expect(memoryVersionLabel({ action: 'consolidate', origin: 'consolidate', actor_name: '', existed: true })).toBe('AI 整理记忆时改写')
+    expect(memoryVersionLabel({ action: 'delete', origin: 'tool', actor_name: '', existed: true })).toBe('AI 做事时删除')
+    expect(memoryVersionLabel({ action: 'overwrite', origin: 'auto', actor_name: '', existed: true })).toBe('AI 记新内容时修改')
   })
 
   it('人工改动没有名字时写「有人」；找回删掉的文件另有说法', () => {
-    expect(memoryVersionLabel({ action: 'restore', origin: 'manual', actor_name: '', existed: true })).toBe('有人恢复了旧版')
+    expect(memoryVersionLabel({ action: 'restore', origin: 'manual', actor_name: '', existed: true })).toBe('有人恢复旧版本')
     expect(memoryVersionLabel({ action: 'restore', origin: 'manual', actor_name: '店长', existed: false })).toBe('店长恢复了已删除的文件')
   })
 })

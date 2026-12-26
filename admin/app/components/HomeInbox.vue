@@ -60,7 +60,7 @@ const rows = computed<Row[]>(() => {
     })
   }
   for (const draft of groups.value.mine) {
-    out.push({ id: draft.id, text: draft.summary, meta: `等店长确认 · ${formatStamp(draft.created_at)}` })
+    out.push({ id: draft.id, text: draft.summary, meta: `待店长确认 · ${formatStamp(draft.created_at)}` })
   }
   return out
 })

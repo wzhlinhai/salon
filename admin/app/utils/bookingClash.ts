@@ -16,6 +16,6 @@ export function lateText(clashes: Clash[]) {
   // 写最早开始的那条，其余只报个数。
   const first = late.reduce((a, b) => (Date.parse(b.startsAt) < Date.parse(a.startsAt) ? b : a))
   const minutes = Math.ceil((Date.parse(first.until) - Date.parse(first.startsAt)) / 60_000)
-  const more = late.length > 1 ? `，还有 ${late.length - 1} 条` : ''
-  return `会晚 ${minutes} 分（${storeTime(first.startsAt)} ${first.who}${more}）`
+  const more = late.length > 1 ? `，另有 ${late.length - 1} 条` : ''
+  return `将延迟 ${minutes} 分钟（${storeTime(first.startsAt)} ${first.who}${more}）`
 }

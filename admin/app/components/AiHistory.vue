@@ -135,7 +135,7 @@ async function setArchived(item: Summary, value: boolean) {
             :error="loadError"
             error-title="历史对话加载失败"
             :empty="!items.length"
-            :empty-title="query.trim() ? '没有找到' : archived ? '没有归档的对话' : '还没有对话'"
+            :empty-title="query.trim() ? '未找到' : archived ? '暂无归档的对话' : '暂无对话'"
             empty-class="px-2"
             @retry="load()"
           >

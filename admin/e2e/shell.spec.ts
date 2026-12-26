@@ -44,7 +44,7 @@ test('规则目录把偶尔改一次的页面列全，每项说明管什么，�
   await expect(page.getByTestId('page-nav')).toHaveCount(0)
   const main = page.getByRole('main')
   for (const item of navItems.filter(row => row.area === '规则')) {
-    await expect(main.locator(`a[href="${item.to}"]`)).toContainText(item.about!)
+    await expect(main.locator(`a[href="${item.to}"]`)).toContainText(item.label)
   }
   await main.locator('a[href="/card-types"]').click()
   await expect(page).toHaveURL(/\/card-types$/)
@@ -143,8 +143,8 @@ test('页面骨架：后台页顶上一行标题，工作台页不放大标题�
   const header = page.getByTestId('page-header')
   await expect(header.getByRole('heading', { level: 1, name: '员工', exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
-  // 说明只写标题说不清的事；员工页没有说明，那一行不占位置。
-  await expect(page.getByTestId('page-description')).toBeHidden()
+  // 页面不铺说明小字；统计口径只有报表页有，收在标题旁的图标里。
+  await expect(page.getByTestId('page-basis')).toHaveCount(0)
   expect(await header.getByRole('heading', { level: 1 }).evaluate(element => Math.round(element.getBoundingClientRect().left))).toBe(homeLeft)
 
   await page.goto('/inbox')
@@ -157,8 +157,9 @@ test('页面骨架：后台页顶上一行标题，工作台页不放大标题�
   await expect(header.getByRole('heading', { level: 1, name: '门店设置', exact: true })).toBeVisible()
   const fullRight = await right()
   expect(homeRight).toBe(fullRight)
-  // 随数据变的半句接在说明末尾，不另起一行。
-  await expect(page.getByTestId('page-description')).toHaveText(/^修改从选定的日期开始执行，之前的业务和已经下的单不受影响。今天是营业日 \d{4}-\d{2}-\d{2}。$/)
+  await page.goto('/reports/business')
+  await page.getByTestId('page-basis').click()
+  await expect(page.getByTestId('page-basis-text')).toHaveText('实收不含办卡充值；撤单在撤单当日冲回。')
   // 表格页比窄栏宽、不铺满：行再长眼睛就要跨很远才对得上。
   await page.goto('/closing')
   await expect(main).toBeVisible()

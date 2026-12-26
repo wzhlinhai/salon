@@ -126,7 +126,7 @@ const nextUp = computed(() => {
   return id ? waiting.value.find(t => t.staff.id === id) ?? null : null
 })
 
-// 在等的人用在岗状态那句话：轮到 / 轮到·在忙 / 服务中·做谁·至几点 / 几点有约 / 在等。在岗状态没读到时轮到的人照样写轮到。
+// 在等的人用在岗状态那句话：轮到 / 轮到·在忙 / 服务中·谁·至几点 / 几点有预约 / 等待中。在岗状态没读到时轮到的人照样写轮到。
 function chairStatus(t: Turn) {
   if (t.status !== 'waiting') return null
   const next = rotation.value?.next_staff_id ?? null
@@ -176,11 +176,11 @@ type StaffTurnOp = '/api/ops/release_turn' | '/api/ops/join_rotation' | '/api/op
 const staffAct = (path: StaffTurnOp, staffId: string, text: string) => act(q => api.POST(path, { body: { queue_id: q, staff_id: staffId } }), () => text)
 
 // 在做的人也能接点他的客（#479）：记一位穿插点客，不动他在牌上的位置。
-const designate = (t: Turn) => act(q => api.POST('/api/ops/assign_turn', { body: { queue_id: q, staff_id: t.staff.id, designated: true } }), () => t.status === 'serving' ? `${t.staff.name} 又接了一位点客` : `${t.staff.name} 点客接客`)
+const designate = (t: Turn) => act(q => api.POST('/api/ops/assign_turn', { body: { queue_id: q, staff_id: t.staff.id, designated: true } }), () => t.status === 'serving' ? `${t.staff.name} 加接点客` : `${t.staff.name} 点客接客`)
 // 撤销的是整段服务：穿插的点客一起撤掉。
-const release = (t: Turn) => staffAct('/api/ops/release_turn', t.staff.id, t.serving_extra ? `已撤销 ${t.staff.name} 这段服务（含另 ${t.serving_extra} 位点客），不算一轮` : `已撤销 ${t.staff.name} 这次接客，不算一轮`)
+const release = (t: Turn) => staffAct('/api/ops/release_turn', t.staff.id, t.serving_extra ? `已撤销 ${t.staff.name} 本次服务（含另 ${t.serving_extra} 位点客），不计轮次` : `已撤销 ${t.staff.name} 本次接客，不计轮次`)
 const join = (s: { id: string, name: string }) => staffAct('/api/ops/join_rotation', s.id, `${s.name} 已到岗`)
-const leave = (t: Turn) => staffAct('/api/ops/leave_rotation', t.staff.id, `${t.staff.name} 已离岗，位置保留到今天结束`)
+const leave = (t: Turn) => staffAct('/api/ops/leave_rotation', t.staff.id, `${t.staff.name} 已离岗，位置保留至当日营业结束`)
 const cover = (t: Turn) => staffAct('/api/ops/cover_turn', t.staff.id, `${t.staff.name} 已盖牌`)
 const endRest = (t: Turn) => staffAct('/api/ops/end_rest', t.staff.id, `${t.staff.name} 已结束休息`)
 const uncover = (t: Turn) => staffAct('/api/ops/uncover_turn', t.staff.id, `${t.staff.name} 已取消盖牌`)
@@ -213,7 +213,7 @@ async function submitSkip() {
   if (!t) return
   const note = skipForm.note.trim()
   if (skipForm.reason === '其他' && !note) {
-    modalErrors.fail('skipNote', '原因选「其他」时要写说明', skipEl.value)
+    modalErrors.fail('skipNote', '选择「其他」时须填写说明', skipEl.value)
     return
   }
   modalErrors.clear('skipNote')
@@ -248,7 +248,7 @@ async function submitRest() {
     return
   }
   modalErrors.clear('restMinutes')
-  const ok = await act(q => api.POST('/api/ops/rest_staff', { body: { queue_id: q, staff_id: t.staff.id, minutes: mins } }), () => `${t.staff.name} 休息 ${mins} 分钟，到点自动回到等待`)
+  const ok = await act(q => api.POST('/api/ops/rest_staff', { body: { queue_id: q, staff_id: t.staff.id, minutes: mins } }), () => `${t.staff.name} 休息 ${mins} 分钟，到时自动恢复等待`)
   if (ok) restOpen.value = false
 }
 
@@ -272,7 +272,7 @@ async function submitMove() {
   if (!t) return
   const reason = moveForm.reason.trim()
   if (!reason) {
-    modalErrors.fail('moveReason', '写一下为什么调整顺序', moveEl.value)
+    modalErrors.fail('moveReason', '请填写调整原因', moveEl.value)
     return
   }
   modalErrors.clear('moveReason')
@@ -443,11 +443,11 @@ function doingText(t: Turn) {
 }
 
 const STATIC_EVENT_TEXT: Record<string, string> = {
-  join: '到岗', leave: '离岗', assign_parallel: '服务中又接了一位点客',
-  release: '撤销接客，不算一轮', release_on_checkout: '这单换了人，不计本次接客',
+  join: '到岗', leave: '离岗', assign_parallel: '服务中加接点客',
+  release: '撤销接客，不计轮次', release_on_checkout: '更换服务人员，不计本次接客',
   cover: '盖牌', uncover: '取消盖牌', rest_end: '休息结束，回到等待',
-  advance_whole: '结账，算一轮排到队尾', advance_half: '结账，记半轮',
-  advance_designated_no_turn: '点客结账，不占轮', advance_parallel: '这单已结，手上还有客，位置不动'
+  advance_whole: '结账，计一轮，排到队尾', advance_half: '结账，计半轮',
+  advance_designated_no_turn: '点客结账，不占轮', advance_parallel: '本单已结账，仍有服务中顾客，位置不变'
 }
 
 function eventText(e: RotationEvent): string {
@@ -456,7 +456,7 @@ function eventText(e: RotationEvent): string {
   if (e.kind === 'skip') return `被跳过${reason}`
   if (e.kind === 'auto_skip') return `自动跳过${reason}`
   if (e.kind === 'rest') return `临时休息 ${e.minutes ?? ''} 分钟`
-  if (e.kind === 'drag') return `${(e.to_position ?? 0) < (e.from_position ?? 0) ? '往前' : '往后'}调了顺序${reason}`
+  if (e.kind === 'drag') return `${(e.to_position ?? 0) < (e.from_position ?? 0) ? '顺序提前' : '顺序延后'}${reason}`
   return STATIC_EVENT_TEXT[e.kind] ?? e.kind
 }
 
@@ -502,7 +502,7 @@ async function submitName() {
       ? api.POST('/api/ops/update_rotation_queue', { body: { id, name } })
       : api.POST('/api/ops/create_rotation_queue', { body: { name } }),
     async (data) => {
-      toast.add({ title: id ? '已改名' : `已新建「${data.name}」，接着选成员`, color: 'success' })
+      toast.add({ title: id ? '已改名' : `已新建「${data.name}」，请选择成员`, color: 'success' })
       nameOpen.value = false
       await loadQueues()
       if (!id) {
@@ -537,7 +537,7 @@ const settingsMenu = computed<DropdownMenuItem[][]>(() => {
     groups.push([
       { label: '成员和顺序…', icon: 'i-lucide-users', onSelect: () => members.value?.start(current) },
       { label: '改名…', icon: 'i-lucide-pencil', onSelect: () => askName(current) },
-      { label: '停用这个队列…', icon: 'i-lucide-archive', color: 'error', onSelect: () => {
+      { label: '停用队列…', icon: 'i-lucide-archive', color: 'error', onSelect: () => {
         deactivateOpen.value = true
       } }
     ])
@@ -568,19 +568,19 @@ function onMembersSaved() {
         label="轮牌队列"
         @update:model-value="pickQueue"
       />
-      <p v-if="rulesText" class="text-meta text-muted">今天的规则：{{ rulesText }}。</p>
+      <p v-if="rulesText" class="text-meta text-muted">轮牌规则：{{ rulesText }}。</p>
       <UDropdownMenu v-if="canOperate" :items="settingsMenu" :content="{ align: 'end' }">
         <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="ms-auto" aria-label="队列设置" />
       </UDropdownMenu>
     </div>
 
-    <ListView :loading="!queuesLoaded" :error="queuesError" :empty="!activeQueues.length" error-title="轮牌加载失败" empty-title="还没有轮牌队列" @retry="loadQueues()">
+    <ListView :loading="!queuesLoaded" :error="queuesError" :empty="!activeQueues.length" error-title="轮牌加载失败" empty-title="暂无轮牌队列" @retry="loadQueues()">
       <template #empty-action>
         <UButton v-if="canOperate" @click="askName(null)">新建队列</UButton>
       </template>
       <!-- empty-state-exempt: 轮到谁那一栏的状态句，下一句告诉前台怎么办 -->
-      <p v-if="rotation && !waiting.length" class="text-sm text-muted">现在没有人在等，{{ onDuty.length ? '等有人空下来' : '员工到岗后点「到岗」上牌' }}</p>
-      <p v-else-if="rotation && !nextUp" class="text-sm text-muted" data-testid="all-booked">在等的人这会儿都轮不到，散客可以点客，或等有人空下来</p>
+      <p v-if="rotation && !waiting.length" class="text-sm text-muted">{{ onDuty.length ? '暂无等待员工' : '暂无到岗员工' }}</p>
+      <p v-else-if="rotation && !nextUp" class="text-sm text-muted" data-testid="all-booked">等待员工均有预约，仅可接点客</p>
 
       <ListSkeleton v-if="rotationLoading && !rotation" />
 
@@ -642,13 +642,13 @@ function onMembersSaved() {
           </ul>
         </div>
 
-        <EmptyState v-if="!onDuty.length && !offDuty.length" title="这个队列还没有成员">
+        <EmptyState v-if="!onDuty.length && !offDuty.length" title="队列暂无成员">
           <UButton v-if="canOperate && queue" icon="i-lucide-users" @click="members?.start(queue)">选成员</UButton>
         </EmptyState>
 
         <section class="pt-4">
           <h2 class="mb-3 flex items-baseline gap-2">
-            <span class="text-base font-semibold">今天的轮次</span>
+            <span class="text-base font-semibold">今日轮次</span>
             <span class="text-meta text-dimmed">接客记录</span>
           </h2>
           <ol v-if="rounds.length" class="rounds" data-testid="rotation-rounds">
@@ -669,7 +669,7 @@ function onMembersSaved() {
               <span class="tag bg-tag-gray"><span class="sr-only">{{ r.designated ? '点客' : '轮牌' }}</span><span aria-hidden="true">{{ r.designated ? '点' : '轮' }}</span></span>
             </li>
           </ol>
-          <EmptyState v-else title="今天还没有人接客。" />
+          <EmptyState v-else title="今日暂无接客记录" />
 
           <!-- 跳过、休息、调顺序这些也都记着，收在下面，要查再展开。 -->
           <details v-if="events.length" class="mt-4 text-meta">
@@ -691,7 +691,7 @@ function onMembersSaved() {
       </template>
     </ListView>
 
-    <FormModal v-model:open="skipOpen" :title="`跳过 ${skipTarget?.staff.name ?? ''}`" description="跳过会留下记录。按门店设置，被跳过的人排到队尾或保留原位。" body-class="" submit-label="跳过" :loading="busy" @submit="submitSkip">
+    <FormModal v-model:open="skipOpen" :title="`跳过 ${skipTarget?.staff.name ?? ''}`" description="跳过将记入接客记录，按门店设置排到队尾或保留原位。" body-class="" submit-label="跳过" :loading="busy" @submit="submitSkip">
       <div ref="skipEl">
         <UFormField label="原因">
           <URadioGroup v-model="skipForm.reason" :items="SKIP_REASONS" orientation="horizontal" />
@@ -702,9 +702,9 @@ function onMembersSaved() {
       </div>
     </FormModal>
 
-    <FormModal v-model:open="restOpen" :title="`${restTarget?.staff.name ?? ''} 临时休息`" description="休息期间不接客，到点自动回到等待，位置不变。" body-class="" submit-label="开始休息" :loading="busy" @submit="submitRest">
+    <FormModal v-model:open="restOpen" :title="`${restTarget?.staff.name ?? ''} 临时休息`" description="休息期间不接客，到时自动恢复等待，位置不变。" body-class="" submit-label="开始休息" :loading="busy" @submit="submitRest">
       <div ref="restEl">
-        <UFormField label="休息多久（分钟）" :error="formErrors.restMinutes || undefined">
+        <UFormField label="休息时长（分钟）" :error="formErrors.restMinutes || undefined">
           <div class="flex flex-wrap items-center gap-2">
             <button v-for="m in REST_PRESETS" :key="m" type="button" :aria-pressed="restMinutes === m" class="h-8 rounded-md px-3 text-meta tabular-nums transition-colors" :class="restMinutes === m ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'" @click="pickRestMinutes(m)">{{ m }}</button>
             <UInputNumber v-model="restMinutes" :min="1" :max="240" class="w-32" data-field="restMinutes" @update:model-value="modalErrors.clear('restMinutes')" />
@@ -719,20 +719,20 @@ function onMembersSaved() {
           <USelect v-model="moveForm.to" :items="moveOptions" class="w-full" />
         </UFormField>
         <UFormField label="原因" required :error="formErrors.moveReason || undefined" data-field="moveReason">
-          <UInput v-model="moveForm.reason" maxlength="200" placeholder="例如：顾客等了很久，先安排" class="w-full" @update:model-value="modalErrors.clear('moveReason')" />
+          <UInput v-model="moveForm.reason" maxlength="200" placeholder="例如：顾客等候过久，优先安排" class="w-full" @update:model-value="modalErrors.clear('moveReason')" />
         </UFormField>
       </div>
     </FormModal>
 
-    <FormModal v-model:open="nameOpen" :title="nameForm.id ? '队列改名' : '新建轮牌队列'" body-class="" :submit-label="nameForm.id ? '保存' : '新建'" :loading="nameSaving" :blocked="nameForm.name.trim() ? '' : '先填名称'" @submit="submitName">
+    <FormModal v-model:open="nameOpen" :title="nameForm.id ? '队列改名' : '新建轮牌队列'" body-class="" :submit-label="nameForm.id ? '保存' : '新建'" :loading="nameSaving" :blocked="nameForm.name.trim() ? '' : '请填写名称'" @submit="submitName">
       <div ref="nameEl">
         <UFormField label="名称" required :error="formErrors.queueName || undefined" data-field="queueName">
-          <UInput v-model="nameForm.name" maxlength="20" placeholder="比如：剪发牌" class="w-full" @update:model-value="modalErrors.clear('queueName')" @keydown.enter="!isImeKey($event) && submitName()" />
+          <UInput v-model="nameForm.name" maxlength="20" placeholder="例如：剪发牌" class="w-full" @update:model-value="modalErrors.clear('queueName')" @keydown.enter="!isImeKey($event) && submitName()" />
         </UFormField>
       </div>
     </FormModal>
 
-    <FormModal v-model:open="deactivateOpen" :title="`停用「${queue?.name ?? ''}」？`" description="停用后不再显示在轮牌页，记录都保留，以后可以在 ··· 菜单里重新启用。" submit-label="停用" submit-color="error" :loading="activeSaving" @submit="queue && setActive(queue, false)" />
+    <FormModal v-model:open="deactivateOpen" :title="`停用「${queue?.name ?? ''}」？`" description="停用后不再显示，记录保留，可重新启用。" submit-label="停用" submit-color="error" :loading="activeSaving" @submit="queue && setActive(queue, false)" />
 
     <RotationMembersModal ref="members" @saved="onMembersSaved" />
     <RotationHalfItemsModal ref="halfItems" />

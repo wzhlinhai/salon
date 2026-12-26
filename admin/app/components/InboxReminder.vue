@@ -65,7 +65,7 @@ function askAiToHandle() {
     <p class="flex flex-wrap items-center gap-x-2 text-meta text-muted tabular-nums">
       <AiMark class="size-4 shrink-0" />
       <span v-if="reminder.subject_kind === 'digest'" class="tag bg-tag-gray">{{ digestLabel(reminder) }}</span>
-      <span v-else-if="reminder.tier === 'now'" class="tag bg-tag-yellow">要马上处理</span>
+      <span v-else-if="reminder.tier === 'now'" class="tag bg-tag-yellow">紧急</span>
       <span>门店 AI · {{ formatStamp(reminder.sent_at) }}</span>
       <span v-if="unread" class="font-semibold text-default">未读</span>
     </p>
@@ -89,7 +89,7 @@ function askAiToHandle() {
       <li v-for="draft in waiting" :key="draft.id" class="flex flex-wrap items-center gap-x-2 text-meta text-muted">
         <span class="tag bg-tag-pink">草稿</span>
         <button type="button" class="text-default hover:underline" @click="emit('open', draft.id)">{{ draft.summary }}</button>
-        <span>等店长确认</span>
+        <span>待店长确认</span>
       </li>
     </ul>
     <div v-if="confirmable.length" class="mt-3 grid gap-3 md:grid-cols-2">

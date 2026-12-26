@@ -87,7 +87,7 @@ async function restore(version: Version) {
         :error="!versions ? loadError : ''"
         error-title="历史版本加载失败"
         :empty="!versions?.length"
-        empty-title="还没有历史版本"
+        empty-title="暂无历史版本"
         @retry="load()"
       >
         <ul class="divide-y divide-default border-y border-default" data-testid="memory-versions">
@@ -99,10 +99,10 @@ async function restore(version: Version) {
                 <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(version.created_at) }}</span>
               </summary>
               <div class="mt-2 ps-6">
-                <p v-if="!version.existed" class="text-meta text-muted">那次之前这份文件已经删掉了，没有可恢复的内容。</p>
+                <p v-if="!version.existed" class="text-meta text-muted">该版本之前文件已删除，无可恢复内容。</p>
                 <p v-else-if="reading[version.id]" class="text-meta text-muted">加载中…</p>
                 <template v-else-if="version.id in contents">
-                  <p class="mb-1 text-meta text-muted">这是那次改动之前的样子：</p>
+                  <p class="mb-1 text-meta text-muted">修改前内容：</p>
                   <pre class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-version-content">{{ contents[version.id] || '（空的）' }}</pre>
                 </template>
                 <p v-else class="text-meta text-muted">加载失败，请收起后重新展开。</p>

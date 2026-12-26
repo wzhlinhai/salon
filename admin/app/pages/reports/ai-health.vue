@@ -142,7 +142,7 @@ const funnelPanels = computed<{ title: string, testid: string, rows: FunnelRow[]
         { label: '需要点选确认', text: formatCount(sf.choice), cls: zeroTone(sf.choice) },
         { label: '缺少必填信息', text: formatCount(sf.missing), cls: zeroTone(sf.missing) },
         { label: '条件冲突', text: formatCount(sf.conflict), cls: sf.conflict > 0 ? 'text-ink-yellow' : 'text-dimmed' },
-        { label: '解析出错', text: formatCount(sf.error), cls: sf.error > 0 ? 'text-ink-red' : 'text-dimmed' }
+        { label: '解析错误', text: formatCount(sf.error), cls: sf.error > 0 ? 'text-ink-red' : 'text-dimmed' }
       ]
     },
     {
@@ -151,7 +151,7 @@ const funnelPanels = computed<{ title: string, testid: string, rows: FunnelRow[]
       rows: [
         { label: '员工对话轮次', text: formatCount(ex.chat_turns), cls: `font-medium ${zeroTone(ex.chat_turns)}` },
         { label: '起草草稿总数', text: formatCount(ex.drafts_total), cls: zeroTone(ex.drafts_total) },
-        { label: '直接确认 / 改过再确认', text: `${formatCount(ex.drafts_confirmed)} / ${formatCount(ex.drafts_confirmed_modified)}`, cls: zeroTone(draftsConfirmedTotal.value) },
+        { label: '直接确认 / 修改后确认', text: `${formatCount(ex.drafts_confirmed)} / ${formatCount(ex.drafts_confirmed_modified)}`, cls: zeroTone(draftsConfirmedTotal.value) },
         { label: '被拒绝', text: formatCount(ex.drafts_rejected), cls: ex.drafts_rejected > 0 ? 'text-ink-yellow' : 'text-dimmed' },
         { label: '过期未处理', text: formatCount(ex.drafts_expired), cls: zeroTone(ex.drafts_expired) },
         { label: '低风险直执', text: formatCount(ex.direct_actions), cls: zeroTone(ex.direct_actions) },
@@ -267,7 +267,7 @@ const onlineQualityStats = computed<StatCell[]>(() => {
         </dl>
 
         <section data-testid="ai-health-funnel">
-          <h2 class="sec">槽位命中与任务执行漏斗<span class="font-normal text-dimmed">一次命中、草稿流转与低风险直执</span></h2>
+          <h2 class="sec">槽位命中与任务执行漏斗</h2>
           <ReportMix v-if="slotMix.length" :parts="slotMix" class="mb-4" />
           <div class="grid gap-x-12 gap-y-6 md:grid-cols-2">
             <div v-for="panel in funnelPanels" :key="panel.testid">
@@ -286,7 +286,7 @@ const onlineQualityStats = computed<StatCell[]>(() => {
         </section>
 
         <section data-testid="ai-health-proactive">
-          <h2 class="sec">主动服务漏斗<span class="font-normal text-dimmed">后台事件、运行结果与队列积压</span></h2>
+          <h2 class="sec">主动服务漏斗</h2>
           <div
             v-if="hasProactiveBacklog"
             class="mb-3 flex flex-wrap items-center gap-2 rounded-card bg-notice px-4 py-2 text-sm text-default"
@@ -299,7 +299,7 @@ const onlineQualityStats = computed<StatCell[]>(() => {
               死信失败 {{ formatCount(metrics.proactive.dead_letter_failed) }}
             </span>
             <span class="min-w-0 flex-1 text-pretty">后台队列存在积压或重试耗尽的事件，可在运行记录中排查原因。</span>
-            <UButton to="/ai-runs" size="sm" color="neutral" variant="ghost" icon="i-lucide-search">去排查</UButton>
+            <UButton to="/ai-runs" size="sm" color="neutral" variant="ghost" icon="i-lucide-search">排查</UButton>
           </div>
           <dl class="grid grid-cols-2 gap-x-12 gap-y-2 border-y border-default py-3 text-sm tabular-nums sm:grid-cols-4">
             <div v-for="stat in proactiveStats" :key="stat.label">
@@ -312,7 +312,7 @@ const onlineQualityStats = computed<StatCell[]>(() => {
         </section>
 
         <section data-testid="ai-health-latency-cost">
-          <h2 class="sec">响应延迟与模型用量<span class="font-normal text-dimmed">响应分位、缓存命中与估算成本</span></h2>
+          <h2 class="sec">响应延迟与模型用量</h2>
           <dl class="grid grid-cols-2 gap-x-12 gap-y-2 border-y border-default py-3 text-sm tabular-nums sm:grid-cols-4">
             <div v-for="stat in latencyStats" :key="stat.label">
               <dt class="text-muted">{{ stat.label }}</dt>
@@ -324,8 +324,8 @@ const onlineQualityStats = computed<StatCell[]>(() => {
         </section>
 
         <section data-testid="ai-health-online-quality">
-          <h2 class="sec">在线抽样质量与上下文<span class="font-normal text-dimmed">抽样忠实度、相关性、循环检测与上下文占用</span></h2>
-          <EmptyState v-if="metrics.online_quality.sampled_turns === 0" title="这段时间还没有在线抽样记录" />
+          <h2 class="sec">在线抽样质量与上下文</h2>
+          <EmptyState v-if="metrics.online_quality.sampled_turns === 0" title="所选期间暂无在线抽样记录" />
           <template v-else>
             <dl class="grid grid-cols-2 gap-x-12 gap-y-2 border-y border-default py-3 text-sm tabular-nums sm:grid-cols-4" data-testid="ai-health-online-quality-summary">
               <div v-for="stat in onlineQualityStats" :key="stat.label">
@@ -365,11 +365,11 @@ const onlineQualityStats = computed<StatCell[]>(() => {
 
         <section data-testid="ai-health-tools">
           <div class="mt-6 mb-2 flex flex-wrap items-center justify-between gap-2">
-            <h2 class="sec mt-0! mb-0!">高频与异常工具<span class="font-normal text-dimmed">调用量前 20 项</span></h2>
+            <h2 class="sec mt-0! mb-0!">工具调用量前 20 项</h2>
             <ViewTabs v-if="sortedTools.length" v-model="toolSortMode" :items="toolSortTabs" label="工具排序" testid="ai-health-tools-sort" />
           </div>
 
-          <EmptyState v-if="!sortedTools.length" title="这段时间没有工具调用" />
+          <EmptyState v-if="!sortedTools.length" title="所选期间暂无工具调用" />
           <div v-else class="overflow-x-auto">
             <table class="w-full text-sm tabular-nums" data-testid="ai-health-tools-table">
               <thead class="border-b border-default text-sm text-muted">

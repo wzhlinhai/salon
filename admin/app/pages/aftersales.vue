@@ -4,7 +4,7 @@ import type { components } from '~/utils/api'
 // 售后（DESIGN.md 看板，kanban-01）：待审批 / 已批准 / 已拒绝三列，列按内容高，近 90 天开的售后单一张一张卡。
 // 点卡从右侧滑出详情（先一句结论，再分节写怎么退、原单、经过），在里面批准或拒绝；
 // 顶上「办售后」开新单，网址带 ?order=<原单 ID> 时直接带上那一单。
-definePageMeta({ permission: 'aftersales.manage', title: '售后', description: '近 90 天开的售后单，批准了才退钱。' })
+definePageMeta({ permission: 'aftersales.manage', title: '售后' })
 type Schema = components['schemas']
 type Aftersale = Schema['Aftersale']
 type Status = Aftersale['status']
@@ -82,15 +82,14 @@ function cardMeta(row: Aftersale) {
 function leadText(row: Aftersale) {
   const refund = isRefundType(row.type)
   if (row.status === 'pending') {
-    const what = `要${aftersaleTypeLabels[row.type]}`
-    return `${row.created_by.name} ${formatStamp(row.created_at)} 开的，${what}，等审批。`
+    return `${row.created_by.name} ${formatStamp(row.created_at)} 提交`
   }
   const decided = [...row.events].reverse().find(e => e.kind !== 'created')
   const who = decided ? `${decided.actor.name} ` : ''
-  if (row.status === 'rejected') return `${who}拒绝了，${refund ? '没退钱' : `不${aftersaleTypeLabels[row.type]}`}。`
-  if (!refund) return `${who}批准了${aftersaleTypeLabels[row.type]}。`
-  const deduct = row.deduct_performance ? (row.deduct_commission ? '扣了原单业绩和提成' : '扣了原单业绩，提成没扣') : '原单业绩和提成没扣'
-  return `${who}批准了，钱已退回，${deduct}。`
+  if (row.status === 'rejected') return `${who}已拒绝${refund ? '，未退款' : aftersaleTypeLabels[row.type]}。`
+  if (!refund) return `${who}已批准${aftersaleTypeLabels[row.type]}。`
+  const deduct = row.deduct_performance ? (row.deduct_commission ? '已扣减原单业绩和提成' : '已扣减原单业绩，未扣减提成') : '未扣减原单业绩和提成'
+  return `${who}已批准，已退款，${deduct}。`
 }
 
 // ---- 详情（右侧滑出）----
@@ -229,7 +228,6 @@ onMounted(async () => {
         <UButton v-if="can('order.create')" :disabled="!businessDate" data-testid="aftersale-new" @click="openCreate()">新建售后单</UButton>
       </PrimaryAction>
     </PageActions>
-    <PageDescriptionTail v-if="businessDate">原单结账后 {{ windowDays }} 天内能办{{ approvalByOther ? '，开单和审批要是两个人' : '' }}。</PageDescriptionTail>
 
     <LoadError v-if="loadError" title="售后单加载失败" :hint="loadError" @retry="load" />
     <ListSkeleton v-else-if="(loading || !businessDate) && !rows.length" :rows="4" />
@@ -268,7 +266,7 @@ onMounted(async () => {
             </button>
           </li>
         </ul>
-        <EmptyState v-else class="px-2 py-6" :title="`没有${aftersaleStatusLabels[lane.status]}的售后单`" />
+        <EmptyState v-else class="px-2 py-6" :title="`暂无${aftersaleStatusLabels[lane.status]}的售后单`" />
       </section>
     </div>
 
@@ -304,7 +302,7 @@ onMounted(async () => {
             <h2 class="sec">批准时</h2>
             <div class="space-y-2">
               <UCheckbox v-model="deductPerformance" label="扣原单业绩" data-testid="deduct-performance" />
-              <UCheckbox v-model="deductCommission" :disabled="!deductPerformance" label="同时扣提成" description="扣提成要先扣业绩" data-testid="deduct-commission" />
+              <UCheckbox v-model="deductCommission" :disabled="!deductPerformance" label="同时扣减提成" description="须先扣减业绩" data-testid="deduct-commission" />
             </div>
           </section>
 
@@ -337,7 +335,7 @@ onMounted(async () => {
         </div>
       </template>
       <template v-if="selected && selected.status === 'pending'" #footer>
-        <p v-if="ownPending" class="me-auto text-meta text-muted" data-testid="own-pending">这张是你开的，要另一位同事来批</p>
+        <p v-if="ownPending" class="me-auto text-meta text-muted" data-testid="own-pending">本单由你提交，须由其他人审批</p>
         <template v-else>
           <UButton color="error" variant="ghost" icon="i-lucide-x" class="me-auto" :disabled="deciding" data-testid="aftersale-reject" @click="askReject">拒绝</UButton>
           <UButton :loading="deciding" data-testid="aftersale-approve" @click="approve">
@@ -349,7 +347,7 @@ onMounted(async () => {
 
     <FormModal
       v-model:open="rejectOpen"
-      :title="selected ? `拒绝${customerName(selected.order.customer_id)}这张售后单？` : '拒绝售后单？'"
+      :title="selected ? `拒绝${customerName(selected.order.customer_id)}的售后单？` : '拒绝售后单？'"
       :description="selected ? `${aftersaleTypeLabels[selected.type]}${isRefundType(selected.type) ? ` · 退 ${yuan(refundTotal(selected))}` : ''} · 原单 ${shortDate(selected.order.business_date)}` : undefined"
       :has-body="!!selected"
       submit-label="拒绝"
@@ -370,11 +368,11 @@ onMounted(async () => {
           </div>
         </div>
         <UFormField label="拒绝原因" hint="选填">
-          <UTextarea v-model="rejectNote" :maxlength="200" :rows="2" placeholder="比如：已经重做过了" class="w-full" data-testid="reject-note" />
+          <UTextarea v-model="rejectNote" :maxlength="200" :rows="2" placeholder="例如：已安排返工" class="w-full" data-testid="reject-note" />
         </UFormField>
       </template>
       <template #leading>
-        <span class="text-meta text-muted">拒绝后不能撤回，处理记录中会记下操作人</span>
+        <span class="text-meta text-muted">拒绝后不可撤回</span>
       </template>
     </FormModal>
 

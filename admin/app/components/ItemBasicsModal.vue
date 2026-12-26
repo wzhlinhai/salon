@@ -44,7 +44,7 @@ const changes = computed(() => items.value.flatMap((item) => {
 }))
 const blocked = computed(() => {
   if (items.value.some(item => badMinutes(rows.value[item.id]?.minutes ?? ''))) return '时长填 0 到 600 的整分钟'
-  return changes.value.length ? '' : '还没有改动'
+  return changes.value.length ? '' : '暂无改动'
 })
 const emptyIn = (group: Group) => group.items.filter(item => !minutesOf(rows.value[item.id]?.minutes ?? ''))
 
@@ -59,7 +59,7 @@ const save = () => editor.post(
   },
   {
     onSaved: (data) => {
-      toast.add({ title: `改好了 ${changes.value.length} 个项目`, color: 'success' })
+      toast.add({ title: `已更新 ${changes.value.length} 个项目`, color: 'success' })
       set(data.items)
       emit('saved')
     }
@@ -73,7 +73,7 @@ defineExpose({ start })
   <FormModal
     v-model:open="open"
     title="颜色和时长"
-    :description="`没填时长的按 ${DEFAULT_MINUTES} 分钟画。改了颜色，以前的报表也跟着变。`"
+    :description="`未填时长按 ${DEFAULT_MINUTES} 分钟计；修改颜色会同步到历史报表。`"
     :ui="{ content: 'sm:max-w-[600px]' }"
     submit-label="保存"
     :loading="saving"
@@ -85,9 +85,9 @@ defineExpose({ start })
       <div class="flex flex-wrap items-center gap-2">
         <h3 class="me-auto text-sm font-semibold text-highlighted">{{ group.name }}</h3>
         <form v-if="emptyIn(group).length > 1" class="flex items-center gap-2 text-meta text-muted" @submit.prevent="fillGroup(group)">
-          <span>{{ emptyIn(group).length }} 个没填，都按</span>
-          <UInput v-model="fill[group.key]" type="number" min="1" max="600" size="sm" class="w-20" :aria-label="`${group.name}没填的都按几分钟`" />
-          <UButton type="submit" size="sm" color="neutral" variant="ghost" icon="i-lucide-check" :disabled="!minutesOf(fill[group.key] ?? '') || badMinutes(fill[group.key] ?? '')">填上</UButton>
+          <span>{{ emptyIn(group).length }} 个未填，统一设为</span>
+          <UInput v-model="fill[group.key]" type="number" min="1" max="600" size="sm" class="w-20" :aria-label="`${group.name}未填项目统一时长（分钟）`" />
+          <UButton type="submit" size="sm" color="neutral" variant="ghost" icon="i-lucide-check" :disabled="!minutesOf(fill[group.key] ?? '') || badMinutes(fill[group.key] ?? '')">填入</UButton>
         </form>
       </div>
       <div class="mt-2 row-list">

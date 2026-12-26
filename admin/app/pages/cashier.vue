@@ -80,7 +80,7 @@ async function init() {
 // appointment 是从预约详情「到店开单」来，顾客、项目、发型师照预约带过来，开好单挂回这条预约。
 // 已经在收银页时从全局搜索再来一次，页面不重新挂载，所以也盯着网址。开了单返回 true。
 function warnOrderOpen() {
-  toast.add({ title: '当前订单尚未完成', description: '请先完成开单或取消，再为下一位顾客开单', color: 'warning' })
+  toast.add({ title: '当前订单尚未完成', description: '请先完成或取消当前开单', color: 'warning' })
 }
 
 async function fetchQueryCustomer(customerID: string, current: () => boolean) {
@@ -116,7 +116,7 @@ async function openFromQuery() {
     if (!appointment) return (toast.add({ title: errorText(found.error), color: 'error' }), true)
     // 别人刚在预约页点了完成、取消或者已经开过单：不再开第二张。
     if (appointment.kind !== 'appointment' || appointment.status !== 'confirmed' || appointment.order_id || !appointment.customer) {
-      toast.add({ title: '这条预约已经不能到店开单了', description: '可能刚被完成、取消或已经开过单', color: 'warning' })
+      toast.add({ title: '该预约已无法开单', description: '预约可能已完成、取消或开单', color: 'warning' })
       return true
     }
     const customer = await fetchQueryCustomer(appointment.customer.id, current)
@@ -136,7 +136,7 @@ async function openFromQuery() {
       target = openOrders.value.find(o => o.id === orderID)
     }
     if (target) await selectOrder(target)
-    else toast.add({ title: '这张单已经结了或撤了', color: 'warning' })
+    else toast.add({ title: '该订单已结账或撤单', color: 'warning' })
     return true
   }
   return false
@@ -653,12 +653,12 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
         </div>
       </div>
       <div v-else-if="newPhone" class="box flex flex-wrap items-center gap-2" data-testid="customer-new-phone">
-        <span class="text-meta text-muted">顾客 · 这个号还没有档案</span>
-        <UButton v-if="can('customer.edit')" color="neutral" variant="ghost" icon="i-lucide-user-plus" @click="createOpen = true">用这个号新建顾客</UButton>
+        <span class="text-meta text-muted">顾客 · 该手机号无档案</span>
+        <UButton v-if="can('customer.edit')" color="neutral" variant="ghost" icon="i-lucide-user-plus" @click="createOpen = true">用该号码新建顾客</UButton>
         <UButton v-if="canGroupbuy" color="neutral" variant="ghost" icon="i-lucide-ticket" @click="verifyAsCoupon">当券码验</UButton>
       </div>
       <!-- empty-state-exempt: 扫码框没认出顾客的一句状态，不是列表空了 -->
-      <p v-else-if="customerMissed" class="text-sm text-muted" data-testid="customer-missed">没有找到顾客「{{ customerMissed }}」</p>
+      <p v-else-if="customerMissed" class="text-sm text-muted" data-testid="customer-missed">未找到顾客「{{ customerMissed }}」</p>
 
       <section v-if="pickedCustomer && canCustomer" ref="pickedBox" class="space-y-2 lg:w-3/4" data-testid="picked-customer" aria-label="选择挂单或开单">
         <div class="flex flex-wrap items-center justify-between gap-2 rounded-card bg-side px-3 py-2">
@@ -669,7 +669,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
           </div>
           <UButton color="neutral" variant="ghost" size="sm" :loading="checkingOriginal" @click="returnToCounter">{{ returnLabel }}</UButton>
         </div>
-        <LoadError v-if="ordersError && !ordersLoading" title="挂单没读出来" :hint="ordersError" @retry="loadOrders()" />
+        <LoadError v-if="ordersError && !ordersLoading" title="挂单加载失败" :hint="ordersError" @retry="loadOrders()" />
         <ListSkeleton v-else-if="!ordersReady && !initError" :rows="2" />
         <div v-else-if="ordersReady && pickedOpenOrders.length" class="divide-y divide-default">
           <button
@@ -699,7 +699,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
           </button>
         </div>
         <UButton v-if="ordersReady" data-pick-action color="neutral" variant="ghost" icon="i-lucide-plus" :disabled="checkoutSaving || checkingOriginal" @click="openOrderBegin(pickedCustomer)">
-          {{ pickedOpenOrders.length ? '另开一单' : '为这位顾客开单' }}
+          {{ pickedOpenOrders.length ? '新开订单' : '为该顾客开单' }}
         </UButton>
       </section>
 
@@ -732,7 +732,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
           <!-- 营业日还没读到时也算加载中，不能先说「没有进行中的订单」。 -->
           <ListSkeleton v-if="!openOrders.length && !ordersReady && !ordersError && !initError" :rows="3" />
           <LoadError v-else-if="ordersError && !openOrders.length" title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />
-          <EmptyState v-else-if="!openOrders.length && !initError" title="没有进行中的订单" />
+          <EmptyState v-else-if="!openOrders.length && !initError" title="暂无进行中的订单" />
           <!-- 一行一位：行首的项目色块点开顾客小卡片，其余整行点了选这张单；两个按钮并排，不嵌套。 -->
           <div
             v-for="order in openOrders"

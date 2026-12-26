@@ -52,7 +52,7 @@ test('对话里 AI 直接改的显示「已执行」，能撤回的撤回一次�
   await expect(rows.nth(0)).toContainText('阿峰休息 20 分钟（剪发牌）')
   await expect(rows.nth(0)).not.toContainText('已改：')
   await expect(rows.nth(0).getByTestId('ai-action-undo')).toHaveAccessibleName('撤回更改')
-  await expect(panel.getByTestId('ai-rewind')).toHaveAccessibleName(/撤回.*消息.*不撤销更改/)
+  await expect(panel.getByTestId('ai-rewind')).toHaveAccessibleName(/撤回.*消息.*更改不撤销/)
   await expect(rows.nth(2).getByTestId('ai-action-undo')).toHaveCount(0)
   await expect(rows.nth(3)).toContainText('已撤回')
   await expect(rows.nth(3).getByTestId('ai-action-undo')).toHaveCount(0)
@@ -159,7 +159,7 @@ test('侧栏和全屏都说明哪些需要确认；没有回话时仍显示服�
   const panel = aiPanel(page)
   for (const expanded of [false, true]) {
     if (expanded) await panel.getByTestId('ai-expand').click()
-    await expect(panel.getByTestId('ai-messages')).toContainText('查询和分析不用确认。部分更改直接执行，草稿需确认。')
+    await expect(panel.getByTestId('ai-messages')).toContainText('查询直接返回；部分更改直接执行，草稿须确认。')
     await expect(panel.getByTestId('ai-action')).toHaveCount(0)
   }
   await panel.getByTestId('ai-input').fill(content)

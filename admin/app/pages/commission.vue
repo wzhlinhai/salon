@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 import type { CommissionValue } from '~/components/CommissionValueEditor.vue'
 import { LOG_PAGE_SIZE } from '~/utils/paging'
 
-definePageMeta({ permission: 'settings.manage', title: '提成规则', description: '保存后从生效日期起执行，之前的业绩仍按当时的方案算。', width: 'table' })
+definePageMeta({ permission: 'settings.manage', title: '提成规则', width: 'table' })
 type Schema = components['schemas']
 type Source = Schema['Rule']['source']
 type Cell = Schema['Cell']
@@ -265,9 +265,8 @@ function changeSource(o: OverrideForm) {
         <UButton :disabled="!today" @click="edit">{{ noScheme ? '新建方案' : '修改方案' }}</UButton>
       </PrimaryAction>
     </PageActions>
-    <PageDescriptionTail v-if="today">今天是营业日 {{ today }}。</PageDescriptionTail>
     <LoadError v-if="loadError" title="提成方案加载失败" :hint="loadError" @retry="reload()" />
-    <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" title="还没有提成方案，没有方案时不计提成。" hint="点「新建方案」。" />
+    <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" title="暂无提成方案，当前不计提成" />
     <section v-else>
       <h2 class="sec">方案版本</h2>
       <div class="overflow-x-auto">
@@ -310,7 +309,6 @@ function changeSource(o: OverrideForm) {
                   <tbody><tr v-for="cell in rule.cells" :key="key(cell)" class="border-t border-default"><td v-if="rule.by_position" class="py-2">{{ cell.position?.name }}</td><td v-if="rule.by_designated">{{ cell.designated ? '指定' : '非指定' }}</td><td v-if="rule.by_member">{{ cell.member ? '会员' : '散客' }}</td><td class="py-2 font-medium tabular-nums">{{ valueText(cell) }}</td></tr></tbody>
                 </table>
               </div>
-              <p class="mt-1 text-xs text-muted">未填的格子不计提成。</p>
             </template>
             <p v-if="!detail.scheme.rules.some(r => r.source === source.value)" class="text-dimmed">不计提成</p>
           </div>
@@ -318,7 +316,7 @@ function changeSource(o: OverrideForm) {
         <div class="grid gap-x-6 gap-y-2 border-t border-default px-4 py-4 md:grid-cols-[10rem_minmax(0,1fr)]">
           <div class="text-sm font-medium">覆盖比例</div>
           <div class="space-y-1 text-sm">
-            <EmptyState v-if="!detail.scheme.overrides.length" title="没有单独设的比例" />
+            <EmptyState v-if="!detail.scheme.overrides.length" title="无" />
             <p v-for="(o, index) in detail.scheme.overrides" :key="index">
               {{ sources.find(s => s.value === o.source)?.label }} ·
               <template v-if="o.position_id">{{ o.position?.name }} × {{ o.category?.name }}</template>
@@ -346,7 +344,7 @@ function changeSource(o: OverrideForm) {
     >
       <ListSkeleton v-if="loading" :rows="2" />
       <div v-if="ready" class="space-y-5">
-        <UFormField label="生效日期" help="同一天保存多次，取最后一次。" class="max-w-xs"><DateInput v-model="effectiveFrom" :min="minDate" /></UFormField>
+        <UFormField label="生效日期" help="同日多次保存以最后一次为准" class="max-w-xs"><DateInput v-model="effectiveFrom" :min="minDate" /></UFormField>
         <section v-for="rule in editRules" :key="rule.source" :data-rule="rule.source" class="space-y-3 rounded-card bg-side p-4">
           <USwitch v-model="rule.enabled" :label="`按${sources.find(s => s.value === rule.source)?.label}计提成`" @update:model-value="toggleRule(rule)" />
           <template v-if="rule.enabled">
@@ -356,7 +354,7 @@ function changeSource(o: OverrideForm) {
               <USwitch v-model="rule.by_designated" label="按指定或非指定" @update:model-value="rebuild(rule)" />
               <USwitch v-model="rule.by_member" label="按会员或散客" @update:model-value="rebuild(rule)" />
             </div>
-            <p class="text-sm text-muted">每个格子填比例、固定金额或阶梯，未填的格子不计提成。</p>
+            <p class="text-sm text-muted">未填的单元格不计提成</p>
             <div v-for="cell in rule.cells" :key="cell.key" data-testid="rule-cell" :data-position="cell.dimensions.position_id" class="space-y-2 border-t border-default py-3">
               <p>{{ [positions.find(p => p.id === cell.dimensions.position_id)?.name, rule.by_designated ? (cell.dimensions.designated ? '指定' : '非指定') : '', rule.by_member ? (cell.dimensions.member ? '会员' : '散客') : ''].filter(Boolean).join(' · ') || '全部' }}</p>
               <CommissionValueEditor v-model="cell.value" tiers />
@@ -365,7 +363,6 @@ function changeSource(o: OverrideForm) {
         </section>
         <section class="space-y-3">
           <h3 class="font-medium">覆盖比例</h3>
-          <p class="text-sm text-muted">覆盖比例是比例或固定金额，不带阶梯；项目覆盖和岗位 × 类别覆盖只作用于项目业绩和耗卡业绩。</p>
           <div v-for="(o, index) in overrides" :key="o._key" data-testid="override-row" class="space-y-2 rounded-card bg-side p-3">
             <UFormField label="目标"><USelect v-model="o.target" :items="targets" @update:model-value="changeTarget(o)" /></UFormField>
             <UFormField label="来源"><USelect v-model="o.source" :items="o.target === 'position_category' ? enabledSources.filter(s => s.value !== 'sale') : enabledSources" @update:model-value="changeSource(o)" /></UFormField>

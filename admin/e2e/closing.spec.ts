@@ -47,15 +47,15 @@ test('日结昨天，重新日结后留下两版记录 @closing', async ({ page 
   await loginOwner(page, '/closing')
   await expect(page.getByTestId('close-date')).toHaveText(dayLabel(yesterday))
   // 封账不用人管：昨天过完 3 天自动封，状态行写明是哪天。
-  await expect(page.getByTestId('auto-seal')).toHaveText(`${dayLabel(addDays(yesterday, 4)).split(' ')[0]}自动封账，之后不能再改价、撤单、补录`)
+  await expect(page.getByTestId('auto-seal')).toHaveText(`${dayLabel(addDays(yesterday, 4)).split(' ')[0]}自动封账，封账后不可改价、撤单、补录`)
   const form = page.getByTestId('close-form')
   // 现金多点 5 元，其余照系统填。
   for (const line of preview.on_site) {
     await form.getByLabel(`${line.label}实点金额`, { exact: true }).fill(line.method === 'cash' ? plus(line.amount, 5) : line.amount)
   }
-  // 差额一栏直接写结论：多 ¥5 / 少 ¥5 / 对上了（设计审查 P1-11）。
-  await expect(form.locator('tr[data-method="cash"]')).toContainText(`多 ${yuan(5)}`)
-  await expect(form.getByTestId('close-total')).toContainText(`多 ${yuan(5)}`)
+  // 差额一栏直接写结论：长款 ¥5 / 短款 ¥5 / 一致（设计审查 P1-11）。
+  await expect(form.locator('tr[data-method="cash"]')).toContainText(`长款 ${yuan(5)}`)
+  await expect(form.getByTestId('close-total')).toContainText(`长款 ${yuan(5)}`)
   await expect(form.locator('tr[data-method="cash"]')).toContainText('填写原因')
   // 系统记 ¥0、也填了 0 的方式没有差，不挂「写个原因」（昨天只有一笔现金，别的方式都是 0）。
   const zeroLine = preview.on_site.find(l => l.method !== 'cash' && Number(l.amount) === 0)
@@ -63,20 +63,20 @@ test('日结昨天，重新日结后留下两版记录 @closing', async ({ page 
   await expect(form.locator(`tr[data-method="${zeroLine!.method}"]`)).not.toContainText('填写原因')
   // 两边都是 0 的方式差额写淡色「—」，不写「对上了」。
   await expect(form.locator(`tr[data-method="${zeroLine!.method}"] td`).nth(3)).toHaveText('—')
-  await expect(page.getByTestId('close-brief')).toContainText(`多了 ${yuan(5)}`)
-  await page.getByPlaceholder('对不上的原因，例如：找零少了 5 元').fill('多收了一张五元')
+  await expect(page.getByTestId('close-brief')).toContainText(`长款 ${yuan(5)}`)
+  await page.getByPlaceholder('差异原因，例如：找零短少 5 元').fill('多收了一张五元')
   await confirmClose(page)
   await expect(page.getByText(/^已日结（.+，第 \d+ 版），1 项不一致$/)).toBeVisible()
 
   // 重新日结，这次都对上。
   await expect(form.getByLabel(`${cashLine.label}实点金额`, { exact: true })).toHaveValue(String(Number(plus(cashLine.amount, 5))))
   await form.getByLabel(`${cashLine.label}实点金额`, { exact: true }).fill(cashLine.amount)
-  await expect(page.getByTestId('close-brief')).toContainText('记得重新日结')
+  await expect(page.getByTestId('close-brief')).toContainText('须重新日结')
   await confirmClose(page)
   await expect(page.getByText(/^已日结（.+，第 \d+ 版），全部一致$/)).toBeVisible()
-  await expect(form.locator('tr[data-method="cash"]')).toContainText('对上了')
-  await expect(form.getByTestId('close-total')).toContainText('对上了')
-  await expect(page.getByTestId('close-brief')).not.toContainText('记得重新日结')
+  await expect(form.locator('tr[data-method="cash"]')).toContainText('一致')
+  await expect(form.getByTestId('close-total')).toContainText('一致')
+  await expect(page.getByTestId('close-brief')).not.toContainText('须重新日结')
 
   const versions = page.getByTestId('close-versions')
   await versions.locator('summary').click()
@@ -108,18 +108,18 @@ test('提前封账到一个月前那天，只有下一天能接着封，老板�
 
   await loginOwner(page, `/closing?date=${day}`)
   const sealedThrough = page.getByTestId('sealed-through')
-  await expect(sealedThrough).toHaveText('还没有封账')
+  await expect(sealedThrough).toHaveText('未封账')
   await expect(page.getByTestId('close-form')).toBeVisible()
   await expect(sealButton).toHaveCount(0)
   await fillAsSystem(page, token, day)
   await confirmClose(page)
   await sealButton.click()
   const confirm = page.getByRole('dialog', { name: `提前封账到 ${day}`, exact: true })
-  await expect(confirm).toContainText('这是第一次封账')
+  await expect(confirm).toContainText('首次封账')
   await confirm.getByRole('button', { name: '封账', exact: true }).click()
   await expect(page.getByText(`已封账，${day} 及之前的账目已锁定`, { exact: true })).toBeVisible()
   expect(writes).toEqual(['close_day', 'seal_day'])
-  await expect(sealedThrough).toHaveText(`已封账到 ${day}`)
+  await expect(sealedThrough).toHaveText(`已封账至 ${day}`)
   // 封了的日子不能再日结，也不能再封；格子换成存下的数。
   await expect(page.getByTestId('close-brief')).toContainText('已封账')
   await expect(sealButton).toHaveCount(0)
@@ -141,7 +141,7 @@ test('提前封账到一个月前那天，只有下一天能接着封，老板�
   await managerPage.goto(`/closing?date=${next}`)
   await expect(managerPage.getByRole('button', { name: '提前封账…', exact: true })).toBeVisible()
   await managerPage.goto(`/closing?date=${day}`)
-  await expect(managerPage.getByTestId('sealed-through')).toHaveText(`已封账到 ${day}`)
+  await expect(managerPage.getByTestId('sealed-through')).toHaveText(`已封账至 ${day}`)
   await expect(managerPage.getByRole('button', { name: '撤销封账…', exact: true })).toHaveCount(0)
   await managerPage.close()
 
@@ -152,7 +152,7 @@ test('提前封账到一个月前那天，只有下一天能接着封，老板�
   await expect(page.getByText('请填写撤销封账的原因', { exact: true })).toBeVisible()
   await unseal.getByLabel('原因').fill('端到端测试撤销')
   await unseal.getByRole('button', { name: '撤销封账', exact: true }).click()
-  await expect(sealedThrough).toHaveText('还没有封账')
+  await expect(sealedThrough).toHaveText('未封账')
   await expect(page.getByTestId('close-brief')).not.toContainText('已封账')
 })
 
@@ -232,10 +232,10 @@ test('没日结的日子只写还有几天，点开才列出来，点一天跳�
   await loginOwner(page, '/closing')
   const pending = page.getByTestId('pending-days')
   const target = pending.getByRole('button', { name: days[0]!.slice(5), exact: true })
-  await expect(pending).toContainText('还有 4 天没日结')
+  await expect(pending).toContainText('还有 4 天未日结')
   await expect(target).toBeHidden()
-  await pending.getByText('还有 4 天没日结').click()
+  await pending.getByText('还有 4 天未日结').click()
   await target.click()
   await expect(page).toHaveURL(new RegExp(`date=${days[0]}`))
-  await expect(pending).toContainText('还有 3 天没日结')
+  await expect(pending).toContainText('还有 3 天未日结')
 })

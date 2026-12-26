@@ -57,7 +57,7 @@ test('手机提成空态按按钮名指引新建方案', async ({ page }) => {
   await page.route('**/api/ops/list_commission_scheme_versions', route => route.fulfill({ json: { versions: [] } }))
   await page.route('**/api/ops/get_commission_scheme', route => route.fulfill({ status: 404, json: { detail: '没有提成方案' } }))
   await page.goto('/commission')
-  await expect(page.getByText('点「新建方案」。', { exact: true })).toBeVisible()
+  await expect(page.getByText('暂无提成方案，当前不计提成', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '新建方案', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '新建提成方案', exact: true })).toBeVisible()
 })
@@ -321,13 +321,12 @@ test('历史岗位和离职员工在编辑后保留', async ({ page }) => {
 })
 
 test('提成方案加载中的自动选择不覆盖手动选择', async ({ page }) => {
-  const { version: clicked, today } = await seed('21.00')
+  const { version: clicked } = await seed('21.00')
   await seed('32.00')
   await loginOwner(page)
   const gate = await holdOp(page, 'get_commission_scheme', { match: body => Boolean(body.date) })
   await page.goto('/commission')
   await gate.ready
-  await expect(page.getByText(`保存后从生效日期起执行，之前的业绩仍按当时的方案算。今天是营业日 ${today}。`, { exact: true })).toBeVisible()
   await page.getByRole('button', { name: `版本 ${clicked.version}`, exact: true }).click()
   const detail = page.getByTestId('scheme-detail')
   await expect(detail).toContainText('21.00%')

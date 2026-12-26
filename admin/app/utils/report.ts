@@ -8,18 +8,18 @@ export type Granularity = 'day' | 'month'
 export interface ReportRange { granularity: Granularity, from: string, to: string }
 
 // 报表入口的目录（DESIGN.md 简报）：报表首页「细看」下的子页面链接。只列做好了的报表。
-export const reportCatalog: { key: string, label: string, description: string, permission: string }[] = [
-  { key: 'business', label: '营业报表', description: '每天或每月的实收、办卡充值、客数，按收款方式分列', permission: 'report.view' },
-  { key: 'debts', label: '欠款对账', description: '到现在为止的挂账和历史欠款，已还多少、还剩多少', permission: 'report.view' },
-  { key: 'staff', label: '员工业绩', description: '每人的项目、耗卡、销售业绩和客数、提成；发型师只看自己', permission: 'performance.view' },
-  { key: 'wages', label: '业绩工资', description: '每月每人的业绩和工资放在一起，工资占业绩几成', permission: 'payroll.manage' },
-  { key: 'items', label: '项目报表', description: '每个服务、卖品做了几次、收了多少，实收前 10 名', permission: 'report.view' },
-  { key: 'cards', label: '卡项报表', description: '每种卡开卡、充值、耗卡、退卡多少，结束时余额', permission: 'report.view' },
-  { key: 'stored-value', label: '储值余额', description: '卡里的钱每天进多少、用多少、还剩多少，本金和赠送分开', permission: 'report.view' },
-  { key: 'card-balances', label: '卡结余和到期', description: '谁的卡还剩多少次、多少钱，什么时候到期；按到期日排序', permission: 'report.view' },
-  { key: 'sources', label: '新客来源', description: '新客从哪来、几个回头、花了多少；只有人数，不列顾客', permission: 'report.view' },
-  { key: 'trends', label: '行业趋势', description: '小红书、抖音上本店关键词的热度在不在涨，每周一份简报', permission: 'report.view' },
-  { key: 'usage', label: '使用指标', description: 'AI 草稿几成被确认、开单到结账多久、问 AI 多快有回答', permission: 'report.view' }
+export const reportCatalog: { key: string, label: string, permission: string }[] = [
+  { key: 'business', label: '营业报表', permission: 'report.view' },
+  { key: 'debts', label: '欠款对账', permission: 'report.view' },
+  { key: 'staff', label: '员工业绩', permission: 'performance.view' },
+  { key: 'wages', label: '业绩工资', permission: 'payroll.manage' },
+  { key: 'items', label: '项目报表', permission: 'report.view' },
+  { key: 'cards', label: '卡项报表', permission: 'report.view' },
+  { key: 'stored-value', label: '储值余额', permission: 'report.view' },
+  { key: 'card-balances', label: '卡结余和到期', permission: 'report.view' },
+  { key: 'sources', label: '新客来源', permission: 'report.view' },
+  { key: 'trends', label: '行业趋势', permission: 'report.view' },
+  { key: 'usage', label: '使用指标', permission: 'report.view' }
 ]
 
 // 业绩明细里每笔的来源方式：项目、耗卡、手工费按支付方式，销售按开卡、充值这类动作。
@@ -73,8 +73,8 @@ export function validPeriod(value: string, granularity: Granularity) {
 export function rangeProblem(range: ReportRange, dayOnly = false) {
   if (!validPeriod(range.from, range.granularity) || !validPeriod(range.to, range.granularity)) return range.granularity === 'month' ? '请填写有效的起止月份' : '请填写有效的起止日期'
   if (range.from > range.to) return range.granularity === 'month' ? '开始月份不能晚于结束月份' : '开始日期不能晚于结束日期'
-  if (range.granularity === 'day' && rangeLength(range) - 1 > MAX_DAY_SPAN) return dayOnly ? `最多查 ${MAX_DAY_SPAN} 天` : `按日最多查 ${MAX_DAY_SPAN} 天，长了请切到按月`
-  if (range.granularity === 'month' && rangeLength(range) > MAX_MONTHS) return `按月最多查 ${MAX_MONTHS} 个月`
+  if (range.granularity === 'day' && rangeLength(range) - 1 > MAX_DAY_SPAN) return dayOnly ? `最多查询 ${MAX_DAY_SPAN} 天` : `按日最多查询 ${MAX_DAY_SPAN} 天，更长区间请按月查询`
+  if (range.granularity === 'month' && rangeLength(range) > MAX_MONTHS) return `按月最多查询 ${MAX_MONTHS} 个月`
   return ''
 }
 
@@ -235,9 +235,9 @@ export function monthBrief(f: MonthFigures): BriefPart[] {
     if (parts.length) say('。')
   }
   if (f.guests !== undefined) {
-    say('来了 ')
+    say('客数 ')
     bold(formatGuest(f.guests))
-    say(' 位顾客')
+    say(' 位')
     if (f.newCustomers !== undefined) {
       say('，其中新客 ')
       bold(String(f.newCustomers))
@@ -249,18 +249,18 @@ export function monthBrief(f: MonthFigures): BriefPart[] {
     bold(String(f.newCustomers))
     say(' 位。')
   }
-  if (f.newCustomers && f.topSource) say(`新客最多从「${f.topSource}」来。`)
+  if (f.newCustomers && f.topSource) say(`新客主要来源「${f.topSource}」。`)
   if (f.cardsOpened) {
     say('开卡 ')
     bold(String(f.cardsOpened))
     say(' 张。')
   }
   if (f.debtCount) {
-    say('还有 ')
+    say('另有 ')
     bold(String(f.debtCount))
     say(' 笔挂账共 ')
     bold(yuan(f.debtAmount), 'down')
-    say(' 没收回来。')
+    say(' 未收回。')
   }
   return parts
 }

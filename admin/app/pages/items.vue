@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '项目与价格', description: '价格按员工级别分，没列的级别用标准价。', width: 'narrow' })
+definePageMeta({ permission: 'settings.manage', title: '项目与价格', width: 'narrow' })
 type Item = components['schemas']['Item']
 type Level = components['schemas']['Level']
 type Position = components['schemas']['Position']
@@ -52,8 +52,8 @@ const { unsure, load: loadKinds } = useItemKinds()
 const basics = useTemplateRef('basics')
 const services = computed(() => items.value.filter(i => i.active && i.kind === 'service'))
 const missing = computed(() => [
-  { count: services.value.filter(i => !i.duration_minutes).length, text: '没填时长，按半小时画' },
-  { count: services.value.filter(i => unsure.value.has(i.id)).length, text: '颜色还没定' }
+  { count: services.value.filter(i => !i.duration_minutes).length, text: '未填时长，按 30 分钟计' },
+  { count: services.value.filter(i => unsure.value.has(i.id)).length, text: '未设置颜色' }
 ].filter(part => part.count).map(part => `${part.count} 个${part.text}`).join('；'))
 
 onMounted(() => {
@@ -135,14 +135,14 @@ async function save() {
     aliases: [...aliases.value]
   }
   await editor.save(async (current) => {
-    const verb = editing.value ? '已改好' : '已新建'
+    const verb = editing.value ? '已更新' : '已新建'
     const result = editing.value
       ? await api.POST('/api/ops/update_item', { body: { ...body, id: editing.value.id, active: active.value } })
       : await api.POST('/api/ops/create_item', { body })
     if (!current()) return
     if (result.data) {
       open.value = false
-      toast.add({ title: `${verb}项目「${body.name}」，开单和预约都能选`, color: 'success' })
+      toast.add({ title: `${verb}项目「${body.name}」，可用于开单和预约`, color: 'success' })
       await Promise.all([load(), loadKinds()])
     } else toast.add({ title: errorText(result.error), color: 'error' })
   })
@@ -193,8 +193,8 @@ function itemMeta(item: Item) {
     item.duration_minutes ? `约 ${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '',
     ...item.level_prices.map(l => `${levelNames.value.get(l.level_id) ?? '级别'} ${yuan(l.price)}`),
     item.kind === 'goods' ? '卖品' : '',
-    item.kind === 'service' && !item.bookable ? '不能预约' : '',
-    item.discountable ? '' : '不打折',
+    item.kind === 'service' && !item.bookable ? '不可预约' : '',
+    item.discountable ? '' : '无折扣',
     count ? `本月${item.kind === 'goods' ? '售出' : '服务'} ${count} 次` : ''
   ].filter(Boolean).join(' · ')
 }
@@ -210,14 +210,14 @@ function itemMeta(item: Item) {
     </PageActions>
     <div v-if="missing" class="flex flex-wrap items-center gap-2 rounded-card bg-notice px-4 py-2 text-sm text-default" role="status" data-testid="items-missing">
       <span class="me-auto">{{ missing }}</span>
-      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-list-checks" @click="basics?.start()">一起补上</UButton>
+      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-list-checks" @click="basics?.start()">批量填写</UButton>
     </div>
     <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
       <ViewTabs v-model="tab" :items="tabs" label="项目类别" />
       <UInput v-model="search" variant="ghost" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
     </div>
-    <ListView :loading="loading" :error="loadError" :empty="!items.length" error-title="项目加载失败" empty-title="还没有项目" @retry="load()">
-      <EmptyState v-if="!groups.length && search.trim()" title="没有找到这个项目" />
+    <ListView :loading="loading" :error="loadError" :empty="!items.length" error-title="项目加载失败" empty-title="暂无项目" @retry="load()">
+      <EmptyState v-if="!groups.length && search.trim()" title="未找到项目" />
       <section v-for="group in groups" :key="group.key" :data-category="group.name">
         <h2 class="mb-1 text-meta text-muted">{{ group.name }}<span class="ms-2">{{ group.items.length }} 个</span></h2>
         <div class="row-list">
@@ -274,8 +274,8 @@ function itemMeta(item: Item) {
         <UFormField label="服务时长（分钟）"><UInput v-model="durationMinutes" type="number" min="0" max="600" aria-label="服务时长（分钟）" class="w-full" /></UFormField>
       </div>
       <div class="flex items-center gap-6">
-        <USwitch v-model="bookable" label="可以预约" />
-        <USwitch v-model="discountable" label="可以打折" />
+        <USwitch v-model="bookable" label="可预约" />
+        <USwitch v-model="discountable" label="可打折" />
       </div>
       <FieldGroup label="项目岗位">
         <div v-for="(row, index) in positionRows" :key="row._key" class="flex flex-wrap items-center gap-2" data-testid="position-row">

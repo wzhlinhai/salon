@@ -12,8 +12,8 @@ type Reaction = NonNullable<components['schemas']['MarkRevisitInput']['reaction'
 // 顾客的反应（工单 #421）：标已回访时必须选一个，门店 AI 据此看回访有没有用。
 const reactions: Array<{ value: Reaction, label: string }> = [
   { value: 'booked', label: '已预约' },
-  { value: 'already_booked', label: '已经约过' },
-  { value: 'not_needed', label: '不需要' },
+  { value: 'already_booked', label: '已有预约' },
+  { value: 'not_needed', label: '无需回访' },
   { value: 'no_answer', label: '未接通' }
 ]
 
@@ -54,19 +54,19 @@ function helpBook(item: MyRevisit) {
 // 常用的「复制话术」「已回访」露在外面，其余收进 ···。
 function moreActions(item: MyRevisit): DropdownMenuItem[] {
   const skip = { label: '跳过', icon: 'i-lucide-skip-forward', onSelect: () => void mark(item, 'skipped') }
-  return can('booking.manage') ? [{ label: '帮约', icon: 'i-lucide-calendar-plus', onSelect: () => helpBook(item) }, skip] : [skip]
+  return can('booking.manage') ? [{ label: '代预约', icon: 'i-lucide-calendar-plus', onSelect: () => helpBook(item) }, skip] : [skip]
 }
 
 const open = computed(() => items.value.filter(item => item.status === 'open'))
 const handled = computed(() => items.value.length - open.value.length)
 
 function fact(item: MyRevisit) {
-  if (item.reason === 'lapsed') return `${item.days_since_last_visit} 天没来`
+  if (item.reason === 'lapsed') return `${item.days_since_last_visit} 天未到店`
   const left = [
-    item.remaining_count ? `卡里还有 ${item.remaining_count} 次` : '',
-    item.remaining_amount ? `储值还剩 ${yuan(item.remaining_amount)}` : ''
+    item.remaining_count ? `卡内余额 ${item.remaining_count} 次` : '',
+    item.remaining_amount ? `储值余额 ${yuan(item.remaining_amount)}` : ''
   ].filter(Boolean)
-  return left.length ? left.join('，') : '卡里还有余量'
+  return left.length ? left.join('，') : '卡内有余额'
 }
 
 let copyTimer: ReturnType<typeof setTimeout> | undefined
@@ -77,7 +77,7 @@ async function copy(item: MyRevisit) {
   try {
     await navigator.clipboard.writeText(item.script)
   } catch {
-    toast.add({ title: '复制不了，请直接选中话术复制', color: 'error' })
+    toast.add({ title: '复制失败，请手动选中话术复制', color: 'error' })
     return
   }
   copied.value = item.id
@@ -106,7 +106,7 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
 <template>
   <HomeWidget v-if="items.length" title="今日回访" :count="open.length" data-testid="home-revisits">
     <template v-if="handled" #aside>已处理 {{ handled }}</template>
-    <EmptyState v-if="!open.length" title="今天的回访都处理完了" />
+    <EmptyState v-if="!open.length" title="今日回访已全部处理" />
     <ul v-else class="divide-y divide-default">
       <li v-for="item in open" :key="item.id" class="py-3" :data-revisit="item.id">
         <p class="flex flex-wrap items-baseline gap-x-2 text-sm">

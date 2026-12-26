@@ -39,7 +39,7 @@ function move(event: KeyboardEvent) {
 </script>
 
 <template>
-  <section aria-label="这个月每天的实收" :style="{ '--days': daysInMonth }" data-testid="month-columns">
+  <section aria-label="本月每天的实收" :style="{ '--days': daysInMonth }" data-testid="month-columns">
     <div class="flex flex-wrap items-end justify-between gap-x-10 gap-y-2">
       <p>
         <span class="total block font-display font-thin tabular-nums" data-testid="month-total">{{ total }}</span>
@@ -48,7 +48,7 @@ function move(event: KeyboardEvent) {
       <!-- 点中的那天 -->
       <div v-if="current" class="min-h-24 text-end tabular-nums max-sm:text-start" aria-live="polite" data-testid="month-day">
         <p class="font-display text-lead font-extrabold">{{ monthDay(current.day) }}<span class="ms-4">{{ yuan(current.revenue) }}</span></p>
-        <p class="text-sm">{{ current.guests ? `${formatGuest(current.guests)} 位客` : '没有客人' }}</p>
+        <p class="text-sm">{{ current.guests ? `${formatGuest(current.guests)} 位顾客` : '无顾客' }}</p>
         <ul class="flex flex-wrap justify-end gap-x-4 text-sm max-sm:justify-start">
           <li v-for="part in legend" :key="part.kind" class="flex items-center gap-2" :class="!part.value && 'text-muted'"><i class="size-3 rounded-tick" :style="{ background: colorOf(part.kind) }" aria-hidden="true" />{{ MONEY_KIND_LABELS[part.kind] }}{{ part.value ? ` ${yuan(part.value)}` : '' }}</li>
         </ul>
