@@ -99,7 +99,7 @@ async function cardSave() {
 <template>
   <FormModal
     v-model:open="cardModal"
-    :title="cardTarget ? `充值 · ${cardTarget.card_type_name}` : '开卡'"
+    :title="cardTarget ? `充值，${cardTarget.card_type_name}` : '开卡'"
     :description="rechargeNote"
     :submit-label="cardTarget ? `收 ${yuan(cardPrincipal)}` : '开卡'"
     :loading="cardSaving"
@@ -128,7 +128,7 @@ async function cardSave() {
       <UFormField label="本金"><UInput v-model="cardPrincipal" inputmode="decimal" class="w-full" /></UFormField>
       <UFormField label="赠送金"><UInput v-model="cardBonus" inputmode="decimal" class="w-full" /></UFormField>
     </div>
-    <p v-for="item in openingType?.items ?? []" :key="item.item_id" class="text-sm">{{ item.item_name }} · 购买 {{ item.paid_count }} · 赠送 {{ item.gift_count }} · 单次金额 {{ item.unit_price }}</p>
+    <p v-for="item in openingType?.items ?? []" :key="item.item_id" class="text-sm">{{ item.item_name }}，购买 {{ item.paid_count }}，赠送 {{ item.gift_count }}，单次金额 {{ item.unit_price }}</p>
     <UFormField label="业绩归属人"><USelect v-model="cardSales" multiple :items="cardStaff.map(s => ({ label: s.name, value: s.id }))" class="w-full" /></UFormField>
     <PaymentEditor v-model="cardPayments" v-model:touched="cardPaymentsTouched" :expected="openingExpected" />
   </FormModal>

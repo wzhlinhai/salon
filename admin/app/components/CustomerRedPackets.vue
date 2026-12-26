@@ -8,6 +8,9 @@ type RedPacket = components['schemas']['RedPacket']
 type Payment = components['schemas']['Payment']
 const packets = ref<RedPacket[]>([])
 const listAction = useGuardedAction()
+const usable = computed(() => packets.value.filter(packet => packet.status === 'available'))
+const spent = computed(() => packets.value.filter(packet => packet.status !== 'available'))
+const showSpent = ref(false)
 const statusNames = { available: '可用', used: '已用', revoked: '已撤回', expired: '已过期' }
 
 async function load() {
@@ -107,24 +110,24 @@ defineExpose({ editIssue })
 </script>
 
 <template>
-  <!-- 档案右栏：有红包才出现；发放红包在页头 ··· 菜单里（defineExpose）。 -->
-  <section v-if="packets.length" data-testid="red-packets">
-    <div class="flex min-h-7 items-center gap-2">
-      <h2 class="text-base font-semibold text-default">红包</h2>
-      <span class="ms-auto text-meta text-dimmed">{{ packets.length }} 个</span>
-    </div>
-    <div v-for="packet in packets" :key="packet.id" :data-red-packet="packet.id" class="space-y-1 border-t border-default py-2 text-sm first-of-type:border-t-0" :class="packet.status === 'available' ? '' : 'text-muted'">
-      <p class="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span class="tag bg-tag-gray">{{ packet.kind === 'sold' ? '售卖' : '赠送' }}</span>
-        <span class="font-medium tabular-nums"><span class="font-normal text-muted">面额</span> {{ yuanFixed(packet.face_value) }}</span>
-        <span v-if="packet.status !== 'available'" class="tag bg-tag-gray">{{ statusNames[packet.status] }}</span>
-        <span class="ms-auto text-meta text-muted">有效期至 {{ packet.expires_on }}</span>
-      </p>
-      <p v-if="packet.price" class="text-meta text-muted">售价 {{ yuanFixed(packet.price) }} · 业绩归属人：{{ packet.sales_staff.map(s => s.name).join('、') }}</p>
-      <p v-if="packet.order_id" class="text-meta text-muted">已用单据 {{ packet.order_id }} · 抵扣 {{ yuanFixed(packet.used_amount) }}</p>
-      <p v-if="packet.revoke_reason" class="text-meta text-muted">撤回原因：{{ packet.revoke_reason }}</p>
-      <UButton v-if="can('card.adjust') && (packet.status === 'available' || packet.status === 'expired')" size="sm" color="error" variant="ghost" icon="i-lucide-undo-2" class="-mx-2" @click="editRevoke(packet)">撤回</UButton>
-    </div>
+  <!-- 顾客档案右栏：有红包才出现，可用的一个一行，用过、过期、撤回的收起。发放红包在页头「更多」里（defineExpose）。 -->
+  <section v-if="packets.length" class="facts" data-testid="red-packets" aria-label="红包">
+    <template v-for="(group, k) in [usable, spent]" :key="k">
+      <button v-if="k && spent.length" type="button" class="unfold" :aria-expanded="showSpent" @click="showSpent = !showSpent">{{ showSpent ? '收起历史红包' : `历史红包 ${spent.length} 个` }}</button>
+      <template v-if="!k || showSpent">
+        <div v-for="packet in group" :key="packet.id" :data-red-packet="packet.id" class="fact" :class="k ? 'text-muted' : ''">
+          <div class="min-w-0 flex-1">
+            <p class="text-muted">{{ packet.kind === 'sold' ? '售卖红包' : '赠送红包' }}<template v-if="k">，{{ statusNames[packet.status] }}</template></p>
+            <p class="text-meta text-muted tabular-nums">有效期至 {{ packet.expires_on }}</p>
+            <p v-if="packet.price" class="text-meta text-muted tabular-nums">售价 {{ yuanFixed(packet.price) }}，业绩归属人：{{ packet.sales_staff.map(s => s.name).join('、') }}</p>
+            <p v-if="packet.order_id" class="text-meta wrap-anywhere text-muted tabular-nums">已用单据 {{ packet.order_id }}，抵扣 {{ yuanFixed(packet.used_amount) }}</p>
+            <p v-if="packet.revoke_reason" class="text-meta wrap-anywhere text-muted">撤回原因：{{ packet.revoke_reason }}</p>
+          </div>
+          <span class="tabular-nums" :class="!k && 'text-base font-medium'">{{ yuanFixed(packet.face_value) }}</span>
+          <UButton v-if="can('card.adjust') && (packet.status === 'available' || packet.status === 'expired')" size="sm" color="neutral" variant="ghost" @click="editRevoke(packet)">撤回</UButton>
+        </div>
+      </template>
+    </template>
   </section>
   <FormModal v-model:open="issueOpen" title="发放红包" submit-label="发放" :loading="issuing" :blocked="issueBlocked" @submit="issue">
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">

@@ -3,7 +3,7 @@
 // 一段营业日里：开卡、充值、补差价收进来多少，耗卡、扣次用掉多少，退卡退了多少，以及结束那天的余额和剩余次数。升级过的卡按升级后的卡类型算。合计行用接口的 totals。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '卡项报表', description: '余额和剩余次数为期末营业日结束时的数。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '卡项报表', description: '余额和剩余次数为期末营业日结束时的数。' })
 
 type CardReport = components['schemas']['CardReport']
 type Row = components['schemas']['CardReportRow']
@@ -59,14 +59,14 @@ const cardRows = computed(() => rows.value.filter(r => Object.entries(r).some(([
     type ? ({ stored_value: '储值', count: '次卡', package: '套餐' } as Record<string, string>)[type.kind] ?? '' : '',
     type && !counted && discount < 100 ? `${discount / 10} 折` : '',
     type && !type.active ? '已停售' : ''
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join('，')
   const activity = [
     r.open_count ? `开 ${r.open_count} 张` : '',
     Number(r.recharge_principal) ? `充值 ${yuan(r.recharge_principal)}` : '',
     Number(r.upgrade) ? `升级补差 ${yuan(r.upgrade)}` : '',
     r.count_used ? `扣 ${r.count_used} 次` : '',
     r.refund_count ? `退 ${r.refund_count} 张` : ''
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join('，')
   return {
     id: r.card_type.id,
     name: r.card_type.name,
@@ -77,12 +77,12 @@ const cardRows = computed(() => rows.value.filter(r => Object.entries(r).some(([
       : [{ key: 'in', value: sold }, { key: 'used', value: used }, { key: 'left', value: Number(r.ending_balance) }],
     left: counted ? `剩 ${r.ending_counts} 次` : `剩 ${yuan(r.ending_balance)}`,
     sub: counted
-      ? (r.count_used ? `扣 ${r.count_used} 次 · 折 ${yuan(r.count_amount)}` : '所选期间未扣次')
-      : `收 ${yuan(sold)} · 用 ${yuan(used)}`
+      ? (r.count_used ? `扣 ${r.count_used} 次，折 ${yuan(r.count_amount)}` : '所选期间未扣次')
+      : `收 ${yuan(sold)}，用 ${yuan(used)}`
   }
 }))
 
-const barColor: Record<string, string> = { in: 'bg-chart-1', used: 'bg-chart-2', left: 'bg-tag-gray' }
+const barColor: Record<string, string> = { in: 'bg-ink', used: 'bg-chart-3', left: 'bg-bar' }
 
 // 顶上一段话（DESIGN.md 报表页）：收进来多少、用掉多少、退了多少，结束那天卡里还剩多少。
 const brief = computed(() => {
@@ -115,7 +115,7 @@ const brief = computed(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-12">
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
@@ -134,20 +134,20 @@ const brief = computed(() => {
               <i class="size-2 rounded-full" :class="barColor[l.key]" />{{ l.label }}
             </li>
           </ul>
-          <div class="divide-y divide-default border-b border-default" data-testid="card-rows">
+          <div class="divide-y divide-default" data-testid="card-rows">
             <div v-for="c in cardRows" :key="c.id" class="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-6 gap-y-2 py-3 sm:grid-cols-[9rem_minmax(0,1fr)_10rem]" :data-card-row="c.name">
               <div class="min-w-0">
-                <p>{{ c.name }}</p>
+                <p class="text-base font-medium">{{ c.name }}</p>
                 <p v-if="c.meta" class="text-meta text-muted">{{ c.meta }}</p>
               </div>
               <div class="order-last col-span-2 sm:order-none sm:col-span-1 sm:pt-2">
-                <div class="flex h-1.5 gap-0.5 overflow-hidden rounded-full bg-tag-gray" aria-hidden="true">
+                <div class="flex h-2.5 gap-0.75 rounded-tick *:rounded-tick" aria-hidden="true">
                   <i v-for="seg in c.bar" :key="seg.key" :class="barColor[seg.key]" :style="{ flexGrow: Math.max(seg.value, 0), flexBasis: 0 }" />
                 </div>
                 <p class="mt-1 text-meta text-muted">{{ c.activity }}</p>
               </div>
               <div class="text-right tabular-nums">
-                <p class="font-medium" data-col="left">{{ c.left }}</p>
+                <p class="text-base font-medium" data-col="left">{{ c.left }}</p>
                 <p class="text-meta text-muted">{{ c.sub }}</p>
               </div>
             </div>
@@ -155,11 +155,11 @@ const brief = computed(() => {
         </template>
       </section>
 
-      <details v-if="rows.length && !idle" class="border-t border-default pt-3" data-testid="card-details">
-        <summary class="cursor-pointer text-sm text-muted">对账明细</summary>
-        <div class="mt-3 overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="card-table">
-            <thead class="border-b border-default text-sm text-muted">
+      <details v-if="rows.length && !idle" class="group" data-testid="card-details">
+        <summary class="unfold">对账明细<UIcon name="i-lucide-chevron-down" class="size-4 group-open:rotate-180" aria-hidden="true" /></summary>
+        <div class="-mx-2 mt-3 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="card-table">
+            <thead>
               <tr>
                 <th rowspan="2" scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">卡类型</th>
                 <th v-for="g in groups" :key="g.label" :colspan="g.columns.length" scope="colgroup" class="px-3 pt-2 text-center font-normal">{{ g.label }}</th>
@@ -171,7 +171,7 @@ const brief = computed(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in rows" :key="row.card_type.id" class="border-t border-default" :data-card-type="row.card_type.name">
+              <tr v-for="row in rows" :key="row.card_type.id" :data-card-type="row.card_type.name">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap">{{ row.card_type.name }}</th>
                 <template v-for="g in groups" :key="g.label">
                   <td v-for="c in g.columns" :key="c.key" class="px-3 text-right whitespace-nowrap" :class="dimZero(row[c.key])" :data-col="c.key">{{ show(row, c.key, c.count) }}</td>

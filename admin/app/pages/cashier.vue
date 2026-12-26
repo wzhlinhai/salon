@@ -5,7 +5,7 @@ import { orderServing, servingText } from '~/utils/staffFloor'
 
 // 收银工作台：扫码框、挂单列表、今日结账在这里；当前单、团购券面板、未关联券、开单弹窗各是一个组件，
 // 页面只管它们之间的联动（开了单就选中、关联了券就刷新挂单等）。
-definePageMeta({ permission: 'order.create', title: '收银', workbench: true })
+definePageMeta({ permission: 'order.create', title: '收银' })
 
 type Order = components['schemas']['Order']
 type Customer = components['schemas']['Customer']
@@ -26,8 +26,6 @@ const canCustomer = computed(() => can('customer.view'))
 const panel = useTemplateRef('panel')
 const coupon = useTemplateRef('coupon')
 const unlinkedList = useTemplateRef('unlinkedList')
-// 在做列表每一行：顾客小卡片贴着整行右边弹，不盖住这一行的名字。
-const rowEls = shallowReactive<Record<string, HTMLElement | null>>({})
 const openOrderModal = useTemplateRef('openOrderModal')
 
 // —— 设置、项目、员工 ——
@@ -181,7 +179,7 @@ const servingLines = computed(() => new Map(openOrders.value.map((order) => {
   return [order.id, orderStaffIDs(order).map((id) => {
     const endsAt = ends.get(id)
     return endsAt ? servingText(staffName(id), endsAt) : staffName(id)
-  }).join(' · ')]
+  }).join('，')]
 })))
 
 function staffName(id: string | null | undefined) {
@@ -421,7 +419,7 @@ const returnLabel = computed(() => {
   if (!selectedOrderID.value) return '返回全部'
   const current = openOrders.value.find(o => o.id === selectedOrderID.value)
   const tail = current && phoneTail(current.customer_id)
-  return tail ? `返回原单 · 尾号 ${tail}` : '返回原单'
+  return tail ? `返回原单，尾号 ${tail}` : '返回原单'
 })
 
 async function returnToCounter() {
@@ -472,7 +470,7 @@ const orderHints = computed(() => {
 const couponOrders = computed(() => openOrders.value.map((order) => {
   const name = customerName(order.customer_id)
   const tail = orderHints.value.namesakes.has(name) && phoneTail(order.customer_id)
-  return openOrderOption(order, tail ? `${name} · 尾号 ${tail}` : name, orderStaffNames(order), orderHints.value.showID.has(order.id))
+  return openOrderOption(order, tail ? `${name}，尾号 ${tail}` : name, orderStaffNames(order), orderHints.value.showID.has(order.id))
 }))
 
 function resumeOrder(order: Order) {
@@ -601,69 +599,66 @@ usePageContext(() => ({
   ...(!picking.value && selectedOrderID.value && (!phone.value || orderShown.value) ? { kind: 'order' as const, id: selectedOrderID.value } : {})
 }))
 
-const itemIds = (order: (typeof openOrders.value)[number]) => order.items.filter(item => !item.removed_at).map(item => item.item_id)
+// 没选单时单子铺满整页，选了一张才让出右边。
+const listWide = computed(() => !selectedOrderID.value)
 // 过了零点还没到营业日结束时间，收的钱算在前一天：只有这时才写营业日。
 const otherDay = computed(() => !!businessDate.value && businessDate.value !== storeCalendarDay())
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-6">
     <PrimaryAction v-if="phone && canBegin"><UButton @click="openOrderBegin(null)">开单</UButton></PrimaryAction>
-    <section v-if="canCustomer || canGroupbuy" v-show="!orderShown" class="space-y-3">
+    <!-- 一屏一个主按钮：选着单时主角是「结账」，「开单」退成灰胶囊。 -->
+    <PageActions v-if="!phone">
+      <span v-if="otherDay" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
+      <UButton v-if="canBegin" :color="selectedOrderID ? 'neutral' : 'primary'" :variant="selectedOrderID ? 'ghost' : 'solid'" @click="openOrderBegin(null)">开单</UButton>
+    </PageActions>
+    <section v-if="canCustomer || canGroupbuy" v-show="!orderShown" class="space-y-4">
       <form class="flex flex-wrap items-center gap-2" @submit.prevent="submitScan">
-        <!-- 扫码框、券码平台、确认是一件事：共用一圈边，手机宽度折成两行也还在框里。 -->
-        <div class="flex min-w-0 flex-1 basis-64 flex-wrap items-center rounded-md lg:flex-none bg-field ring ring-(--ui-border-field) ring-inset hover:ring-(--ui-text-muted) has-[input:focus]:ring-primary" data-testid="scan-group">
+        <div class="flex min-w-0 flex-1 flex-wrap items-center gap-2 lg:flex-none" data-testid="scan-group">
           <UInput
             v-model="scanValue"
             :disabled="checkoutSaving"
             autocomplete="off"
-            size="lg"
             icon="i-lucide-scan-line"
             :placeholder="canGroupbuy ? '扫码枪扫券，或输入姓名、手机号、券码' : '输入姓名、手机号或尾号'"
             aria-label="扫码或输入手机号、券码"
             data-testid="scan-input"
-            variant="ghost"
-            class="flex-1 basis-64 lg:w-xl lg:flex-none"
+            class="min-w-0 flex-1 basis-64 lg:w-100 lg:flex-none"
             :class="canGroupbuy && 'max-sm:basis-full'"
-            :ui="{ base: 'bg-transparent pointer-coarse:bg-transparent hover:not-focus:not-disabled:bg-transparent focus:bg-transparent focus-visible:ring-transparent focus-visible:outline-0' }"
+            :ui="{ base: 'rounded-full' }"
           />
-          <USelect v-if="canGroupbuy" v-model="platform" :items="couponPlatformItems" variant="ghost" size="lg" class="w-32 max-sm:flex-1 pointer-coarse:bg-transparent" aria-label="券码平台" :disabled="coupon?.locked" />
-          <span class="h-5 w-px shrink-0 bg-line" aria-hidden="true" />
-          <UButton type="submit" size="lg" color="neutral" variant="ghost">确认</UButton>
+          <USelect v-if="canGroupbuy" v-model="platform" :items="couponPlatformItems" class="w-32 rounded-full max-sm:flex-1" aria-label="券码平台" :disabled="coupon?.locked" />
+          <UButton type="submit" color="neutral" variant="ghost">确认</UButton>
         </div>
         <span v-if="scanLoading" class="text-meta text-muted">搜索中…</span>
         <span v-if="scanKind" data-testid="scan-kind" class="tag bg-tag-gray">识别为{{ scanKind }}</span>
-        <div class="ms-auto flex items-center gap-2">
-          <span v-if="otherDay" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
-          <!-- 没选单时「开单」在右边正中；选着一张单时主角是「结账」，「开单」回到工具条、退成描边。 -->
-          <UButton v-if="!phone && selectedOrderID && !picking" color="neutral" variant="ghost" icon="i-lucide-plus" @click="openOrderBegin(null)">开单</UButton>
-        </div>
       </form>
 
       <!-- 找到的顾客一组、券一组（券的面板在下面）：只找到一位时回车已经直接选上了，这里是同名、同尾号要点的。 -->
       <div v-if="customerMatches.length && canCustomer" class="space-y-2">
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="text-meta text-muted">顾客 · 找到 {{ customerMatches.length }} 位，选择一位：</p>
+          <p class="text-meta text-muted">顾客，找到 {{ customerMatches.length }} 位，选择一位：</p>
           <UButton size="sm" color="neutral" variant="ghost" :loading="checkingOriginal" @click="returnToCounter">{{ returnLabel }}</UButton>
         </div>
         <div class="flex flex-wrap gap-2" data-testid="customer-matches">
           <UButton v-for="customer in customerMatches" :key="customer.id" color="neutral" variant="ghost" @click="pickCustomer(customer)">
-            {{ customerLabel(customer) }} · {{ customer.phone || '无手机号' }}
+            {{ customerLabel(customer) }}，{{ customer.phone || '无手机号' }}
           </UButton>
         </div>
       </div>
-      <div v-else-if="newPhone" class="box flex flex-wrap items-center gap-2" data-testid="customer-new-phone">
-        <span class="text-meta text-muted">顾客 · 该手机号无档案</span>
-        <UButton v-if="can('customer.edit')" color="neutral" variant="ghost" icon="i-lucide-user-plus" @click="createOpen = true">用该号码新建顾客</UButton>
-        <UButton v-if="canGroupbuy" color="neutral" variant="ghost" icon="i-lucide-ticket" @click="verifyAsCoupon">当券码验</UButton>
+      <div v-else-if="newPhone" class="flex flex-wrap items-center gap-2" data-testid="customer-new-phone">
+        <span class="text-meta text-muted">顾客，该手机号无档案</span>
+        <UButton v-if="can('customer.edit')" color="neutral" variant="ghost" @click="createOpen = true">用该号码新建顾客</UButton>
+        <UButton v-if="canGroupbuy" color="neutral" variant="ghost" @click="verifyAsCoupon">当券码验</UButton>
       </div>
       <!-- empty-state-exempt: 扫码框没认出顾客的一句状态，不是列表空了 -->
       <p v-else-if="customerMissed" class="text-sm text-muted" data-testid="customer-missed">未找到顾客「{{ customerMissed }}」</p>
 
       <section v-if="pickedCustomer && canCustomer" ref="pickedBox" class="space-y-2 lg:w-3/4" data-testid="picked-customer" aria-label="选择挂单或开单">
-        <div class="flex flex-wrap items-center justify-between gap-2 rounded-card bg-side px-3 py-2">
+        <div class="flex flex-wrap items-center justify-between gap-2">
           <div class="flex min-w-0 flex-wrap items-center gap-2">
-            <h2 class="break-all text-base font-semibold">{{ customerLabel(pickedCustomer) }}</h2>
+            <h2 class="break-all text-lead font-semibold">{{ customerLabel(pickedCustomer) }}</h2>
             <span v-if="visiblePhoneTail(pickedCustomer)" class="text-meta text-muted tabular-nums">尾号 {{ visiblePhoneTail(pickedCustomer) }}</span>
             <span v-if="ordersReady && pickedOpenOrders.length" class="text-meta text-muted">{{ pickedOpenOrders.length }} 张挂单</span>
           </div>
@@ -676,19 +671,19 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
             v-for="order in pickedOpenOrders"
             :key="order.id"
             type="button"
-            class="flex min-h-14 w-full items-center gap-2 rounded-md px-3 py-2 text-left hover:bg-hover"
+            class="-mx-2 flex min-h-14 w-[calc(100%+16px)] items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-(--color-row-hover)"
             :data-resume-order="order.id"
             data-pick-action
             :disabled="checkoutSaving || checkingOriginal"
             @click="resumeOrder(order)"
           >
             <span class="grid min-w-0 flex-1 sm:grid-cols-[2fr_3fr] sm:items-baseline sm:gap-4">
-              <span class="break-all text-sm font-medium">{{ orderItemNames(order) }}</span>
+              <span class="break-all text-base font-medium">{{ orderItemNames(order) }}</span>
               <span class="text-meta text-muted tabular-nums">
                 <span v-if="order.backfill" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
                 <span class="inline-block">{{ formatStamp(order.opened_at) }} 开单</span>
-                <template v-if="servingLines.get(order.id)"> · {{ servingLines.get(order.id) }}</template>
-                <span v-if="orderHints.showID.has(order.id)" class="inline-block"> · 单号 {{ order.id.slice(0, 8) }}</span>
+                <template v-if="servingLines.get(order.id)">，{{ servingLines.get(order.id) }}</template>
+                <span v-if="orderHints.showID.has(order.id)" class="inline-block">，单号 {{ order.id.slice(0, 8) }}</span>
               </span>
             </span>
             <span class="shrink-0 text-right text-sm sm:flex sm:items-center sm:gap-4">
@@ -698,7 +693,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
             <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted" aria-hidden="true" />
           </button>
         </div>
-        <UButton v-if="ordersReady" data-pick-action color="neutral" variant="ghost" icon="i-lucide-plus" :disabled="checkoutSaving || checkingOriginal" @click="openOrderBegin(pickedCustomer)">
+        <UButton v-if="ordersReady" data-pick-action color="neutral" variant="ghost" :disabled="checkoutSaving || checkingOriginal" @click="openOrderBegin(pickedCustomer)">
           {{ pickedOpenOrders.length ? '新开订单' : '为该顾客开单' }}
         </UButton>
       </section>
@@ -720,75 +715,56 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
     <!-- 源码顺序就是窄屏一栏时的顺序（也是键盘顺序）：挂单 → 当前单 → 今日结账，先选挂单、紧接着就是这张单。
          宽屏时挂单、今日结账叠在左栏，当前单占右栏两行；第二行 1fr 吃掉当前单多出的高度，左栏两块之间不留空。 -->
     <LoadError v-if="initError" title="收银台加载失败" :hint="initError" @retry="init()" />
-    <div v-if="!phone && !canCustomer && !canGroupbuy && (otherDay || (selectedOrderID && !picking))" class="flex items-center justify-end gap-2">
-      <span v-if="otherDay" class="text-meta text-muted tabular-nums">营业日 {{ businessDate }}</span>
-      <UButton v-if="selectedOrderID && !picking" color="neutral" variant="ghost" icon="i-lucide-plus" @click="openOrderBegin(null)">开单</UButton>
-    </div>
-
-    <div v-show="!picking" class="grid grid-cols-1 items-start gap-x-8 gap-y-4 lg:grid-cols-[18rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]">
+    <div v-show="!picking" class="grid grid-cols-1 items-start gap-x-12 gap-y-6" :class="!listWide && 'lg:grid-cols-[18rem_minmax(0,1fr)] lg:grid-rows-[auto_1fr]'">
       <section v-show="!orderShown" class="min-w-0 lg:col-start-1 lg:row-start-1">
         <h2 class="sec mt-0!">进行中<span v-if="ordersReady || openOrders.length" class="ms-1 font-normal text-dimmed">{{ openOrders.length }}</span></h2>
-        <div class="space-y-1" data-testid="open-orders">
+        <div class="row-list [--row-inset:8px]" data-testid="open-orders">
           <!-- 营业日还没读到时也算加载中，不能先说「没有进行中的订单」。 -->
           <ListSkeleton v-if="!openOrders.length && !ordersReady && !ordersError && !initError" :rows="3" />
           <LoadError v-else-if="ordersError && !openOrders.length" title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />
           <EmptyState v-else-if="!openOrders.length && !initError" title="暂无进行中的订单" />
-          <!-- 一行一位：行首的项目色块点开顾客小卡片，其余整行点了选这张单；两个按钮并排，不嵌套。 -->
+          <!-- 一行一位，整行点了选这张单；顾客小窗在单据标题的姓名上打开。铺满时各项排成列，让出右边后折成两行。 -->
           <div
             v-for="order in openOrders"
             :key="order.id"
-            :ref="el => { rowEls[order.id] = el as HTMLElement | null }"
-            class="flex items-center gap-1 rounded-md ps-2"
-            :class="order.id === selectedOrderID ? 'bg-picked' : 'hover:bg-hover'"
+            class="-mx-2 rounded-md px-2"
+            :class="order.id === selectedOrderID ? 'bg-fill' : 'hover:bg-(--color-row-hover)'"
           >
-            <CustomerPeek v-if="canCustomer && identifiedCustomers[order.customer_id]" :customer-id="order.customer_id" :reference="rowEls[order.id]">
-              <button type="button" class="grid size-9 shrink-0 place-items-center rounded-md hover:bg-accented" :aria-label="`查看${customerName(order.customer_id)}`">
-                <ItemMark v-if="itemIds(order).length" :ids="itemIds(order)" :scale="1.5" />
-                <span v-else class="size-7 rounded-tick bg-accented" />
-              </button>
-            </CustomerPeek>
-            <span v-else class="grid size-9 shrink-0 place-items-center">
-              <ItemMark v-if="itemIds(order).length" :ids="itemIds(order)" :scale="1.5" />
-              <span v-else class="size-7 rounded-tick bg-accented" />
-            </span>
             <button
               type="button"
-              class="flex min-h-14 min-w-0 flex-1 items-center gap-2 py-2 pe-3 ps-2 text-left"
+              class="order-row min-h-14 w-full py-2 text-left text-meta text-muted"
+              :class="listWide && 'order-row-wide'"
               :aria-current="order.id === selectedOrderID ? 'true' : undefined"
               :data-order-id="order.id"
               data-testid="open-order"
               :disabled="checkoutSaving"
               @click="selectOrder(order)"
             >
-              <span class="min-w-0 flex-1">
-                <span class="flex items-baseline gap-2">
-                  <span class="truncate text-sm font-medium" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
-                  <span v-if="orderHints.namesakes.has(customerName(order.customer_id)) && phoneTail(order.customer_id)" class="shrink-0 text-xs text-muted tabular-nums">尾号 {{ phoneTail(order.customer_id) }}</span>
-                </span>
-                <span class="mt-0.5 flex items-center gap-2 text-meta text-muted">
-                  <span v-if="order.backfill" data-testid="backfill-badge" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
-                  <span class="truncate" :title="orderItemNames(order)">{{ orderItemNames(order) }}</span>
-                </span>
-                <span v-if="servingLines.get(order.id)" class="mt-0.5 block truncate text-meta text-muted" :title="servingLines.get(order.id)" data-testid="open-order-serving">{{ servingLines.get(order.id) }}</span>
-                <span v-if="orderHints.showID.has(order.id)" class="block text-xs text-muted tabular-nums">单号 {{ order.id.slice(0, 8) }}</span>
-                <span v-if="clashText(order)" class="mt-1 flex">
-                  <span class="tag max-w-full bg-tag-yellow" :title="clashText(order)"><span data-testid="clash" class="min-w-0 truncate">{{ clashText(order) }}</span></span>
-                </span>
+              <span class="who flex min-w-0 items-baseline gap-2">
+                <span class="truncate text-base font-medium text-default" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
+                <span v-if="orderHints.namesakes.has(customerName(order.customer_id)) && phoneTail(order.customer_id)" class="shrink-0 tabular-nums">尾号 {{ phoneTail(order.customer_id) }}</span>
               </span>
-              <span class="shrink-0 text-right">
-                <span class="block text-sm tabular-nums">{{ yuan(order.receivable) }}</span>
-                <span class="mt-0.5 block text-xs text-muted tabular-nums">{{ clockTime(order.opened_at) }} 开单</span>
+              <span class="what flex min-w-0 items-center gap-2">
+                <span v-if="order.backfill" data-testid="backfill-badge" class="tag shrink-0 bg-tag-yellow">补录 {{ order.business_date }}</span>
+                <span class="truncate" :title="orderItemNames(order)">{{ orderItemNames(order) }}</span>
               </span>
+              <span v-if="servingLines.get(order.id) || clashText(order) || orderHints.showID.has(order.id)" class="doing min-w-0">
+                <span v-if="servingLines.get(order.id)" class="block truncate" :title="servingLines.get(order.id)" data-testid="open-order-serving">{{ servingLines.get(order.id) }}</span>
+                <span v-if="orderHints.showID.has(order.id)" class="block truncate tabular-nums">单号 {{ order.id.slice(0, 8) }}</span>
+                <span v-if="clashText(order)" data-testid="clash" class="block truncate text-default" :title="clashText(order)">{{ clashText(order) }}</span>
+              </span>
+              <span class="when text-right tabular-nums">{{ clockTime(order.opened_at) }} 开单</span>
+              <span class="sum text-right text-base font-medium text-default tabular-nums">{{ yuan(order.receivable) }}</span>
             </button>
           </div>
         </div>
         <div v-if="canCollect && lastReceipt" class="mt-2 flex items-center gap-2 px-1 text-meta text-muted" data-testid="last-receipt">
           <span>最近一次结账 {{ yuanFixed(lastReceipt.total) }}</span>
-          <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-printer" class="ms-auto" @click="receipt = lastReceipt">补打小票</UButton>
+          <UButton size="xs" color="neutral" variant="ghost" class="ms-auto" @click="receipt = lastReceipt">补打小票</UButton>
         </div>
       </section>
 
-      <div v-show="!phone || orderShown" ref="panelBox" class="min-w-0 scroll-mt-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
+      <div v-show="phone ? orderShown : !listWide" ref="panelBox" class="min-w-0 scroll-mt-4 lg:col-start-2 lg:row-span-2 lg:row-start-1">
         <CashierOrderPanel
           ref="panel"
           v-model:order-id="selectedOrderID"
@@ -806,7 +782,6 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
           @order-read="syncOpenOrder"
           @coupons-changed="loadUnlinked"
           @checked-out="onCheckedOut"
-          @open="openOrderBegin(null)"
         />
       </div>
 
@@ -830,3 +805,15 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
     <Receipt v-if="receipt" :receipt="receipt" @close="closeReceipt" />
   </div>
 </template>
+
+<style scoped>
+.order-row { display: grid; grid-template: "who sum" auto "what when" auto "doing doing" auto / minmax(0, 1fr) auto; gap: 2px 12px; align-items: center; }
+.who { grid-area: who; }
+.what { grid-area: what; }
+.doing { grid-area: doing; }
+.when { grid-area: when; }
+.sum { grid-area: sum; }
+@media (width >= 64rem) {
+  .order-row-wide { grid-template: "who what doing when sum" auto / minmax(0, 1.2fr) minmax(0, 1.4fr) minmax(0, 1.6fr) 6.5rem 5.5rem; column-gap: 24px; }
+}
+</style>

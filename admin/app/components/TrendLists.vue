@@ -78,18 +78,18 @@ async function remove(kind: Kind, row: Row) {
 </script>
 
 <template>
-  <div class="space-y-8" data-testid="trend-lists">
+  <div class="space-y-11" data-testid="trend-lists">
     <LoadError v-if="error" title="行业趋势名单加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="!loaded" :rows="3" />
-    <section v-for="(list, index) in LISTS" v-else :key="list.kind" :data-setting="`trend_${list.kind}`">
-      <h2 class="sec flex items-baseline gap-2" :class="index === 0 ? 'mt-0! min-h-7' : ''">
+    <section v-for="list in LISTS" v-else :key="list.kind" :data-setting="`trend_${list.kind}`">
+      <h2 class="flex items-baseline gap-2 text-lead font-semibold">
         {{ list.title }}
         <span class="text-meta font-normal text-dimmed tabular-nums">{{ rows[list.kind].length }} / {{ limits[list.kind] }}</span>
       </h2>
-      <div class="divide-y divide-default border-y border-default">
-        <EmptyState v-if="!rows[list.kind].length" class="px-3" :title="`暂无${list.title}`" />
-        <div v-for="row in rows[list.kind]" :key="row.id" class="group flex min-h-12 items-center gap-2 px-2 py-2 hover:bg-hover" data-testid="trend-list-row">
-          <span class="min-w-0 flex-1 px-3">{{ row.name }}</span>
+      <div class="row-list">
+        <EmptyState v-if="!rows[list.kind].length" :title="`暂无${list.title}`" />
+        <div v-for="row in rows[list.kind]" :key="row.id" class="group flex min-h-13 items-center gap-2 text-base" data-testid="trend-list-row">
+          <span class="min-w-0 flex-1 font-medium">{{ row.name }}</span>
           <UButton
             v-if="canEdit"
             color="neutral"
@@ -102,11 +102,11 @@ async function remove(kind: Kind, row: Row) {
             @click="remove(list.kind, row)"
           />
         </div>
-        <form v-if="canEdit && rows[list.kind].length < limits[list.kind]" class="flex min-h-12 items-center gap-2 px-2 py-2" @submit.prevent="add(list.kind)">
-          <UInput v-model="drafts[list.kind]" variant="ghost" icon="i-lucide-plus" :aria-label="`新${list.title}`" :placeholder="list.placeholder" class="min-w-0 flex-1" />
+        <form v-if="canEdit && rows[list.kind].length < limits[list.kind]" class="flex min-h-13 items-center gap-2" @submit.prevent="add(list.kind)">
+          <UInput v-model="drafts[list.kind]" class="w-56" :aria-label="`新${list.title}`" :placeholder="list.placeholder" />
           <UButton v-if="drafts[list.kind] || saving[list.kind]" type="submit" size="sm" color="neutral" variant="ghost" :loading="saving[list.kind]">添加</UButton>
         </form>
-        <p v-else-if="canEdit" class="px-3 py-3 text-meta text-muted">已到上限 {{ limits[list.kind] }} 个，删除后可继续添加。</p>
+        <p v-else-if="canEdit" class="py-3 text-meta text-muted">已到上限 {{ limits[list.kind] }} 个，删除后可继续添加。</p>
       </div>
     </section>
   </div>

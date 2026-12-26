@@ -24,6 +24,6 @@ defineEmits<{ add: [], remove: [index: number] }>()
       <UInput v-model="row.price" :aria-label="`${pricePrefix}${index + 1}`" inputmode="decimal" class="w-32" />
       <UButton color="error" variant="ghost" icon="i-lucide-x" :aria-label="removeLabel" @click="$emit('remove', index)" />
     </div>
-    <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" variant="ghost" @click="$emit('add')">{{ addLabel }}</UButton>
+    <UButton color="neutral" class="self-start text-muted hover:text-default" variant="ghost" @click="$emit('add')">{{ addLabel }}</UButton>
   </FieldGroup>
 </template>

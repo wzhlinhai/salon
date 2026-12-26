@@ -303,7 +303,7 @@ test('多人分业绩可以选择每人各记全额', async ({ page }) => {
   await expect(card).toContainText('每人各记全额')
 })
 
-test('老板改门店名，右上角跟着变；店长看不到修改', async ({ page }) => {
+test('老板改门店名，侧栏顶上跟着变；店长看不到修改', async ({ page }) => {
   const token = await ownerToken()
   const original = (await api<{ name: string }>(token, 'get_store', {})).name
   const renamed = `${original}改`
@@ -319,8 +319,7 @@ test('老板改门店名，右上角跟着变；店长看不到修改', async ({
     await expect(dialog).toHaveCount(0)
     await expect(card).toContainText(renamed)
     await expect(page).toHaveTitle(new RegExp(` - ${renamed}$`))
-    await page.getByTestId('personal-menu').click()
-    await expect(page.getByRole('menu')).toContainText(renamed)
+    await expect(page.getByTitle(renamed, { exact: true })).toBeVisible()
   } finally {
     await api(token, 'rename_store', { name: original })
   }
@@ -459,6 +458,6 @@ test('Ctrl K 搜到设置项，跳到那一组并亮一下那一行', async ({ p
   await dialog.getByRole('option').filter({ hasText: '小票抬头' }).first().click()
   await expect(page).toHaveURL('/settings/receipt?item=receipt_header')
   const row = settingCard(page, 'receipt_header')
-  await expect(row).toHaveClass(/bg-hover/)
-  await expect(row).not.toHaveClass(/bg-hover/, { timeout: 5000 })
+  await expect(row).toHaveClass(/bg-row-hover/)
+  await expect(row).not.toHaveClass(/bg-row-hover/, { timeout: 5000 })
 })

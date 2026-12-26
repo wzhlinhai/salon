@@ -40,7 +40,7 @@ export function useCustomerGlance() {
         ? {
             date: first.business_date,
             staff: [...new Set(visit.flatMap(item => item.staff.map(staff => staff.name)))].join('、'),
-            items: visit.map(item => item.item.name).join(' · '),
+            items: visit.map(item => item.item.name).join('、'),
             result: visit.find(item => item.record?.result)?.record?.result ?? null
           }
         : null,

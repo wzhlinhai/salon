@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Draft, DraftView } from '~/composables/useDrafts'
+import type { Draft, DraftView } from '~/utils/draftList'
 
 // 一张 AI 草稿：谁在什么时候说了什么、AI 理解成什么，以及确认、修改、拒绝。
 // 卡片显示的内容和确认时带的版本都取自传进来的这一份（人看到的就是要确认的）；
@@ -86,6 +86,8 @@ const confirmLabel = computed(() => {
   return props.compact ? confirmLabels[props.draft.operation] ?? '确认' : '确认'
 })
 
+// 待处理里一条占一行：内容在左，操作在右。
+const wide = computed(() => !props.compact && !props.solid)
 const filled = computed(() => props.compact || props.solid)
 // 列表里的卡片没有代码预览，高风险草稿不在这里一点就提交：先打开详情核对金额和数字，在详情里确认。
 const reviewFirst = computed(() => props.draft.high_risk && !filled.value)
@@ -120,88 +122,88 @@ async function saveReject() {
 </script>
 
 <template>
-  <article data-testid="draft-card" :data-draft-id="current.id" class="box flex flex-col gap-2">
-    <header v-if="compact" class="flex items-start gap-2 border-b border-dashed border-default pb-2">
+  <article data-testid="draft-card" :data-draft-id="current.id" class="flex gap-x-10 gap-y-2" :class="wide ? 'flex-col lg:flex-row lg:items-start' : compact ? 'box flex-col' : 'flex-col'">
+    <div class="min-w-0 flex-1 space-y-2">
+      <header v-if="compact" class="flex items-start gap-2 border-b border-default pb-2">
+        <button
+          type="button"
+          data-testid="draft-summary"
+          class="min-w-0 flex-1 text-left text-sm font-medium text-pretty hover:underline"
+          @click="emit('open', props.draft.id)"
+        >
+          {{ heading }}
+        </button>
+        <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
+        <span class="tag shrink-0" :class="isPending ? 'bg-tag-pink' : statusBadge.tone">{{ isPending ? '草稿，待确认' : statusBadge.label }}</span>
+      </header>
+      <header v-else class="flex items-center gap-2 text-meta text-muted">
+        <span class="min-w-0 truncate"><span data-testid="draft-initiator">{{ staffName(current.initiator) }}</span>发起，AI 起草，<span class="tabular-nums">{{ formatStamp(props.draft.created_at) }}</span></span>
+        <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
+        <span v-if="!isPending" class="tag shrink-0" :class="statusBadge.tone">{{ statusBadge.label }}</span>
+      </header>
+
       <button
+        v-if="!compact"
         type="button"
         data-testid="draft-summary"
-        class="min-w-0 flex-1 text-left text-sm font-medium text-pretty hover:underline"
+        class="block max-w-180 text-left text-base font-medium text-pretty hover:underline"
         @click="emit('open', props.draft.id)"
       >
         {{ heading }}
       </button>
-      <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
-      <span class="tag shrink-0" :class="isPending ? 'bg-tag-pink' : statusBadge.tone">{{ isPending ? '草稿 · 待确认' : statusBadge.label }}</span>
-    </header>
-    <header v-else class="flex items-center gap-2 text-xs text-muted">
-      <span class="tag shrink-0 bg-ai-soft text-ai">AI 起草</span>
-      <span class="min-w-0 truncate"><span data-testid="draft-initiator">{{ staffName(current.initiator) }}</span>发起 · <span class="tabular-nums">{{ formatStamp(props.draft.created_at) }}</span></span>
-      <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag ms-auto shrink-0 bg-tag-red">高风险</span>
-      <span v-if="!isPending" class="tag shrink-0" :class="[statusBadge.tone, props.draft.high_risk ? '' : 'ms-auto']">{{ statusBadge.label }}</span>
-    </header>
+      <p v-if="codeTitle" data-testid="draft-ai-summary" class="text-meta text-muted text-pretty">AI 摘要：{{ props.draft.summary }}</p>
 
-    <button
-      v-if="!compact"
-      type="button"
-      data-testid="draft-summary"
-      class="block w-full text-left text-sm font-semibold text-pretty hover:underline"
-      @click="emit('open', props.draft.id)"
-    >
-      {{ heading }}
-    </button>
-    <p v-if="codeTitle" data-testid="draft-ai-summary" class="text-xs text-muted text-pretty">AI 摘要：{{ props.draft.summary }}</p>
+      <p v-if="!compact && props.draft.utterance" data-testid="draft-utterance" class="text-meta text-muted text-pretty">“{{ props.draft.utterance }}”</p>
 
-    <p v-if="!compact && props.draft.utterance" data-testid="draft-utterance" class="text-xs text-muted text-pretty">“{{ props.draft.utterance }}”</p>
+      <ol v-if="isGroup" data-testid="draft-steps" class="space-y-2 text-meta" :class="compact ? '' : 'max-w-180'">
+        <li v-for="step in steps" :key="step.seq" data-testid="draft-step" class="flex gap-2">
+          <span class="w-4 shrink-0 text-dimmed tabular-nums">{{ step.seq }}</span>
+          <div class="min-w-0 flex-1 space-y-1">
+            <p class="flex flex-wrap items-baseline gap-x-2">
+              <span data-testid="draft-step-title" class="min-w-0 text-pretty text-default">{{ step.title }}</span>
+              <span v-if="step.detail" class="min-w-0 text-pretty text-muted">{{ step.detail }}</span>
+              <span v-if="step.highRisk" data-testid="draft-step-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
+              <UIcon v-if="step.done" name="i-lucide-check" class="ms-auto size-3.5 shrink-0 self-center text-muted" aria-label="已执行" />
+            </p>
+            <ul v-if="step.lines.length" class="space-y-1 text-muted">
+              <li v-for="(line, index) in step.lines" :key="index" class="flex gap-2">
+                <span class="truncate text-default">{{ line.item_name }}</span>
+                <span class="truncate">{{ line.staff.map(s => s.staff_name).join('、') }}</span>
+                <span class="ms-auto tabular-nums text-default">{{ yuanFixed(line.price) }}</span>
+              </li>
+            </ul>
+          </div>
+        </li>
+      </ol>
+      <p v-if="isGroup && isPending" class="text-meta text-muted">整组一并执行，任一步失败则全部不执行。</p>
 
-    <ol v-if="isGroup" data-testid="draft-steps" class="space-y-2 text-meta" :class="compact ? '' : 'rounded-md bg-elevated p-2'">
-      <li v-for="step in steps" :key="step.seq" data-testid="draft-step" class="flex gap-2">
-        <span class="w-4 shrink-0 text-dimmed tabular-nums">{{ step.seq }}</span>
-        <div class="min-w-0 flex-1 space-y-1">
-          <p class="flex flex-wrap items-baseline gap-x-2">
-            <span data-testid="draft-step-title" class="min-w-0 text-pretty text-default">{{ step.title }}</span>
-            <span v-if="step.detail" class="min-w-0 text-pretty text-muted">{{ step.detail }}</span>
-            <span v-if="step.highRisk" data-testid="draft-step-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
-            <UIcon v-if="step.done" name="i-lucide-check" class="ms-auto size-3.5 shrink-0 self-center text-muted" aria-label="已执行" />
-          </p>
-          <ul v-if="step.lines.length" class="space-y-1 text-muted">
-            <li v-for="(line, index) in step.lines" :key="index" class="flex gap-2">
-              <span class="truncate text-default">{{ line.item_name }}</span>
-              <span class="truncate">{{ line.staff.map(s => s.staff_name).join('、') }}</span>
-              <span class="ms-auto tabular-nums text-default">{{ yuanFixed(line.price) }}</span>
-            </li>
-          </ul>
+      <ul v-if="previewLines.length" class="space-y-1 text-meta text-muted" :class="compact ? '' : 'max-w-180'">
+        <li v-for="(line, index) in previewLines" :key="index" class="flex gap-2">
+          <span class="truncate text-default" :class="compact ? 'text-sm' : 'font-medium'">{{ line.item_name }}</span>
+          <span class="truncate">{{ line.staff.map(s => s.staff_name).join('、') }}</span>
+          <span class="ms-auto tabular-nums text-default">{{ yuanFixed(line.price) }}</span>
+        </li>
+      </ul>
+      <dl v-if="previewRows.length" data-testid="draft-preview-rows" class="space-y-1 text-meta" :class="compact ? '' : 'max-w-180'">
+        <div v-for="(row, index) in previewRows" :key="index" data-testid="draft-preview-row" class="flex gap-2">
+          <dt class="shrink-0 text-muted" :class="wide && 'w-24'">{{ row.label }}</dt>
+          <dd class="min-w-0 tabular-nums text-default" :class="wide ? '' : 'ms-auto text-right'">{{ row.value }}</dd>
         </div>
-      </li>
-    </ol>
-    <p v-if="isGroup && isPending" class="text-meta text-muted">整组一并执行，任一步失败则全部不执行。</p>
-
-    <ul v-if="previewLines.length" class="space-y-1 text-meta text-muted" :class="compact ? '' : 'rounded-md bg-elevated p-2'">
-      <li v-for="(line, index) in previewLines" :key="index" class="flex gap-2">
-        <span class="truncate text-default" :class="compact ? 'text-sm' : 'font-medium'">{{ line.item_name }}</span>
-        <span class="truncate">{{ line.staff.map(s => s.staff_name).join('、') }}</span>
-        <span class="ms-auto tabular-nums text-default">{{ yuanFixed(line.price) }}</span>
-      </li>
-    </ul>
-    <dl v-if="previewRows.length" data-testid="draft-preview-rows" class="space-y-1 text-meta" :class="compact ? '' : 'rounded-md bg-elevated p-2'">
-      <div v-for="(row, index) in previewRows" :key="index" data-testid="draft-preview-row" class="flex gap-2">
-        <dt class="shrink-0 text-muted">{{ row.label }}</dt>
-        <dd class="ms-auto min-w-0 text-right tabular-nums text-default">{{ row.value }}</dd>
-      </div>
-    </dl>
-    <p v-if="previewError" class="rounded-md bg-tag-yellow/60 px-2 py-2 text-meta">{{ previewError }}</p>
-    <p v-if="current.status === 'rejected' && current.reject_reason" class="text-meta text-muted">
-      拒绝原因：{{ current.reject_reason }}
-    </p>
-
-    <p v-if="stale" class="mt-auto text-meta text-ink-yellow" data-testid="draft-stale">
+      </dl>
+      <p v-if="previewError" class="text-meta text-default">{{ previewError }}</p>
+      <p v-if="current.status === 'rejected' && current.reject_reason" class="text-meta text-muted">
+        拒绝原因：{{ current.reject_reason }}
+      </p>
+    </div>
+    <p v-if="stale" class="mt-auto text-meta text-default" data-testid="draft-stale">
       草稿已更新，<ULink to="/inbox" class="underline">在待处理中查看最新内容</ULink>。
     </p>
-    <footer v-else-if="isPending" class="mt-auto flex items-center gap-2 pt-1" :class="!filled && canConfirm && '-ms-3'">
-      <UButton v-if="canConfirm && reviewFirst" color="neutral" variant="ghost" icon="i-lucide-file-search" data-testid="draft-review" class="min-h-8 px-3" @click="emit('open', props.draft.id)">核对详情</UButton>
-      <UButton v-else-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" class="min-h-8 px-3" :class="compact ? 'flex-1 justify-center' : ''" :variant="filled ? 'solid' : 'ghost'" :icon="filled ? undefined : 'i-lucide-check'" @click="confirm">{{ confirmLabel }}</UButton>
+    <footer v-else-if="isPending" class="flex shrink-0 items-center gap-2 pt-1">
+      <UButton v-if="canConfirm && reviewFirst" color="neutral" variant="ghost" data-testid="draft-review" @click="emit('open', props.draft.id)">核对详情</UButton>
+      <UButton v-else-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" :class="compact ? 'flex-1 justify-center' : ''" :variant="filled ? 'solid' : 'ghost'" @click="confirm">{{ confirmLabel }}</UButton>
       <span v-else class="flex-1 text-meta text-muted text-pretty">无权确认此草稿。</span>
-      <UButton v-if="!isGroup" color="neutral" variant="ghost" icon="i-lucide-pencil" data-testid="draft-modify" class="min-h-8 px-3" @click="modify">修改</UButton>
-      <UButton color="neutral" variant="ghost" icon="i-lucide-x" data-testid="draft-reject" class="min-h-8 px-3" @click="beginReject">拒绝</UButton>
+      <UButton v-if="!isGroup" color="neutral" variant="ghost" data-testid="draft-modify" @click="modify">修改</UButton>
+      <UButton color="neutral" variant="ghost" data-testid="draft-reject" @click="beginReject">拒绝</UButton>
     </footer>
 
     <DraftEditModal v-if="formEditable" ref="editModal" @saved="load()" />

@@ -1,7 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { env } from './env'
-import { navItems, onNavItem } from '../app/utils/nav'
 
 export const owner = env.owner
 
@@ -64,27 +63,29 @@ export async function login(page: Page, account: string, password: string) {
   await page.getByTestId('home-greeting').waitFor()
 }
 
-// 底栏切到一个区域。
-export async function openArea(page: Page, area: string) {
-  const link = page.getByTestId('area-nav').getByRole('link', { name: area, exact: true })
+// 侧栏里点一页；收在「更多」里的先展开。
+export async function openNav(page: Page, label: string) {
+  const link = await navLink(page, label)
   await link.click()
-  await expect(link).toHaveAttribute('aria-current', 'true')
+  await expect(link).toHaveAttribute('aria-current', 'page')
 }
 
-// 看得到的导航项：把底栏每个区域点开一遍，按顶条的顺序列出；规则看目录，只有一页的区域没有顶条，就是打开的这页。
+export async function navLink(page: Page, label: string): Promise<Locator> {
+  const nav = page.getByTestId('side-nav')
+  const link = nav.getByRole('link', { name: label, exact: true })
+  if (!await link.count()) await nav.getByRole('button', { name: '更多', exact: true }).click()
+  return link
+}
+
+// 看得到的导航项：侧栏展开后按顺序列出，最后的「门店规则」换成规则目录里的几页。
 export async function navLabels(page: Page): Promise<string[]> {
-  const labels: string[] = []
-  const areas = await page.getByTestId('area-nav').getByRole('link').allTextContents()
-  for (const area of areas) {
-    await openArea(page, area.trim())
-    const strip = page.getByTestId('page-nav')
-    const names = area.trim() === '规则' ? page.getByTestId('rules-list').locator('[data-nav-label]') : strip.locator('[data-nav-label]')
-    if (area.trim() === '规则') await names.first().waitFor()
-    const found = await names.allTextContents()
-    if (!found.length) found.push(navItems.find(item => onNavItem(item.to, new URL(page.url()).pathname))!.label)
-    labels.push(...found.map(s => s.trim()))
-  }
-  return labels
+  const nav = page.getByTestId('side-nav')
+  const rules = await navLink(page, '门店规则')
+  const labels = (await nav.locator('[data-nav-label]').allTextContents()).map(s => s.trim()).filter(s => s !== '门店规则')
+  await rules.click()
+  const names = page.getByTestId('rules-list').locator('[data-nav-label]')
+  await names.first().waitFor()
+  return [...labels, ...(await names.allTextContents()).map(s => s.trim())]
 }
 
 // 看一天的页（预约、单据、日结）：等页面定下日子，点大日期打一个新的。
@@ -115,7 +116,7 @@ export function cash(amount: string) {
   return [{ method: 'cash', amount }]
 }
 
-// 收进 ··· 菜单的操作：先点开菜单（trigger），再点菜单项。
+// 收进「更多」或 ··· 菜单的操作：先点开菜单（trigger），再点菜单项。
 export async function menuAction(page: Page, trigger: Locator, name: string) {
   await trigger.click()
   await page.getByRole('menuitem', { name, exact: true }).click()
@@ -131,7 +132,7 @@ export async function cardAction(page: Page, card: Locator, name: string) {
   await menuAction(page, card.getByRole('button', { name: / 的操作$/ }), name)
 }
 
-// 顾客档案页头的 ··· 菜单。
+// 顾客档案右上角的「更多」菜单。
 export async function customerAction(page: Page, name: string) {
-  await menuAction(page, page.getByRole('button', { name: '顾客操作', exact: true }), name)
+  await menuAction(page, page.getByTestId('customer-profile').getByRole('button', { name: '更多', exact: true }), name)
 }

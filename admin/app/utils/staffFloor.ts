@@ -54,8 +54,8 @@ export function servingText(who: string, endsAt: string, now?: number): string {
   const head = `${who ? `${who} ` : ''}预计 ${storeTime(endsAt)} 完成`
   if (now === undefined) return head
   const left = -Math.floor((now - Date.parse(endsAt)) / 60_000)
-  if (left > 0) return `${head} · 剩余 ${left} 分钟`
-  return left < 0 ? `${head} · 超时 ${-left} 分钟` : head
+  if (left > 0) return `${head}，剩余 ${left} 分钟`
+  return left < 0 ? `${head}，超时 ${-left} 分钟` : head
 }
 
 // 这张单上谁在做、各做到几点（取在岗状态里的挂单）：一人做几段取最晚的。

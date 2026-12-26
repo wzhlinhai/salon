@@ -16,7 +16,7 @@ export function memoryFileLabel(path: string): string {
   const match = /^(notes|progress)\/(.+)\.md$/.exec(path)
   if (!match) return path
   const name = match[2]!.replace(/[-_]+/g, ' ').trim()
-  return `${match[1] === 'notes' ? '笔记' : '进行中'} · ${name}`
+  return `${match[1] === 'notes' ? '笔记' : '进行中'}，${name}`
 }
 
 // core.md 一行一条规矩，格式「- 规矩（topics/<名>.md）」：给人看时去掉开头的减号和末尾的主题页路径，空行不要。

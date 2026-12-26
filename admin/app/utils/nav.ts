@@ -11,11 +11,13 @@ export interface NavItem {
   area: NavArea
 }
 
-// 四个区域（底栏）。店面是站着用的，生意是店长每天看的，规则是偶尔改一次的；点区域到它的第一页，规则到目录页。
+// 四个区域：手机底栏按它分。店面是站着用的，生意是店长每天看的，规则是偶尔改一次的；点区域到它的第一页，规则到目录页。
 export const NAV_AREAS: NavArea[] = ['店面', '顾客', '生意', '规则']
 // 手机底栏每格一个图标；规则不在手机底栏上，用在右上角菜单里。
 export const AREA_ICONS: Record<NavArea, string> = { 店面: 'i-lucide-store', 顾客: 'i-lucide-user', 生意: 'i-lucide-chart-column', 规则: 'i-lucide-sliders-horizontal' }
 export const RULES_PATH = '/rules'
+// 电脑上常驻侧栏的几页，其余收进「更多」。
+export const MAIN_NAV = ['/', '/cashier', '/bookings', '/rotation', '/orders', '/customers', '/reports']
 
 // 导航项。permission 为空表示登录即可见。同一区域的排在一起，顶上那条按这个顺序列。
 export const navItems: NavItem[] = [
@@ -53,5 +55,5 @@ export function navAreaOf(path: string): NavArea | null {
   return navItems.find(item => onNavItem(item.to, path))?.area ?? null
 }
 
-// 待处理（待确认的草稿和 AI 提醒）在底栏和搜索里用同一个图标。
+// 待处理（待确认的草稿和 AI 提醒）在侧栏、手机底栏和搜索里用同一个图标。
 export const INBOX_ICON = 'i-lucide-inbox'

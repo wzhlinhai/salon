@@ -1,7 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test'
 import { checkoutOrder, getBusinessDate, openOrder, seedCheckedOutOrder, seedCountCard, seedValueCard } from './fixtures/seed'
 import { loginOwner, loginRole, previousMonth } from './fixtures/ui'
-import { api, apiLogin, login, openArea, owner } from './helpers'
+import { api, apiLogin, login, openNav, owner } from './helpers'
 import type { components } from '../app/utils/api'
 import { yuan } from '../app/utils/money'
 
@@ -44,7 +44,7 @@ async function expectBriefIsTotal(table: Locator, totalsId: string, col: string)
 test('店长从报表入口进营业报表：合计等于各行之和，切按月、超范围有说明', async ({ page }) => {
   const { today } = await seedCheckout()
   const manager = await loginRole(page, '店长')
-  await openArea(page, '生意')
+  await openNav(page, '报表')
   await expect(page).toHaveURL('/reports')
   // 报表首页的大字是本月实收：刚结的账让它不是零；下面一段话说来了几位，不再重复实收。
   await expect(page.getByTestId('month-total')).toHaveText(/^¥[1-9]/)
@@ -170,7 +170,7 @@ test('店长看员工业绩：每人一行、合计等于各行之和，点一�
 test('发型师从报表入口只看得到员工业绩，表里只有自己，标题上面的「报表」点回入口，营业报表进不去', async ({ page }) => {
   const { stylist, itemName } = await seedCheckout()
   await login(page, stylist.account, stylist.password)
-  await openArea(page, '生意')
+  await openNav(page, '报表')
   await expect(page).toHaveURL('/reports')
   const list = page.getByTestId('report-list')
   await expect(list.getByRole('link')).toHaveText([/员工业绩/])
@@ -312,7 +312,7 @@ test('店长看储值余额：今天开的储值卡算进充入，每天期末�
   expect(principal + bonus).toBe(all)
 })
 
-test('店长看卡结余和到期：10 天后到期的次卡在 30 天内到期里、写红，剩几次、值多少；只看储值卡时它不在', async ({ page }) => {
+test('店长看卡结余和到期：10 天后到期的次卡在 30 天内到期里、写深色，剩几次、值多少；只看储值卡时它不在', async ({ page }) => {
   const { token, suffix, customerId, stylist, itemId, itemName } = await seedCheckout()
   await seedCountCard(token, {
     name: `到期次卡${suffix}`, customerId, staffId: stylist.id, itemId,
@@ -328,7 +328,7 @@ test('店长看卡结余和到期：10 天后到期的次卡在 30 天内到期�
   await expect(row.locator('[data-col="remaining_value"]')).toHaveText('¥100')
   await expect(row).toContainText(`${itemName} 剩 6 次（送 1）`)
   await expect(row.locator('[data-col="expiry"]')).toContainText(/还有 \d+ 天/)
-  await expect(row.locator('[data-col="expiry"]')).toHaveClass(/text-ink-red/)
+  await expect(row.locator('[data-col="expiry"]')).toHaveClass(/text-default/)
   await expect(page.getByTestId('report-brief')).toContainText('30 天内到期')
 
   await page.getByTestId('balance-kind-stored_value').click()

@@ -52,8 +52,8 @@ async function save() {
 </script>
 
 <template>
-  <form class="space-y-3 rounded-card bg-tag-gray px-3 py-3 text-sm" :data-record-form="item.order_item_id" @submit.prevent="save" @keydown.esc.stop="emit('cancel')">
-    <p class="text-meta text-toned">{{ item.item.name }}</p>
+  <form class="space-y-4 rounded-card bg-fill p-4 text-sm" :data-record-form="item.order_item_id" @submit.prevent="save" @keydown.esc.stop="emit('cancel')">
+    <p class="text-base font-medium">{{ item.item.name }}</p>
     <UFormField label="配方">
       <UTextarea v-model="form.formula" autoresize :rows="2" :maxlength="500" autofocus class="w-full" placeholder="色号、比例、双氧、停留时间" />
     </UFormField>
@@ -61,7 +61,7 @@ async function save() {
       <UTextarea v-model="form.result" autoresize :rows="1" :maxlength="500" class="w-full" />
     </UFormField>
     <UFormField label="顾客评价">
-      <URadioGroup v-model="form.feedback" :items="feedbackItems" orientation="horizontal" />
+      <MethodPicker v-model="form.feedback" :items="feedbackItems" label="顾客评价" />
     </UFormField>
     <div class="flex items-center justify-end gap-2">
       <span v-if="empty" class="me-auto text-meta text-muted">三项至少填一项</span>

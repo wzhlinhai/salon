@@ -40,8 +40,8 @@ function ratio(a: string, b: string) {
   return (hi! + 0.05) / (lo! + 0.05)
 }
 
-// 灰字会落在的底：页面、侧栏、bg-muted、bg-elevated（含 AI 面板）、提醒条、泳道、斜纹格、行悬停、输入框的暖灰填充（占位字）。
-const surfaces = ['color-page', 'color-side', 'ui-bg-muted', 'ui-bg-elevated', 'color-ai-soft', 'color-notice', 'color-lane', 'color-hatch', 'color-row-hover', 'color-field']
+// 灰字会落在的底：页面、侧栏、bg-muted、bg-elevated（含 AI 面板）、提醒条、泳道、行悬停、输入框的暖灰填充（占位字）。
+const surfaces = ['color-page', 'color-side', 'ui-bg-muted', 'ui-bg-elevated', 'color-ai-soft', 'color-notice', 'color-lane', 'color-row-hover', 'color-field']
 
 describe('灰字对比度', () => {
   for (const text of ['ui-text-toned', 'ui-text-muted', 'ui-text-dimmed']) {
@@ -80,7 +80,16 @@ describe('灰字对比度', () => {
     }
   })
 
-  it('四种项目色上墨字 ≥ 4.5:1', () => {
-    for (const kind of ['color-cut', 'color-dye', 'color-perm', 'color-care']) expect(ratio(token('color-ink'), token(kind))).toBeGreaterThanOrEqual(4.5)
+  it('占位斜纹上的字用 text-muted，≥ 4.5:1', () => {
+    expect(ratio(token('ui-text-muted'), token('color-hatch'))).toBeGreaterThanOrEqual(4.5)
+  })
+
+  // 收入构成是一条连着的色带，色块上不压字：从深到浅，挨着的两段要看得出分界。
+  it('四种项目色从深到浅，相邻两档亮度差 ≥ 1.4:1', () => {
+    const kinds = ['color-dye', 'color-perm', 'color-care', 'color-cut'].map(token)
+    for (let i = 1; i < kinds.length; i++) {
+      expect(luminance(kinds[i]!)).toBeGreaterThan(luminance(kinds[i - 1]!))
+      expect(ratio(kinds[i]!, kinds[i - 1]!)).toBeGreaterThanOrEqual(1.4)
+    }
   })
 })

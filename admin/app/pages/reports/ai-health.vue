@@ -35,8 +35,7 @@ import {
 
 definePageMeta({
   permission: 'report.view',
-  title: 'AI 健康度',
-  width: 'table'
+  title: 'AI 健康度'
 })
 
 const api = useApi()
@@ -101,11 +100,11 @@ const hasProactiveBacklog = computed(() => !!metrics.value && (metrics.value.pro
 const zeroTone = (value: number) => (value === 0 ? 'text-dimmed' : '')
 const toolRateTone = (tool: AIHealthTool) => {
   const err = toolErrorRate(tool)
-  return err === null ? 'text-dimmed' : err >= 0.5 ? 'text-ink-red' : err >= 0.1 ? 'text-ink-yellow' : ''
+  return err === null ? 'text-dimmed' : err >= 0.5 ? 'font-medium text-default' : err >= 0.1 ? 'text-ink-yellow' : ''
 }
-const budgetTone = (pct: number | null) => (pct === null ? 'text-muted' : pct >= 100 ? 'text-ink-red' : pct >= 80 ? 'text-ink-yellow' : 'text-muted')
-const qualityScoreTone = (score: number | null) => (score === null ? 'text-dimmed' : score < 0.8 ? 'text-ink-red' : '')
-const loopRateTone = (rate: number, sampled: number) => (sampled <= 0 || rate === 0 ? 'text-dimmed' : rate > 0.1 ? 'text-ink-red' : '')
+const budgetTone = (pct: number | null) => (pct === null ? 'text-muted' : pct >= 100 ? 'font-medium text-default' : pct >= 80 ? 'text-ink-yellow' : 'text-muted')
+const qualityScoreTone = (score: number | null) => (score === null ? 'text-dimmed' : score < 0.8 ? 'font-medium text-default' : '')
+const loopRateTone = (rate: number, sampled: number) => (sampled <= 0 || rate === 0 ? 'text-dimmed' : rate > 0.1 ? 'font-medium text-default' : '')
 
 const kpiCards = computed(() => {
   const m = metrics.value
@@ -115,9 +114,9 @@ const kpiCards = computed(() => {
   const pr = m.proactive
   const lc = m.latency_and_cost
   return [
-    { label: '任务一次命中率', value: formatPercent(oneShotRate.value), valueClass: oneShotRate.value === null ? 'text-dimmed' : oneShotRate.value < 0.5 ? 'text-ink-red' : '', sub: `共 ${formatCount(sf.total)} 次`, subClass: 'text-muted' },
-    { label: '草稿确认率', value: formatPercent(confirmRate.value), valueClass: confirmRate.value === null ? 'text-dimmed' : confirmRate.value < 0.5 ? 'text-ink-red' : '', sub: `${formatCount(draftsConfirmedTotal.value)} / ${formatCount(ex.drafts_total)} 张`, subClass: 'text-muted' },
-    { label: '低风险直执', value: formatCount(ex.direct_actions), valueClass: zeroTone(ex.direct_actions), sub: `撤回 ${formatCount(ex.direct_undone)}（${formatPercent(undoRate.value)}）`, subClass: undoRate.value !== null && undoRate.value >= 0.3 ? 'text-ink-red' : 'text-muted' },
+    { label: '任务一次命中率', value: formatPercent(oneShotRate.value), valueClass: oneShotRate.value === null ? 'text-dimmed' : oneShotRate.value < 0.5 ? 'font-medium text-default' : '', sub: `共 ${formatCount(sf.total)} 次`, subClass: 'text-muted' },
+    { label: '草稿确认率', value: formatPercent(confirmRate.value), valueClass: confirmRate.value === null ? 'text-dimmed' : confirmRate.value < 0.5 ? 'font-medium text-default' : '', sub: `${formatCount(draftsConfirmedTotal.value)} / ${formatCount(ex.drafts_total)} 张`, subClass: 'text-muted' },
+    { label: '低风险直执', value: formatCount(ex.direct_actions), valueClass: zeroTone(ex.direct_actions), sub: `撤回 ${formatCount(ex.direct_undone)}（${formatPercent(undoRate.value)}）`, subClass: undoRate.value !== null && undoRate.value >= 0.3 ? 'font-medium text-default' : 'text-muted' },
     { label: '主动提醒转化', value: formatPercent(actionRate.value), valueClass: actionRate.value === null ? 'text-dimmed' : '', sub: `${formatCount(pr.reminders_acted)} / ${formatCount(pr.reminders_sent)} 条`, subClass: 'text-muted' },
     { label: '估算模型花费', value: formatCostYuan(lc.estimated_cost_yuan), valueClass: Number(lc.estimated_cost_yuan || 0) === 0 ? 'text-dimmed' : '', sub: `今日预算 ${formatBudgetPct(lc.daily_budget_used_pct)}`, subClass: budgetTone(lc.daily_budget_used_pct) },
     { label: '首字延迟 p50', value: formatLatencyMs(lc.first_reply_p50_ms), valueClass: lc.first_reply_p50_ms === null ? 'text-dimmed' : '', sub: `p95 ${formatLatencyMs(lc.first_reply_p95_ms)}`, subClass: 'text-muted' }
@@ -142,7 +141,7 @@ const funnelPanels = computed<{ title: string, testid: string, rows: FunnelRow[]
         { label: '需要点选确认', text: formatCount(sf.choice), cls: zeroTone(sf.choice) },
         { label: '缺少必填信息', text: formatCount(sf.missing), cls: zeroTone(sf.missing) },
         { label: '条件冲突', text: formatCount(sf.conflict), cls: sf.conflict > 0 ? 'text-ink-yellow' : 'text-dimmed' },
-        { label: '解析错误', text: formatCount(sf.error), cls: sf.error > 0 ? 'text-ink-red' : 'text-dimmed' }
+        { label: '解析错误', text: formatCount(sf.error), cls: sf.error > 0 ? 'font-medium text-default' : 'text-dimmed' }
       ]
     },
     {
@@ -158,7 +157,7 @@ const funnelPanels = computed<{ title: string, testid: string, rows: FunnelRow[]
         {
           label: '直执后撤回',
           text: formatCount(ex.direct_undone),
-          cls: ex.direct_undone > 0 ? 'text-ink-red' : 'text-dimmed',
+          cls: ex.direct_undone > 0 ? 'font-medium text-default' : 'text-dimmed',
           suffix: undoRate.value !== null ? `（${formatPercent(undoRate.value)}）` : undefined
         }
       ]
@@ -179,9 +178,9 @@ const proactiveStats = computed<StatCell[]>(() => {
   if (!p) return []
   return [
     statCell('触发事件', { text: `${formatCount(p.events_total)} 件`, cls: zeroTone(p.events_total) }),
-    statCell('后台运行（成功 / 失败）', { text: formatCount(p.runs_succeeded), cls: zeroTone(p.runs_succeeded) }, ' / ', { text: formatCount(p.runs_failed), cls: p.runs_failed > 0 ? 'text-ink-red' : 'text-dimmed' }, ...pctNote(runSuccessRate.value)),
+    statCell('后台运行（成功 / 失败）', { text: formatCount(p.runs_succeeded), cls: zeroTone(p.runs_succeeded) }, ' / ', { text: formatCount(p.runs_failed), cls: p.runs_failed > 0 ? 'font-medium text-default' : 'text-dimmed' }, ...pctNote(runSuccessRate.value)),
     statCell('提醒已处理 / 已发出', { text: formatCount(p.reminders_acted), cls: zeroTone(p.reminders_acted) }, ' / ', { text: formatCount(p.reminders_sent), cls: zeroTone(p.reminders_sent) }, ...pctNote(actionRate.value)),
-    statCell('队列积压 / 死信失败', { text: formatCount(p.backlog_pending), cls: p.backlog_pending > 0 ? 'text-ink-yellow' : 'text-dimmed' }, ' / ', { text: formatCount(p.dead_letter_failed), cls: p.dead_letter_failed > 0 ? 'text-ink-red' : 'text-dimmed' })
+    statCell('队列积压 / 死信失败', { text: formatCount(p.backlog_pending), cls: p.backlog_pending > 0 ? 'text-ink-yellow' : 'text-dimmed' }, ' / ', { text: formatCount(p.dead_letter_failed), cls: p.dead_letter_failed > 0 ? 'font-medium text-default' : 'text-dimmed' })
   ]
 })
 
@@ -192,7 +191,7 @@ const latencyStats = computed<StatCell[]>(() => {
     statCell('首字延迟（p50 / p90 / p95）', `${formatLatencyMs(lc.first_reply_p50_ms)} / ${formatLatencyMs(lc.first_reply_p90_ms)} / ${formatLatencyMs(lc.first_reply_p95_ms)}`),
     statCell('完整响应（p50 / p95）', `${formatLatencyMs(lc.total_p50_ms)} / ${formatLatencyMs(lc.total_p95_ms)}`),
     statCell('输入 / 缓存命中', `${formatTokens(lc.input_tokens)} / ${formatTokens(lc.cache_hit_tokens)}`, ...pctNote(inputCacheRate.value)),
-    statCell('输出 / 估算花费', `${formatTokens(lc.output_tokens)} · ${formatCostYuan(lc.estimated_cost_yuan)}`)
+    statCell('输出 / 估算花费', `${formatTokens(lc.output_tokens)}，${formatCostYuan(lc.estimated_cost_yuan)}`)
   ]
 })
 
@@ -203,16 +202,16 @@ const onlineQualityStats = computed<StatCell[]>(() => {
     statCell('抽样 / 评分轮次', { text: formatCount(oq.sampled_turns), cls: zeroTone(oq.sampled_turns) }, ' / ', { text: formatCount(oq.judged_turns), cls: zeroTone(oq.judged_turns) }),
     statCell('平均忠实度', { text: formatPercent(oq.avg_faithfulness), cls: qualityScoreTone(oq.avg_faithfulness) }),
     statCell('平均相关性', { text: formatPercent(oq.avg_relevancy), cls: qualityScoreTone(oq.avg_relevancy) }),
-    statCell('工具循环率 / 上下文占用', { text: formatPercent(oq.loop_rate), cls: loopRateTone(oq.loop_rate, oq.sampled_turns) }, ' · ', { text: formatContextUtilPct(oq.avg_context_utilization_pct), cls: oq.avg_context_utilization_pct >= 80 ? 'text-ink-yellow' : '' })
+    statCell('工具循环率 / 上下文占用', { text: formatPercent(oq.loop_rate), cls: loopRateTone(oq.loop_rate, oq.sampled_turns) }, '，', { text: formatContextUtilPct(oq.avg_context_utilization_pct), cls: oq.avg_context_utilization_pct >= 80 ? 'text-ink-yellow' : '' })
   ]
 })
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-12">
     <PageActions>
-      <UButton to="/reports/usage" color="neutral" variant="ghost" size="sm" data-testid="link-usage" icon="i-lucide-chart-line">使用指标</UButton>
-      <UButton to="/ai-runs" color="neutral" variant="ghost" size="sm" data-testid="link-ai-runs" icon="i-lucide-list">后台运行记录</UButton>
+      <UButton to="/reports/usage" color="neutral" variant="ghost" size="sm" data-testid="link-usage">使用指标</UButton>
+      <UButton to="/ai-runs" color="neutral" variant="ghost" size="sm" data-testid="link-ai-runs">后台运行记录</UButton>
     </PageActions>
 
     <div class="flex flex-wrap items-center justify-between gap-3">
@@ -231,11 +230,11 @@ const onlineQualityStats = computed<StatCell[]>(() => {
         role="status"
         aria-live="polite"
         data-testid="ai-health-alerts"
-        class="space-y-2 rounded-card bg-notice px-4 py-3 text-sm text-default"
+        class="space-y-2 text-sm text-default"
       >
         <div class="flex flex-wrap items-center justify-between gap-2">
-          <p class="font-medium">当前有 {{ formatCount(sortedAlerts.length) }} 项 AI 告警</p>
-          <NuxtLink to="/ai-runs" class="tap-area inline-flex items-center text-meta text-muted hover:text-default hover:underline">查看后台运行记录</NuxtLink>
+          <p class="text-lead font-semibold">当前有 {{ formatCount(sortedAlerts.length) }} 项 AI 告警</p>
+          <NuxtLink to="/ai-runs" class="tap-area inline-flex items-center text-meta text-dimmed hover:text-default">查看后台运行记录</NuxtLink>
         </div>
         <ul class="space-y-2">
           <li
@@ -272,7 +271,7 @@ const onlineQualityStats = computed<StatCell[]>(() => {
           <div class="grid gap-x-12 gap-y-6 md:grid-cols-2">
             <div v-for="panel in funnelPanels" :key="panel.testid">
               <h3 class="mb-2 text-meta font-medium text-muted">{{ panel.title }}</h3>
-              <dl class="divide-y divide-default border-y border-default text-sm tabular-nums" :data-testid="panel.testid">
+              <dl class="row-list text-sm tabular-nums" :data-testid="panel.testid">
                 <div v-for="row in panel.rows" :key="row.label" class="flex items-center justify-between py-2">
                   <dt class="text-muted">{{ row.label }}</dt>
                   <dd :class="row.cls">
@@ -289,7 +288,7 @@ const onlineQualityStats = computed<StatCell[]>(() => {
           <h2 class="sec">主动服务漏斗</h2>
           <div
             v-if="hasProactiveBacklog"
-            class="mb-3 flex flex-wrap items-center gap-2 rounded-card bg-notice px-4 py-2 text-sm text-default"
+            class="mb-3 flex flex-wrap items-center gap-2 text-sm text-default"
             data-testid="ai-health-backlog-notice"
           >
             <span v-if="metrics.proactive.backlog_pending > 0" class="tag bg-tag-yellow">
@@ -299,9 +298,9 @@ const onlineQualityStats = computed<StatCell[]>(() => {
               死信失败 {{ formatCount(metrics.proactive.dead_letter_failed) }}
             </span>
             <span class="min-w-0 flex-1 text-pretty">后台队列存在积压或重试耗尽的事件，可在运行记录中排查原因。</span>
-            <UButton to="/ai-runs" size="sm" color="neutral" variant="ghost" icon="i-lucide-search">排查</UButton>
+            <UButton to="/ai-runs" size="sm" color="neutral" variant="ghost">排查</UButton>
           </div>
-          <dl class="grid grid-cols-2 gap-x-12 gap-y-2 border-y border-default py-3 text-sm tabular-nums sm:grid-cols-4">
+          <dl class="grid grid-cols-2 gap-x-12 gap-y-4 py-1 text-sm tabular-nums sm:grid-cols-4">
             <div v-for="stat in proactiveStats" :key="stat.label">
               <dt class="text-muted">{{ stat.label }}</dt>
               <dd class="mt-0.5">
@@ -313,7 +312,7 @@ const onlineQualityStats = computed<StatCell[]>(() => {
 
         <section data-testid="ai-health-latency-cost">
           <h2 class="sec">响应延迟与模型用量</h2>
-          <dl class="grid grid-cols-2 gap-x-12 gap-y-2 border-y border-default py-3 text-sm tabular-nums sm:grid-cols-4">
+          <dl class="grid grid-cols-2 gap-x-12 gap-y-4 py-1 text-sm tabular-nums sm:grid-cols-4">
             <div v-for="stat in latencyStats" :key="stat.label">
               <dt class="text-muted">{{ stat.label }}</dt>
               <dd class="mt-0.5">
@@ -327,7 +326,7 @@ const onlineQualityStats = computed<StatCell[]>(() => {
           <h2 class="sec">在线抽样质量与上下文</h2>
           <EmptyState v-if="metrics.online_quality.sampled_turns === 0" title="所选期间暂无在线抽样记录" />
           <template v-else>
-            <dl class="grid grid-cols-2 gap-x-12 gap-y-2 border-y border-default py-3 text-sm tabular-nums sm:grid-cols-4" data-testid="ai-health-online-quality-summary">
+            <dl class="grid grid-cols-2 gap-x-12 gap-y-4 py-1 text-sm tabular-nums sm:grid-cols-4" data-testid="ai-health-online-quality-summary">
               <div v-for="stat in onlineQualityStats" :key="stat.label">
                 <dt class="text-muted">{{ stat.label }}</dt>
                 <dd class="mt-0.5">
@@ -337,8 +336,8 @@ const onlineQualityStats = computed<StatCell[]>(() => {
             </dl>
 
             <div v-if="metrics.online_quality.daily_trend.length" class="mt-3 overflow-x-auto">
-              <table class="w-full text-sm tabular-nums" data-testid="ai-health-online-quality-trend">
-                <thead class="border-b border-default text-sm text-muted">
+              <table class="data-table tabular-nums" data-testid="ai-health-online-quality-trend">
+                <thead>
                   <tr>
                     <th scope="col" class="px-3 py-2 text-left font-normal whitespace-nowrap">营业日</th>
                     <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">抽样 / 评分</th>
@@ -349,7 +348,7 @@ const onlineQualityStats = computed<StatCell[]>(() => {
                   </tr>
                 </thead>
                 <tbody>
-                  <tr v-for="day in metrics.online_quality.daily_trend" :key="day.date" class="row-hover border-t border-default">
+                  <tr v-for="day in metrics.online_quality.daily_trend" :key="day.date">
                     <th scope="row" class="px-3 py-2 text-left font-normal whitespace-nowrap">{{ day.date }}</th>
                     <td class="px-3 text-right whitespace-nowrap">{{ formatCount(day.sampled_turns) }} / {{ formatCount(day.judged_turns) }}</td>
                     <td class="px-3 text-right" :class="qualityScoreTone(day.avg_faithfulness)">{{ formatPercent(day.avg_faithfulness) }}</td>
@@ -370,9 +369,9 @@ const onlineQualityStats = computed<StatCell[]>(() => {
           </div>
 
           <EmptyState v-if="!sortedTools.length" title="所选期间暂无工具调用" />
-          <div v-else class="overflow-x-auto">
-            <table class="w-full text-sm tabular-nums" data-testid="ai-health-tools-table">
-              <thead class="border-b border-default text-sm text-muted">
+          <div v-else class="-mx-2 overflow-x-auto">
+            <table class="data-table tabular-nums" data-testid="ai-health-tools-table">
+              <thead>
                 <tr>
                   <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">工具名称</th>
                   <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">调用次数</th>
@@ -384,11 +383,11 @@ const onlineQualityStats = computed<StatCell[]>(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="tool in sortedTools" :key="tool.tool_name" class="row-hover border-t border-default" :data-tool="tool.tool_name">
+                <tr v-for="tool in sortedTools" :key="tool.tool_name" :data-tool="tool.tool_name">
                   <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-mono font-normal whitespace-nowrap">{{ tool.tool_name }}</th>
                   <td class="px-3 text-right" data-col="calls">{{ formatCount(tool.calls) }}</td>
                   <td class="px-3 text-right" :class="toolRateTone(tool)" data-col="success_rate">{{ formatPercent(toolSuccessRate(tool)) }}</td>
-                  <td class="px-3 text-right" :class="tool.error_count > 0 ? 'text-ink-red' : 'text-dimmed'" data-col="error_count">{{ formatCount(tool.error_count) }}</td>
+                  <td class="px-3 text-right" :class="tool.error_count > 0 ? 'font-medium text-default' : 'text-dimmed'" data-col="error_count">{{ formatCount(tool.error_count) }}</td>
                   <td class="px-3 text-right whitespace-nowrap" data-col="p50_ms">{{ formatLatencyMs(tool.p50_ms) }}</td>
                   <td class="px-3 text-right whitespace-nowrap" data-col="p95_ms">{{ formatLatencyMs(tool.p95_ms) }}</td>
                   <td class="px-3 text-left text-muted" data-col="error_kinds">{{ formatToolErrorKinds(tool.error_kinds) }}</td>

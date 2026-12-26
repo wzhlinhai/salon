@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import type { MoreAction } from '~/components/MoreMenu.vue'
 
 // 员工详情：和顾客档案同一副骨架。页头名字，左边写「本月」「考勤」「最近服务」，右边是资料表。
 // 外壳只在顶栏写「员工 / 名字」。业绩要 performance.view，班次和考勤要 attendance.manage，没权限的那块不出现。
@@ -100,7 +101,7 @@ const fields = computed(() => {
   const s = staff.value
   if (!s) return []
   return [
-    { label: '岗位', value: [s.position?.name ?? '未设岗位', s.level ? `级别 ${s.level.name}` : ''].filter(Boolean).join(' · ') },
+    { label: '岗位', value: [s.position?.name ?? '未设岗位', s.level ? `级别 ${s.level.name}` : ''].filter(Boolean).join('，') },
     { label: '编号', value: s.number || '未填写' },
     { label: '角色', value: s.roles.map(r => r.name).join('、') || '未设角色' },
     { label: '登录', value: s.login_account || '未开通账号' },
@@ -109,45 +110,40 @@ const fields = computed(() => {
   ]
 })
 
-const monthSentence = computed(() => {
+const month = computed(() => {
   const r = report.value
-  if (!r) return ''
-  const guests = Number(r.guest_total)
-  const designated = Number(r.guest_designated)
+  if (!r) return []
   return [
-    `项目业绩 ${yuan(r.item_performance)}`,
-    guests ? `，服务 ${guests} 位` : '，本月暂无服务',
-    designated ? `，其中指定 ${designated} 位` : '',
-    '。',
-    Number(r.commission_total) ? `提成预计 ${yuan(r.commission_total)}。` : ''
-  ].join('')
+    { label: '服务顾客', value: `${Number(r.guest_total)} 位` },
+    { label: '指定', value: `${Number(r.guest_designated)} 位` },
+    { label: '预计提成', value: yuan(r.commission_total) }
+  ]
 })
 
-const attendanceSentence = computed(() => {
+const attendanceRows = computed(() => {
   const a = attendance.value
-  if (!a) return ''
-  const parts = [`本月出勤 ${a.attendance_days} 天`]
-  if (a.late_count) parts.push(`迟到 ${a.late_count} 次`)
-  if (a.early_count) parts.push(`早退 ${a.early_count} 次`)
-  if (a.missing_count) parts.push(`缺卡 ${a.missing_count} 次`)
-  return parts.join('，')
+  if (!a) return []
+  return [
+    { label: '出勤', value: `${a.attendance_days} 天` },
+    ...(a.late_count ? [{ label: '迟到', value: `${a.late_count} 次` }] : []),
+    ...(a.early_count ? [{ label: '早退', value: `${a.early_count} 次` }] : []),
+    ...(a.missing_count ? [{ label: '缺卡', value: `${a.missing_count} 次` }] : [])
+  ]
 })
 
 function dayText(date: string) {
   return date === today.value ? '今天' : monthDay(date)
 }
 
-const moreItems = computed(() => {
+const moreItems = computed<MoreAction[]>(() => {
   const s = staff.value
   if (!s) return []
   return [
-    [
-      { label: '设置角色', icon: 'i-lucide-shield', onSelect: () => editors.value?.openRoles(s) },
-      { label: '登录账号', icon: 'i-lucide-key-round', onSelect: () => editors.value?.openLogin(s) }
-    ],
-    [s.active
-      ? { label: '停用', icon: 'i-lucide-user-x', color: 'error' as const, onSelect: () => editors.value?.setActive(s, false) }
-      : { label: '恢复', icon: 'i-lucide-user-check', onSelect: () => editors.value?.setActive(s, true) }]
+    { label: '设置角色', run: () => editors.value?.openRoles(s) },
+    { label: '登录账号', run: () => editors.value?.openLogin(s) },
+    s.active
+      ? { label: '停用', danger: true, run: () => editors.value?.setActive(s, false) }
+      : { label: '恢复', run: () => editors.value?.setActive(s, true) }
   ]
 })
 </script>
@@ -156,60 +152,66 @@ const moreItems = computed(() => {
   <div>
     <div class="pb-10" data-testid="staff-profile">
       <template v-if="staff">
-        <header class="flex flex-wrap items-center gap-4">
-          <div class="min-w-0 flex-1">
-            <h1 class="flex items-center gap-2 truncate text-title">
-              {{ staff.name }}
-              <span v-if="!staff.active" class="tag bg-tag-gray text-sm font-normal">已停用</span>
+        <header class="flex flex-wrap items-center gap-x-5 gap-y-4">
+          <StaffFace :name="staff.name" class="h-25 w-20 rounded-photo text-item" />
+          <div class="min-w-0 flex-1 max-sm:basis-1/2">
+            <h1 class="flex items-baseline gap-3 text-name font-semibold">
+              <span class="truncate">{{ staff.name }}</span>
+              <span v-if="!staff.active" class="text-sm font-normal text-dimmed">已停用</span>
             </h1>
+            <p class="mt-1 text-muted">{{ [staff.position?.name ?? '未设岗位', staff.level?.name, shift?.name && `今日${shift.name}`].filter(Boolean).join('，') }}</p>
           </div>
-          <div class="flex items-center gap-2">
-            <UButton color="neutral" variant="ghost" icon="i-lucide-pencil" @click="editors?.openProfile(staff)">修改档案</UButton>
-            <UDropdownMenu :items="moreItems" :content="{ align: 'end' }">
-              <UButton color="neutral" variant="ghost" icon="i-lucide-ellipsis" aria-label="员工操作" :loading="editors?.activeSaving[staff.id]" />
-            </UDropdownMenu>
+          <div class="flex items-center gap-2 self-start max-sm:w-full">
+            <MoreMenu :items="moreItems" label="更多" aria-label="员工操作" :loading="!!editors?.activeSaving[staff.id]" />
+            <UButton color="neutral" variant="ghost" @click="editors?.openProfile(staff)">修改档案</UButton>
           </div>
         </header>
 
-        <div class="mt-8 grid gap-10" :class="hasFacts && 'lg:grid-cols-[minmax(0,1fr)_20rem]'">
-          <!-- 折成一列时资料在上面，宽屏挪到右边。 -->
-          <aside :class="hasFacts && 'lg:order-last'">
-            <h2 class="sec mt-0!">资料</h2>
-            <dl class="grid grid-cols-[4rem_minmax(0,1fr)] gap-y-3 text-sm" data-testid="staff-fields">
-              <template v-for="field in fields" :key="field.label">
-                <dt class="text-muted">{{ field.label }}</dt>
-                <dd :data-field="field.label">{{ field.value }}</dd>
-              </template>
-            </dl>
-          </aside>
-
-          <div v-if="hasFacts" class="min-w-0 space-y-8">
+        <div class="mt-11" :class="hasFacts ? 'home-two items-start' : 'max-w-150'">
+          <div v-if="hasFacts" class="min-w-0 space-y-11">
             <section v-if="report" data-testid="staff-month">
-              <div class="flex items-center">
-                <h2 class="sec mt-0!">本月</h2>
-                <NuxtLink :to="`/reports/staff?from=${monthFrom}&to=${today}`" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:underline">业绩明细<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
-              </div>
-              <p class="text-base tabular-nums">{{ monthSentence }}</p>
-            </section>
-
-            <section v-if="attendance" data-testid="staff-attendance">
-              <div class="flex items-center">
-                <h2 class="sec mt-0!">考勤</h2>
-                <NuxtLink to="/attendance" class="tap-area ms-auto inline-flex items-center text-meta text-muted hover:underline">考勤明细<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
-              </div>
-              <p class="text-base tabular-nums">{{ attendanceSentence }}</p>
+              <header class="flex items-baseline justify-between">
+                <h2 class="text-lead font-semibold">本月项目业绩</h2>
+                <NuxtLink :to="`/reports/staff?from=${monthFrom}&to=${today}`" class="tap-area text-meta text-dimmed hover:text-default">业绩明细</NuxtLink>
+              </header>
+              <p class="text-amount font-semibold tracking-tight tabular-nums">{{ yuan(report.item_performance) }}</p>
+              <dl class="mt-3 grid grid-cols-3 gap-4 tabular-nums">
+                <div v-for="fact in month" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }}</dd></div>
+              </dl>
             </section>
 
             <section v-if="can('performance.view')" data-testid="staff-recent">
-              <h2 class="sec mt-0!">最近服务</h2>
+              <h2 class="text-lead font-semibold">最近服务</h2>
               <EmptyState v-if="!recent.length" title="本月暂无服务记录" />
-              <div v-else class="divide-y divide-default text-sm">
-                <div v-for="entry in recent" :key="entry.id" class="grid grid-cols-[4rem_minmax(0,1fr)_auto] gap-3 py-2">
-                  <span class="text-meta text-muted tabular-nums">{{ dayText(entry.business_date) }}</span>
-                  <span class="truncate">{{ entry.item_name || '项目' }}</span>
+              <ul v-else class="mt-1 text-base">
+                <li v-for="entry in recent" :key="entry.id" class="grid min-h-12 grid-cols-[4.5rem_minmax(0,1fr)_auto] items-center gap-3 border-b border-line">
+                  <span class="text-meta text-dimmed tabular-nums">{{ dayText(entry.business_date) }}</span>
+                  <span class="truncate font-medium">{{ entry.item_name || '项目' }}</span>
                   <span class="tabular-nums">{{ yuan(entry.amount) }}</span>
+                </li>
+              </ul>
+            </section>
+          </div>
+
+          <div class="min-w-0 space-y-11">
+            <section>
+              <h2 class="text-lead font-semibold">资料</h2>
+              <dl class="mt-1" data-testid="staff-fields">
+                <div v-for="field in fields" :key="field.label" class="flex min-h-12 items-center justify-between gap-6 border-b border-line text-base">
+                  <dt class="shrink-0 text-muted">{{ field.label }}</dt>
+                  <dd class="text-right" :data-field="field.label">{{ field.value }}</dd>
                 </div>
-              </div>
+              </dl>
+            </section>
+
+            <section v-if="attendance" data-testid="staff-attendance">
+              <header class="flex items-baseline justify-between">
+                <h2 class="text-lead font-semibold">本月考勤</h2>
+                <NuxtLink to="/attendance" class="tap-area text-meta text-dimmed hover:text-default">考勤明细</NuxtLink>
+              </header>
+              <dl class="mt-3 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
+                <div v-for="fact in attendanceRows" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }}</dd></div>
+              </dl>
             </section>
           </div>
         </div>

@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import { RED_LINES, groupPermissions, limitText, roleSentence } from '~/utils/roles'
 
-definePageMeta({ permission: 'role.manage', title: '角色与权限', width: 'table' })
+definePageMeta({ permission: 'role.manage', title: '角色与权限' })
 
 type Role = components['schemas']['Role']
 type Def = components['schemas']['Def']
@@ -250,7 +250,7 @@ async function confirmRemove() {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-8">
     <PageActions>
       <PrimaryAction>
         <UButton @click="openEditor(null)">新建角色</UButton>
@@ -261,44 +261,37 @@ async function confirmRemove() {
     <ListSkeleton v-else-if="loading && !catalogue.length" :rows="5" />
     <template v-else-if="catalogue.length">
       <!-- 红线：老板最要盯的三类事，写出除老板以外谁能做；点一条，下面的表只留那几项。 -->
-      <div class="grid border-y border-default sm:grid-cols-3 sm:divide-x sm:divide-default" data-testid="red-lines">
-        <button
-          v-for="l in redLines"
-          :key="l.key"
-          type="button"
-          class="group/line px-4 py-3 text-start first:ps-0 max-sm:border-b max-sm:border-default max-sm:px-0 max-sm:last:border-b-0"
-          :aria-pressed="redLine === l.key"
-          :data-line="l.key"
-          @click="toggleRedLine(l.key)"
-        >
-          <span class="flex items-center gap-2 text-meta text-muted"><span class="size-1.5 rounded-full bg-ink-red" aria-hidden="true" />{{ l.label }} · {{ l.hint }}</span>
-          <span class="mt-1 block text-figure font-semibold underline-offset-4" :class="[l.holders.length ? '' : 'text-muted', redLine === l.key ? 'underline decoration-2' : 'group-hover/line:underline group-hover/line:decoration-dimmed']">{{ l.holders.length ? l.holders.join('、') : '仅老板' }}</span>
+      <div class="grid gap-x-10 gap-y-6 sm:grid-cols-3" data-testid="red-lines">
+        <button v-for="l in redLines" :key="l.key" type="button" class="group/line text-start" :aria-pressed="redLine === l.key" :data-line="l.key" @click="toggleRedLine(l.key)">
+          <span class="block text-base font-semibold">{{ l.label }}</span>
+          <span class="block text-meta text-dimmed">{{ l.hint }}</span>
+          <span class="mt-2 block text-item font-semibold underline-offset-4" :class="[!l.holders.length && 'text-dimmed', redLine === l.key ? 'underline decoration-2' : 'group-hover/line:underline group-hover/line:decoration-1']">{{ l.holders.length ? l.holders.join('、') : '仅老板' }}</span>
         </button>
       </div>
 
       <div class="flex flex-wrap items-center gap-3">
         <ViewTabs v-model="view" label="权限范围" :items="viewItems" />
         <p v-if="owner" class="ms-auto flex items-center gap-2 text-sm text-muted">
-          {{ owner.name }}<span class="tag bg-tag-gray">内置 · 全部权限</span>
+          {{ owner.name }}拥有全部权限
         </p>
       </div>
 
       <div class="overflow-x-auto">
-        <table class="w-full min-w-[560px] border-collapse text-sm" data-testid="role-matrix">
+        <table class="w-full border-collapse text-base" data-testid="role-matrix">
           <thead>
             <tr class="border-b border-default">
               <th scope="col" class="sticky left-0 z-10 w-[36%] min-w-40 bg-page py-2 pe-3 text-start align-bottom text-meta font-normal text-muted">权限</th>
-              <th v-for="r in columns" :key="r.id" scope="col" class="px-1 pb-2 align-bottom font-normal">
+              <th v-for="r in columns" :key="r.id" scope="col" class="min-w-24 px-1 pb-2 align-bottom font-normal">
                 <button
                   type="button"
-                  class="group/h flex w-full flex-col items-center gap-1 rounded-md px-2 py-2 hover:bg-hover"
+                  class="group/h flex w-full flex-col items-center rounded-md px-2 py-2 whitespace-nowrap hover:bg-row-hover"
                   :data-role="r.name"
                   :aria-label="`编辑角色${r.name}`"
                   @click="openEditor(r)"
                 >
-                  <span class="font-medium text-default">{{ r.name }}</span>
+                  <span class="max-w-28 truncate text-base font-medium text-default">{{ r.name }}</span>
                   <span class="text-meta text-muted">
-                    <span class="group-hover/h:hidden group-focus-visible/h:hidden">{{ staffCount ? `${staffCount[r.id] ?? 0} 人 · ` : '' }}{{ r.permissions.length }} 项</span>
+                    <span class="group-hover/h:hidden group-focus-visible/h:hidden">{{ staffCount ? `${staffCount[r.id] ?? 0} 人，` : '' }}{{ r.permissions.length }} 项</span>
                     <span class="hidden text-default underline underline-offset-2 group-hover/h:inline group-focus-visible/h:inline">编辑</span>
                   </span>
                 </button>
@@ -308,24 +301,24 @@ async function confirmRemove() {
           <tbody v-for="g in shownGroups" :key="g.key">
             <tr>
               <td class="sticky left-0 bg-page pt-6 pb-2 pe-3">
-                <span class="font-semibold">{{ g.label }}</span>
+                <span class="text-lead font-semibold">{{ g.label }}</span>
               </td>
               <td v-for="r in columns" :key="r.id" class="pt-6 pb-2 text-center text-meta tabular-nums text-muted">
                 {{ g.defs.filter(d => grantOf(r, d.name)).length }}/{{ g.defs.length }}
               </td>
             </tr>
-            <tr v-for="d in g.defs" :key="d.name" class="row-hover border-t border-default" :data-perm-row="d.name">
+            <tr v-for="d in g.defs" :key="d.name" class="row-hover border-b border-line" :data-perm-row="d.name">
               <th scope="row" class="sticky left-0 bg-page py-2 pe-3 text-start font-normal">{{ d.label }}</th>
               <td v-for="r in columns" :key="r.id" class="p-0 text-center">
                 <button
                   type="button"
-                  class="grid h-9 w-full place-items-center hover:bg-hover"
+                  class="grid h-11 w-full place-items-center hover:bg-row-hover"
                   :aria-label="`${r.name}：${d.label}${grantOf(r, d.name) ? (limitText(grantOf(r, d.name)!) ? `，限${limitText(grantOf(r, d.name)!)}` : '，允许') : '，不允许'}`"
                   @click="openEditor(r, d.name)"
                 >
                   <template v-if="grantOf(r, d.name)">
-                    <span v-if="limitText(grantOf(r, d.name)!)" class="tag bg-tag-yellow">{{ limitText(grantOf(r, d.name)!) }}</span>
-                    <span v-else class="size-2 rounded-full bg-ink forced-colors:border forced-colors:border-current forced-colors:bg-[CanvasText]" aria-hidden="true" />
+                    <span v-if="limitText(grantOf(r, d.name)!)" class="text-sm whitespace-nowrap text-muted">{{ limitText(grantOf(r, d.name)!) }}</span>
+                    <UIcon v-else name="i-lucide-check" class="size-4" aria-hidden="true" />
                   </template>
                 </button>
               </td>
@@ -333,11 +326,7 @@ async function confirmRemove() {
           </tbody>
         </table>
       </div>
-      <p class="flex flex-wrap items-center gap-x-4 gap-y-1 text-meta text-muted">
-        <span class="flex items-center gap-2"><span class="size-2 rounded-full bg-ink forced-colors:border forced-colors:border-current forced-colors:bg-[CanvasText]" aria-hidden="true" />允许</span>
-        <span class="flex items-center gap-2"><span class="tag bg-tag-yellow">本人·当天</span>允许，仅限本人当天的数据</span>
-        <span>空白为不允许</span>
-      </p>
+      <p class="text-meta text-dimmed">空白为不允许</p>
     </template>
 
     <USlideover
@@ -363,30 +352,30 @@ async function confirmRemove() {
           <p class="mt-2 text-sm text-toned" data-testid="role-sentence">{{ roleSentence(draftGrants, groups) }}</p>
         </div>
         <section v-for="g in groups" :key="g.key">
-          <div class="flex items-baseline gap-2 border-b border-default pb-2">
+          <div class="flex items-center gap-2 pb-1">
             <span class="font-semibold">{{ g.label }}</span>
             <span class="ms-auto text-meta tabular-nums text-muted">{{ onCount(g.defs) }}/{{ g.defs.length }}</span>
-            <button type="button" class="text-meta text-muted underline-offset-2 hover:text-default hover:underline" @click="toggleGroup(g.defs)">
+            <UButton size="xs" color="neutral" variant="ghost" @click="toggleGroup(g.defs)">
               {{ g.defs.filter(d => mine(d.name)).every(d => rows[d.name]?.on) ? '全不选' : '全选' }}
-            </button>
+            </UButton>
           </div>
-          <ul class="divide-y divide-default">
+          <ul class="row-list">
             <li
               v-for="d in g.defs"
               :key="d.name"
               class="flex min-h-11 flex-wrap items-center gap-x-3 gap-y-1 py-1 transition-colors duration-700"
-              :class="focused === d.name ? 'bg-tag-yellow/50 -mx-2 px-2 rounded-md' : ''"
+              :class="focused === d.name ? '-mx-3 bg-row-hover px-3 [--row-inset:12px]' : ''"
               :data-perm="d.name"
             >
               <label :for="`perm-${d.name}`" class="flex-1 text-sm" :class="rows[d.name]?.on ? '' : 'text-muted'">{{ d.label }}</label>
               <template v-if="rows[d.name]?.on">
-                <div v-if="d.scoped" class="flex gap-0.5 text-meta" role="group" :aria-label="`${d.label}的范围`">
+                <div v-if="d.scoped" class="flex gap-0.5 rounded-full bg-fill p-0.5 text-meta" role="group" :aria-label="`${d.label}的范围`">
                   <button
                     v-for="s in scopeItems"
                     :key="s.value"
                     type="button"
-                    class="min-h-7 rounded-md px-2 py-0.5 transition-colors"
-                    :class="rows[d.name]!.scope === s.value ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
+                    class="min-h-6 rounded-full px-2.5 transition-colors"
+                    :class="rows[d.name]!.scope === s.value ? 'bg-page font-medium text-default' : 'text-muted hover:text-default'"
                     :aria-pressed="rows[d.name]!.scope === s.value"
                     :disabled="!mine(d.name)"
                     @click="rows[d.name]!.scope = s.value"
@@ -419,7 +408,7 @@ async function confirmRemove() {
       <template #footer>
         <ModalActions @cancel="open = false">
           <template v-if="editing" #leading>
-            <UButton color="error" variant="ghost" icon="i-lucide-trash-2" :loading="removingId === editing.id" @click="askRemove(editing)">删除角色</UButton>
+            <UButton color="error" variant="ghost" :loading="removingId === editing.id" @click="askRemove(editing)">删除角色</UButton>
           </template>
           <UButton :loading="saving" @click="save">保存</UButton>
         </ModalActions>

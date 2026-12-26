@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Draft } from '~/composables/useDrafts'
+import type { Draft } from '~/utils/draftList'
 import { digestLabel, type MyReminder } from '~/composables/useMyReminders'
 import { reminderAiPrompt, reminderSubjectLink, reminderUnread } from '~/utils/inbox'
 import { requestOptionLabel } from '~/utils/requestOptions'
@@ -63,22 +63,21 @@ function askAiToHandle() {
 <template>
   <article :data-reminder="reminder.id" data-testid="inbox-reminder">
     <p class="flex flex-wrap items-center gap-x-2 text-meta text-muted tabular-nums">
-      <AiMark class="size-4 shrink-0" />
+      <span v-if="unread" class="size-1.5 shrink-0 rounded-full bg-error"><span class="sr-only">未读</span></span>
       <span v-if="reminder.subject_kind === 'digest'" class="tag bg-tag-gray">{{ digestLabel(reminder) }}</span>
       <span v-else-if="reminder.tier === 'now'" class="tag bg-tag-yellow">紧急</span>
-      <span>门店 AI · {{ formatStamp(reminder.sent_at) }}</span>
-      <span v-if="unread" class="font-semibold text-default">未读</span>
+      <span>门店 AI，{{ formatStamp(reminder.sent_at) }}</span>
     </p>
-    <p class="mt-1 text-sm text-pretty" :class="unread ? 'font-semibold' : 'text-muted'">{{ reminder.body }}</p>
-    <ol v-if="reminder.replies.length" class="mt-2 space-y-2 border-s-2 border-default ps-3">
+    <p class="mt-1 max-w-180 text-base text-pretty" :class="unread ? 'font-medium' : 'text-muted'">{{ reminder.body }}</p>
+    <ol v-if="reminder.replies.length" class="mt-2 space-y-2 border-s border-default ps-4">
       <li v-for="reply in reminder.replies" :key="reply.id" class="text-sm">
         <span class="block text-meta text-muted tabular-nums">{{ formatStamp(reply.sent_at) }}</span>
-        <span class="text-pretty" :class="reply.read_at ? '' : 'font-semibold'">{{ reply.body }}</span>
+        <span class="text-pretty" :class="reply.read_at ? '' : 'font-medium'">{{ reply.body }}</span>
       </li>
     </ol>
     <details v-if="reminder.notifications.length" class="mt-2" data-testid="digest-notifications">
-      <summary class="cursor-pointer text-meta text-muted">查看原通知（{{ reminder.notifications.length }} 条）</summary>
-      <ol class="mt-2 space-y-2 border-s-2 border-default ps-3">
+      <summary class="unfold">原通知 {{ reminder.notifications.length }} 条</summary>
+      <ol class="mt-2 space-y-2 border-s border-default ps-4">
         <li v-for="n in reminder.notifications" :key="n.id" class="text-sm">
           <span class="block text-meta text-muted tabular-nums">{{ formatStamp(n.sent_at) }}</span>
           <span class="text-pretty">{{ n.body }}</span>
@@ -92,10 +91,10 @@ function askAiToHandle() {
         <span>待店长确认</span>
       </li>
     </ul>
-    <div v-if="confirmable.length" class="mt-3 grid gap-3 md:grid-cols-2">
-      <DraftCard v-for="draft in confirmable" :key="draft.id" :draft="draft" @open="emit('open', $event)" />
+    <div v-if="confirmable.length" class="row-list mt-2">
+      <DraftCard v-for="draft in confirmable" :key="draft.id" class="py-3" :draft="draft" @open="emit('open', $event)" />
     </div>
-    <div v-if="reminder.request" class="mt-3 space-y-2 rounded-card bg-elevated px-3 py-3" data-testid="reminder-request">
+    <div v-if="reminder.request" class="mt-3 max-w-180 space-y-2" data-testid="reminder-request">
       <p class="text-meta text-muted">{{ requestPrompt }}</p>
       <UInput
         v-model="note"
@@ -106,9 +105,9 @@ function askAiToHandle() {
         aria-label="说明"
         :disabled="answering"
       />
-      <div class="flex flex-wrap gap-1">
+      <div class="flex flex-wrap gap-2">
         <template v-if="reminder.request.kind === 'inform'">
-          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-check" :loading="answeringKey === '__inform__'" :disabled="answering" @click="answer()">标记完成</UButton>
+          <UButton size="sm" color="neutral" variant="ghost" :loading="answeringKey === '__inform__'" :disabled="answering" @click="answer()">标记完成</UButton>
         </template>
         <template v-else>
           <UButton
@@ -126,13 +125,12 @@ function askAiToHandle() {
         </template>
       </div>
     </div>
-    <div class="mt-2 flex flex-wrap gap-1">
+    <div class="mt-3 flex flex-wrap gap-2">
       <UButton v-if="subjectLink" :to="subjectLink.to" size="sm" color="neutral" variant="ghost">{{ subjectLink.label }}</UButton>
       <UButton
         size="sm"
         color="neutral"
         variant="ghost"
-        icon="i-lucide-message-circle"
         data-testid="reminder-ask-ai"
         @click="askAiToHandle"
       >
@@ -143,7 +141,6 @@ function askAiToHandle() {
         size="sm"
         color="neutral"
         variant="ghost"
-        icon="i-lucide-check"
         data-testid="reminder-read"
         :loading="marking[reminder.id]"
         @click="markRead(reminder.id)"

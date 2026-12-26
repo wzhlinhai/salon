@@ -6,7 +6,7 @@ import { END_REASONS, RUN_STATUS_LABELS, endReasonLabel, runCostText, runEventLa
 // AI 运行记录（工单 #462）：门店 AI 和本人的 AI 每次被事情叫起来做了什么。
 // 列表一行一次运行：为了什么事、现在什么状态、出没出错、计划做到哪；点开从右侧滑出这一次的经过。
 // 范围规则同 AI 记忆：门店的只有老板能看，「我的」只有本人能看。员工和 AI 的对话在对话页看，不在这里。
-definePageMeta({ title: 'AI 运行记录', width: 'narrow' })
+definePageMeta({ title: 'AI 运行记录' })
 
 type Schema = components['schemas']
 type Run = Schema['AIRun']
@@ -77,7 +77,7 @@ function runMeta(run: Run) {
     runPlanText(run.plan),
     run.end_reason && run.end_reason !== 'natural' ? endReasonLabel(run.end_reason) : '',
     runCostText(run.usage)
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join('，')
 }
 
 // 详情：换一次运行或换范围时，上一次还没回来的结果作废。
@@ -139,51 +139,53 @@ function prettyPayload(payload: unknown) {
   <div class="space-y-6">
     <ViewTabs v-if="owner" v-model="scope" :items="tabs" label="AI 类型" testid="runs-scope" />
 
-    <section v-if="endColumns.length" data-testid="runs-ends">
-      <h2 class="sec">近 7 天结束方式</h2>
-      <div class="overflow-x-auto">
-        <table class="data-table">
-          <thead class="text-left">
-            <tr>
-              <th scope="col">营业日</th>
-              <th v-for="reason in endColumns" :key="reason" scope="col" class="text-right">{{ endReasonLabel(reason) }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="day in ends" :key="day.day" :data-day="day.day">
-              <td class="tabular-nums whitespace-nowrap">{{ day.day }}</td>
-              <td v-for="reason in endColumns" :key="reason" class="text-right tabular-nums" :data-reason="reason">{{ day.reasons[reason] ?? 0 }}</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
-
-    <ListView :loading="!loaded && !loadError" :error="loadError" :empty="!items.length" error-title="运行记录加载失败" empty-title="暂无运行记录" @retry="load()">
-      <section data-testid="runs-list">
-        <ul class="divide-y divide-default border-y border-default">
-          <li v-for="run in items" :key="run.id" :data-run="run.id">
-            <button type="button" class="flex w-full items-start gap-3 py-3 text-start hover:bg-elevated/50" @click="openDetail(run)">
-              <span class="min-w-0 flex-1">
-                <span class="flex items-center gap-2 text-sm">
-                  <span class="min-w-0 truncate" data-testid="run-title">{{ runTitle(run) }}</span>
-                  <span v-if="run.last_error" class="tag bg-tag-red shrink-0" data-testid="run-failed">有错误</span>
+    <div class="items-start" :class="endColumns.length ? 'home-two' : ''">
+      <ListView :loading="!loaded && !loadError" :error="loadError" :empty="!items.length" error-title="运行记录加载失败" empty-title="暂无运行记录" @retry="load()">
+        <section data-testid="runs-list">
+          <h2 class="text-lead font-semibold">运行记录</h2>
+          <ul class="mt-1">
+            <li v-for="run in items" :key="run.id" :data-run="run.id">
+              <button type="button" class="-mx-3 flex w-[calc(100%+24px)] items-start gap-3 border-b border-line px-3 py-3 text-start hover:bg-row-hover" @click="openDetail(run)">
+                <span class="min-w-0 flex-1">
+                  <span class="flex items-center gap-2 text-base font-medium">
+                    <span class="min-w-0 truncate" data-testid="run-title">{{ runTitle(run) }}</span>
+                    <span v-if="run.last_error" class="tag bg-tag-red shrink-0" data-testid="run-failed">有错误</span>
+                  </span>
+                  <span v-if="run.status === 'waiting' && run.waiting_for" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-waiting">等待：{{ run.waiting_for }}</span>
+                  <span v-else-if="run.last_error" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-error">{{ run.last_error }}</span>
+                  <span v-if="runMeta(run)" class="mt-0.5 block text-meta text-dimmed tabular-nums" data-testid="run-meta">{{ runMeta(run) }}</span>
                 </span>
-                <span v-if="run.status === 'waiting' && run.waiting_for" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-waiting">等待：{{ run.waiting_for }}</span>
-                <span v-else-if="run.last_error" class="mt-0.5 block truncate text-meta text-muted" data-testid="run-error">{{ run.last_error }}</span>
-                <span v-if="runMeta(run)" class="mt-0.5 block text-meta text-dimmed tabular-nums" data-testid="run-meta">{{ runMeta(run) }}</span>
-              </span>
-              <span class="flex shrink-0 flex-col items-end gap-1">
-                <span v-if="statusTag[run.status]" class="tag" :class="statusTag[run.status]" data-testid="run-status">{{ RUN_STATUS_LABELS[run.status] }}</span>
-                <span v-else class="text-meta font-semibold" data-testid="run-status">{{ RUN_STATUS_LABELS[run.status] }}</span>
-                <span class="text-meta text-muted tabular-nums">{{ formatStamp(run.updated_at) }}</span>
-              </span>
-            </button>
-          </li>
-        </ul>
-        <UButton v-if="hasMore" :loading="loading" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-2" data-testid="runs-more" @click="runs.loadMore">加载更多</UButton>
+                <span class="flex shrink-0 flex-col items-end gap-1">
+                  <span v-if="statusTag[run.status]" class="tag" :class="statusTag[run.status]" data-testid="run-status">{{ RUN_STATUS_LABELS[run.status] }}</span>
+                  <span v-else class="text-meta font-semibold" data-testid="run-status">{{ RUN_STATUS_LABELS[run.status] }}</span>
+                  <span class="text-meta text-muted tabular-nums">{{ formatStamp(run.updated_at) }}</span>
+                </span>
+              </button>
+            </li>
+          </ul>
+          <UButton v-if="hasMore" :loading="loading" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="runs-more" @click="runs.loadMore">加载更多</UButton>
+        </section>
+      </ListView>
+      <section v-if="endColumns.length" data-testid="runs-ends">
+        <h2 class="text-lead font-semibold">近 7 天结束方式</h2>
+        <div class="-mx-3 overflow-x-auto px-3">
+          <table class="roster">
+            <thead class="text-left">
+              <tr>
+                <th scope="col">营业日</th>
+                <th v-for="reason in endColumns" :key="reason" scope="col" class="text-right">{{ endReasonLabel(reason) }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="day in ends" :key="day.day" :data-day="day.day">
+                <td class="tabular-nums whitespace-nowrap">{{ day.day }}</td>
+                <td v-for="reason in endColumns" :key="reason" class="text-right tabular-nums" :data-reason="reason">{{ day.reasons[reason] ?? 0 }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </section>
-    </ListView>
+    </div>
 
     <USlideover v-model:open="detailOpen" :modal="false" side="right" :title="selected ? runTitle(selected) : ''" :ui="{ content: 'max-w-2xl' }">
       <template #body>
@@ -238,7 +240,7 @@ function prettyPayload(payload: unknown) {
 
           <section v-if="detail.subruns.length" data-testid="run-detail-subruns">
             <h2 class="sec">子任务</h2>
-            <ul class="divide-y divide-default border-y border-default text-sm">
+            <ul class="row-list text-sm">
               <li v-for="sub in detail.subruns" :key="sub.parent_tool_call_id" class="space-y-1 py-2">
                 <p class="flex gap-2"><span class="min-w-0 flex-1">{{ sub.task }}</span><span class="shrink-0 text-meta text-muted">{{ subRunStatusLabels[sub.status] ?? sub.status }}</span></p>
                 <p v-if="sub.conclusion" class="whitespace-pre-wrap text-muted">{{ sub.conclusion }}</p>
@@ -248,7 +250,7 @@ function prettyPayload(payload: unknown) {
 
           <section data-testid="run-detail-events">
             <h2 class="sec">触发事件</h2>
-            <ul class="divide-y divide-default border-y border-default text-sm">
+            <ul class="row-list text-sm">
               <li v-for="event in detail.events" :key="event.id" class="py-2">
                 <details>
                   <summary class="flex cursor-pointer items-center gap-3">

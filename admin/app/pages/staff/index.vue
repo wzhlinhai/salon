@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 员工名册：按岗位分组的两行式行，名字下一句话写级别、角色、编号；右边大字写本月项目业绩，小字写今天的班次。
+// 员工名册：和首页「员工业绩」同一种排法，头像、姓名、长条、金额，按岗位分组。
 // 点一行进员工详情 /staff/<id>，改档案、角色、登录账号、停用都在详情页。
-definePageMeta({ permission: 'staff.manage', title: '员工', width: 'narrow' })
+definePageMeta({ permission: 'staff.manage', title: '员工' })
 
 type Staff = components['schemas']['Staff']
 const api = useApi()
@@ -82,64 +82,72 @@ function rowMeta(s: Staff) {
     s.number ? `编号 ${s.number}` : '',
     s.login_account ? '' : '未开通账号',
     s.self_bookable ? '小程序可约' : ''
-  ].filter(Boolean).join(' · ')
+  ].filter(Boolean).join('，')
 }
 
-// 「本月业绩」只在第一行的数字下写一次，下面各行同一列不再重复。
-const labelledId = computed(() => groups.value[0]?.rows[0]?.id)
+// 长条按本月业绩最高的那位算比例。
+const top = computed(() => Math.max(0, ...shown.value.map(s => Number(performance.value?.get(s.id) ?? 0))))
+const share = (s: Staff) => top.value ? Math.max(0, Number(performance.value?.get(s.id) ?? 0)) / top.value * 100 : 0
 
 function shiftText(s: Staff) {
   if (!s.active || !shifts.value.has(s.id)) return ''
   const shift = shifts.value.get(s.id)
-  return shift ? `今日${shift.name}` : '未排班'
+  return shift ? shift.name : '未排班'
 }
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-6">
     <PageActions>
       <PrimaryAction>
         <UButton @click="editors?.openProfile(null)">新建员工</UButton>
       </PrimaryAction>
     </PageActions>
 
-    <div class="space-y-2">
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
-        <ViewTabs v-model="filterKey" :items="filterTabs" label="筛选员工" />
-        <UInput v-model="search" variant="ghost" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '姓名或编号'" aria-label="搜索姓名或编号" class="ms-auto w-40" />
-      </div>
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-3">
+      <ViewTabs v-model="filterKey" :items="filterTabs" label="筛选员工" />
+      <UInput v-model="search" icon="i-lucide-search" placeholder="姓名或编号" aria-label="搜索姓名或编号" class="ms-auto w-56 max-sm:ms-0 max-sm:w-full" :ui="{ base: 'rounded-full' }" />
     </div>
 
     <div data-testid="staff-list" :aria-busy="loading">
       <ListView :loading="loading" :error="loadError" :empty="!staff.length" error-title="员工名册加载失败" empty-title="暂无员工" @retry="load()">
         <EmptyState v-if="!shown.length" :title="search.trim() ? '未找到员工' : filterKey === 'active' ? '暂无在职员工' : '暂无停用的员工'" />
-        <section v-for="group in groups" :key="group.key" class="mb-4" :data-position="group.title">
-          <h2 class="mb-1 text-meta text-muted">{{ group.title }}</h2>
-          <div class="row-list">
-            <NuxtLink
-              v-for="s in group.rows"
-              :key="s.id"
-              :to="`/staff/${s.id}`"
-              data-testid="staff-row"
-              class="-mx-3 flex items-center gap-3 rounded-card px-3 py-3 hover:bg-hover"
-            >
-              <div class="min-w-0 flex-1">
-                <p class="flex items-center gap-2">
-                  <span class="font-medium" data-staff-name>{{ s.name }}</span>
-                  <span v-if="!s.active" class="tag bg-tag-gray">已停用</span>
-                </p>
-                <p class="text-meta text-muted text-pretty">{{ rowMeta(s) || '未设级别和角色' }}</p>
-              </div>
-              <div class="shrink-0 text-right">
-                <p v-if="performance && s.active" class="tabular-nums" :class="zeroText(performance.get(s.id) ?? 0) && 'text-dimmed'" data-testid="staff-performance">{{ yuan(performance.get(s.id) ?? 0) }}</p>
-                <p class="text-meta text-muted">{{ [performance && s.active && s.id === labelledId ? '本月业绩' : '', shiftText(s)].filter(Boolean).join(' · ') }}</p>
-              </div>
-            </NuxtLink>
+        <div v-else class="staff">
+          <div class="line head" aria-hidden="true">
+            <span>员工</span><span>今日班次</span><span class="bar" /><span class="text-right">{{ performance && filterKey === 'active' ? '本月业绩' : '' }}</span>
           </div>
-        </section>
+          <section v-for="group in groups" :key="group.key" :data-position="group.title">
+            <h2 class="pt-5 pb-1 text-meta text-dimmed">{{ group.title }} {{ group.rows.length }} 人</h2>
+            <NuxtLink v-for="s in group.rows" :key="s.id" :to="`/staff/${s.id}`" data-testid="staff-row" class="line person">
+              <span class="flex min-w-0 items-center gap-3.5">
+                <StaffFace :name="s.name" class="size-13 rounded-photo text-lead" />
+                <span class="min-w-0">
+                  <span class="block truncate font-medium" data-staff-name>{{ s.name }}</span>
+                  <span class="block truncate text-meta text-dimmed">{{ rowMeta(s) || '未设级别和角色' }}</span>
+                </span>
+              </span>
+              <span :class="shiftText(s) === '未排班' && 'text-dimmed'">{{ s.active ? shiftText(s) : '已停用' }}</span>
+              <span class="bar" aria-hidden="true"><i v-if="share(s) > 0" class="block h-2.5 min-w-1 rounded-tick bg-bar" :style="{ width: `${share(s)}%` }" /></span>
+              <span class="text-right font-semibold tabular-nums" :class="zeroText(performance?.get(s.id) ?? 0) && 'text-dimmed'" data-testid="staff-performance">{{ performance && s.active ? yuan(performance.get(s.id) ?? 0) : '' }}</span>
+            </NuxtLink>
+          </section>
+        </div>
       </ListView>
     </div>
 
     <StaffEditors ref="editors" @changed="load" />
   </div>
 </template>
+
+<style scoped>
+.staff { margin: 0 -12px; }
+.staff h2 { padding-inline: 12px; }
+.line { display: grid; grid-template-columns: minmax(0, 1.2fr) 110px minmax(0, 1fr) 110px; align-items: center; gap: 20px; padding: 10px 12px; font-size: 15px; }
+.head { padding-block: 0; font-size: 13px; color: var(--ui-text-dimmed); }
+.person { border-bottom: 1px solid var(--color-line); }
+.person:hover { background: var(--color-row-hover); }
+@media (width < 1000px) {
+  .line { grid-template-columns: minmax(0, 1fr) auto 84px; gap: 12px; }
+  .bar { display: none; }
+}
+</style>

@@ -113,8 +113,8 @@ defineExpose({ query, reset })
     <div v-if="mode === 'list' || (searched && !matches.length)" class="flex flex-wrap items-center gap-2">
       <!-- empty-state-exempt: 搜索没对上的一句状态，旁边紧跟新顾客 -->
       <span v-if="searched && !matches.length" class="text-meta text-muted">未找到「{{ searched }}」</span>
-      <UButton v-if="mode === 'list'" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" @click="emit('create', query.trim())">新顾客</UButton>
-      <UButton v-else-if="can('customer.edit')" size="sm" color="neutral" variant="ghost" icon="i-lucide-user-plus" data-testid="customer-picker-create" @click="create">{{ phone ? '用该号码新建顾客' : '新建顾客' }}</UButton>
+      <UButton v-if="mode === 'list'" size="sm" color="neutral" variant="ghost" @click="emit('create', query.trim())">新顾客</UButton>
+      <UButton v-else-if="can('customer.edit')" size="sm" color="neutral" variant="ghost" data-testid="customer-picker-create" @click="create">{{ phone ? '用该号码新建顾客' : '新建顾客' }}</UButton>
     </div>
     <NewCustomerModal v-if="mode === 'identify'" v-model:open="createOpen" :phone="createPhone" pick @created="c => emit('picked', c)" />
   </div>

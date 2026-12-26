@@ -3,7 +3,7 @@
 // 只有人数和金额，不列顾客。未识别顾客认不出是不是新客，单独写一句有几单。合计行用接口的 totals。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '新客来源', description: '新客指首次在本店结账的顾客，不含导入顾客。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '新客来源', description: '新客指首次在本店结账的顾客，不含导入顾客。' })
 
 type SourceReport = components['schemas']['CustomerSourceReport']
 type Row = components['schemas']['CustomerSourceReportRow']
@@ -48,7 +48,7 @@ const brief = computed(() => {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-12">
     <ReportRangeBar v-if="today" v-model="range" :today="today" day-only />
 
     <LoadError v-if="failed && !report" title="报表加载失败" @retry="retry" />
@@ -68,9 +68,9 @@ const brief = computed(() => {
       <section>
         <h2 class="sec">明细</h2>
         <EmptyState v-if="!rows.length" title="所选期间暂无新客" />
-        <div v-else class="overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="source-table">
-            <thead class="border-b border-default text-sm text-muted">
+        <div v-else class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="source-table">
+            <thead>
               <tr>
                 <th scope="col" class="sticky left-0 bg-page px-3 py-2 text-left font-normal">来源</th>
                 <th scope="col" class="px-3 text-right font-normal whitespace-nowrap">新客</th>
@@ -81,7 +81,7 @@ const brief = computed(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in rows" :key="row.source_id ?? ''" class="border-t border-default" :data-source="nameOf(row)">
+              <tr v-for="row in rows" :key="row.source_id ?? ''" :data-source="nameOf(row)">
                 <th scope="row" class="sticky left-0 bg-page px-3 py-2 text-left font-normal whitespace-nowrap" :class="!row.source_name && 'text-muted'">{{ nameOf(row) }}</th>
                 <td class="px-3 text-right" :class="dimZero(row.new_customers)" data-col="new_customers">{{ row.new_customers || '—' }}</td>
                 <td class="px-3 text-right text-muted">{{ percent(row.new_customers, report.totals.new_customers) }}</td>

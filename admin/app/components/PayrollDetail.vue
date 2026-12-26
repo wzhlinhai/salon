@@ -56,31 +56,31 @@ onMounted(() => Promise.all([commissions.reload(), adjustments.reload()]))
   <div class="space-y-6" data-testid="payroll-detail">
     <section>
       <h2 class="sec">提成明细</h2>
-      <div data-testid="commission-totals" class="mb-3 grid grid-cols-2 gap-2 text-sm">
-        <p v-for="t in totals" :key="t.source" class="rounded-md bg-elevated px-3 py-2"><span class="text-muted">{{ commissionSourceNames[t.source] }}</span> <span class="font-medium tabular-nums">{{ yuanFixed(t.amount) }}</span></p>
+      <div data-testid="commission-totals" class="mb-2 grid grid-cols-2 gap-x-6 gap-y-3 text-sm">
+        <p v-for="t in totals" :key="t.source" class="flex flex-col"><span class="text-meta text-muted">{{ commissionSourceNames[t.source] }}</span> <span class="text-lead font-semibold tabular-nums">{{ yuanFixed(t.amount) }}</span></p>
       </div>
-      <div class="box overflow-hidden p-0">
-        <div v-for="c in commissions.items.value" :key="c.id" class="border-t border-default px-3 py-2 text-sm first:border-t-0" data-testid="payroll-commission">
-          <p class="flex items-center gap-2"><span class="tabular-nums">{{ c.business_date }} · {{ commissionSourceNames[c.source] }} · {{ yuanFixed(c.amount) }}</span><span v-if="c.reversal" class="tag bg-tag-gray">冲回</span></p>
+      <div class="row-list">
+        <div v-for="c in commissions.items.value" :key="c.id" class="py-3 text-sm" data-testid="payroll-commission">
+          <p class="flex items-center gap-2"><span class="tabular-nums">{{ c.business_date }}，{{ commissionSourceNames[c.source] }}，{{ yuanFixed(c.amount) }}</span><span v-if="c.reversal" class="tag bg-tag-gray">冲回</span></p>
           <p class="text-meta text-muted">{{ commissionExplanation(c) }}</p>
         </div>
-        <EmptyState v-if="!commissions.loading.value && !commissions.items.value.length" class="px-3" title="本月暂无提成" />
+        <EmptyState v-if="!commissions.loading.value && !commissions.items.value.length" title="本月暂无提成" />
       </div>
-      <UButton v-if="commissions.hasMore.value" :loading="commissions.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-1" @click="commissions.loadMore">加载更多</UButton>
+      <UButton v-if="commissions.hasMore.value" :loading="commissions.loading.value" size="sm" color="neutral" variant="ghost" class="mt-1" @click="commissions.loadMore">加载更多</UButton>
     </section>
     <section>
       <h2 class="sec">加减项</h2>
-      <div class="box overflow-hidden p-0">
-        <div v-for="a in adjustments.items.value" :key="a.id" data-testid="payroll-adjustment" class="group/row border-t border-default px-3 py-2 text-sm first:border-t-0">
+      <div class="row-list">
+        <div v-for="a in adjustments.items.value" :key="a.id" data-testid="payroll-adjustment" class="group/row py-3 text-sm">
           <div class="flex items-center justify-between gap-2">
-            <p>{{ a.name }} <span class="tabular-nums" :class="a.amount.startsWith('-') ? 'text-ink-red' : ''">{{ signed(a.amount) }}</span></p>
-            <UButton v-if="!locked" size="sm" color="error" variant="ghost" icon="i-lucide-trash-2" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askDelete(a)">删除</UButton>
+            <p>{{ a.name }} <span class="tabular-nums">{{ signed(a.amount) }}</span></p>
+            <UButton v-if="!locked" size="sm" color="error" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askDelete(a)">删除</UButton>
           </div>
-          <p data-testid="adjustment-meta" class="text-meta text-muted"><template v-if="a.note">{{ a.note }} · </template>{{ a.created_by.name }} · {{ storeDateTime(a.created_at) }}</p>
+          <p data-testid="adjustment-meta" class="text-meta text-muted"><template v-if="a.note">{{ a.note }}，</template>{{ a.created_by.name }}，{{ storeDateTime(a.created_at) }}</p>
         </div>
-        <EmptyState v-if="!adjustments.loading.value && !adjustments.items.value.length" class="px-3" title="本月暂无加减项" />
+        <EmptyState v-if="!adjustments.loading.value && !adjustments.items.value.length" title="本月暂无加减项" />
       </div>
-      <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="mt-1" @click="adjustments.loadMore">加载更多</UButton>
+      <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" class="mt-1" @click="adjustments.loadMore">加载更多</UButton>
     </section>
     <FormModal v-model:open="open" :title="`删除加减项「${target?.name ?? ''}」？`" :has-body="false" cancel-label="取消" submit-label="删除" submit-color="error" :loading="saving" @submit="remove" />
   </div>

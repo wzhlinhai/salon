@@ -3,8 +3,7 @@ import type { CustomerGlance } from '~/composables/useCustomerGlance'
 
 // 顾客小卡片：点名字弹出一张纸，只放上次做了什么、怎么做的、卡里还剩多少；完整的去档案页。
 // 打开时才取数，同一张卡片关了再开不重取。触发元素由使用方放进默认插槽（要是按钮）。
-// reference：卡片贴着哪个元素弹（默认贴触发按钮）；列表里传整行，免得卡片盖住这一行。
-const props = defineProps<{ customerId: string, reference?: HTMLElement | null }>()
+const props = defineProps<{ customerId: string }>()
 
 const { load } = useCustomerGlance()
 const open = ref(false)
@@ -26,31 +25,29 @@ watch(open, async (value) => {
 </script>
 
 <template>
-  <UPopover v-model:open="open" :reference="reference ?? undefined" :content="{ side: 'right', align: 'start', sideOffset: 8 }">
+  <UPopover v-model:open="open" :content="{ side: 'right', align: 'start', sideOffset: 8 }">
     <slot />
     <template #content>
       <div class="w-80 p-4 text-sm" data-testid="customer-peek">
         <ListSkeleton v-if="loading" :rows="2" />
         <p v-else-if="failed || !glance" class="text-muted">顾客资料加载失败</p>
         <template v-else>
-          <div class="min-w-0">
-            <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
-            <p class="truncate text-meta text-muted tabular-nums">
-              {{ [glance.customer.phone, glance.balance ? `储值卡余 ${yuan(money(glance.balance))}` : ''].filter(Boolean).join(' · ') || '未留手机号' }}
-            </p>
-          </div>
-          <div class="mt-3 space-y-1 border-t border-default pt-3">
+          <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
+          <p class="truncate text-meta text-muted tabular-nums">
+            {{ [glance.customer.phone, glance.balance ? `储值卡余 ${yuan(money(glance.balance))}` : ''].filter(Boolean).join('，') || '未留手机号' }}
+          </p>
+          <div class="mt-4 space-y-1.5">
             <template v-if="glance.last">
-              <p class="text-xs text-muted">上次 · {{ monthDay(glance.last.date) }}<template v-if="glance.last.staff"> · {{ glance.last.staff }}</template></p>
-              <p>{{ glance.last.items }}<template v-if="glance.last.result"> · {{ glance.last.result }}</template></p>
+              <p class="text-meta text-dimmed">上次，{{ monthDay(glance.last.date) }}<template v-if="glance.last.staff">，{{ glance.last.staff }}</template></p>
+              <p>{{ glance.last.items }}<template v-if="glance.last.result">，{{ glance.last.result }}</template></p>
             </template>
             <p v-else class="text-muted">新客</p>
             <p v-if="glance.formula" class="text-meta text-muted">配方 {{ glance.formula.formula }}</p>
             <p v-if="glance.customer.preferences" class="said text-muted">{{ glance.customer.preferences }}</p>
             <p v-if="glance.counts" class="text-meta text-muted">次卡剩 <span class="text-default tabular-nums">{{ glance.counts }}</span> 次</p>
           </div>
-          <div class="mt-3 flex justify-end border-t border-default pt-3">
-            <NuxtLink :to="`/customers/${glance.customer.id}`" class="tap-area inline-flex items-center text-sm hover:underline" @click="open = false">查看档案<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
+          <div class="mt-4">
+            <UButton :to="`/customers/${glance.customer.id}`" size="sm" color="neutral" variant="ghost" @click="open = false">查看档案</UButton>
           </div>
         </template>
       </div>

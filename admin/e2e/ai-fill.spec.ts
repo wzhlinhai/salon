@@ -39,7 +39,7 @@ test('最新草稿明确本人不能确认时，对话里保留待确认状态�
   await loginOwner(page)
   const panel = await openAiConversation(page)
   const card = panel.getByTestId('draft-card')
-  await expectTexts(card, '草稿 · 待确认', '无权确认此草稿')
+  await expectTexts(card, '草稿，待确认', '无权确认此草稿')
   await expect(card.getByTestId('draft-confirm')).toHaveCount(0)
   await expect(card.getByTestId('draft-modify')).toBeVisible()
   await expect(card.getByTestId('draft-reject')).toBeVisible()
@@ -74,7 +74,7 @@ test('同名顾客出点选卡片，点一下带着选中的顾客提交，卡�
   await expect(card).toHaveAttribute('data-state', 'drafted')
   await expect(card).toContainText('已选好，草稿在下面')
   await expect(panel.getByTestId('draft-card')).toContainText('开单：王姐，剪发（阿峰）')
-  await expect(panel.getByTestId('draft-card')).toContainText('草稿 · 待确认')
+  await expect(panel.getByTestId('draft-card')).toContainText('草稿，待确认')
   await expect(panel.getByTestId('draft-confirm')).toHaveText('确认开单')
   await expect(panel.getByTestId('ai-action')).toHaveCount(0)
   const want = { message_id: 'm2', tool_call_id: 'call_fill', selections: { customer: 'cust-2' } }

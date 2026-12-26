@@ -1,43 +1,48 @@
-// 控件高两档（DESIGN.md「档位」）：xs、sm 紧凑 28，md、lg、xl 常规 36。电脑上用鼠标点，36 够了；收银、开单这类站着点的地方在平板上
+// 控件高两档（DESIGN.md「档位」）：xs、sm 紧凑 28，md、lg、xl 常规 32。电脑上用鼠标点，32 够了；收银、开单这类站着点的地方在平板上
 // 由 main.css 的 pointer: coarse 撑到 44，不靠在电脑上也画成 44。
 // 跳转用的按钮渲染成 <a>，main.css 那条只管 <button>，所以按钮这里自己也写上触屏 44。
 // 按钮的 md、lg、xl 完全一样；输入框和下拉的 lg、xl 只是字大一号（text-base），高度一样，同一行里的按钮和输入框等高。按钮和下拉用 min-h，内容折行时能撑高；输入框单行，直接定高。
-const compact = 'min-h-7 pointer-coarse:min-h-11 py-0.5 px-2 text-meta gap-1'
-const regular = 'min-h-9 pointer-coarse:min-h-11 py-1 px-3 text-sm gap-2'
+const compact = 'min-h-7 pointer-coarse:min-h-11 py-0.5 px-3 text-meta gap-1'
+const regular = 'min-h-8 pointer-coarse:min-h-11 py-1 px-4 text-sm gap-2'
 const sizes = { xs: { base: compact }, sm: { base: compact }, md: { base: regular }, lg: { base: regular }, xl: { base: regular } }
 const fieldSizes = {
   xs: { base: 'h-7 py-0 px-2 text-meta gap-1' },
   sm: { base: 'h-7 py-0 px-2 text-meta gap-1' },
-  md: { base: 'h-9 py-0 px-3 text-sm gap-2' },
-  lg: { base: 'h-9 py-0 px-3 text-base gap-2' },
-  xl: { base: 'h-9 py-0 px-3 text-base gap-2' }
+  md: { base: 'h-8 py-0 px-3 text-sm gap-2' },
+  lg: { base: 'h-8 py-0 px-3 text-base gap-2' },
+  xl: { base: 'h-8 py-0 px-3 text-base gap-2' }
 }
 const pickerSizes = {
   xs: { base: 'min-h-7 py-0.5 px-2 text-meta gap-1' },
   sm: { base: 'min-h-7 py-0.5 px-2 text-meta gap-1' },
-  md: { base: 'min-h-9 py-1 px-3 text-sm gap-2' },
-  lg: { base: 'min-h-9 py-1 px-3 text-base gap-2' },
-  xl: { base: 'min-h-9 py-1 px-3 text-base gap-2' }
+  md: { base: 'min-h-8 py-1 px-3 text-sm gap-2' },
+  lg: { base: 'min-h-8 py-1 px-3 text-sm gap-2' },
+  xl: { base: 'min-h-8 py-1 px-3 text-sm gap-2' }
 }
 
 const numberSizes = Object.fromEntries(Object.entries(fieldSizes).map(([k, v]) => [k, v.base]))
 // 只放图标的方形按钮：宽高相等，跟着三档走。
 const squares = [
   { size: ['xs', 'sm'], square: true, class: 'size-7 min-h-0 pointer-coarse:min-w-11 p-0 justify-center' },
-  { size: ['md', 'lg', 'xl'], square: true, class: 'size-9 min-h-0 pointer-coarse:min-w-11 p-0 justify-center' }
+  { size: ['md', 'lg', 'xl'], square: true, class: 'size-8 min-h-0 pointer-coarse:min-w-11 p-0 justify-center' }
 ]
 
-const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'subtle' as const, 'ghost' as const], class: 'outline-primary/15 focus-visible:outline-3 focus-visible:ring-primary' }
+const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'subtle' as const, 'ghost' as const], class: 'outline-none focus-visible:outline-none focus-visible:ring-primary' }
 
-// 输入类控件：弹窗和表单里白底一圈看得清的边；悬停加深，聚焦描墨色（focusRing 再加一圈淡光晕）。
+// 输入类控件：灰底、没有边框，悬停深一档；聚焦描一圈墨色细线。
 // 报错时 Nuxt UI 把 color 换成 error，描线跟着变红，平时不红。
 // ghost 给页面上的搜索、月份、筛选和表格、清单里就地改的格子（DESIGN.md 输入框）：平时只有字，移上去出浅底，点进去才出框；触屏没有悬停，一直留浅底。
-const filled = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-field) hover:ring-(--ui-text-muted) disabled:bg-elevated'
+const filled = 'text-highlighted bg-field ring ring-inset ring-transparent hover:not-focus:not-disabled:bg-fill-hover disabled:text-dimmed'
 const bare = 'text-highlighted bg-transparent ring ring-inset ring-transparent pointer-coarse:bg-hover hover:not-focus:not-disabled:bg-hover'
 const filledField = { variants: { variant: { outline: filled, ghost: `${bare} focus:bg-field` } } }
 // 下拉按钮在弹窗打开时会被脚本聚焦（:focus 但不一定 :focus-visible）：不用 focus-within 变白，只在真正打开菜单或键盘聚焦时变白描线，避免贴在白纸弹窗上隐形。
-const filledSelect = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-field) hover:ring-(--ui-text-muted) data-[state=open]:ring-primary disabled:bg-elevated'
-const filledSelectField = { variants: { variant: { outline: filledSelect, ghost: `${bare} focus:bg-transparent data-[state=open]:bg-field data-[state=open]:ring-primary` } } }
+const filledSelect = 'text-highlighted bg-field ring ring-inset ring-transparent hover:not-disabled:bg-fill-hover data-[state=open]:bg-fill-hover disabled:text-dimmed'
+// 下拉展开的单子和菜单同一种面：浅灰底，移上去的那项变白。
+const listSlots = {
+  content: 'rounded-card bg-fill ring-0 shadow-lift',
+  item: 'min-h-8 items-center px-3 py-1 text-sm before:rounded-md data-highlighted:not-data-disabled:before:bg-page data-highlighted:not-data-disabled:before:shadow-picked'
+}
+const filledSelectField = { slots: listSlots, variants: { variant: { outline: filledSelect, ghost: `${bare} focus:bg-transparent data-[state=open]:bg-field` } } }
 
 export default defineAppConfig({
   ui: {
@@ -47,9 +52,9 @@ export default defineAppConfig({
       twMergeConfig: {
         extend: {
           classGroups: {
-            'font-size': [{ text: ['meta', 'figure', 'lead', 'title', 'amount'] }],
-            'shadow': [{ shadow: ['line', 'paper', 'lift'] }],
-            'rounded': [{ rounded: ['card', 'sheet', 'tick', 'bubble'] }]
+            'font-size': [{ text: ['meta', 'figure', 'lead', 'title', 'section', 'item', 'name', 'amount', 'poster'] }],
+            'shadow': [{ shadow: ['line', 'paper', 'lift', 'sheet', 'picked', 'dock'] }],
+            'rounded': [{ rounded: ['card', 'sheet', 'photo', 'tick', 'bubble'] }]
           }
         }
       }
@@ -68,6 +73,7 @@ export default defineAppConfig({
     // 行高约 37、左右内边距 8；横线竖线同一种细线，表头上方不画线；有数据的行悬停变浅（空状态那一行只有一格，不变）。
     table: {
       slots: {
+        root: '-mx-2',
         th: 'h-9 px-2 py-0 text-meta font-medium text-muted',
         td: 'h-10 px-2 py-2 text-sm text-default',
         tbody: 'border-b border-default [&>tr:has(td+td)]:hover:bg-hover [&>tr]:data-[selectable=true]:hover:bg-hover [&>tr]:data-[selectable=true]:cursor-pointer',
@@ -76,14 +82,14 @@ export default defineAppConfig({
         loading: 'p-0'
       }
     },
-    // 页签 14px 中等字重灰字，选中的浅灰底墨字，没有下划线。
+    // 页签和 ViewTabs 一个样：只有字，选中的墨色，不画底也没有下划线。
     tabs: {
       variants: {
         variant: {
           link: {
-            list: 'gap-0.5 border-0',
+            list: 'gap-5 border-0 p-0',
             indicator: 'hidden',
-            trigger: 'min-h-8 py-1 rounded-md font-medium text-muted hover:bg-hover hover:text-default data-[state=active]:bg-picked data-[state=active]:text-picked-text'
+            trigger: 'min-h-8 px-0 py-1 rounded-md font-normal text-muted hover:text-default data-[state=active]:font-medium data-[state=active]:text-highlighted'
           }
         }
       },
@@ -92,18 +98,18 @@ export default defineAppConfig({
         { orientation: 'horizontal', variant: 'link', class: { list: 'border-b-0 mb-0' } }
       ]
     },
-    // 弹窗：20 圆角、四边留 28；标题 20，标题栏和按钮栏不画线，靠留白分开；
+    // 弹窗：16 圆角、四边留 28；标题 18，标题栏和按钮栏不画线，靠留白分开；
     // 关闭是右上角一颗灰色小圆钮。控件和按钮与页面同一档，不另放大。
-    // 默认宽 480，项目多的弹窗在页面上写 :ui="{ content: 'sm:max-w-[600px]' }"。
+    // 默认宽 440，项目多的弹窗在页面上写 :ui="{ content: 'sm:max-w-[600px]' }"。
     modal: {
       slots: {
-        content: 'divide-y-0 sm:max-w-[480px]',
-        header: 'min-h-0 shrink-0 px-7 pt-7 pb-0 sm:px-7',
-        title: 'font-display text-figure font-extrabold text-highlighted',
+        content: 'divide-y-0 sm:max-w-[440px]',
+        header: 'min-h-0 shrink-0 px-7 pt-6 pb-0 sm:px-7',
+        title: 'text-lead font-semibold text-highlighted',
         description: 'mt-1 pe-8 text-meta text-muted',
         body: 'px-7 py-5 sm:px-7 sm:py-5',
         footer: 'shrink-0 justify-end gap-2 px-7 pt-2 pb-6 sm:px-7',
-        close: 'top-6 end-6 size-7 min-h-0 p-0 justify-center rounded-md text-muted hover:bg-elevated hover:text-default focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-primary'
+        close: 'top-5 end-5 size-7 min-h-0 p-0 justify-center rounded-full text-muted hover:bg-elevated hover:text-default focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-primary'
       },
       variants: {
         // 进场 220ms 减速落定，出场 150ms 加速离开（main.css 的 --ease-enter、--ease-exit）。
@@ -118,7 +124,7 @@ export default defineAppConfig({
           true: { overlay: 'bg-scrim' }
         },
         fullscreen: {
-          false: { content: 'rounded-sheet shadow-lift ring-0' }
+          false: { content: 'rounded-sheet shadow-sheet ring-0' }
         }
       }
     },
@@ -140,7 +146,7 @@ export default defineAppConfig({
         // 标题和正文之间不画线，只有按钮栏上方一道。
         content: 'divide-y-0 sm:ring-0 sm:shadow-lift',
         header: 'min-h-0 px-6 pt-6 pb-0 sm:px-6',
-        title: 'font-display text-figure font-extrabold text-highlighted',
+        title: 'text-lead font-semibold text-highlighted',
         description: 'mt-1 text-sm text-muted',
         body: 'px-6 py-5 sm:px-6 sm:py-5',
         footer: 'justify-end gap-2 border-t border-default px-6 py-3 sm:px-6'
@@ -152,24 +158,23 @@ export default defineAppConfig({
         }
       }
     },
-    // 菜单和弹出层：白纸、拿起来的阴影、卡片圆角，分组之间一道细线；危险项红字放最后一组（各处 items 自己排）。
-    // 内边距 8：菜单项 10 的圆角、外面 14 的卡片圆角。
-    // 菜单项高 36、左右 12，分组名是 12px 灰字（不加粗）。
+    // 菜单和弹出层：浅灰底，一圈细线加一层很淡的影，分组之间一道细线；危险项红字放最后一组（各处 items 自己排）。
+    // 菜单项高 32、8 圆角，移上去变白。
     dropdownMenu: {
       slots: {
         // 菜单最高约 11 行，长名单在菜单里滚动，不铺满整屏。
-        content: 'rounded-card ring-0 shadow-lift p-2 max-h-[min(var(--reka-dropdown-menu-content-available-height),26rem)]',
+        content: 'rounded-card bg-fill ring-0 shadow-lift p-1 max-h-[min(var(--reka-dropdown-menu-content-available-height),26rem)]',
         group: 'p-0',
         label: 'font-normal text-muted'
       },
       variants: {
         size: {
-          md: { label: 'px-3 pt-2 pb-1 text-xs gap-2', item: 'px-3 py-2 text-sm gap-2', itemLeadingIcon: 'size-4', itemTrailingIcon: 'size-4' }
+          md: { label: 'px-3 pt-2 pb-1 text-xs gap-2', item: 'min-h-8 items-center px-3 py-1 text-sm gap-2 before:rounded-md data-highlighted:not-data-disabled:before:bg-page data-highlighted:not-data-disabled:before:shadow-picked', itemLeadingIcon: 'size-4', itemTrailingIcon: 'size-4' }
         }
       }
     },
     popover: {
-      slots: { content: 'rounded-card ring-0 shadow-lift' }
+      slots: { content: 'rounded-card bg-fill ring-0 shadow-lift' }
     },
     // 勾选框：白底小方块，5 圆角，描边和输入框同色，勾上变墨色；旁边的字常规字重，不加粗。
     checkbox: {
@@ -186,7 +191,7 @@ export default defineAppConfig({
       },
       defaultVariants: { color: 'primary' }
     },
-    // 单选：和 ViewTabs 一个样子，没有底槽，选中的浅灰底，其余只有字、移上去才出浅底；没有小圆点。
+    // 单选：没有底槽，选中的浅灰底，其余只有字、移上去才出浅底；没有小圆点。
     // 全站的单选都是两三个短选项横排，一律用这一种；圆点留给以后真有长列表的地方（写 variant="list"）。
     radioGroup: {
       slots: { label: 'font-normal text-current' },
@@ -212,13 +217,13 @@ export default defineAppConfig({
         { variant: 'subtle', color: 'warning', class: { root: 'bg-tag-yellow text-highlighted ring-0' } }
       ]
     },
-    // 提示条浮在底栏上面，不盖住「说一声」和待处理。
+    // 提示条浮在底部输入框上面，不盖住它。
     toaster: { slots: { viewport: 'bottom-32! sm:bottom-24!' } },
     // 提示条：深底白字一行，做完了说一声；出错是浅红底黑字，说清哪里不行。
     // 矮矮一条、按字数收窄居中，不带关闭叉和进度条；同时只留一条，新的顶掉旧的（app.vue 的 toaster 设置）。
     toast: {
       slots: {
-        root: 'bg-inverted ring-0 shadow-lift rounded-card px-4 py-3 items-center w-fit max-w-full mx-auto',
+        root: 'bg-inverted ring-0 shadow-none rounded-bubble px-4 py-2 items-center w-fit max-w-full mx-auto',
         wrapper: 'w-auto flex-initial',
         title: 'text-inverted font-normal',
         description: 'text-inverted/70',
@@ -235,22 +240,21 @@ export default defineAppConfig({
       }
     },
     // 禁用的实心按钮用极浅底（bg-hover）配淡灰字、70% 不透明度与禁用光标，和旁边可点的按钮一眼区分。
-    // 其余按钮一律 ghost：平时只有图标和字，移上去才出浅底，按下深一点；不用描边和灰底的写法。
+    // 其余按钮一律 ghost：灰底胶囊，移上去深一档；不描边。
     // 实心主按钮是墨色，悬停和按下深一档。
     // 行内的删除类文字按钮（去掉、撤销、删除）平时是灰字，悬停才变红，免得列表里一排红字。
     button: {
       variants: { size: sizes },
       compoundVariants: [
         ...squares,
-        // 按钮和输入框同一个 10 圆角；实心的左右多留一点，ghost 和 link 不变。
-        // 按下时轻轻一沉（缩到 98%），松手回弹；只动 transform，不影响布局。
-        { variant: 'solid', class: 'rounded-md transition-[transform,background-color] duration-100 active:scale-[0.98] motion-reduce:active:scale-100' },
-        { variant: 'solid', square: false, size: ['md', 'lg', 'xl'], class: 'px-4' },
-        { color: ['primary', 'neutral'], variant: 'ghost', class: 'text-default hover:bg-hover active:bg-selected' },
+        // 按钮全圆；次要按钮（ghost）是灰底胶囊，只有图标的平时没有底。
+        { variant: ['solid', 'ghost'], class: 'rounded-full transition-colors duration-150' },
+        { color: ['primary', 'neutral'], variant: 'ghost', class: 'text-default hover:bg-fill-hover active:bg-fill-hover' },
+        { color: ['primary', 'neutral'], variant: 'ghost', square: false, class: 'bg-fill disabled:bg-fill aria-disabled:bg-fill' },
         { color: 'primary', variant: 'solid', class: 'hover:bg-ink-soft active:bg-ink-soft' },
         { color: 'error', variant: 'ghost', class: 'text-muted hover:bg-hover hover:text-error active:bg-hover' },
-        { color: 'primary', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed aria-disabled:active:scale-100' },
-        { color: 'ai', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed disabled:active:scale-100 aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed aria-disabled:active:scale-100' }
+        { color: 'primary', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed' },
+        { color: 'ai', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed' }
       ]
     },
     // 输入类控件聚焦时细墨色线加一圈很淡的光晕，不用 Nuxt UI 默认的 3px 粗光晕。
@@ -274,7 +278,7 @@ export default defineAppConfig({
     select: { variants: { size: pickerSizes, ...filledSelectField.variants }, compoundVariants: [focusRing] },
     selectMenu: { variants: { size: pickerSizes, ...filledSelectField.variants }, compoundVariants: [focusRing] },
     inputNumber: { variants: { size: numberSizes, ...filledField.variants }, compoundVariants: [focusRing] },
-    inputMenu: { variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
+    inputMenu: { slots: listSlots, variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
     card: {
       slots: {
         root: 'rounded-card'

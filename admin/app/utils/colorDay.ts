@@ -3,7 +3,7 @@ import { laneLayout } from './lanes'
 import { minutesLate, probablyNotComing, storeClock } from './storeClock'
 
 // 「今天」画面：把一天的预约、到店占用和已结的单排成「一人一列、时间往下走」的色块。
-// 颜色和外形说做什么项目，长度说多久；填实的是做完的部分。不碰接口、不碰 Vue，单元测试直接引。
+// 照片墙、预约排班和收入构成都从这里取数。不碰接口、不碰 Vue，单元测试直接引。
 type Appointment = components['schemas']['Appointment']
 type Walkin = components['schemas']['WalkinOccupancyView']
 type Order = components['schemas']['Order']
@@ -32,7 +32,7 @@ export interface DayBlock {
   title: string
   items: string[]
   state: BlockState
-  // 外形跟占时间最长的那个项目走；颜色按各项目的时长分段。
+  // 占时间最长的那类项目，和各项目按时长的分段。
   kind: ItemKind
   segments: { kind: ItemKind, share: number }[]
   startsAt: string
@@ -237,53 +237,6 @@ export function colorDay(input: ColorDayInput): ColorDay {
     to,
     now: today ? nowMinutes : null
   }
-}
-
-const n = (value: number) => Number(value.toFixed(1))
-
-// 色块的外形（SVG 路径）：剪是底边斜切一刀，染是圆底，烫是波浪边，护理是四角圆。
-// corner 是尖角收圆的半径（「今天」用 14）；不传就是尖角。
-export function blockPath(kind: ItemKind, w: number, h: number, corner = 0) {
-  const r = Math.min(w / 2, h / 2)
-  const k = n(Math.min(corner, w / 4, h / 4))
-  if (kind === 'cut') {
-    const low = h - Math.min(34, h * 0.3)
-    if (!k) return `M0 0H${n(w)}V${n(low)}L0 ${n(h)}Z`
-    // 斜边两头各退 k，夹角用二次曲线带过去。
-    const long = Math.hypot(w, h - low)
-    const dx = (w * k) / long
-    const dy = ((h - low) * k) / long
-    return `M${k} 0H${n(w - k)}Q${n(w)} 0 ${n(w)} ${k}V${n(low - k)}Q${n(w)} ${n(low)} ${n(w - dx)} ${n(low + dy)}L${n(dx)} ${n(h - dy)}Q0 ${n(h)} 0 ${n(h - k)}V${k}Q0 0 ${k} 0Z`
-  }
-  if (kind === 'dye') {
-    const c = Math.min(r, 90)
-    const top = k ? `M${k} 0H${n(w - k)}Q${n(w)} 0 ${n(w)} ${k}` : `M0 0H${n(w)}`
-    return `${top}V${n(h - c)}A${n(c)} ${n(c)} 0 0 1 ${n(w - c)} ${n(h)}H${n(c)}A${n(c)} ${n(c)} 0 0 1 0 ${n(h - c)}${k ? `V${k}Q0 0 ${k} 0` : ''}Z`
-  }
-  if (kind === 'care') {
-    const c = n(Math.min(r, 38))
-    return `M${c} 0H${n(w - c)}A${c} ${c} 0 0 1 ${n(w)} ${c}V${n(h - c)}A${c} ${c} 0 0 1 ${n(w - c)} ${n(h)}H${c}A${c} ${c} 0 0 1 0 ${n(h - c)}V${c}A${c} ${c} 0 0 1 ${c} 0Z`
-  }
-  const a = Math.min(9, w / 12)
-  const steps = Math.max(8, Math.floor(h / 6))
-  const wave = (y: number) => a * Math.sin(y / 27)
-  const right: string[] = []
-  const left: string[] = []
-  for (let i = 0; i <= steps; i++) {
-    const y = k + ((h - 2 * k) * i) / steps
-    right.push(`${n(w - a + wave(y))} ${n(y)}`)
-    left.unshift(`${n(a + wave(y))} ${n(y)}`)
-  }
-  if (!k) return `M${left.at(-1)}L${right.join('L')}L${left.join('L')}Z`
-  const end = wave(h)
-  return `M${n(a + k)} 0H${n(w - a - k)}Q${n(w - a)} 0 ${right.join('L')}Q${n(w - a + end)} ${n(h)} ${n(w - a + end - k)} ${n(h)}H${n(a + end + k)}Q${n(a + end)} ${n(h)} ${left.join('L')}Q${n(a)} 0 ${n(a + k)} 0Z`
-}
-
-// 做到现在的那条边：一道浅浅的水波。
-export function fillPath(w: number, y: number) {
-  const points: string[] = []
-  for (let i = 24; i >= 0; i--) points.push(`${n((w * i) / 24)} ${n(y + 4 * Math.sin(i * 0.52))}`)
-  return `M0 0H${n(w)}L${points.join('L')}Z`
 }
 
 // 一天的实收按颜色分：四类项目，加上卖品（没有颜色，用灰）。冲减成负数的不画。

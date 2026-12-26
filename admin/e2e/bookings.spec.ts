@@ -88,9 +88,8 @@ async function openBookingsDay(page: Page, day: string, expectedToday?: string) 
   await fillDay(page, day)
 }
 
-async function openSlot(page: Page, staffID: string, time: string, choice: '代约' | '私约占位') {
+async function openSlot(page: Page, staffID: string, time: string) {
   await page.locator(`[data-slot-staff="${staffID}"][data-slot-time="${time}"]`).click()
-  await page.getByRole('dialog', { name: '新增预约', exact: true }).getByRole('button', { name: choice, exact: true }).click()
 }
 
 function entry(page: Page, staffID: string, text: string) {
@@ -219,8 +218,8 @@ test('代约搜项目：摆在前面的常用项目也搜得到，已选的一�
   await Promise.all(names.map(name => createBookableItem(token, name)))
   const { staff, today, tomorrow, hours } = await seedTomorrow()
   await openBookingsDay(page, tomorrow, today)
-  await openSlot(page, staff.id, clockAt(hours, 60), '代约')
-  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  await openSlot(page, staff.id, clockAt(hours, 60))
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   const search = booking.getByLabel('搜索项目', { exact: true })
   const missing = booking.getByText('未找到该项目')
 
@@ -248,8 +247,8 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   const [start, end, moved] = [clockAt(hours, 60), clockAt(hours, 120), clockAt(hours, 180)]
   await openBookingsDay(page, tomorrow, today)
 
-  await openSlot(page, staff.id, start, '代约')
-  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  await openSlot(page, staff.id, start)
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   await expect(booking.getByRole('combobox', { name: '发型师', exact: true })).toContainText(staff.name)
   await expect(booking.getByLabel('开始时间', { exact: true })).toHaveValue(start)
   // 选填的结束时间打错了不能悄悄当成没填：不用等离开框就标红报错，点保存也不发请求。
@@ -342,8 +341,8 @@ test('时段冲突时显示后端提示', async ({ page }) => {
   const { staff, suffix, today, tomorrow, hours, existing } = await seedTomorrowBooked()
   await openBookingsDay(page, tomorrow, today)
 
-  await openSlot(page, staff.id, clockAt(hours, 30), '代约')
-  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  await openSlot(page, staff.id, clockAt(hours, 30))
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   await booking.getByLabel('结束时间', { exact: true }).fill(clockAt(hours, 90))
   await submitNewCustomerBooking(booking, `冲突顾客${suffix}`)
 
@@ -380,10 +379,10 @@ test('私约占位可以新增和取消', async ({ page }) => {
   const [start, end] = [clockAt(hours, 180), clockAt(hours, 240)]
   await openBookingsDay(page, tomorrow, today)
 
-  await openSlot(page, staff.id, start, '私约占位')
-  const block = page.getByRole('dialog', { name: '私约占位', exact: true })
-  await expect(block.getByRole('combobox', { name: '员工', exact: true })).toContainText(staff.name)
-  await expect(block.getByLabel('开始时间', { exact: true })).toHaveValue(start)
+  await page.getByRole('button', { name: '新建占位', exact: true }).click()
+  const block = page.getByRole('dialog', { name: '占位', exact: true })
+  await choose(page, block, '员工', staff.name)
+  await block.getByLabel('开始时间', { exact: true }).fill(start)
   await block.getByLabel('结束时间', { exact: true }).fill(end)
   await block.getByLabel('备注', { exact: true }).fill(`私事${suffix}`)
   const reload = waitListAppointments(page, tomorrow)
@@ -393,14 +392,14 @@ test('私约占位可以新增和取消', async ({ page }) => {
 
   // 私约占位不算预约数。
   await expect(page.locator(`[data-staff-column="${staff.id}"]`).getByTestId('booking-column-head')).toContainText(`${staff.name}0 约`)
-  const detail = await openEntry(page, staff.id, '私约占位')
+  const detail = await openEntry(page, staff.id, '占位')
   await expect(detail.locator('[data-appointment-detail]')).toHaveAttribute('data-detail-status', 'confirmed')
   await detail.getByRole('button', { name: '取消占位', exact: true }).click()
   await expect(detail.locator('[data-appointment-detail]')).toHaveAttribute('data-detail-status', 'cancelled')
   await expect(detail.locator('[data-event-kind="create"]')).toHaveCount(1)
   await expect(detail.locator('[data-event-kind="cancel"]')).toHaveCount(1)
 
-  await assertCancelledHiddenUntilToggled(page, detail, staff.id, '私约占位')
+  await assertCancelledHiddenUntilToggled(page, detail, staff.id, '占位')
 })
 
 test('已停用员工的列不能新增预约', async ({ page }) => {
@@ -409,7 +408,7 @@ test('已停用员工的列不能新增预约', async ({ page }) => {
   await openBookingsDay(page, tomorrow, today)
 
   const column = page.locator(`[data-staff-column="${staff.id}"]`)
-  await expect(column).toContainText(`${staff.name}（离职）`)
+  await expect(column).toContainText(`${staff.name}1 约，离职`)
   await expect(column.locator('[data-slot-staff]')).toHaveCount(0)
   await expect(entry(page, staff.id, customer.name)).toBeVisible()
 })
@@ -419,15 +418,15 @@ test('重新打开代约窗口丢弃上一次顾客搜索的迟到结果', async
   const start = clockAt(hours, 60)
   await openBookingsDay(page, tomorrow, today)
 
-  await openSlot(page, staff.id, start, '代约')
-  const first = page.getByRole('dialog', { name: '代约', exact: true })
+  await openSlot(page, staff.id, start)
+  const first = page.getByRole('dialog', { name: '新建预约', exact: true })
   await withHeldOp(page, 'search_customers', undefined, async (ready, releaseAndWait) => {
     await first.getByLabel('搜索顾客').fill(customer.name)
     await ready
     await dismissDialog(page, first)
 
-    await openSlot(page, staff.id, start, '代约')
-    const second = page.getByRole('dialog', { name: '代约', exact: true })
+    await openSlot(page, staff.id, start)
+    const second = page.getByRole('dialog', { name: '新建预约', exact: true })
     await expect(second).toBeVisible()
     await releaseAndWait()
     await expect(second.locator('[data-customer-results]')).toHaveCount(0)
@@ -437,8 +436,8 @@ test('重新打开代约窗口丢弃上一次顾客搜索的迟到结果', async
 test('代约窗口搜顾客时拼音没选字时不搜索，选完字才搜', async ({ page }) => {
   const { staff, customer, today, tomorrow, hours } = await seedTomorrow()
   await openBookingsDay(page, tomorrow, today)
-  await openSlot(page, staff.id, clockAt(hours, 60), '代约')
-  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  await openSlot(page, staff.id, clockAt(hours, 60))
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   const input = booking.getByLabel('搜索顾客')
   const searched = recordOp(page, 'search_customers')
   await page.clock.install()
@@ -459,8 +458,8 @@ test('代约窗口改了搜索词，上一次搜到的顾客跟着清掉', async
   const { staff, customer, suffix, today, tomorrow, hours } = await seedTomorrow()
   await openBookingsDay(page, tomorrow, today)
 
-  await openSlot(page, staff.id, clockAt(hours, 60), '代约')
-  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  await openSlot(page, staff.id, clockAt(hours, 60))
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   await booking.getByLabel('搜索顾客').fill(customer.name)
   await expect(booking.locator('[data-customer-results]')).toContainText(customer.name)
   // 改了搜索词还没搜：旧结果不留着，免得点到上一个词搜出来的人（外部审查报的问题）。
@@ -504,7 +503,7 @@ test('1024 宽的屏幕上，6 位员工的预约表一屏放得下', async ({ p
 test.describe('触屏', () => {
   test.use({ hasTouch: true })
 
-  test('触屏上点短预约下面那格空档是新增预约，不会打开上一张', async ({ page }) => {
+  test('触屏上点短预约后面那格空档是新增预约，不会打开上一张', async ({ page }) => {
     const { staff, customer, today, tomorrow, end } = await seedTomorrowBooked(60, 75)
 
     await loginOwner(page, '/bookings')
@@ -513,18 +512,20 @@ test.describe('触屏', () => {
     await expect(shownDay(page)).toHaveAttribute('data-day', today)
     await fillDay(page, tomorrow)
 
-    // 15 分钟的预约块只占一格（24px），不被撑高盖住下一格（外部审查报的问题）。
+    // 15 分钟的预约块只占一格，不被撑宽盖住下一格（外部审查报的问题）。
     const block = entry(page, staff.id, customer.name)
     await expect(block).toBeVisible()
-    expect((await block.boundingBox())!.height).toBeLessThan(24)
-    await page.locator(`[data-slot-staff="${staff.id}"][data-slot-time="${end}"]`).tap()
-    await expect(page.getByRole('dialog', { name: '新增预约', exact: true })).toBeVisible()
+    const next = page.locator(`[data-slot-staff="${staff.id}"][data-slot-time="${end}"]`)
+    const [blockBox, nextBox] = [(await block.boundingBox())!, (await next.boundingBox())!]
+    expect(blockBox.x + blockBox.width).toBeLessThanOrEqual(nextBox.x + 1)
+    await next.tap()
+    await expect(page.getByRole('dialog', { name: '新建预约', exact: true })).toBeVisible()
     await expect(page.getByRole('dialog', { name: '预约详情', exact: true })).toHaveCount(0)
   })
 })
 
 // 过时没到要过去的时间，后端不让约过去的时段：固定浏览器时钟，预约列表用假数据，只测页头怎么数、块怎么写。
-test('今天的页头写约了几位、几位没到；过时没到的写打个电话，过了 90 分钟不再提醒；现在的时间标在左栏', async ({ page }) => {
+test('今天写约了几位；过时没到的排进待处理，过了 90 分钟不再提醒；现在的时间标在时间轴上', async ({ page }) => {
   const { token, staff, item } = await seed()
   const { businessDate: today, hours } = await settings(token)
   await page.clock.install({ time: new Date(isoAt(today, hours, 200)) })
@@ -540,32 +541,32 @@ test('今天的页头写约了几位、几位没到；过时没到的写打个�
   ])
 
   await loginOwner(page, '/bookings')
-  await expect(page.getByTestId('booking-day-summary')).toHaveText(/4 个预约\s*1 位未到店/)
-  await expect(entry(page, staff.id, '迟到顾客')).toContainText('需联系')
-  await expect(entry(page, staff.id, '迟到顾客')).toContainText('超时 30 分钟未到店')
-  await expect(entry(page, staff.id, '早约顾客')).not.toContainText('需联系')
+  await expect(page.getByTestId('booking-day-summary')).toHaveText('预约 4')
+  const alerts = page.getByTestId('booking-alerts')
+  await expect(alerts.getByRole('button').filter({ hasText: '迟到顾客' })).toContainText('超时未到 30 分钟')
+  await expect(alerts).toContainText('稍后顾客')
+  await expect(alerts).not.toContainText('早约顾客')
+  await expect(entry(page, staff.id, '迟到顾客')).toContainText('超时未到 30 分钟')
+  await expect(entry(page, staff.id, '早约顾客')).not.toContainText('超时')
   await expect(entry(page, staff.id, '在做顾客')).toContainText('服务中')
   await expect(page.getByTestId('booking-now')).toHaveText(clockAt(hours, 200))
 })
 
-test('员工列多到要横着滚时，时间栏钉在左边', async ({ page }) => {
-  await seed()
+test('屏幕窄到要横着滚时，员工名钉在左边', async ({ page }) => {
+  const { staff } = await seed()
+  await page.setViewportSize({ width: 800, height: 768 })
   await loginOwner(page, '/bookings')
   const grid = page.locator('[data-booking-grid]')
-  const axis = page.getByTestId('booking-time-axis')
-  await expect(axis).toBeVisible()
-  // 把看板压到比「时间栏 + 一列员工」（56 + 160）还窄，库里只有一个员工也要横着滚。
-  await grid.evaluate((el) => {
-    el.style.width = '200px'
-  })
+  const who = page.locator(`[data-staff-column="${staff.id}"]`).getByTestId('booking-column-head')
+  await expect(who).toBeVisible()
   await expect.poll(() => grid.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
   await grid.evaluate((el) => {
     el.scrollLeft = el.scrollWidth
   })
   await expect.poll(() => grid.evaluate(el => el.scrollLeft)).toBeGreaterThan(0)
   const gridBox = (await grid.boundingBox())!
-  const axisBox = (await axis.boundingBox())!
-  expect(Math.abs(axisBox.x - gridBox.x)).toBeLessThan(2)
+  const whoBox = (await who.boundingBox())!
+  expect(Math.abs(whoBox.x - gridBox.x)).toBeLessThan(2)
 })
 
 test('未来已确认预约不显示记爽约', async ({ page }) => {
@@ -603,15 +604,14 @@ test('只管本人预约时不显示同事的空档，新建预约直接约给�
   const name = `本人预约${suffix}`
   await submitNewCustomerBooking(booking, name)
   await expect(mine(name)).toHaveAttribute('data-entry-status', 'confirmed')
-  await expect(page.getByTestId('booking-day-summary')).toHaveText('本人 1 个预约')
+  await expect(page.getByTestId('booking-day-summary')).toHaveText('本人预约 1')
 
-  await agenda.locator('[data-gap]').last().click()
-  await page.getByRole('dialog', { name: '新增预约', exact: true }).getByRole('button', { name: '私约占位', exact: true }).click()
-  const block = page.getByRole('dialog', { name: '私约占位', exact: true })
+  await page.getByRole('button', { name: '新建占位', exact: true }).click()
+  const block = page.getByRole('dialog', { name: '占位', exact: true })
   await expect(block).toContainText(staff.name)
   await expect(block.getByRole('combobox', { name: '员工' })).toHaveCount(0)
   await block.getByRole('button', { name: '占住' }).click()
-  await expect(mine('私约占位')).toHaveAttribute('data-entry-status', 'confirmed')
+  await expect(mine('占位')).toHaveAttribute('data-entry-status', 'confirmed')
 
   await mine(name).click()
   const detail = page.getByRole('dialog', { name: '预约详情', exact: true })
@@ -647,8 +647,7 @@ test('手机上按时间排成清单，点人名只看这一位和他空着的�
   await expect(agenda.locator('[data-gap]')).toHaveCount(2)
   await expect(agenda.locator('[data-gap]').last()).toHaveAttribute('data-gap', clockAt(hours, 240))
   await agenda.locator('[data-gap]').last().click()
-  await page.getByRole('dialog', { name: '新增预约', exact: true }).getByRole('button', { name: '代约', exact: true }).click()
-  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   await expect(booking.getByRole('combobox', { name: '发型师' })).toContainText(staff.name)
   await expect(booking.getByLabel('开始时间', { exact: true })).toHaveValue(clockAt(hours, 240))
 })
@@ -660,8 +659,8 @@ test('前台仍能在预约看板上给其他员工代约', async ({ page }) => 
   await loginAs(page, front, '/bookings')
   await fillDay(page, tomorrow)
   await expect(page.locator(`[data-staff-column="${front.id}"]`)).toHaveCount(1)
-  await openSlot(page, staff.id, clockAt(hours, 60), '代约')
-  const booking = page.getByRole('dialog', { name: '代约', exact: true })
+  await openSlot(page, staff.id, clockAt(hours, 60))
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   await expect(booking.getByRole('combobox', { name: '发型师' })).toContainText(staff.name)
   const name = `前台代约${suffix}`
   await submitNewCustomerBooking(booking, name)
@@ -719,9 +718,7 @@ test('详情窗口丢弃切换到另一条预约后的旧响应', async ({ page 
     await releaseAndWait()
     await expect(dialog.locator('[data-detail-customer]')).toHaveText(secondCustomer.name)
     await expect(dialog.locator('[data-appointment-detail]')).toHaveAttribute('data-detail-id', second.id)
-    // 详情里点顾客名弹小卡片，看上次做了什么。
-    await dialog.locator('[data-detail-customer]').click()
-    await expect(page.getByTestId('customer-peek')).toContainText(secondCustomer.name)
+    await expect(dialog.getByRole('link', { name: '查看档案', exact: true })).toHaveAttribute('href', `/customers/${secondCustomer.id}`)
   })
 })
 
@@ -763,7 +760,7 @@ test('换一天读失败时原地给重试，不留着前一天的预约', async
   const error = page.getByTestId('load-error')
   await expect(error).toContainText('当日预约加载失败')
   await expect(page.locator('[data-booking-grid]')).toHaveCount(0)
-  await expect(page.getByTestId('booking-day-summary')).not.toContainText('暂无预约')
+  await expect(page.getByText('暂无预约')).toHaveCount(0)
   await error.getByRole('button', { name: '重试', exact: true }).click()
   await expect(page.locator('[data-booking-grid]')).toBeVisible()
   await expect(error).toHaveCount(0)
@@ -781,20 +778,19 @@ test('到店开的单在做的人那一列画成占用，点开去收银', async
 
   await loginOwner(page, '/bookings')
   const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="${order.id}"]`)
-  await expectTexts(walk, customer.name, '到店 · 服务中')
+  await expectTexts(walk, customer.name, '到店，', '服务中')
   await walk.click()
   await expect(page).toHaveURL(/\/cashier$/)
   await expect(page.getByTestId('selected-order')).toContainText(item.name)
 })
 
-// 设计审查 P1-7：时间重叠的块并排画，两个名字都完整露出来；不和别的重叠的块仍占整列。
+// 设计审查 P1-7：时间重叠的块上下分开画，两个名字都完整露出来；不和别的重叠的块仍占整行。
 // 后端不让两个约重叠，最常见的重叠是到店开的单压住了后面的约，这里用假数据摆出来。
-test('时间重叠的预约和到店的单并排画，名字都看得全', async ({ page }) => {
+test('时间重叠的预约和到店的单上下分开画，名字都看得全', async ({ page }) => {
   const { token, staff } = await seed()
   const { businessDate: today, hours } = await settings(token)
-  // 名字取得长：库里员工少时每列更宽，短名字在并排的道里也一行放得下，就验不到换行。
-  const longName = '欧阳黄梓涵慕容雪儿小姐姐好'
-  const walkName = '司马王女士长名字也很长的人'
+  const longName = '欧阳黄梓涵'
+  const walkName = '司马王女士'
   await mockListAppointments(page, [
     mockAppointment(today, hours, { id: 'clash', staff, customerName: longName, start: 60, duration: 120 }),
     mockAppointment(today, hours, { id: 'alone', staff, customerName: '李一', start: 240, duration: 60 })
@@ -805,29 +801,18 @@ test('时间重叠的预约和到店的单并排画，名字都看得全', async
   const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="order-1"]`)
   const alone = entry(page, staff.id, '李一')
   await expect(walk).toContainText(walkName)
-  // 量块到它定位用的那一格（不含列的左边框）：左右留白各 4px，并排的块之间也是 4px。
-  const gaps = (box: Locator) => box.evaluate((el) => {
-    // 定位用的格子自己没有边框，直接量它的外框；clientWidth 会取整到整数像素，列宽带 .5 时右边会量成 4.5。
-    const inner = (el.offsetParent as HTMLElement).getBoundingClientRect()
-    const rect = el.getBoundingClientRect()
-    return { left: rect.left - inner.left, right: inner.right - rect.right, x: rect.left, end: rect.right, width: rect.width }
-  })
-  const [a, b, c] = await Promise.all([gaps(clash), gaps(walk), gaps(alone)])
-  expect(a.left).toBeCloseTo(4, 0)
-  expect(b.right).toBeCloseTo(4, 0)
-  expect(b.x - a.end).toBeCloseTo(4, 0)
-  // 单独的那块仍占整列，比并排的宽得多。
-  expect(c.width).toBeGreaterThan(a.width * 1.5)
-  // 并排时名字换行写全：不截断、至少两行，也不被块的下沿裁掉。
+  // 重叠的两块上下分开、不互相盖住，都在这一行里；单独的那块仍占整行高。
+  const [a, b, c] = await Promise.all([clash, walk, alone].map(async box => (await box.boundingBox())!))
+  expect(a!.y + a!.height).toBeLessThanOrEqual(b!.y + 0.5)
+  expect(c!.height).toBeGreaterThan(a!.height * 1.5)
+  // 名字都露得出来：不截断，也不被块的下沿裁掉。
   for (const box of [clash, walk]) {
-    const name = box.locator('span').first()
-    const got = await name.evaluate((el) => {
-      const block = el.parentElement!.closest('[data-walkin], [data-entry]')!.getBoundingClientRect()
+    const got = await box.locator('strong').evaluate((el) => {
+      const block = el.closest('[data-walkin], [data-entry]')!.getBoundingClientRect()
       const rect = el.getBoundingClientRect()
-      return { fits: el.scrollWidth <= el.clientWidth, lines: rect.height / parseFloat(getComputedStyle(el).lineHeight), inside: rect.bottom <= block.bottom + 0.5 }
+      return { fits: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight + 1, inside: rect.top >= block.top - 0.5 && rect.bottom <= block.bottom + 0.5 }
     })
-    expect(got).toEqual({ fits: true, lines: expect.any(Number), inside: true })
-    expect(got.lines).toBeGreaterThanOrEqual(1.9)
+    expect(got).toEqual({ fits: true, inside: true })
   }
 })
 
@@ -838,7 +823,7 @@ test('平板横放：预约页有约的人排前面，一屏看得到四位', as
   while ((await api<{ staff: { active: boolean }[] }>(token, 'list_staff_options', {})).staff.filter(person => person.active).length < 7) await hire('发型师')
   const { staff } = await api<{ staff: { id: string, name: string, active: boolean }[] }>(token, 'list_staff_options', {})
   const active = staff.filter(person => person.active)
-  // 编号排在最后的四位有约：照原来的顺序它们在最右边，平板上一屏看不到。
+  // 编号排在最后的四位有约：照原来的顺序它们在最下面，平板上一屏看不到。
   const booked = active.slice(-4)
   const { businessDate: today, hours } = await settings(token)
   await mockListAppointments(page, [
@@ -852,12 +837,7 @@ test('平板横放：预约页有约的人排前面，一屏看得到四位', as
   await expect(columns.first()).toHaveAttribute('data-staff-column', booked[0]!.id)
   const ids = await columns.evaluateAll(els => els.map(el => el.getAttribute('data-staff-column')))
   expect(ids.slice(0, 4)).toEqual(booked.map(person => person.id))
-  // 首屏看得到：四列的右边都在预约格子看得见的范围里。
-  const gridRight = await page.locator('[data-booking-grid]').evaluate(el => el.getBoundingClientRect().left + el.clientWidth)
-  for (let index = 0; index < 4; index++) {
-    const box = await columns.nth(index).boundingBox()
-    expect(box!.x + box!.width).toBeLessThanOrEqual(gridRight)
-  }
+  for (let index = 0; index < 4; index++) await expect(columns.nth(index)).toBeInViewport({ ratio: 1 })
 })
 
 // 设计审查 P1-9：顾客到店，预约详情里点「到店开单」，顾客、项目、发型师带进开单弹窗，开好单这条预约就标完成并挂上这张单；
@@ -939,7 +919,7 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   await expect(page.locator(`[data-staff-column="${staff.id}"] [data-walkin="${order.id}"]`)).toHaveCount(0)
   await expect(page.locator(`[data-staff-column="${helper.id}"] [data-walkin="${order.id}"]`)).toBeVisible()
   const after = await openEntry(page, staff.id, cut.name)
-  await expect(after.getByTestId('detail-serving')).toHaveText('服务中')
+  await expect(after.getByTestId('detail-serving')).toHaveText(/服务中$/)
   await expect(after.getByTestId('booking-arrive')).toHaveCount(0)
   await after.getByTestId('booking-order-link').click()
   await expect(page).toHaveURL(/\/cashier$/)

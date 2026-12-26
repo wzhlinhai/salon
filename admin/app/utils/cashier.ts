@@ -37,7 +37,7 @@ export function orderItemNames(order: Order) {
 export function openOrderOption(order: Order, customer: string, staff: string, showID: boolean) {
   return {
     value: order.id,
-    label: `${customer} · ${orderItemNames(order)}`,
+    label: `${customer}，${orderItemNames(order)}`,
     detail: [
       `${formatStamp(order.opened_at)} 开单`,
       staff,

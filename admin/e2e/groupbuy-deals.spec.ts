@@ -20,9 +20,9 @@ test('新建和编辑团购商品，平台创建后不可修改', async ({ page 
   await createDialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(createDialog).not.toBeVisible()
   const card = page.locator(`[data-deal="${name}"]`)
-  await expectTexts(card, '抖音', '¥99.00', item.name)
+  await expectTexts(card, '¥99.00', item.name)
 
-  await card.getByRole('button', { name: '编辑' }).click()
+  await card.getByRole('button', { name, exact: true }).click()
   const editDialog = page.getByRole('dialog', { name: '编辑团购商品', exact: true })
   await expect(editDialog).toBeVisible()
   await expect(editDialog).toContainText('抖音')

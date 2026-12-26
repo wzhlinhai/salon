@@ -87,10 +87,10 @@ defineExpose({ start })
         <form v-if="emptyIn(group).length > 1" class="flex items-center gap-2 text-meta text-muted" @submit.prevent="fillGroup(group)">
           <span>{{ emptyIn(group).length }} 个未填，统一设为</span>
           <UInput v-model="fill[group.key]" type="number" min="1" max="600" size="sm" class="w-20" :aria-label="`${group.name}未填项目统一时长（分钟）`" />
-          <UButton type="submit" size="sm" color="neutral" variant="ghost" icon="i-lucide-check" :disabled="!minutesOf(fill[group.key] ?? '') || badMinutes(fill[group.key] ?? '')">填入</UButton>
+          <UButton type="submit" size="sm" color="neutral" variant="ghost" :disabled="!minutesOf(fill[group.key] ?? '') || badMinutes(fill[group.key] ?? '')">填入</UButton>
         </form>
       </div>
-      <div class="mt-2 row-list">
+      <div class="row-list mt-2 [--row-inset:12px]">
         <div v-for="item in group.items" :key="item.id" class="-mx-3 flex flex-wrap items-center gap-2 px-3 py-2" :data-basics-item="item.name">
           <span class="min-w-0 flex-1 text-sm max-sm:basis-full">{{ item.name }}</span>
           <template v-if="rows[item.id]">

@@ -62,7 +62,7 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
   async function shot(name: string) {
     for (const size of sizes) {
       await page.setViewportSize(size)
-      await expect(page.getByTestId('area-nav')).toBeVisible()
+      await expect(page.getByTestId('main-panel')).toBeVisible()
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
       await page.screenshot({ path: join(output!, `${name}-${size.width}x${size.height}.png`) })
     }
@@ -93,7 +93,7 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
 
   await page.setViewportSize(sizes[0]!)
   await login(page, owner.account, owner.password)
-  await expect(page.getByTestId('day-canvas')).toBeVisible()
+  await expect(page.getByTestId('home-floor')).toBeVisible()
   await expect(page.getByTestId('home-today')).toHaveText(/¥[1-9]/)
   await expect(page.getByTestId('personal-menu')).toContainText('王老板')
   await shot('home-owner')
@@ -116,8 +116,8 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
   await shot('customers')
 
   for (const [role, name, shotName, ready, withCashier] of [
-    [manager, '周店长', 'home-manager', 'day-canvas', null],
-    [front, '小林', 'home-front', 'day-canvas', 'cashier-front'],
+    [manager, '周店长', 'home-manager', 'home-floor', null],
+    [front, '小林', 'home-front', 'home-floor', 'cashier-front'],
     [stylist, '阿杰', 'home-stylist', 'home-punch', 'cashier-stylist']
   ] as const) {
     await page.setViewportSize(sizes[0]!)

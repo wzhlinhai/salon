@@ -8,13 +8,13 @@ function staffRow(page: Page, name: string) {
   return page.getByTestId('staff-row').filter({ has: page.getByText(name, { exact: true }) })
 }
 
-// 员工详情页上的操作：修改档案是按钮，其余在 ··· 里。
+// 员工详情页上的操作：修改档案是按钮，其余在「更多」里。
 async function profileAction(page: Page, action: string) {
   if (action === '修改档案') {
     await page.getByRole('button', { name: '修改档案', exact: true }).click()
     return
   }
-  await page.getByRole('button', { name: '员工操作', exact: true }).click()
+  await page.getByRole('main').getByRole('button', { name: '更多', exact: true }).click()
   await page.getByRole('menuitem', { name: action, exact: true }).click()
 }
 
@@ -139,7 +139,7 @@ test('员工档案可以设置顾客在小程序预约', async ({ page }) => {
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).toHaveCount(0)
   await expect(page.locator('[data-field="预约"]')).toHaveText('开放小程序预约')
-  await page.getByTestId('page-nav').getByRole('link', { name: '员工', exact: true }).click()
+  await page.getByTestId('parent-crumb').click()
   await expect(staffRow(page, created.name)).toContainText('小程序可约')
 })
 
@@ -167,7 +167,7 @@ test('员工名册默认只列在职，停用的在「已停用」里，可以�
   await profileAction(page, '恢复')
   await expect(page.getByText('已恢复', { exact: true })).toBeVisible()
   await expect(page.getByRole('heading', { level: 1 }).getByText('已停用', { exact: true })).toHaveCount(0)
-  await page.getByTestId('page-nav').getByRole('link', { name: '员工', exact: true }).click()
+  await page.getByTestId('parent-crumb').click()
   await expect(page.locator('[data-filter=active]')).toHaveAttribute('aria-pressed', 'true')
   await page.getByLabel('搜索姓名或编号').fill(`停${suffix}`)
   await expect(staffRow(page, gone.name)).toBeVisible()

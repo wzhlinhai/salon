@@ -30,6 +30,7 @@ watch(open, async (value) => {
   phoneInput.value = props.phone ?? ''
   name.value = ''
   source.value = ''
+  allSources.value = false
   const current = sourcesGuard.next()
   const res = await api.POST('/api/ops/list_customer_sources', { body: {} })
   if (!current() || !open.value) return
@@ -38,16 +39,15 @@ watch(open, async (value) => {
 }, { immediate: true })
 
 // 来源多了（真实门店有十几个）不全铺开（DESIGN.md「从长名单里挑几个」）：前排放门店排在前面的 6 个，
-// 其余收进「更多」菜单；从菜单里挑上的也变成胶囊、排在前排末尾。
+// 其余点「更多」在原位展开；收起后挑上的那个留在前排末尾。
 const FRONT_SOURCES = 6
+const allSources = ref(false)
 const frontSources = computed(() => {
+  if (allSources.value) return sources.value
   const front = sources.value.slice(0, FRONT_SOURCES)
   const picked = sources.value.find(s => s.id === source.value)
   return picked && !front.includes(picked) ? [...front, picked] : front
 })
-const moreSources = computed(() => sources.value
-  .filter(s => !frontSources.value.includes(s))
-  .map(s => ({ label: s.name, onSelect: () => pickSource(s.id) })))
 
 function pickSource(id: string) {
   source.value = source.value === id ? '' : id
@@ -100,18 +100,15 @@ async function save(thenOrder: boolean) {
               :key="item.id"
               type="button"
               :aria-pressed="source === item.id"
-              class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors"
+              class="inline-flex min-h-8 items-center rounded-full px-3 py-1 text-meta transition-colors"
               :class="source === item.id ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
               @click="pickSource(item.id)"
             >
               {{ item.name }}
             </button>
-            <UDropdownMenu v-if="moreSources.length" :items="moreSources">
-              <button type="button" class="inline-flex min-h-8 items-center gap-1 rounded-md px-3 py-1 text-meta text-muted transition-colors hover:bg-hover hover:text-default">
-                更多 {{ moreSources.length }}
-                <UIcon name="i-lucide-chevron-down" class="size-3.5" aria-hidden="true" />
-              </button>
-            </UDropdownMenu>
+            <button v-if="sources.length > FRONT_SOURCES" type="button" class="inline-flex min-h-8 items-center rounded-full px-3 py-1 text-meta text-dimmed transition-colors hover:text-default" :aria-expanded="allSources" @click="allSources = !allSources">
+              {{ allSources ? '收起' : `更多 ${sources.length - frontSources.length}` }}
+            </button>
           </div>
         </div>
         <button type="submit" class="hidden" aria-hidden="true" tabindex="-1" />
@@ -120,7 +117,7 @@ async function save(thenOrder: boolean) {
     <template #footer>
       <!-- 保留真正的「取消」在左，能开单时依次排「取消」「仅建档」「建档并开单」。 -->
       <ModalActions @cancel="open = false">
-        <UButton v-if="canOrder" color="neutral" variant="ghost" icon="i-lucide-user-plus" :loading="savingMode === 'only'" :disabled="saving" @click="save(false)">仅建档</UButton>
+        <UButton v-if="canOrder" color="neutral" variant="ghost" :loading="savingMode === 'only'" :disabled="saving" @click="save(false)">仅建档</UButton>
         <UButton :loading="savingMode === (canOrder ? 'order' : 'only')" :disabled="saving" @click="save(canOrder)">{{ canOrder ? '建档并开单' : '建档' }}</UButton>
       </ModalActions>
     </template>

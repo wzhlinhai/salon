@@ -1,8 +1,8 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 售后（DESIGN.md 看板，kanban-01）：待审批 / 已批准 / 已拒绝三列，列按内容高，近 90 天开的售后单一张一张卡。
-// 点卡从右侧滑出详情（先一句结论，再分节写怎么退、原单、经过），在里面批准或拒绝；
+// 售后：待审批排最前占整行，已批准、已拒绝并排在下面，都是近 90 天开的售后单。
+// 点一行从右侧滑出详情（先一句结论，再分节写怎么退、原单、经过），在里面批准或拒绝；
 // 顶上「办售后」开新单，网址带 ?order=<原单 ID> 时直接带上那一单。
 definePageMeta({ permission: 'aftersales.manage', title: '售后' })
 type Schema = components['schemas']
@@ -24,10 +24,10 @@ const { busy: loading } = loadAction
 // 看板只看近 90 天开的（接口一次最多查 92 天）；待审批一般不会久放，已结的每列取最近 50 张，取满了列头写「50+」。
 // 办售后要挑原单（list_orders、get_order 要开单权限），没有开单权限的只审批，不显示「办售后」。
 const DAYS = 90
-const lanes: { status: Status, limit: number, tag: string }[] = [
-  { status: 'pending', limit: 200, tag: 'bg-tag-yellow' },
-  { status: 'approved', limit: 50, tag: 'bg-tag-gray' },
-  { status: 'rejected', limit: 50, tag: 'bg-tag-gray' }
+const lanes: { status: Status, limit: number }[] = [
+  { status: 'pending', limit: 200 },
+  { status: 'approved', limit: 50 },
+  { status: 'rejected', limit: 50 }
 ]
 const laneRows = computed(() => Object.fromEntries(lanes.map(l => [l.status, rows.value.filter(r => r.status === l.status)])) as Record<Status, Aftersale[]>)
 
@@ -75,7 +75,7 @@ function replaceRow(row: Aftersale) {
 
 // 卡片最下一行：原单 11月25日 · 谁开的 · 什么时候开的。
 function cardMeta(row: Aftersale) {
-  return `原单 ${shortDate(row.order.business_date)} · ${row.created_by.name} · ${formatShortStamp(row.created_at)}`
+  return `原单 ${shortDate(row.order.business_date)}，${row.created_by.name}，${formatShortStamp(row.created_at)}`
 }
 
 // 详情第一句（先说结论）：谁开的、要怎么处理、现在到哪一步。退多少下面「怎么退」写着，这里不再说一遍。
@@ -137,7 +137,7 @@ const ownPending = computed(() => !!selected.value && approvalByOther.value && s
 const eventLabels: Record<Schema['AftersaleEvent']['kind'], string> = { created: '开单', approved: '批准', rejected: '拒绝' }
 
 function paymentText(o: Order) {
-  return o.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join(' · ')
+  return o.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join('，')
 }
 
 function orderItems(o: Order) {
@@ -222,7 +222,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-8">
     <PageActions>
       <PrimaryAction>
         <UButton v-if="can('order.create')" :disabled="!businessDate" data-testid="aftersale-new" @click="openCreate()">新建售后单</UButton>
@@ -231,42 +231,44 @@ onMounted(async () => {
 
     <LoadError v-if="loadError" title="售后单加载失败" :hint="loadError" @retry="load" />
     <ListSkeleton v-else-if="(loading || !businessDate) && !rows.length" :rows="4" />
-    <div v-else class="grid items-start gap-3 md:grid-cols-3 xl:grid-cols-[repeat(3,minmax(0,20rem))]" data-testid="aftersale-board">
+    <!-- 待审批占整行排在最前，已处理的两类在下面并排。 -->
+    <div v-else class="grid items-start gap-x-14 gap-y-12 lg:grid-cols-2" data-testid="aftersale-board">
       <section
         v-for="lane in lanes"
         :key="lane.status"
-        class="min-h-40 min-w-0 rounded-card bg-lane p-2"
+        class="min-w-0"
+        :class="lane.status === 'pending' && 'lg:col-span-2'"
         :aria-label="aftersaleStatusLabels[lane.status]"
         :data-testid="`aftersale-lane-${lane.status}`"
       >
-        <h2 class="flex items-center gap-2 px-1 py-1 text-sm">
-          <span class="tag" :class="lane.tag">{{ aftersaleStatusLabels[lane.status] }}</span>
-          <span class="text-dimmed tabular-nums" data-testid="lane-count">{{ laneRows[lane.status].length }}{{ laneRows[lane.status].length >= lane.limit ? '+' : '' }}</span>
+        <h2 class="mb-1 flex items-baseline gap-2 text-lead font-semibold">
+          {{ aftersaleStatusLabels[lane.status] }}
+          <span class="text-sm font-normal text-dimmed tabular-nums" data-testid="lane-count">{{ laneRows[lane.status].length }}{{ laneRows[lane.status].length >= lane.limit ? '+' : '' }}</span>
         </h2>
-        <ul v-if="laneRows[lane.status].length" class="mt-1 space-y-2">
+        <ul v-if="laneRows[lane.status].length" class="row-list">
           <li v-for="row in laneRows[lane.status]" :key="row.id">
             <button
               type="button"
-              class="block w-full rounded-md bg-white px-3 py-2 text-start transition-shadow hover:bg-card-hover focus-visible:outline-2 focus-visible:outline-primary"
-              :class="selected?.id === row.id && detailOpen ? 'shadow-lift' : 'shadow-paper'"
+              class="-mx-2 flex w-[calc(100%+16px)] items-start gap-3 rounded-md px-2 py-3 text-start hover:bg-(--color-row-hover) focus-visible:outline-2 focus-visible:outline-primary"
+              :class="selected?.id === row.id && detailOpen && 'bg-fill'"
               :aria-current="selected?.id === row.id && detailOpen ? 'true' : undefined"
               data-testid="aftersale-card"
               :data-aftersale-id="row.id"
               @click="openDetail(row)"
             >
-              <span class="flex items-baseline gap-2">
-                <span class="min-w-0 truncate font-semibold" :title="customerName(row.order.customer_id)">{{ customerName(row.order.customer_id) }}</span>
-                <span v-if="isRefundType(row.type)" class="ms-auto shrink-0 tabular-nums">退 {{ yuan(refundTotal(row)) }}</span>
+              <span class="min-w-0 flex-1">
+                <span class="flex items-baseline gap-2">
+                  <span class="min-w-0 truncate text-base font-medium" :title="customerName(row.order.customer_id)">{{ customerName(row.order.customer_id) }}</span>
+                  <span class="shrink-0 text-meta text-muted">{{ aftersaleTypeLabels[row.type] }}</span>
+                  <span v-if="isRefundType(row.type)" class="ms-auto shrink-0 text-base font-medium tabular-nums">退 {{ yuan(refundTotal(row)) }}</span>
+                </span>
+                <span class="said mt-1 line-clamp-2 block text-sm">{{ row.reason }}</span>
+                <span class="mt-1 block text-meta text-muted tabular-nums">{{ cardMeta(row) }}</span>
               </span>
-              <span class="mt-1 flex flex-wrap gap-1">
-                <span class="tag bg-tag-gray">{{ aftersaleTypeLabels[row.type] }}</span>
-              </span>
-              <span class="said mt-2 line-clamp-2 block text-sm">{{ row.reason }}</span>
-              <span class="mt-1 block text-meta text-muted tabular-nums">{{ cardMeta(row) }}</span>
             </button>
           </li>
         </ul>
-        <EmptyState v-else class="px-2 py-6" :title="`暂无${aftersaleStatusLabels[lane.status]}的售后单`" />
+        <EmptyState v-else :title="`暂无${aftersaleStatusLabels[lane.status]}的售后单`" />
       </section>
     </div>
 
@@ -275,20 +277,20 @@ onMounted(async () => {
       v-model:open="detailOpen"
       :modal="false"
       :content="{ onFocusOutside: (e: Event) => e.preventDefault() }"
-      :title="selected ? `${customerName(selected.order.customer_id)} · ${aftersaleTypeLabels[selected.type]}` : '售后单'"
-      :description="selected ? `原单 ${shortDate(selected.order.business_date)} · 应收 ${yuan(selected.order.receivable)}` : ''"
+      :title="selected ? `${customerName(selected.order.customer_id)}，${aftersaleTypeLabels[selected.type]}` : '售后单'"
+      :description="selected ? `原单 ${shortDate(selected.order.business_date)}，应收 ${yuan(selected.order.receivable)}` : ''"
     >
       <template #body>
-        <div v-if="selected" class="space-y-2" data-testid="aftersale-detail" :data-status="selected.status">
-          <p class="flex flex-wrap items-center gap-2 text-sm" data-testid="detail-lead">
-            <span class="tag" :class="selected.status === 'pending' ? 'bg-tag-yellow' : 'bg-tag-gray'">{{ aftersaleStatusLabels[selected.status] }}</span>
+        <div v-if="selected" class="space-y-6" data-testid="aftersale-detail" :data-status="selected.status">
+          <p class="flex flex-wrap items-center gap-2 text-sm text-muted" data-testid="detail-lead">
+            <span class="font-medium text-default">{{ aftersaleStatusLabels[selected.status] }}</span>
             <span>{{ leadText(selected) }}</span>
           </p>
           <p class="said text-base">{{ selected.reason }}</p>
 
           <section v-if="selected.refund_lines.length">
             <h2 class="sec">退款方式</h2>
-            <div class="divide-y divide-default border-b border-default text-sm">
+            <div class="row-list text-sm">
               <p v-for="(line, i) in selected.refund_lines" :key="i" class="flex items-baseline justify-between gap-4 py-2 tabular-nums" data-testid="detail-refund-line">
                 <span>{{ refundMethodLabels[line.method] }}</span><span>{{ yuan(line.amount) }}</span>
               </p>
@@ -310,7 +312,7 @@ onMounted(async () => {
             <h2 class="sec">原单<span class="ms-auto font-normal text-dimmed tabular-nums">{{ shortDate(selected.order.business_date) }}</span></h2>
             <p v-if="orderError" class="text-sm text-muted" data-testid="detail-order-error">{{ orderError }}</p>
             <ListSkeleton v-else-if="!order" :rows="2" />
-            <div v-else class="divide-y divide-default border-b border-default text-sm">
+            <div v-else class="row-list text-sm">
               <p v-for="item in orderItems(order)" :key="item.id" class="flex items-baseline justify-between gap-4 py-2 tabular-nums">
                 <span class="min-w-0 truncate">{{ item.item_name }}</span><span>{{ yuan(item.price) }}</span>
               </p>
@@ -327,7 +329,7 @@ onMounted(async () => {
               <li v-for="event in selected.events" :key="event.id" class="relative py-1 ps-5 text-sm" data-testid="aftersale-event" :data-kind="event.kind">
                 <span class="absolute start-0 top-[10px] size-2 rounded-full" :class="event.kind === 'created' ? 'bg-white ring-1 ring-(--ui-border-accented)' : 'bg-inverted'" aria-hidden="true" />
                 <span class="font-medium">{{ eventLabels[event.kind] }}</span>
-                <span class="text-muted"> · {{ event.actor.name }} · </span><span class="text-muted tabular-nums">{{ formatStamp(event.at) }}</span>
+                <span class="text-muted">，{{ event.actor.name }}，</span><span class="text-muted tabular-nums">{{ formatStamp(event.at) }}</span>
                 <span v-if="event.note" class="said block text-muted">{{ event.note }}</span>
               </li>
             </ol>
@@ -337,7 +339,7 @@ onMounted(async () => {
       <template v-if="selected && selected.status === 'pending'" #footer>
         <p v-if="ownPending" class="me-auto text-meta text-muted" data-testid="own-pending">本单由你提交，须由其他人审批</p>
         <template v-else>
-          <UButton color="error" variant="ghost" icon="i-lucide-x" class="me-auto" :disabled="deciding" data-testid="aftersale-reject" @click="askReject">拒绝</UButton>
+          <UButton color="error" variant="ghost" class="me-auto" :disabled="deciding" data-testid="aftersale-reject" @click="askReject">拒绝</UButton>
           <UButton :loading="deciding" data-testid="aftersale-approve" @click="approve">
             {{ isRefundType(selected.type) ? `批准，退 ${yuan(refundTotal(selected))}` : '批准' }}
           </UButton>
@@ -348,7 +350,7 @@ onMounted(async () => {
     <FormModal
       v-model:open="rejectOpen"
       :title="selected ? `拒绝${customerName(selected.order.customer_id)}的售后单？` : '拒绝售后单？'"
-      :description="selected ? `${aftersaleTypeLabels[selected.type]}${isRefundType(selected.type) ? ` · 退 ${yuan(refundTotal(selected))}` : ''} · 原单 ${shortDate(selected.order.business_date)}` : undefined"
+      :description="selected ? `${aftersaleTypeLabels[selected.type]}${isRefundType(selected.type) ? `，退 ${yuan(refundTotal(selected))}` : ''}，原单 ${shortDate(selected.order.business_date)}` : undefined"
       :has-body="!!selected"
       submit-label="拒绝"
       submit-color="error"
@@ -359,7 +361,7 @@ onMounted(async () => {
       <template v-if="selected">
         <div>
           <p class="mb-1 text-meta text-muted">拒绝后</p>
-          <div class="divide-y divide-default border-b border-default text-sm">
+          <div class="row-list text-sm">
             <p class="flex items-baseline justify-between gap-4 py-2">
               <span>{{ isRefundType(selected.type) ? '退款' : aftersaleTypeLabels[selected.type] }}</span>
               <span class="tabular-nums">{{ isRefundType(selected.type) ? `不退，${yuan(refundTotal(selected))} 不动` : '不做' }}</span>

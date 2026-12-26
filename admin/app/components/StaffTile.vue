@@ -1,0 +1,145 @@
+<script setup lang="ts">
+import type { CustomerGlance } from '~/composables/useCustomerGlance'
+import { BLOCK_STATE_LABELS, type DayBlock } from '~/utils/colorDay'
+import type { WallPerson } from '~/utils/floorWall'
+
+// 照片墙上的一位员工：点开后照片不动，说明在原位展开，正好占满旁边一张照片的位置；最右边的往左展。
+const props = defineProps<{ person: WallPerson, me?: boolean, clash?: string }>()
+const emit = defineEmits<{ pick: [block: DayBlock, el: HTMLElement] }>()
+
+const { can } = useMe()
+const root = useTemplateRef<HTMLElement>('root')
+const photo = useTemplateRef<HTMLElement>('photo')
+const open = ref(false)
+const flip = ref(false)
+
+const { load } = useCustomerGlance()
+const glance = ref<CustomerGlance | null>(null)
+const guard = useRequestGuard()
+
+function away(event: Event) {
+  if (open.value && !root.value?.contains(event.target as Node)) open.value = false
+}
+
+onMounted(() => document.addEventListener('pointerdown', away))
+onBeforeUnmount(() => document.removeEventListener('pointerdown', away))
+
+async function toggle() {
+  if (open.value) {
+    open.value = false
+    return
+  }
+  const own = root.value!.getBoundingClientRect()
+  const wall = root.value!.parentElement!.getBoundingClientRect()
+  const span = Number(getComputedStyle(root.value!).getPropertyValue('--n')) || 2
+  flip.value = own.left + own.width * span > wall.right
+  open.value = true
+}
+
+// 展开时才去取配方和卡余额；人换了就重取。
+watch([open, () => props.person.current?.customerId], async ([shown, id]) => {
+  const current = guard.next()
+  if (!shown || !id) {
+    glance.value = null
+    return
+  }
+  const data = await load(id).catch(() => null)
+  if (current()) glance.value = data
+})
+
+function pick(block: DayBlock) {
+  open.value = false
+  emit('pick', block, photo.value!)
+}
+
+function onKeydown(event: KeyboardEvent) {
+  if (!open.value) return
+  const buttons = [...root.value!.querySelectorAll<HTMLElement>('button, a')]
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    event.stopPropagation()
+    open.value = false
+    buttons[0]?.focus({ preventScroll: true })
+    return
+  }
+  if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return
+  event.preventDefault()
+  const at = buttons.indexOf(document.activeElement as HTMLElement)
+  buttons[Math.min(buttons.length - 1, Math.max(0, at + (event.key === 'ArrowDown' ? 1 : -1)))]?.focus({ preventScroll: true })
+}
+
+function leave(event: FocusEvent) {
+  if (event.relatedTarget && !root.value?.contains(event.relatedTarget as Node)) open.value = false
+}
+
+const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(block.endsAt)}`
+</script>
+
+<template>
+  <li ref="root" class="tile relative min-w-0" :class="{ flip }" data-testid="floor-row" :data-staff="person.id" @keydown="onKeydown" @focusout="leave">
+    <button type="button" class="block w-full min-w-0 text-start" :class="open && 'relative z-31'" :aria-expanded="open" @click="toggle">
+      <span ref="photo" class="photo relative mb-2.5 block aspect-4/5 overflow-hidden rounded-photo">
+        <StaffFace :name="person.name" class="size-full text-item" :class="[open && 'bg-page', person.off && 'opacity-60']" />
+        <b class="absolute bottom-2 left-2 rounded-md text-base font-semibold whitespace-nowrap tabular-nums max-xl:text-sm max-sm:left-1.5 max-[22rem]:left-1 max-[22rem]:text-meta" :class="person.hot ? 'bg-error px-2 py-0.5 max-sm:px-1.5 max-[22rem]:px-1 text-white' : 'px-1'">{{ person.cover }}</b>
+      </span>
+      <strong class="block truncate text-base font-medium max-xl:text-sm" :title="person.name">{{ person.name }}<template v-if="me">（我）</template></strong>
+      <span class="block truncate text-meta tabular-nums" :class="person.hot ? 'text-error' : 'text-dimmed'">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
+    </button>
+
+    <div v-if="open" class="pane absolute z-30 grid rounded-sheet bg-fill p-2 text-meta text-muted tabular-nums shadow-lift" role="group" :aria-label="person.name">
+      <div class="info min-w-0 pt-1 pe-1">
+        <template v-if="person.current">
+          <p class="text-base leading-snug font-semibold text-default">{{ person.current.title }}</p>
+          <p v-if="person.current.items.length" class="mt-1">{{ person.current.items.join('、') }}</p>
+          <p>{{ span(person.current) }}</p>
+          <p v-if="glance?.balance" class="mt-2">卡余额<br>{{ yuan(money(glance.balance)) }}</p>
+          <p v-if="glance?.counts" class="mt-2">次卡剩 {{ glance.counts }} 次</p>
+        </template>
+        <template v-else>
+          <p class="text-base leading-snug font-semibold text-default">{{ person.cover }}</p>
+          <p class="mt-1">{{ person.line }}</p>
+        </template>
+      </div>
+      <p v-if="glance?.formula" class="col-span-full pb-2">{{ monthDay(glance.formula.date) }} {{ glance.formula.item }}配方<br>{{ glance.formula.formula }}</p>
+      <p v-if="clash" class="col-span-full pb-2 text-default" data-testid="clash">{{ clash }}</p>
+      <div class="col-span-full grid">
+        <button v-if="person.current" type="button" class="act" @click="pick(person.current)">{{ person.current.orderId ? '查看单据' : '查看预约' }}<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></button>
+        <button v-for="block in person.others" :key="block.key" type="button" class="act" @click="pick(block)">
+          <span class="min-w-0"><span class="block truncate">{{ BLOCK_STATE_LABELS[block.state] }} {{ block.title }}</span><small class="block truncate text-xs text-muted">{{ block.items.join('、') }}</small></span>
+          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
+        </button>
+        <button v-if="person.next" type="button" class="act" @click="pick(person.next)">
+          <span class="min-w-0"><span class="block truncate">下一位 {{ storeTime(person.next.startsAt) }} {{ person.next.title }}</span><small class="block truncate text-xs text-muted">{{ person.next.items.join('、') }}{{ person.next.state === 'pending' ? '，待确认' : '' }}</small></span>
+          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
+        </button>
+        <NuxtLink v-if="can('queue.view')" to="/rotation" class="act">轮牌顺序<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></NuxtLink>
+      </div>
+    </div>
+  </li>
+</template>
+
+<style scoped>
+.tile { --n: 2; }
+.pane {
+  top: -8px;
+  left: -8px;
+  width: calc(100% * var(--n) + var(--gap) * (var(--n) - 1) + 16px);
+  grid-template-columns: repeat(var(--n), minmax(0, 1fr));
+  column-gap: var(--gap);
+  overflow-wrap: anywhere;
+  animation: grow 0.2s ease-out;
+}
+/* 占住照片和名字的位置。 */
+.pane::before { content: ""; grid-area: 1 / 1; aspect-ratio: 4/5; margin-bottom: 58px; }
+.info { grid-area: 1 / 2 / 2 / -1; }
+.flip .pane { left: auto; right: -8px; animation-name: grow-left; }
+.flip .pane::before { grid-column: -2 / -1; }
+.flip .info { grid-column: 1 / -2; }
+.act { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 4px 6px; border-radius: 8px; text-align: start; font-size: 14px; color: var(--ui-text); outline: 0; transition: background-color 0.15s; }
+.act:hover, .act:focus-visible { background: var(--color-page); box-shadow: var(--shadow-picked); }
+@keyframes grow { from { clip-path: inset(0 50% 45% 0 round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }
+@keyframes grow-left { from { clip-path: inset(0 0 45% 50% round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }
+@media (width <= 1150px) { .tile { --n: 3; } }
+@media (width < 40rem) { .tile { --n: 2; } }
+@media (prefers-reduced-motion: reduce) { .pane { animation: none; } }
+</style>

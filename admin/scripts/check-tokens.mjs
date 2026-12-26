@@ -1,6 +1,6 @@
 // 档位守门（DESIGN.md「档位」）：扫 app/ 下的 .vue、.ts、.css，档外的字号、圆角、阴影、间距直接报错。
-// 档位：字号 xs 12 · meta 13 · sm 14 · base 16 · figure 20 · lead 22 · title 32 · amount 56 · poster 随屏宽（画面主角）；圆角 md · tick 5 · card 8 · sheet 12 · bubble 20 · full · none；
-// 阴影 line · paper · lift · none，或只画一道描边的 shadow-[inset_…]（不带逗号，不叠投影）；字重 normal、medium、semibold，名字和标题用 extrabold，大字用 thin、extralight；间距用 Tailwind 的整数档（4 的倍数）和 0.5（2px 细缝）。
+// 档位：字号 xs 12、meta 13、sm 14、base 15、lead 18、figure 20、title 22、section 24、item 26、name 38、amount 和 poster 46；圆角 tick 5、md 8、photo 10、card 12、sheet 16、bubble 20、full、none；
+// 阴影 line、paper、lift、sheet、picked、dock、none，或只画一道描边的 shadow-[inset_…]（不带逗号，不叠投影）；字重 normal、medium、semibold；间距用 Tailwind 的整数档和半档（2 的倍数）。
 // 再加几条「全站一种写法」（DESIGN.md 组件约定、页面骨架）：输入类控件除了 ghost 不另设 variant、次要按钮一律 ghost、钟点不用原生 type="time"；宽度只有铺满、table、narrow 三档，页面不自己写 mx-auto、max-w；
 // 「还没有……」这类空状态不手写灰字，一律用 EmptyState。
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -11,17 +11,16 @@ const root = new URL('../app/', import.meta.url).pathname
 const B = String.raw`(?<=^|[\s"'\`:!(])`
 const E = String.raw`(?=$|[\s"'\`/)])`
 const rules = [
-  [new RegExp(B + String.raw`text-(2xs|lg|xl|[2-9]xl|greet|hero|\[\d[^\]]*\])` + E, 'g'), '字号不在档位里（xs meta sm base figure lead title amount）'],
-  [new RegExp(B + String.raw`rounded(-[tblrse]{1,2})?(-(xs|sm|lg|xl|[2-9]xl|tag|\[[^\]]+\]))?` + E, 'g'), '圆角只有 rounded-md、rounded-tick、rounded-card、rounded-sheet、rounded-bubble、rounded-full'],
-  [new RegExp(B + String.raw`shadow-(2xs|xs|sm|md|lg|xl|2xl|inner|card|float|raised)` + E, 'g'), '阴影只有 shadow-line、shadow-paper、shadow-lift'],
+  [new RegExp(B + String.raw`text-(2xs|lg|xl|[2-9]xl|greet|hero|\[\d[^\]]*\])` + E, 'g'), '字号不在档位里（xs meta sm base lead figure title section item name amount）'],
+  [new RegExp(B + String.raw`rounded(-[tblrse]{1,2})?(-(xs|sm|lg|xl|[2-9]xl|tag|\[[^\]]+\]))?` + E, 'g'), '圆角只有 rounded-md、rounded-tick、rounded-photo、rounded-card、rounded-sheet、rounded-bubble、rounded-full'],
+  [new RegExp(B + String.raw`shadow-(2xs|xs|sm|md|lg|xl|2xl|inner|card|float|raised)` + E, 'g'), '阴影只有 shadow-line、shadow-paper、shadow-lift、shadow-sheet、shadow-picked、shadow-dock'],
   [new RegExp(B + String.raw`shadow-\[([^\]]+)\]` + E, 'g'), '任意阴影只能是一道 inset 描边',
     v => v.startsWith('inset_') && !v.replace(/\([^)]*\)/g, '').includes(',') && !/_\d+px_\d+px_[1-9]/.test(v.replace(/\([^)]*\)/g, ''))],
-  [new RegExp(B + String.raw`-?(p|px|py|pt|pb|ps|pe|pl|pr|m|mx|my|mt|mb|ms|me|ml|mr|gap|gap-x|gap-y|space-x|space-y)-(1\.5|2\.5|3\.5)` + E, 'g'), '间距要是 4 的倍数（x.5 档是 6、10、14px）'],
-  [new RegExp(B + String.raw`font-(light|bold|black)` + E, 'g'), '字重只用 400、500、600，大名字 100、200，标题 800'],
+  [new RegExp(B + String.raw`font-(thin|extralight|light|bold|extrabold|black)` + E, 'g'), '字重只用 400、500、600'],
   // Nuxt UI 只给 bg- 配了这几档灰，写成 fill-、stroke- 不会生成样式，SVG 就按默认画成纯黑。
   [new RegExp(B + String.raw`(fill|stroke)-(elevated|accented|muted|toned|dimmed|highlighted)` + E, 'g'), '这个类没有样式、会画成纯黑，写成 fill-(--ui-bg-elevated) 这样的变量'],
-  [/font-size:\s*([^;}'"]+)/g, '字号不在档位里', v => /^(0\.75|0\.8125|0\.875|1|1\.25|1\.375|2|3\.5)rem$|^var\(--text-(xs|meta|sm|base|figure|lead|title|amount|poster)\)$/.test(v)],
-  [/border-radius:\s*([^;}'"]+)/g, '圆角不在档位里', v => /^(0|5px|6px|8px|12px|20px|999px|50%|var\(--(ui-radius|radius-(tick|card|sheet|bubble))\))$/.test(v)]
+  [/font-size:\s*([^;}'"]+)/g, '字号不在档位里', v => /^(12|13|14|15|18|20|22|24|26|38|46|56)px$|^var\(--text-(xs|meta|sm|base|lead|figure|title|section|item|name|amount|poster)\)$/.test(v)],
+  [/border-radius:\s*([^;}'"]+)/g, '圆角不在档位里', v => /^(0|4px|8px|9px|0 9px 9px 0|10px|12px|16px|20px|999px|50%|var\(--(ui-radius|radius-(tick|photo|card|sheet|bubble))\))$/.test(v)]
 ]
 
 function* files(dir) {
@@ -33,6 +32,9 @@ function* files(dir) {
 }
 
 const FIELD_TAG = /<(UInput|UTextarea|USelect|USelectMenu|UInputNumber|UInputMenu)\b(?:[^>"]|"[^"]*")*?\s(?::variant="|variant="(?!ghost"))/g
+// 列表行里直接改名的输入框和文字一样贴左、没有底：variant="none" 加 px-0。
+const inlineField = tag => /\bvariant="none"/.test(tag) && /\bpx-0\b/.test(tag)
+const wholeTag = (text, index) => text.slice(index).match(/^<\w+(?:[^>"]|"[^"]*")*>/)?.[0] ?? ''
 // 按钮只有实心（主操作）和 ghost 两种，动态写的 :variant="a ? 'solid' : 'outline'" 也算。
 const BUTTON_TAG = /<UButton\b(?:[^>"]|"[^"]*")*?\s:?variant="(?:[^"]*')?(outline|soft|subtle)\b/g
 // 一张纸的页面自己居中一窄栏（DESIGN.md 内容模式「登录」），不归宽度三档管。
@@ -49,7 +51,7 @@ function fileRules(path, text) {
   // 组合控件（AI 指令框）外面那层才是输入框：前三行写「one-input-exempt: 理由」就不拦，理由不能空。
   // 时间轴里「两小时内没有预约」这种是一行状态、不是列表空了：前三行写「empty-state-exempt: 理由」就不拦。
   const exempt = (index, mark) => new RegExp(`${mark}:\\s*[^\\s-]`).test(text.slice(0, index).split('\n').slice(-4).join('\n'))
-  for (const m of text.matchAll(FIELD_TAG)) if (!exempt(m.index, 'one-input-exempt')) out.push({ line: lineOf(m.index), match: m[1], why: '输入类控件只有两种：弹窗和表单里不写 variant，页面上写 variant="ghost"' })
+  for (const m of text.matchAll(FIELD_TAG)) if (!exempt(m.index, 'one-input-exempt') && !inlineField(wholeTag(text, m.index))) out.push({ line: lineOf(m.index), match: m[1], why: '输入类控件只有两种：弹窗和表单里不写 variant，页面上写 variant="ghost"' })
   for (const m of text.matchAll(BUTTON_TAG)) out.push({ line: lineOf(m.index), match: m[1], why: '次要按钮一律 variant="ghost"，不用描边和灰底' })
   for (const m of text.matchAll(/\btype="time"/g)) out.push({ line: lineOf(m.index), match: m[0], why: '钟点用 TimeInput，不用原生 type="time"' })
   for (const m of text.matchAll(/\bwidth:\s*'wide'/g)) out.push({ line: lineOf(m.index), match: m[0], why: '宽度只有三档：铺满，或 width: \'table\'、\'narrow\'' })

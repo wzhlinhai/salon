@@ -90,7 +90,7 @@ async function restore(version: Version) {
         empty-title="暂无历史版本"
         @retry="load()"
       >
-        <ul class="divide-y divide-default border-y border-default" data-testid="memory-versions">
+        <ul class="row-list" data-testid="memory-versions">
           <li v-for="version in versions" :key="version.id" class="group py-2" :data-memory-version="version.id">
             <details @toggle="toggle(version, $event)">
               <summary class="flex cursor-pointer items-center gap-2 text-sm">
@@ -107,7 +107,7 @@ async function restore(version: Version) {
                 </template>
                 <p v-else class="text-meta text-muted">加载失败，请收起后重新展开。</p>
                 <div v-if="version.existed && version.id in contents" class="mt-2">
-                  <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-history" :aria-label="`恢复此版本：${memoryVersionLabel(version)} ${formatStamp(version.created_at)}`" :loading="restoring === version.id" :disabled="!!restoring && restoring !== version.id" @click="restore(version)">恢复此版本</UButton>
+                  <UButton size="sm" color="neutral" variant="ghost" :aria-label="`恢复此版本：${memoryVersionLabel(version)} ${formatStamp(version.created_at)}`" :loading="restoring === version.id" :disabled="!!restoring && restoring !== version.id" @click="restore(version)">恢复此版本</UButton>
                 </div>
               </div>
             </details>

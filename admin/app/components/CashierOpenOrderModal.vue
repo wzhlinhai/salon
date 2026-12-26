@@ -274,7 +274,7 @@ const summary = computed(() => {
   if (!minutes || backfill.value) return `${list.length} 项`
   const end = new Date(Date.now() + minutes * 60_000)
   const hours = minutes >= 60 ? `${Math.round(minutes / 30) / 2} 小时` : `${minutes} 分钟`
-  return `${list.length} 项 · 约 ${hours} · 到 ${storeTime(end)}`
+  return `${list.length} 项，约 ${hours}，到 ${storeTime(end)}`
 })
 
 // 来自预约时标题下写一句：几点约的谁，开好单这条预约就记为完成。在弹窗里认出来的写在顾客下面那一条，不重复写。
@@ -286,7 +286,7 @@ const appointmentLine = computed(() => {
 const customerLine = computed(() => {
   const c = customer.value
   if (!c) return ''
-  return [c.phone, c.preferences].filter(Boolean).join(' · ')
+  return [c.phone, c.preferences].filter(Boolean).join('，')
 })
 
 defineExpose({ begin, open })
@@ -300,22 +300,22 @@ defineExpose({ begin, open })
         <div>
           <p class="mb-2 text-meta text-muted">顾客</p>
           <!-- 手机宽度（设计审查 P2-20）放不下一行时，「认出顾客」和女客 / 男客折到第二行靠右，名字不被挤成一个字。 -->
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-card bg-side px-3 py-2" data-testid="open-order-customer">
+          <div class="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="open-order-customer">
             <div class="min-w-0 grow basis-32">
-              <p class="truncate font-medium" :class="customer ? '' : 'text-muted'">{{ customer ? customerLabel(customer) : UNIDENTIFIED_CUSTOMER }}</p>
+              <p class="truncate text-base font-medium" :class="customer ? '' : 'text-muted'">{{ customer ? customerLabel(customer) : UNIDENTIFIED_CUSTOMER }}</p>
               <p v-if="customerLine" class="truncate text-meta text-muted">{{ customerLine }}</p>
             </div>
-            <span v-if="customer?.active_safety_labels.length" class="tag shrink-0 bg-tag-red">有安全提醒</span>
+            <span v-if="customer?.active_safety_labels.length" class="shrink-0 text-meta text-ink-red">有安全提醒</span>
             <div class="ms-auto flex shrink-0 items-center gap-3">
-              <UButton v-if="can('customer.view') && !finding && !pendingAppointment" size="sm" color="neutral" variant="ghost" :icon="customer ? 'i-lucide-repeat' : 'i-lucide-user-search'" data-testid="open-order-find-customer" @click="finding = true">{{ customer ? '换人' : '识别顾客' }}</UButton>
+              <UButton v-if="can('customer.view') && !finding && !pendingAppointment" size="sm" color="neutral" variant="ghost" data-testid="open-order-find-customer" @click="finding = true">{{ customer ? '换人' : '识别顾客' }}</UButton>
               <MethodPicker v-model="gender" label="顾客性别" :items="[{ label: '女客', value: 'female' }, { label: '男客', value: 'male' }]" />
             </div>
           </div>
           <CustomerPicker v-if="finding" class="mt-2" :closable="!!customer || !!pendingDeal" @picked="pickCustomer" @cancel="finding = false" />
-          <div v-if="todayAppointment && !backfill" class="mt-2 flex items-center gap-2 rounded-md bg-notice px-3 py-2 text-sm" role="status" data-testid="open-order-appointment">
+          <div v-if="todayAppointment && !backfill" class="mt-2 flex items-center gap-2 text-sm" role="status" data-testid="open-order-appointment">
             <span class="min-w-0 flex-1">{{ storeTime(todayAppointment.starts_at) }} 预约{{ todayAppointment.staff.name }}{{ pendingAppointment ? '，开单后预约自动完成' : '' }}</span>
             <UButton v-if="pendingAppointment" size="sm" color="neutral" variant="ghost" @click="pendingAppointment = null">不按预约</UButton>
-            <UButton v-else size="sm" color="neutral" variant="ghost" icon="i-lucide-calendar-check" @click="acceptAppointment(todayAppointment)">按预约开单</UButton>
+            <UButton v-else size="sm" color="neutral" variant="ghost" @click="acceptAppointment(todayAppointment)">按预约开单</UButton>
           </div>
         </div>
         <p v-if="lastVisit && rows.length" class="mb-2 text-meta text-muted" data-testid="open-order-last">已按上次（{{ lastVisit }}）的项目预填</p>

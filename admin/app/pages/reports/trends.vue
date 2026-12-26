@@ -3,7 +3,7 @@
 // 先放简报（结论），再放来源状态（哪个要重新登录），再放关键词表和每词的小走势，最后是文章。不做大屏。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '行业趋势', description: '每周日采集关键词热度和公众号文章，周一生成简报；仅对外发送关键词和公众号名称。', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '行业趋势', description: '每周日采集关键词热度和公众号文章，周一生成简报；仅对外发送关键词和公众号名称。' })
 
 type Overview = components['schemas']['TrendOverview']
 type Snapshot = components['schemas']['TrendSnapshot']
@@ -64,13 +64,13 @@ function weeksOf(keyword: string, platform: Platform) {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="space-y-12">
     <LoadError v-if="failed" title="行业趋势加载失败" :hint="failed" @retry="load()" />
     <ListSkeleton v-else-if="!overview" :rows="4" />
 
     <template v-else-if="!overview.enabled">
       <EmptyState title="行业趋势未开通" hint="尚未接入小红书、抖音和公众号数据源。">
-        <UButton v-if="can('settings.manage')" to="/settings/trends" color="neutral" variant="ghost" icon="i-lucide-settings" class="-ms-3" label="设置关键词和公众号" />
+        <UButton v-if="can('settings.manage')" to="/settings/trends" color="neutral" variant="ghost" label="设置关键词和公众号" />
       </EmptyState>
     </template>
 
@@ -90,8 +90,8 @@ function weeksOf(keyword: string, platform: Platform) {
         <p v-if="expired.length" class="-mt-1 mb-2 text-meta text-warning">
           {{ expired.map(s => s.label).join('、') }} 登录已过期，需店长在门店电脑上重新扫码登录。
         </p>
-        <div class="divide-y divide-default border-y border-default">
-          <div v-for="s in overview.sources" :key="s.platform" class="flex min-h-12 items-center gap-3 px-3 py-2" :data-platform="s.platform">
+        <div class="divide-y divide-default">
+          <div v-for="s in overview.sources" :key="s.platform" class="flex min-h-12 items-center gap-3 py-2" :data-platform="s.platform">
             <span class="w-20 shrink-0">{{ s.label }}</span>
             <UBadge :color="statusNames[s.status].color" variant="soft" :label="statusNames[s.status].label" />
             <span class="min-w-0 flex-1 truncate text-meta text-muted">
@@ -105,9 +105,9 @@ function weeksOf(keyword: string, platform: Platform) {
       <section data-testid="trend-keywords">
         <h2 class="sec">关键词<span v-if="snapshot?.week_start" class="ml-2 text-meta font-normal text-dimmed">{{ snapshot.week_start }} 当周</span></h2>
         <EmptyState v-if="!snapshot?.keywords.length" title="暂无数据" />
-        <div v-else class="overflow-x-auto">
-          <table class="w-full text-sm tabular-nums">
-            <thead class="border-b border-default text-sm text-muted">
+        <div v-else class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums">
+            <thead>
               <tr>
                 <th scope="col" class="px-3 py-2 text-left font-normal">关键词</th>
                 <th scope="col" class="px-3 text-left font-normal">平台</th>
@@ -119,7 +119,7 @@ function weeksOf(keyword: string, platform: Platform) {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="k in snapshot.keywords" :key="`${k.keyword}-${k.platform}`" class="border-t border-default" :data-keyword="k.keyword" :data-platform="k.platform">
+              <tr v-for="k in snapshot.keywords" :key="`${k.keyword}-${k.platform}`" :data-keyword="k.keyword" :data-platform="k.platform">
                 <th scope="row" class="px-3 py-2 text-left font-normal whitespace-nowrap">{{ k.keyword }}</th>
                 <td class="px-3 whitespace-nowrap text-muted">{{ platformNames[k.platform as Platform] ?? k.platform }}</td>
                 <td class="px-3 whitespace-nowrap" :class="k.signal === 'rising' ? 'text-highlighted font-medium' : 'text-muted'" data-col="signal">{{ signalNames[k.signal] }}</td>
@@ -144,10 +144,10 @@ function weeksOf(keyword: string, platform: Platform) {
 
       <section v-if="snapshot?.keywords.some(k => k.this_week.top.length)" data-testid="trend-top">
         <h2 class="sec">本周热门</h2>
-        <ul class="divide-y divide-default border-y border-default">
+        <ul class="divide-y divide-default">
           <template v-for="k in snapshot.keywords" :key="`${k.keyword}-${k.platform}`">
-            <li v-for="post in k.this_week.top.slice(0, 1)" :key="post.url" class="flex min-h-12 items-center gap-3 px-3 py-2">
-              <span class="w-28 shrink-0 truncate text-meta text-muted">{{ k.keyword }} · {{ platformNames[k.platform as Platform] ?? k.platform }}</span>
+            <li v-for="post in k.this_week.top.slice(0, 1)" :key="post.url" class="flex min-h-12 items-center gap-3 py-2">
+              <span class="w-28 shrink-0 truncate text-meta text-muted">{{ k.keyword }}，{{ platformNames[k.platform as Platform] ?? k.platform }}</span>
               <a :href="post.url" target="_blank" rel="noopener noreferrer" class="tap-area inline-flex min-w-0 flex-1 items-center hover:underline"><span class="truncate">{{ post.title }}</span></a>
               <span class="shrink-0 text-meta text-muted tabular-nums">{{ count(post.interaction) }} 互动</span>
             </li>
@@ -158,11 +158,11 @@ function weeksOf(keyword: string, platform: Platform) {
       <section data-testid="trend-articles">
         <h2 class="sec">公众号新文章</h2>
         <EmptyState v-if="!snapshot?.articles.length" title="本周暂无新文章" />
-        <ul v-else class="divide-y divide-default border-y border-default">
-          <li v-for="a in snapshot.articles" :key="a.url" class="px-3 py-2">
+        <ul v-else class="divide-y divide-default">
+          <li v-for="a in snapshot.articles" :key="a.url" class="py-3">
             <div class="flex items-center gap-3">
               <a :href="a.url" target="_blank" rel="noopener noreferrer" class="tap-area inline-flex min-w-0 flex-1 items-center hover:underline"><span class="truncate">{{ a.title }}</span></a>
-              <span class="shrink-0 text-meta text-muted">{{ a.account }} · {{ md(a.published_at.slice(0, 10)) }}</span>
+              <span class="shrink-0 text-meta text-muted">{{ a.account }}，{{ md(a.published_at.slice(0, 10)) }}</span>
             </div>
             <p v-if="a.summary" class="mt-0.5 line-clamp-2 text-meta text-muted">{{ a.summary }}</p>
           </li>

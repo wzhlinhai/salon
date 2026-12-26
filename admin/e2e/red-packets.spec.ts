@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator } from '@playwright/test'
 import { createCustomer, seedCustomerAndStaff } from './fixtures/seed'
 import { abortOnce, expectTexts, holdOp, loginOwner, loginRole, pushRoute, releaseStale } from './fixtures/ui'
 import { api, customerAction } from './helpers'
@@ -9,6 +9,11 @@ function seed() {
 
 function issueGift(token: string, customerId: string, faceValue: string) {
   return api<{ id: string }>(token, 'issue_red_packet', { customer_id: customerId, kind: 'gift', face_value: faceValue, expires_on: '2999-01-01', payments: [] })
+}
+
+// 用过、过期、撤回的收在「历史红包」里。
+function showSpent(section: Locator) {
+  return section.getByRole('button', { name: /^历史红包/ }).click()
 }
 
 test('发放卖和送的红包、两名业绩归属人、撤回原因', async ({ page }) => {
@@ -26,7 +31,7 @@ test('发放卖和送的红包、两名业绩归属人、撤回原因', async ({
   await page.keyboard.press('Escape')
   await dialog.getByRole('button', { name: '发放', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  await expectTexts(section, '面额 ¥200.00', '售价 ¥150.00', staff.name, second.name)
+  await expectTexts(section, '¥200.00', '售价 ¥150.00', staff.name, second.name)
   await customerAction(page, '发放红包')
   await dialog.getByRole('radio', { name: '赠送', exact: true }).click()
   await dialog.getByLabel('面额', { exact: true }).fill('30.00')
@@ -35,13 +40,14 @@ test('发放卖和送的红包、两名业绩归属人、撤回原因', async ({
   await dialog.getByRole('button', { name: '发放', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   await expect(section.locator('[data-red-packet]')).toHaveCount(2)
-  const gift = section.locator('[data-red-packet]').filter({ hasText: '面额 ¥30.00' })
+  const gift = section.locator('[data-red-packet]').filter({ hasText: '¥30.00' })
   await gift.getByRole('button', { name: '撤回', exact: true }).click()
   const revoking = page.getByRole('dialog', { name: '撤回红包', exact: true })
   await expect(revoking.getByRole('button', { name: '撤回', exact: true })).toBeDisabled()
   await revoking.getByLabel('撤回原因', { exact: true }).fill('发错顾客')
   await revoking.getByRole('button', { name: '撤回', exact: true }).click()
   await expect(revoking).not.toBeVisible()
+  await showSpent(section)
   await expectTexts(gift, '已撤回', '发错顾客')
 })
 
@@ -50,9 +56,9 @@ test('无红包发放和撤回权限隐藏按钮', async ({ page }) => {
   await issueGift(token, customer.id, '25.00')
   await loginRole(page, '发型师', `/customers/${customer.id}`)
   const section = page.getByTestId('red-packets')
-  await expect(section).toContainText('面额 ¥25.00')
+  await expect(section).toContainText('¥25.00')
   await expect(section.getByRole('button', { name: '撤回', exact: true })).toHaveCount(0)
-  await page.getByRole('button', { name: '顾客操作', exact: true }).click()
+  await page.getByTestId('customer-profile').getByRole('button', { name: '更多', exact: true }).click()
   await expect(page.getByRole('menuitem').first()).toBeVisible()
   await expect(page.getByRole('menuitem', { name: '发放红包', exact: true })).toHaveCount(0)
 })
@@ -72,6 +78,7 @@ test('切换顾客丢弃迟到的红包列表并支持切回同一顾客', async
     await expect(section).toHaveCount(0)
     await api(token, 'revoke_red_packet', { red_packet_id: packet.id, reason: '切回前撤回' })
     await pushRoute(page, `/customers/${a.id}`)
+    await showSpent(section)
     await expect(section).toContainText('切回前撤回')
     await releaseStale(page, 'list_customer_red_packets', gate, body => body.customer_id === a.id)
     await expectTexts(section, '已撤回', '切回前撤回')
@@ -163,6 +170,7 @@ for (const action of ['issue', 'revoke'] as const) {
     await expect(save).toBeEnabled()
     await save.click()
     await expect(dialog).not.toBeVisible()
+    if (action === 'revoke') await showSpent(section)
     await expect(section).toContainText(action === 'issue' ? '33.00' : '发错了')
   })
 }

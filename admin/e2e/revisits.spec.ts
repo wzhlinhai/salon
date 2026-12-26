@@ -11,6 +11,7 @@ const ids = {
 
 // 「帮约」「跳过」收在这条的 ··· 里。
 async function more(page: Page, name: string, action: string) {
+  await page.getByTestId('home-revisits').getByRole('listitem').filter({ hasText: name }).getByRole('button', { name: '查看话术' }).click()
   await page.getByRole('button', { name: `${name} 的回访操作` }).click()
   await page.getByRole('menuitem', { name: action }).click()
 }
@@ -40,12 +41,7 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
     return route.fulfill({ json: body })
   })
 
-  // 大屏的台面右边就列着；窄屏没有右栏，页头写着还有几位，点了到清单。
   await loginOwner(page, '/')
-  await expect(page.getByTestId('home-side').getByTestId('home-revisits').locator('[data-revisit]')).toHaveCount(3)
-  await expect(page.getByTestId('home-revisits-left')).toHaveCount(0)
-  await page.setViewportSize({ width: 820, height: 900 })
-  await page.getByTestId('home-revisits-left').filter({ hasText: '待回访 3 位' }).click()
   const card = page.getByTestId('home-revisits')
   await expect(card.locator('[data-revisit]')).toHaveCount(3)
   const first = card.locator(`[data-revisit="${ids.card}"]`)
@@ -53,6 +49,10 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
   await expect(card.locator(`[data-revisit="${ids.lapsed}"]`)).toContainText('75 天未到店')
   await expect(card.locator(`[data-revisit="${ids.stored}"]`)).toContainText('储值余额 ¥120')
 
+  // 话术点开才出，操作跟在话术下面。
+  await expect(first.getByRole('button', { name: '已回访' })).toHaveCount(0)
+  await first.getByRole('button', { name: '查看话术' }).click()
+  await expect(first.getByTestId('revisit-script')).toHaveText(items[0]!.script)
   await first.getByRole('button', { name: '复制话术' }).click()
   await expect(first.getByRole('button', { name: '已复制' })).toBeVisible()
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(items[0]!.script)
@@ -69,6 +69,7 @@ test('今日回访：复制话术，标已回访、跳过，都处理完写一�
 
   await more(page, '李先生', '跳过')
   const stored = card.locator(`[data-revisit="${ids.stored}"]`)
+  await stored.getByRole('button', { name: '查看话术' }).click()
   await stored.getByRole('button', { name: '已回访' }).click()
   await stored.getByRole('button', { name: '未接通' }).click()
   await expect(card.getByText('今日回访已全部处理')).toBeVisible()
@@ -89,7 +90,7 @@ test('别处已经处理过的回访：提示原因，照服务端收起来', as
     return route.fulfill({ status: 409, contentType: 'application/problem+json', json: { detail: '这条回访已经处理过' } })
   })
 
-  await loginOwner(page, '/?view=list')
+  await loginOwner(page, '/')
   const card = page.getByTestId('home-revisits')
   await more(page, '王女士', '跳过')
   await expect(page.getByText('这条回访已经处理过', { exact: true })).toBeVisible()
@@ -97,17 +98,8 @@ test('别处已经处理过的回访：提示原因，照服务端收起来', as
   await expect(card).toContainText('已处理 1')
 })
 
-test('今天没有分到回访时，今天里不出这一块', async ({ page }) => {
+test('今天没有分到回访时写暂无', async ({ page }) => {
   await serve(page, [])
   await loginOwner(page)
-  const listed = page.waitForResponse('**/api/ops/list_my_revisits')
-  await page.goto('/')
-  await listed
-  await expect(page.getByTestId('home-greeting')).toBeVisible()
-  await expect(page.getByTestId('home-revisits')).toHaveCount(0)
-  await page.setViewportSize({ width: 820, height: 900 })
-  await expect(page.getByTestId('home-revisits-left')).toHaveCount(0)
-  await page.goto('/?view=list')
-  await expect(page.getByTestId('home-greeting')).toBeVisible()
-  await expect(page.getByTestId('home-revisits')).toHaveCount(0)
+  await expect(page.getByTestId('home-revisits')).toContainText('暂无回访')
 })

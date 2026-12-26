@@ -14,11 +14,11 @@ const { busy: loading } = loadAction
 const days = computed(() => [...(attendance.value?.days ?? [])].reverse())
 
 function summaryText(summary: Schema['AttendanceSummary']) {
-  return `出勤 ${summary.attendance_days} 天 · 迟到 ${summary.late_count} 次/${summary.late_minutes} 分钟 · 早退 ${summary.early_count} 次/${summary.early_minutes} 分钟 · 缺卡 ${summary.missing_count} 次 · 已核准 ${summary.approved_count} 次`
+  return `出勤 ${summary.attendance_days} 天，迟到 ${summary.late_count} 次，${summary.late_minutes} 分钟，早退 ${summary.early_count} 次，${summary.early_minutes} 分钟，缺卡 ${summary.missing_count} 次，已核准 ${summary.approved_count} 次`
 }
 
 function punchText(punch: Schema['Punch']) {
-  return punch.source === 'self' ? '本人打卡' : `补卡 · ${punch.reason} · ${punch.created_by.name}`
+  return punch.source === 'self' ? '本人打卡' : `补卡，${punch.reason}，${punch.created_by.name}`
 }
 
 async function reload() {
@@ -107,34 +107,34 @@ const saveRevoke = () => submitDetailModal(
     <section v-if="attendance">
       <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <p data-testid="attendance-summary-line" class="text-sm">{{ summaryText(attendance.summary) }}</p>
-        <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-clock" @click="emit('add-punch', attendance.summary)">给该员工补卡</UButton>
+        <UButton size="sm" color="neutral" variant="ghost" @click="emit('add-punch', attendance.summary)">给该员工补卡</UButton>
       </div>
       <EmptyState v-if="!days.length && !loading" title="本月暂无考勤明细" />
-      <div v-else class="box overflow-hidden p-0">
-        <div v-for="day in days" :key="day.business_date" data-testid="attendance-day" :data-date="day.business_date" class="space-y-1 border-t border-default px-3 py-2 text-sm first:border-t-0">
+      <div v-else class="row-list">
+        <div v-for="day in days" :key="day.business_date" data-testid="attendance-day" :data-date="day.business_date" class="space-y-1 py-3 text-sm">
           <div class="flex flex-wrap items-center justify-between gap-2">
             <div class="flex flex-wrap items-center gap-2">
               <span class="font-medium tabular-nums">{{ day.business_date }}</span>
-              <span v-if="day.late" class="tag bg-tag-red">迟到 {{ day.late_minutes }} 分钟</span>
-              <span v-if="day.early" class="tag bg-tag-yellow">早退 {{ day.early_minutes }} 分钟</span>
-              <span v-if="day.missing" class="tag bg-tag-red">缺卡</span>
+              <span v-if="day.late" class="text-meta">迟到 {{ day.late_minutes }} 分钟</span>
+              <span v-if="day.early" class="text-meta">早退 {{ day.early_minutes }} 分钟</span>
+              <span v-if="day.missing" class="text-meta">缺卡</span>
             </div>
-            <UButton v-if="(day.late || day.early || day.missing) && !day.approval" size="sm" color="neutral" variant="ghost" icon="i-lucide-check" @click="askApprove(day)">核准</UButton>
-            <UButton v-if="day.approval" size="sm" color="neutral" variant="ghost" icon="i-lucide-undo-2" @click="askRevoke(day)">撤销核准</UButton>
+            <UButton v-if="(day.late || day.early || day.missing) && !day.approval" size="sm" color="neutral" variant="ghost" @click="askApprove(day)">核准</UButton>
+            <UButton v-if="day.approval" size="sm" color="neutral" variant="ghost" @click="askRevoke(day)">撤销核准</UButton>
           </div>
-          <p class="text-muted">班次：{{ day.shift ? `${day.shift.name} ${day.shift.start_time}–${day.shift.end_time}` : '无班次' }} · 上班：{{ formatAttendanceTime(day.clock_in) }} · 下班：{{ formatAttendanceTime(day.clock_out) }}</p>
+          <p class="text-muted">班次：{{ day.shift ? `${day.shift.name} ${day.shift.start_time}–${day.shift.end_time}` : '无班次' }}，上班：{{ formatAttendanceTime(day.clock_in) }}，下班：{{ formatAttendanceTime(day.clock_out) }}</p>
           <p v-if="day.approval" class="text-meta text-muted">
-            已核准 · {{ day.approval.reason }} · {{ day.approval.approved_by.name }} · {{ formatAttendanceDateTime(day.approval.approved_at) }}
+            已核准，{{ day.approval.reason }}，{{ day.approval.approved_by.name }}，{{ formatAttendanceDateTime(day.approval.approved_at) }}
           </p>
-          <div v-if="day.punches.length" class="space-y-0.5 border-s-2 border-default ps-3">
+          <div v-if="day.punches.length" class="border-s border-default ps-4">
             <div v-for="punch in day.punches" :key="punch.id" data-testid="attendance-punch" class="group/row flex min-h-8 items-center justify-between gap-2 text-meta">
               <span :class="punch.voided ? 'text-muted line-through' : ''">
-                {{ formatAttendanceTime(punch.at) }} · {{ punchText(punch) }}
+                {{ formatAttendanceTime(punch.at) }}，{{ punchText(punch) }}
                 <template v-if="punch.voided">
-                  · 已作废 · {{ punch.void_reason }} · {{ punch.voided_by?.name }}
+                  ，已作废，{{ punch.void_reason }}，{{ punch.voided_by?.name }}
                 </template>
               </span>
-              <UButton v-if="punch.source === 'manual' && !punch.voided" size="xs" color="error" variant="ghost" icon="i-lucide-ban" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askVoid(punch)">作废</UButton>
+              <UButton v-if="punch.source === 'manual' && !punch.voided" size="xs" color="error" variant="ghost" class="opacity-0 group-hover/row:opacity-100 focus-visible:opacity-100 any-pointer-coarse:opacity-100" @click="askVoid(punch)">作废</UButton>
             </div>
           </div>
         </div>
@@ -149,7 +149,7 @@ const saveRevoke = () => submitDetailModal(
     <FormModal
       v-model:open="approvalOpen"
       title="核准"
-      :description="approvalTarget ? `${approvalTarget.business_date} 的异常：${[approvalTarget.late ? `迟到 ${approvalTarget.late_minutes} 分钟` : '', approvalTarget.early ? `早退 ${approvalTarget.early_minutes} 分钟` : '', approvalTarget.missing ? '缺卡' : ''].filter(Boolean).join(' · ')}` : undefined"
+      :description="approvalTarget ? `${approvalTarget.business_date} 的异常：${[approvalTarget.late ? `迟到 ${approvalTarget.late_minutes} 分钟` : '', approvalTarget.early ? `早退 ${approvalTarget.early_minutes} 分钟` : '', approvalTarget.missing ? '缺卡' : ''].filter(Boolean).join('，')}` : undefined"
       submit-label="核准"
       :loading="approvalSaving"
       @submit="saveApproval"

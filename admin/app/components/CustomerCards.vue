@@ -25,6 +25,15 @@ async function cardLoad() {
   )
 }
 
+// 有效的储值类卡合计成一个大数字；多张时大数字下面逐张列。
+const active = computed(() => cardCards.value.filter(card => card.status === 'active'))
+const stored = computed(() => active.value.filter(card => card.kind !== 'count'))
+const counted = computed(() => active.value.filter(card => card.kind === 'count'))
+const refunded = computed(() => cardCards.value.filter(card => card.status !== 'active'))
+const cardSum = (card: CustomerCard) => ((cents(card.principal) + cents(card.bonus)) / 100).toFixed(2)
+const storedTotal = computed(() => (stored.value.reduce((sum, card) => sum + cents(card.principal) + cents(card.bonus), 0) / 100).toFixed(2))
+const expiryText = (card: CustomerCard) => card.expires_on ? `有效期至 ${card.expires_on}` : '长期有效'
+
 // 开卡、充值弹窗和收银结账时共用（CardSellModal）。
 const sell = useTemplateRef<{ begin: (customer: string, card: CustomerCard | null) => Promise<void> }>('sell')
 
@@ -271,7 +280,7 @@ const LEDGER_META: Record<LedgerKind, { title: string, testid: string, entryTest
 }
 const ledgerTitle = computed(() => {
   const name = cardCards.value.find(card => card.id === ledgerCard.value)?.card_type_name ?? '卡'
-  return `${name} · ${ledgerKind.value ? LEDGER_META[ledgerKind.value].title : '流水'}`
+  return `${name}，${ledgerKind.value ? LEDGER_META[ledgerKind.value].title : '流水'}`
 })
 const activeLedger = computed(() => {
   const kind = ledgerKind.value
@@ -296,7 +305,7 @@ const activeLedger = computed(() => {
   } else if (kind === 'counts') {
     rows = cardCounts.items.value.map(entry => ({
       id: entry.id,
-      head: `${ledgerKinds[entry.kind] || entry.kind} · ${entry.item.name}`,
+      head: `${ledgerKinds[entry.kind] || entry.kind}，${entry.item.name}`,
       at: ledgerWhen(entry.at),
       changes: changedLines([['购买', entry.paid_before, entry.paid_delta, entry.paid_after], ['赠送', entry.gift_before, entry.gift_delta, entry.gift_after]]),
       meta: ledgerMeta(entry, { reason: entry.reason })
@@ -320,7 +329,7 @@ const activeLedger = computed(() => {
   } else {
     rows = cardLedger.items.value.map(entry => ({
       id: entry.id,
-      head: `${ledgerKinds[entry.kind] || entry.kind}${entry.other_card_id ? `${entry.kind === 'transfer_in' ? ' · 从' : ' · 到'}${otherCardName(entry.other_card_id)}` : ''}`,
+      head: `${ledgerKinds[entry.kind] || entry.kind}${entry.other_card_id ? `${entry.kind === 'transfer_in' ? '，从' : '，到'}${otherCardName(entry.other_card_id)}` : ''}`,
       at: ledgerWhen(entry.at),
       changes: changedLines([['本金', entry.principal_before, entry.principal_delta, entry.principal_after], ['赠送金', entry.bonus_before, entry.bonus_delta, entry.bonus_after]]),
       meta: ledgerMeta(entry, { note: entry.sales_staff.length ? `业绩归属 ${entry.sales_staff.map(s => s.name).join('、')}` : '', reason: entry.reason })
@@ -346,7 +355,7 @@ function ledgerMeta(entry: { actor: { name: string }, business_date: string, at:
   if (entry.business_date !== storeCalendarDay(entry.at)) parts.push(`记在 ${entry.business_date}`)
   if (extra.note) parts.push(extra.note)
   if (extra.reason) parts.push(`原因：${extra.reason}`)
-  return parts.join(' · ')
+  return parts.join('，')
 }
 
 // 明细的时间：12月7日 13:37，不是今年的加上年份；不写秒。
@@ -371,83 +380,80 @@ async function refreshCards() {
   ])
 }
 
-// 卡的操作（DESIGN.md 行内操作）：充值常显，其余收进 ··· 菜单，分成改卡、看记录、退卡三组。
+// 卡的操作：充值常显，其余收进 ··· 菜单，依次是改卡、看记录、退卡。
 function canRecharge(card: CustomerCard) {
   return card.status === 'active' && card.kind !== 'count' && can('card.sell')
 }
 
 function cardMenu(card: CustomerCard) {
-  const active = card.status === 'active'
-  const change = [
-    ...(active && can('card.adjust') ? [{ label: '调整', icon: 'i-lucide-sliders-horizontal', onSelect: () => editAdjustment(card) }] : []),
-    ...(active && can('card.sell') && card.kind === 'stored_value' ? [{ label: '升级', icon: 'i-lucide-arrow-up-circle', onSelect: () => editBalance(card, 'upgrade') }] : []),
-    ...(active && can('card.adjust') && card.kind !== 'count' ? [{ label: '转余额', icon: 'i-lucide-arrow-right-left', onSelect: () => editBalance(card, 'transfer') }] : [])
+  const live = card.status === 'active'
+  return [
+    ...(live && can('card.adjust') ? [{ label: '调整', run: () => editAdjustment(card) }] : []),
+    ...(live && can('card.sell') && card.kind === 'stored_value' ? [{ label: '升级', run: () => editBalance(card, 'upgrade') }] : []),
+    ...(live && can('card.adjust') && card.kind !== 'count' ? [{ label: '转余额', run: () => editBalance(card, 'transfer') }] : []),
+    { label: '流水', run: () => showLedger('ledger', card.id) },
+    { label: '积分流水', run: () => showLedger('points', card.id) },
+    ...(card.items.length ? [{ label: '次数流水', run: () => showLedger('counts', card.id) }] : []),
+    { label: '升级记录', run: () => showLedger('upgrades', card.id) },
+    { label: '调整记录', run: () => showLedger('adjustments', card.id) },
+    ...(live && can('card.adjust') ? [{ label: '退卡', danger: true, run: () => editRefund(card) }] : [])
   ]
-  const records = [
-    { label: '流水', icon: 'i-lucide-receipt-text', onSelect: () => showLedger('ledger', card.id) },
-    { label: '积分流水', icon: 'i-lucide-star', onSelect: () => showLedger('points', card.id) },
-    ...(card.items.length ? [{ label: '次数流水', icon: 'i-lucide-list-ordered', onSelect: () => showLedger('counts', card.id) }] : []),
-    { label: '升级记录', icon: 'i-lucide-history', onSelect: () => showLedger('upgrades', card.id) },
-    { label: '调整记录', icon: 'i-lucide-file-clock', onSelect: () => showLedger('adjustments', card.id) }
-  ]
-  const refund = active && can('card.adjust') ? [{ label: '退卡', icon: 'i-lucide-undo-2', color: 'error' as const, onSelect: () => editRefund(card) }] : []
-  return [change, records, refund].filter(group => group.length)
 }
 
 onMounted(cardLoad)
+defineExpose({ open: () => cardEdit(null) })
 </script>
 
 <template>
-  <!-- 档案右栏的卡（layout.md）：每张有效的卡画成一张卡面，储值卡写余额、次卡写剩几次；退了的收成一行灰字。流水类明细从右侧滑出。 -->
+  <!-- 顾客档案右栏的卡：储值余额是大数字，次卡、赠送次数一项一行，退了的收成灰行。流水类明细从右侧滑出。 -->
   <section data-testid="customer-cards">
-    <div class="mb-2 flex min-h-7 items-center gap-2">
-      <h2 class="text-base font-semibold text-default">卡</h2>
-      <UButton v-if="can('card.sell')" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" class="ms-auto -me-2" @click="cardEdit(null)">开卡</UButton>
-    </div>
-    <ListSkeleton v-if="cardLoading && !cardCards.length" :rows="2" />
-    <EmptyState v-else-if="!cardCards.length" title="暂无卡" />
-    <div class="space-y-3">
-      <div
-        v-for="card in cardCards"
-        :key="card.id"
-        :data-card="card.id"
-        class="text-sm"
-        :class="card.status === 'active' ? 'card-face bg-elevated' : 'flex items-center gap-2 text-muted'"
-      >
-        <template v-if="card.status === 'active'">
-          <div class="flex items-start gap-2">
-            <p class="min-w-0 flex-1 truncate text-meta" :title="card.card_type_name">{{ card.card_type_name }}</p>
-            <UDropdownMenu :items="cardMenu(card)" :content="{ align: 'end' }">
-              <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="-me-2 -mt-1" :aria-label="`${card.card_type_name} 的操作`" />
-            </UDropdownMenu>
+    <div :data-card="stored.length === 1 ? stored[0]!.id : undefined">
+      <div class="flex min-h-7 items-center gap-2">
+        <h2 class="me-auto text-lead font-semibold">{{ stored.length ? '储值余额' : '卡项' }}</h2>
+        <template v-if="stored.length === 1">
+          <UButton v-if="canRecharge(stored[0]!)" size="sm" color="neutral" variant="ghost" @click="cardEdit(stored[0]!)">充值</UButton>
+          <MoreMenu :items="cardMenu(stored[0]!)" :aria-label="`${stored[0]!.card_type_name} 的操作`" />
+        </template>
+        <UButton v-else-if="!active.length && !cardLoading && can('card.sell')" size="sm" color="neutral" variant="ghost" @click="cardEdit(null)">开卡</UButton>
+      </div>
+      <ListSkeleton v-if="cardLoading && !cardCards.length" :rows="2" />
+      <EmptyState v-else-if="!cardCards.length" class="mt-3" title="暂无卡" />
+
+      <p v-if="stored.length" class="mt-1 text-name font-semibold tabular-nums">{{ yuanFixed(storedTotal) }}</p>
+      <div v-for="card in stored" :key="card.id" :data-card="stored.length > 1 ? card.id : undefined" :class="stored.length > 1 ? 'fact' : ''">
+        <div class="min-w-0 flex-1 text-sm text-muted tabular-nums">
+          <p v-if="stored.length > 1" class="truncate text-base text-default" :title="card.card_type_name">{{ card.card_type_name }}</p>
+          <p>本金 {{ yuanFixed(card.principal) }}，赠送金 {{ yuanFixed(card.bonus) }}</p>
+          <p>{{ [stored.length === 1 && card.card_type_name, `积分 ${card.points}`, expiryText(card)].filter(Boolean).join('，') }}</p>
+          <div v-if="card.items.length" class="mt-2">
+            <p v-for="item in card.items" :key="item.item_id" class="count" data-testid="remaining-counts"><span class="me-auto">{{ item.item_name }}</span>{{ ' ' }}<b>剩 {{ item.paid_remaining + item.gift_remaining }} 次</b>{{ ' ' }}<span class="text-meta">购买 {{ item.paid_remaining }}，赠送 {{ item.gift_remaining }}</span></p>
+            <p class="text-meta">次数售价 {{ yuanFixed(card.counts_price) }}</p>
           </div>
-          <template v-if="card.kind !== 'count'">
-            <p class="mt-3 text-meta text-toned">余额</p>
-            <p class="figure tabular-nums">{{ yuan((cents(card.principal) + cents(card.bonus)) / 100) }}</p>
-            <p class="text-meta text-toned tabular-nums">本金 {{ yuanFixed(card.principal) }} · 赠送金 {{ yuanFixed(card.bonus) }} · 积分 {{ card.points }}</p>
-          </template>
-          <p v-else-if="hasInvalidCountBalance(card)" class="mt-3 text-meta text-error">
-            次卡余额异常：本金 {{ yuanFixed(card.principal) }} · 赠送金 {{ yuanFixed(card.bonus) }}。
+        </div>
+        <template v-if="stored.length > 1">
+          <span class="text-base font-medium tabular-nums">{{ yuanFixed(cardSum(card)) }}</span>
+          <UButton v-if="canRecharge(card)" size="sm" color="neutral" variant="ghost" @click="cardEdit(card)">充值</UButton>
+          <MoreMenu :items="cardMenu(card)" :aria-label="`${card.card_type_name} 的操作`" />
+        </template>
+      </div>
+    </div>
+
+    <div class="facts" :class="counted.length || refunded.length ? 'mt-3' : ''">
+      <div v-for="card in counted" :key="card.id" :data-card="card.id" class="fact">
+        <div class="min-w-0 flex-1 text-sm">
+          <p class="text-muted">{{ [card.card_type_name, expiryText(card)].join('，') }}</p>
+          <p v-if="hasInvalidCountBalance(card)" class="text-meta text-error">
+            次卡余额异常：本金 {{ yuanFixed(card.principal) }}，赠送金 {{ yuanFixed(card.bonus) }}。
             {{ can('card.adjust') ? '请在「调整」中核对并更正。' : '请联系有调卡权限的同事核对。' }}
           </p>
-          <div v-if="card.items.length" class="mt-3 space-y-0.5">
-            <p v-for="item in card.items" :key="item.item_id" data-testid="remaining-counts" class="tabular-nums">
-              {{ item.item_name }} 剩 <span class="figure">{{ item.paid_remaining + item.gift_remaining }}</span> 次<span class="text-meta text-toned"> · 购买 {{ item.paid_remaining }} · 赠送 {{ item.gift_remaining }}</span>
-            </p>
-            <p class="text-meta text-toned">次数售价 {{ yuanFixed(card.counts_price) }}</p>
-          </div>
-          <div class="mt-2 flex items-center gap-2">
-            <span class="text-meta text-toned">有效期 {{ card.expires_on || '不限' }}</span>
-            <UButton v-if="canRecharge(card)" size="sm" color="neutral" variant="ghost" icon="i-lucide-credit-card" class="ms-auto" @click="cardEdit(card)">充值</UButton>
-          </div>
-        </template>
-        <template v-else>
-          <span class="tag bg-tag-gray">已退</span>
-          <span class="min-w-0 flex-1 truncate" :title="card.card_type_name">{{ card.card_type_name }}</span>
-          <UDropdownMenu :items="cardMenu(card)" :content="{ align: 'end' }">
-            <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-ellipsis" class="-me-2" :aria-label="`${card.card_type_name} 的操作`" />
-          </UDropdownMenu>
-        </template>
+          <p v-for="item in card.items" :key="item.item_id" class="count" data-testid="remaining-counts"><span class="me-auto text-base text-default">{{ item.item_name }}</span>{{ ' ' }}<b>剩 {{ item.paid_remaining + item.gift_remaining }} 次</b>{{ ' ' }}<span class="text-meta">购买 {{ item.paid_remaining }}，赠送 {{ item.gift_remaining }}</span></p>
+          <p v-if="card.items.length" class="text-meta text-muted tabular-nums">次数售价 {{ yuanFixed(card.counts_price) }}</p>
+        </div>
+        <MoreMenu :items="cardMenu(card)" :aria-label="`${card.card_type_name} 的操作`" />
+      </div>
+      <div v-for="card in refunded" :key="card.id" :data-card="card.id" class="fact text-muted">
+        <span class="min-w-0 flex-1 truncate" :title="card.card_type_name">{{ card.card_type_name }}，已退</span>
+        <MoreMenu :items="cardMenu(card)" :aria-label="`${card.card_type_name} 的操作`" />
       </div>
     </div>
   </section>
@@ -467,7 +473,7 @@ onMounted(cardLoad)
             <p class="ledger-meta">{{ entry.meta }}</p>
           </div>
           <EmptyState v-if="!activeLedger.list.loading.value && !activeLedger.rows.length" :title="activeLedger.empty" />
-          <UButton v-if="activeLedger.list.hasMore.value" :loading="activeLedger.list.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" @click="activeLedger.list.loadMore">加载更多</UButton>
+          <UButton v-if="activeLedger.list.hasMore.value" :loading="activeLedger.list.loading.value" size="sm" color="neutral" variant="ghost" @click="activeLedger.list.loadMore">加载更多</UButton>
         </div>
       </div>
     </template>
@@ -489,7 +495,7 @@ onMounted(cardLoad)
       <div class="space-y-2 text-sm tabular-nums">
         <p class="flex justify-between gap-4"><span class="text-muted">剩余本金</span>{{ ' ' }}<span>{{ refundQuote.principal }}</span></p>
         <p class="flex justify-between gap-4"><span class="text-muted">作废的赠送金</span>{{ ' ' }}<span>{{ refundQuote.bonus }}</span></p>
-        <p v-for="item in refundQuote.items" :key="item.item.id" class="flex justify-between gap-4"><span class="text-muted">{{ item.item.name }} · 购买次数 {{ item.paid_remaining }} × 单次金额 {{ item.unit_price }}</span>{{ ' ' }}<span>{{ item.amount }}</span></p>
+        <p v-for="item in refundQuote.items" :key="item.item.id" class="flex justify-between gap-4"><span class="text-muted">{{ item.item.name }}，购买次数 {{ item.paid_remaining }} × 单次金额 {{ item.unit_price }}</span>{{ ' ' }}<span>{{ item.amount }}</span></p>
         <p v-if="refundQuote.bonus_policy === 'deduct_used'" class="flex justify-between gap-4"><span class="text-muted">扣回赠送金</span>{{ ' ' }}<span>{{ refundQuote.bonus_deducted }}</span></p>
         <p class="flex justify-between gap-4"><span class="text-muted">手续费 {{ refundQuote.fee_percent }}%</span>{{ ' ' }}<span>{{ refundQuote.fee }}</span></p>
         <p data-testid="refund-amount" class="flex justify-between gap-4 border-t border-default pt-3 text-sm font-semibold text-highlighted"><span>退款金额</span>{{ ' ' }}<span>{{ refundQuote.amount }}</span></p>
@@ -511,7 +517,7 @@ onMounted(cardLoad)
     <template v-if="balanceMode === 'upgrade'">
       <UFormField label="目标卡类型" help="补差价（可为零），有效期不变。"><USelect v-model="balanceTo" :items="balanceTypes.map(t => ({ label: t.name, value: t.id }))" class="w-full" /></UFormField>
     </template>
-    <UFormField v-else label="目标卡"><USelect v-model="balanceTo" :items="transferTargets.map(c => ({ label: `${c.card_type_name} · ${c.id}`, value: c.id }))" class="w-full" /></UFormField>
+    <UFormField v-else label="目标卡"><USelect v-model="balanceTo" :items="transferTargets.map(c => ({ label: `${c.card_type_name}，${c.id}`, value: c.id }))" class="w-full" /></UFormField>
     <div class="grid grid-cols-2 gap-4">
       <UFormField label="本金"><UInput v-model="balancePrincipal" inputmode="decimal" class="w-full" /></UFormField>
       <UFormField label="赠送金"><UInput v-model="balanceBonus" inputmode="decimal" class="w-full" /></UFormField>
@@ -550,6 +556,19 @@ onMounted(cardLoad)
 </template>
 
 <style scoped>
+.count {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  column-gap: 8px;
+  color: var(--ui-text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.count > b {
+  font-weight: 500;
+  font-size: var(--text-base);
+  color: var(--ui-text);
+}
 /* 卡明细（侧滑）：一条一块，块之间一道细线。上行事由和时间，中间变动两列（名目灰、算式等宽），下行灰字经手和原因。 */
 .ledger {
   display: flex;

@@ -1,8 +1,7 @@
 <script setup lang="ts">
-import type { TableColumn } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '团购对账', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '团购对账' })
 
 type GroupbuyMonth = components['schemas']['GroupbuyMonth']
 type Platform = components['schemas']['GroupbuyMonthInput']['platform']
@@ -40,12 +39,14 @@ watch([platform, month], () => {
   if (/^\d{4}-\d{2}$/.test(month.value)) void load()
 })
 
-const historyColumns: TableColumn<GroupbuyMonth['history'][number]>[] = [
-  { id: 'created_at', header: '时间' },
-  { id: 'amount', header: '金额' },
-  { id: 'entered_by_name', accessorKey: 'entered_by_name', header: '录入人' },
-  { id: 'note', header: '备注' }
-]
+// 核销的券按去向分三段，长条和下面三行同色。
+const parts = computed(() => data.value
+  ? [
+      { key: 'linked-paid', label: '已关联已结账', color: 'var(--color-chart-1)', count: data.value.linked_paid.count, amount: data.value.linked_paid.purchase_total },
+      { key: 'linked-open', label: '已关联挂单', color: 'var(--color-chart-2)', count: data.value.linked_open.count, amount: data.value.linked_open.purchase_total },
+      { key: 'unlinked', label: '未关联', color: 'var(--color-chart-4)', count: data.value.unlinked.count, amount: data.value.unlinked.purchase_total }
+    ]
+  : [])
 const empty = computed(() => !!data.value && !data.value.redeemed_count && !data.value.history.length)
 
 const settlementForm = useModalForm()
@@ -75,7 +76,7 @@ async function saveSettlement() {
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-8">
     <PageActions>
       <MonthPicker v-model="month" label="结算月" />
       <PrimaryAction>
@@ -87,53 +88,44 @@ async function saveSettlement() {
     <LoadError v-if="loadError" :title="`${monthLabel(month)}的对账加载失败`" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="loading && !data" :rows="4" />
     <EmptyState v-else-if="empty" :title="`本月${platformTabs.find(p => p.key === platform)?.label}无核销券`" hint="且未录入结算" />
-    <template v-else-if="data">
-      <!-- 左边灰字属性名，右边值，一行 34px。 -->
-      <dl class="props tabular-nums" :class="loading ? 'opacity-60' : ''">
-        <dt>已核销券</dt>
-        <dd><span data-testid="redeemed-count">{{ data.redeemed_count }}</span> 张</dd>
-        <dt>平台购买价合计</dt>
-        <dd data-testid="purchase-total">{{ yuan(data.purchase_total) }}</dd>
-        <dt>当前结算额</dt>
-        <dd data-testid="settlement-amount" :class="data.settlement ? '' : 'text-muted'">{{ data.settlement ? yuan(data.settlement.amount) : '未录入' }}</dd>
-        <dt>差额</dt>
-        <dd data-testid="difference" :class="data.difference && Number(data.difference) !== 0 ? 'text-ink-orange' : data.difference ? '' : 'text-dimmed'">{{ data.difference ? yuan(data.difference) : '—' }}</dd>
-      </dl>
-
+    <!-- 左边是本店核销的，右边是平台结给本店的。 -->
+    <div v-else-if="data" class="home-two items-start tabular-nums" :class="loading && 'opacity-60'">
       <section>
-        <h2 class="sec">核销的券</h2>
-        <dl class="props tabular-nums">
-          <dt>已关联已结账</dt>
-          <dd data-testid="linked-paid">{{ data.linked_paid.count }} 张 · 购买价 {{ yuan(data.linked_paid.purchase_total) }}</dd>
-          <dt>已关联挂单</dt>
-          <dd data-testid="linked-open">{{ data.linked_open.count }} 张 · 购买价 {{ yuan(data.linked_open.purchase_total) }}</dd>
-          <dt>未关联</dt>
-          <dd>
-            <span data-testid="unlinked">{{ data.unlinked.count }} 张 · 购买价 {{ yuan(data.unlinked.purchase_total) }}</span>
-            <!-- empty-state-exempt: 数字后面的半句说明 -->
-            <span class="ms-3 text-muted" data-testid="unlinked-no-deal">其中无团购商品信息 {{ data.unlinked_no_deal }} 张</span>
-          </dd>
-        </dl>
-      </section>
-
-      <section>
-        <h2 class="sec">结算录入历史</h2>
-        <EmptyState v-if="!data.history.length" title="未录入结算" />
-        <div v-else class="overflow-x-auto">
-          <UTable :data="data.history" :columns="historyColumns" data-testid="settlement-history">
-            <template #created_at-cell="{ row }">
-              <span class="text-muted tabular-nums">{{ storeDateTimeCell(row.original.created_at) }}</span>
-            </template>
-            <template #amount-cell="{ row }">
-              <span class="font-medium tabular-nums">{{ yuanFixed(row.original.amount) }}</span>
-            </template>
-            <template #note-cell="{ row }">
-              <span class="text-muted">{{ row.original.note }}</span>
-            </template>
-          </UTable>
+        <h2 class="text-lead font-semibold">核销购买价</h2>
+        <p class="text-amount font-semibold tracking-tight" data-testid="purchase-total">{{ yuan(data.purchase_total) }}</p>
+        <p class="mt-1 text-muted">已核销 <span data-testid="redeemed-count">{{ data.redeemed_count }}</span> 张</p>
+        <div v-if="data.redeemed_count" class="mt-6 flex h-14 gap-0.75" aria-hidden="true">
+          <i v-for="part in parts.filter(p => p.count)" :key="part.key" class="min-w-1 rounded-tick" :style="{ flex: `${part.count} 1 0`, background: part.color }" />
         </div>
+        <dl class="mt-4">
+          <div v-for="part in parts" :key="part.key" class="flex min-h-12 items-center gap-2 border-b border-line text-base">
+            <i class="size-2 rounded-tick" :style="{ background: part.color }" aria-hidden="true" />
+            <dt>{{ part.label }}</dt>
+            <dd class="ms-auto text-right"><span :data-testid="part.key"><b class="font-medium">{{ part.count }} 张</b><span class="ms-3 text-meta text-dimmed">购买价 {{ yuan(part.amount) }}</span></span></dd>
+          </div>
+        </dl>
+        <!-- empty-state-exempt: 未关联那一行的补充 -->
+        <p v-if="data.unlinked_no_deal" class="mt-3 text-meta text-muted" data-testid="unlinked-no-deal">未关联的券中，无团购商品信息 {{ data.unlinked_no_deal }} 张</p>
+        <span v-else class="sr-only" data-testid="unlinked-no-deal">无团购商品信息 0 张</span>
       </section>
-    </template>
+
+      <section>
+        <h2 class="text-lead font-semibold">平台结算</h2>
+        <dl class="mt-2 grid grid-cols-2 gap-x-6">
+          <div><dt class="text-meta text-muted">当前结算额</dt><dd class="text-item font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount">{{ data.settlement ? yuan(data.settlement.amount) : '未录入' }}</dd></div>
+          <div><dt class="text-meta text-muted">与购买价差额</dt><dd class="text-item font-semibold" :class="!Number(data.difference) && 'text-dimmed'" data-testid="difference">{{ data.difference ? yuan(data.difference) : '—' }}</dd></div>
+        </dl>
+        <template v-if="data.history.length">
+          <h3 class="mt-9 text-base font-semibold">录入记录</h3>
+          <ul class="mt-1" data-testid="settlement-history">
+            <li v-for="(entry, i) in data.history" :key="i" class="flex items-start justify-between gap-4 border-b border-line py-3">
+              <span class="min-w-0"><span class="block text-base">{{ entry.entered_by_name }}</span><span class="block text-meta text-dimmed wrap-anywhere">{{ storeDateTimeCell(entry.created_at) }}{{ entry.note ? `，${entry.note}` : '' }}</span></span>
+              <span class="text-base font-medium">{{ yuanFixed(entry.amount) }}</span>
+            </li>
+          </ul>
+        </template>
+      </section>
+    </div>
 
     <FormModal v-model:open="settlementOpen" title="录入团购平台结算额" submit-label="保存" :loading="settlementSaving" @submit="saveSettlement">
       <UFormField label="结算额"><UInput v-model="settlementAmount" inputmode="decimal" aria-label="结算额" class="w-full" /></UFormField>

@@ -20,6 +20,10 @@ describe('输入框两种场合', () => {
     expect(why('components/A.vue', '<UInput v-model="x" :variant="kind" />')).toContain(FIELD)
   })
 
+  it('列表行里直接改名的输入框没有底、贴左，可以用 none', () => {
+    expect(why('pages/options.vue', '<UInput v-model="o.name" variant="none" :ui="{ base: `px-0 ${x}` }" />')).toEqual([])
+  })
+
   it('写明理由的组合控件可以豁免（外面那层才是输入框）', () => {
     expect(why('components/AiPanel.vue', '<!-- one-input-exempt: 指令框外面那张纸就是输入框 -->\n<div>\n  <UTextarea v-model="t" variant="none" />')).toEqual([])
     expect(why('components/AiPanel.vue', '<!-- one-input-exempt: -->\n<UTextarea v-model="t" variant="none" />')).toContain(FIELD)
@@ -81,7 +85,7 @@ describe('全站一种空状态', () => {
 
 describe('原有档位', () => {
   it('档外字号照旧拦', () => {
-    expect(why('components/A.vue', '<p class="text-lg">x</p>')).toContain('字号不在档位里（xs meta sm base figure lead title amount）')
+    expect(why('components/A.vue', '<p class="text-lg">x</p>')).toContain('字号不在档位里（xs meta sm base lead figure title section item name amount）')
   })
 })
 

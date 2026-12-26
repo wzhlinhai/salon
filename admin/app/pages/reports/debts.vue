@@ -4,7 +4,7 @@
 // 按来源（单上挂账、历史欠款）的合计表收在最下面。撤单作废的挂账不计。逐笔列表要 customer.view，没有就只看合计。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '欠款对账', width: 'table' })
+definePageMeta({ permission: 'report.view', title: '欠款对账' })
 
 type Summary = components['schemas']['Summary']
 type Debt = components['schemas']['OutstandingDebt']
@@ -17,9 +17,6 @@ const debts = ref<Debt[] | null>(null)
 const { businessDate: today, load: loadToday } = useStoreToday()
 const failed = ref(false)
 const guard = useRequestGuard()
-
-// 欠了这么多天以上，未还的数字写红。
-const OLD_DAYS = 30
 
 async function load() {
   const current = guard.next()
@@ -59,13 +56,13 @@ const brief = computed(() => {
     say('暂无欠款记录。')
     return parts
   }
-  say(`累计欠款 ${yuan(s.amount)}，已还 ${yuan(s.repaid)}，`)
   if (!Number(s.outstanding)) {
-    say('已全部结清。')
+    say(`累计欠款 ${yuan(s.amount)}，已全部结清。`)
     return parts
   }
   say('剩余欠款 ')
-  bold(yuan(s.outstanding), 'down', 'outstanding')
+  bold(yuan(s.outstanding), undefined, 'outstanding')
+  say(`，累计欠款 ${yuan(s.amount)}，已还 ${yuan(s.repaid)}`)
   say(debts.value ? `，涉及 ${customers.value} 位顾客。` : '。')
   const first = oldest.value
   if (first && daysOwed(first) > 0) {
@@ -85,7 +82,7 @@ const repaidShare = computed(() => {
 
 function rowMeta(d: Debt) {
   if (d.kind === 'historical') return d.note ? `历史欠款（${d.note}）` : '历史欠款'
-  return [`${monthDay(d.business_date)} 结账挂账`, d.item_names.join('、'), `${d.recorded_by.name}经手`].filter(Boolean).join(' · ')
+  return [`${monthDay(d.business_date)} 结账挂账`, d.item_names.join('、'), `${d.recorded_by.name}经手`].filter(Boolean).join('，')
 }
 
 function ageText(d: Debt) {
@@ -103,7 +100,7 @@ const rows = computed(() => summary.value
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-12">
     <LoadError v-if="failed && !summary" title="欠款加载失败" @retry="load" />
     <ListSkeleton v-else-if="!summary" />
 
@@ -111,48 +108,48 @@ const rows = computed(() => summary.value
       <ReportBrief :parts="brief" />
 
       <div v-if="Number(summary.amount)" data-testid="debt-bar">
-        <div class="flex h-2 gap-1 overflow-hidden rounded-full" role="img" :aria-label="`已还 ${yuan(summary.repaid)}，未还 ${yuan(summary.outstanding)}`">
-          <div v-if="Number(summary.repaid)" class="bg-chart-4" :style="{ flexGrow: repaidShare, flexBasis: 0 }" />
-          <div v-if="Number(summary.outstanding)" class="bg-chart-5" :style="{ flexGrow: 1 - repaidShare, flexBasis: 0 }" />
+        <div class="flex h-2.5 gap-0.75 *:rounded-tick" role="img" :aria-label="`已还 ${yuan(summary.repaid)}，未还 ${yuan(summary.outstanding)}`">
+          <div v-if="Number(summary.repaid)" class="bg-ink" :style="{ flexGrow: repaidShare, flexBasis: 0 }" />
+          <div v-if="Number(summary.outstanding)" class="bg-bar" :style="{ flexGrow: 1 - repaidShare, flexBasis: 0 }" />
         </div>
         <div class="mt-2 flex gap-4 text-meta text-muted">
-          <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-chart-4" />已还 {{ yuan(summary.repaid) }}</span>
-          <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-chart-5" />未还 {{ yuan(summary.outstanding) }}</span>
+          <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-ink" />已还 {{ yuan(summary.repaid) }}</span>
+          <span class="flex items-center gap-1"><span class="size-2 rounded-full bg-bar" />未还 {{ yuan(summary.outstanding) }}</span>
         </div>
       </div>
 
       <section v-if="debts && Number(summary.amount)" data-testid="debt-list">
         <h2 class="sec">未还款</h2>
         <EmptyState v-if="!debts.length" title="暂无未结欠款" />
-        <div v-else class="row-list">
+        <div v-else class="row-list [--row-inset:12px]">
           <NuxtLink
             v-for="d in debts"
             :key="d.id"
             :to="`/customers/${d.customer.id}`"
             data-testid="debt-row"
             :data-kind="d.kind"
-            class="-mx-3 flex items-center gap-3 rounded-card px-3 py-3 hover:bg-hover"
+            class="-mx-3 flex items-center gap-3 px-3 py-3 hover:bg-row-hover"
           >
             <div class="min-w-0 flex-1">
-              <p class="font-medium">{{ d.customer.name || UNNAMED_CUSTOMER }}</p>
+              <p class="text-base font-medium">{{ d.customer.name || UNNAMED_CUSTOMER }}</p>
               <p class="truncate text-meta text-muted">{{ rowMeta(d) }}</p>
             </div>
             <div class="shrink-0 text-right">
-              <p class="tabular-nums font-medium" :class="{ 'text-ink-red': d.kind === 'order' && daysOwed(d) > OLD_DAYS }" data-col="outstanding">{{ yuan(d.outstanding) }}</p>
-              <p class="text-meta text-muted">{{ [ageText(d), Number(d.repaid) ? `已还 ${yuan(d.repaid)}` : ''].filter(Boolean).join(' · ') }}</p>
+              <p class="text-base font-medium tabular-nums" data-col="outstanding">{{ yuan(d.outstanding) }}</p>
+              <p class="text-meta text-muted">{{ [ageText(d), Number(d.repaid) ? `已还 ${yuan(d.repaid)}` : ''].filter(Boolean).join('，') }}</p>
             </div>
           </NuxtLink>
         </div>
       </section>
 
-      <details v-if="Number(summary.amount)" class="group border-t border-default pt-3" data-testid="debt-details">
-        <summary class="flex cursor-pointer list-none items-center gap-1 text-sm text-muted [&::-webkit-details-marker]:hidden">
-          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
+      <details v-if="Number(summary.amount)" class="group" data-testid="debt-details">
+        <summary class="unfold">
           <span>按来源合计：结账挂账 {{ yuan(summary.order.amount) }} / 已还 {{ yuan(summary.order.repaid) }}；历史欠款 {{ yuan(summary.historical.amount) }} / 已还 {{ yuan(summary.historical.repaid) }}</span>
+          <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 group-open:rotate-180" aria-hidden="true" />
         </summary>
-        <div class="mt-3 overflow-x-auto">
-          <table class="w-full text-sm tabular-nums" data-testid="debt-table">
-            <thead class="border-b border-default text-sm text-muted">
+        <div class="-mx-2 mt-3 overflow-x-auto">
+          <table class="data-table tabular-nums" data-testid="debt-table">
+            <thead>
               <tr>
                 <th scope="col" class="px-3 py-2 text-left font-normal">来源</th>
                 <th scope="col" class="px-3 text-right font-normal">欠款</th>
@@ -161,7 +158,7 @@ const rows = computed(() => summary.value
               </tr>
             </thead>
             <tbody>
-              <tr v-for="row in rows" :key="row.key" class="border-t border-default" :data-kind="row.key">
+              <tr v-for="row in rows" :key="row.key" :data-kind="row.key">
                 <th scope="row" class="px-3 py-2 text-left font-normal">{{ row.label }}</th>
                 <td class="px-3 text-right" :class="dimZero(row.totals.amount)" data-col="amount">{{ yuanCell(row.totals.amount) }}</td>
                 <td class="px-3 text-right" :class="dimZero(row.totals.repaid)" data-col="repaid">{{ yuanCell(row.totals.repaid) }}</td>

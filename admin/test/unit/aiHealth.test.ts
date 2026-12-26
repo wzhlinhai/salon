@@ -207,7 +207,7 @@ describe('formatting helpers', () => {
       timeout: 5,
       custom_err: 2,
       internal: 1
-    }, 3)).toBe('超时 5 · custom_err 2 · 参数校验 2')
+    }, 3)).toBe('超时 5，custom_err 2，参数校验 2')
   })
 
   it('slotFillMixParts merges conflict+error and omits zero segments', () => {

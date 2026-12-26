@@ -1,10 +1,10 @@
 <script setup lang="ts">
 import { colorDay, type DayBlock } from '~/utils/colorDay'
+import { floorWall, onWall } from '~/utils/floorWall'
 import type { components } from '~/utils/api'
 
-// 今天：打开就是整店的台面（一位发型师一行，时间往右走），右边是单子：没点人时是接下来和待处理，点一位客人就地收款。
-// 另一种看法是清单：接下来两小时、待处理、该回访的、在岗的人；手机和只看自己的员工默认看清单。
-// 管店、收银、派轮牌的人看全店；其余员工看自己的，加上今天的业绩提成。有打卡权限的没打卡时最上面提醒一句。
+// 今天：照片墙说每位员工此刻在做什么，点开就地看顾客、点进去收款；往下是今天实收和待处理、稍后到店和回访、本月经营。
+// 管店、收银、派轮牌的人看全店；其余员工看自己的，钱的部分换成本人今天的业绩提成。有打卡权限的没打卡时最上面提醒一句。
 definePageMeta({ title: '今天', canvas: true })
 
 const route = useRoute()
@@ -22,37 +22,12 @@ const attendanceGuard = useRequestGuard()
 const { clockIn: todayClockIn, known: punchKnown, punching, punch, remember: rememberClockIn } = usePunch()
 // 考勤没读出来时也要露出打卡按钮：读完（成功或失败）才决定。
 const attendanceTried = ref(false)
-// 色块、「接下来」和「在岗」看同一份今天。
+// 照片墙、「稍后到店」看同一份今天。
 const onlyStaff = () => wholeStore.value ? undefined : me.value?.staff.id
 const day = useStoreDay(() => businessDate.value, onlyStaff)
 const totals = computed(() => day.totals.value)
-// 有轮牌操作权限但还没启用队列或今天还没人到岗时，右栏给一句安静的引导，避免 1280 宽屏右侧完全留空。
-const rotationGuard = useRequestGuard()
-const rotationState = ref<'unknown' | 'active' | 'empty' | 'none'>('unknown')
-
-async function loadRotationHint() {
-  if (!can('queue.operate')) {
-    rotationState.value = 'unknown'
-    return
-  }
-  const current = rotationGuard.next()
-  const queues = await api.POST('/api/ops/list_rotation_queues', { body: {} })
-  if (!current() || !queues.data) return
-  const queue = queues.data.entries.find(row => row.active)
-  if (!queue) {
-    rotationState.value = 'none'
-    return
-  }
-  const { data } = await api.POST('/api/ops/get_rotation', { body: { queue_id: queue.id } })
-  if (!current() || !data) return
-  rotationState.value = data.entries.some(turn => turn.status !== 'off') ? 'active' : 'empty'
-}
-
 // 标题写营业日：过了零点还没收工，仍算前一天。
-const dayTitle = computed(() => {
-  const day = businessDate.value || storeCalendarDay()
-  return `${shortDate(day)} ${weekdayOf(day)}`
-})
+const titleDay = computed(() => businessDate.value || storeCalendarDay())
 
 async function loadAttendance() {
   if (!can('attendance.clock') || !businessDate.value) return
@@ -71,20 +46,8 @@ async function loadAttendance() {
   rememberClockIn(day?.clock_in ?? null)
 }
 
-// —— 两种看法 ——
-const small = useMediaQuery('(width < 48rem)')
-// 够宽才在台面右边停一张单子，窄屏单子铺满。
-const wide = useMediaQuery('(width >= 64rem)')
-const docked = computed(() => view.value === 'blocks' && wide.value)
-const canDraw = computed(() => can('booking.manage'))
-const view = computed<'blocks' | 'list'>(() => {
-  if (!canDraw.value) return 'list'
-  if (route.query.view === 'list' || route.query.view === 'blocks') return route.query.view
-  return wholeStore.value && !small.value ? 'blocks' : 'list'
-})
-const views = [{ key: 'blocks', label: '色块', icon: 'i-lucide-chart-no-axes-gantt' }, { key: 'list', label: '清单', icon: 'i-lucide-list' }] as const
-
-// —— 色块 ——
+// —— 店里现在 ——
+const mine = computed(() => onlyStaff())
 const orders = useDayOrders(() => businessDate.value, onlyStaff)
 const floor = useStaffFloor()
 const { kinds: itemKinds } = useItemKinds()
@@ -96,8 +59,7 @@ function minutesOf(value: string | undefined, fallback: number) {
 
 const blocks = computed(() => {
   const hours = setting('business_hours') as components['schemas']['TimeRange'] | undefined
-  const mine = onlyStaff()
-  const people = (floor.floor.value?.staff ?? []).filter(row => row.position_id).map(row => row.staff)
+  const people = onWall(floor.floor.value).map(row => row.staff)
   return colorDay({
     day: businessDate.value,
     now: day.now.value,
@@ -107,57 +69,76 @@ const blocks = computed(() => {
     settled: orders.settled.value,
     durations: orders.durations.value,
     kinds: itemKinds.value,
-    staff: mine && me.value ? [{ id: mine, name: me.value.staff.name }] : [...people, ...orders.staff.list.value.filter(person => orders.settled.value.some(order => order.items.some(item => item.positions.some(position => position.staff_id === person.id))) && !people.some(row => row.id === person.id))],
+    staff: mine.value && me.value ? [{ id: mine.value, name: me.value.staff.name }] : [...people, ...orders.staff.list.value.filter(person => orders.settled.value.some(order => order.items.some(item => item.positions.some(position => position.staff_id === person.id))) && !people.some(row => row.id === person.id))],
     hours: { open: minutesOf(hours?.open, 600), close: minutesOf(hours?.close, 1320) },
     customerName: orders.customerName,
     unnamed: UNNAMED_CUSTOMER
   })
 })
 
-// 单、预约、在岗一起重读：钟每走一分钟、AI 改了东西、收了款都来一次。
-// 读完过一次才说「今天还没有」，免得刚打开闪一下。
-const drawn = ref(false)
-const nothingYet = computed(() => drawn.value && blocks.value.columns.every(column => !column.blocks.length))
-// 首页只给选了岗位的员工画列。名单没读到（断网、没有看轮牌的权限）时不下这个结论。
-const noStylist = computed(() => !!floor.floor.value && !blocks.value.columns.length)
+const all = computed(() => blocks.value.columns.flatMap(column => column.blocks))
+const staffName = (id: string) => blocks.value.columns.find(column => column.staff.id === id)?.staff.name ?? orders.staff.name(id)
 
+const people = computed(() => {
+  const wall = floorWall({ floor: floor.floor.value, day: blocks.value, now: day.now.value, me: mine.value, customerName: orders.customerName })
+  return mine.value ? wall.filter(person => person.id === mine.value || floor.floor.value) : wall
+})
+// 人多的店先放两排，其余展开。
+const WALL = 16
+const everyone = ref(false)
+const shownPeople = computed(() => everyone.value ? people.value : people.value.slice(0, WALL))
+
+// 手上这单会撞上后面的预约：写在这位员工的照片上，和收银同一句。
+const clashes = computed(() => {
+  const out: Record<string, string> = {}
+  for (const walk of day.walkIns.value) {
+    const text = lateText(walk.conflicts.map(c => ({
+      startsAt: c.starts_at,
+      until: walk.ends_at,
+      who: c.kind === 'block' ? '占位' : day.entries.value.find(entry => entry.id === c.appointment_id)?.customer?.name || '顾客'
+    })))
+    if (text) out[walk.staff.id] = text
+  }
+  return out
+})
+
+// 轮牌还没开，或今天没人到岗：墙下面一句话加去轮牌的按钮。
+const rotationHint = computed(() => {
+  const queues = floor.floor.value?.queues
+  if (!can('queue.operate') || !queues) return ''
+  if (!queues.length) return '轮牌未开启'
+  return queues.some(queue => queue.entries.some(turn => turn.status !== 'off')) ? '' : '今日暂无到岗员工'
+})
+const noStylist = computed(() => !!floor.floor.value && !people.value.length)
+
+const figures = useShopFigures(() => businessDate.value)
+
+// 单、预约、在岗一起重读：钟每走一分钟、AI 改了东西、收了款都来一次。
 async function refresh() {
   if (!businessDate.value) return
-  if (view.value !== 'blocks') {
-    if (canDraw.value) await orders.loadOpen()
-    return
-  }
-  await Promise.all([orders.load(), floor.load()])
-  drawn.value = true
+  await Promise.all([can('booking.manage') || can('order.create') ? orders.load() : null, floor.load()])
 }
 
-watch([businessDate, day.now, view], () => void refresh())
+watch([businessDate, day.now], () => void refresh())
 onDataChanged(['orders', 'appointments'], () => {
   void day.load()
   void refresh()
+  void figures.load()
 })
-
-// 回访名单在清单里；看色块时页头写一句还有几位，点了过去。读不出来就不写。
-const revisitsLeft = ref(0)
-const revisitsGuard = useRequestGuard()
-watch([businessDate, view], async () => {
-  const current = revisitsGuard.next()
-  if (!businessDate.value || view.value !== 'blocks' || !can('customer.view')) return
-  const { data } = await api.POST('/api/ops/list_my_revisits', { body: {} })
-  if (current() && data) revisitsLeft.value = data.items.filter(item => item.status === 'open').length
-}, { immediate: true })
 
 // —— 一位客人 ——
 // 点开的写进网址，返回键就是放回去。
 const picked = shallowRef<DayBlock | null>(null)
 const pickedKey = ref('')
 const pickedFrom = shallowRef<DOMRect | null>(null)
+// 关上以后焦点回到点开它的那张照片或那一行。
+let opener: HTMLElement | null = null
 let pushed = false
-// 刚放回去的那位：网址要过一会儿才退回来，这中间台面刷新了也别照旧网址又打开。
+// 刚放回去的那位：网址要过一会儿才退回来，这中间页面刷新了也别照旧网址又打开。
 let closed = ''
 // 网址还没退回来时又点开的那一下：退回来再打开，不然会被当成已经开着，或被这次后退带走。
 let reopen: (() => void) | null = null
-// 单子正在提交结账时，台面先不让点。
+// 单子正在提交结账时，先不让关。
 const paying = ref(false)
 
 function openBlock(block: DayBlock, el: HTMLElement) {
@@ -166,6 +147,7 @@ function openBlock(block: DayBlock, el: HTMLElement) {
     return
   }
   pickedKey.value = block.key
+  opener = el.closest('button') ?? el
   pickedFrom.value = el.getBoundingClientRect()
   const to = { query: { ...route.query, order: block.orderId ?? undefined, appointment: block.orderId ? undefined : block.appointmentId ?? undefined } }
   // 从一位直接换到另一位只换网址，返回键仍是放回去，不用一位一位往回退。
@@ -185,21 +167,18 @@ watch([() => route.query.order, () => route.query.appointment, blocks, pickedKey
     open?.()
     return
   }
-  const all = blocks.value.columns.flatMap(column => column.blocks).filter(block => order ? block.orderId === order : block.appointmentId === appointment)
-  picked.value = all.find(block => block.key === pickedKey.value) ?? all[0] ?? picked.value
+  const hits = all.value.filter(block => order ? block.orderId === order : block.appointmentId === appointment)
+  picked.value = hits.find(block => block.key === pickedKey.value) ?? hits[0] ?? picked.value
 }, { immediate: true })
 
-const pickedStaff = computed(() => blocks.value.columns.find(column => column.staff.id === picked.value?.staffId)?.staff.name ?? '')
-
 async function closeStage() {
-  const key = picked.value?.key
   closed = String(route.query.order || route.query.appointment || '')
   if (pushed) router.back()
   else await router.replace({ query: { ...route.query, order: undefined, appointment: undefined } })
   pushed = false
   picked.value = null
   await nextTick()
-  if (key) document.querySelector<HTMLElement>(`[data-block="${CSS.escape(key)}"]`)?.focus({ preventScroll: true })
+  opener?.focus({ preventScroll: true })
 }
 
 const { receipt, show: showReceipt, close: closeReceipt } = useReceipt()
@@ -207,6 +186,7 @@ const { receipt, show: showReceipt, close: closeReceipt } = useReceipt()
 async function onCheckedOut(checkoutID: string | null | undefined) {
   await closeStage()
   void day.load()
+  void figures.load()
   await refresh()
   if (checkoutID) await showReceipt(checkoutID)
 }
@@ -214,7 +194,6 @@ async function onCheckedOut(checkoutID: string | null | undefined) {
 usePageContext(() => ({ page: '今天', date: businessDate.value || undefined }))
 
 async function retrySettings() {
-  void loadRotationHint()
   await loadSettings()
   await loadAttendance()
 }
@@ -223,96 +202,47 @@ onMounted(retrySettings)
 </script>
 
 <template>
-  <div class="flex w-full" :class="view === 'blocks' ? 'h-full' : 'flex-col'">
-    <div class="flex min-w-0 flex-1 flex-col" :class="view === 'blocks' && 'bg-lane'" :inert="docked ? paying : !!picked">
-      <!-- 页头：左边是哪一天、今天做了多少，右边是怎么看和「开单」。 -->
-      <header class="flex shrink-0 flex-wrap items-center gap-x-6 gap-y-2 px-4 pt-2 pb-3 sm:px-8 sm:pt-5">
-        <div class="flex min-w-0 flex-wrap items-baseline gap-x-5 max-sm:flex-col">
-          <h1 data-testid="home-greeting" class="text-title whitespace-nowrap max-sm:text-lead">{{ dayTitle }}</h1>
-          <p class="flex items-baseline gap-4 text-base text-muted tabular-nums max-sm:text-meta">
-            <NuxtLink v-if="totals" to="/reports/business" class="tap-area hover:underline" data-testid="home-today">
-              <template v-if="Number(totals.guest_total) || Number(totals.service_revenue)">已结账 {{ formatGuest(totals.guest_total) }} 位，实收 <span class="font-semibold text-default">{{ yuan(totals.service_revenue) }}</span></template>
-              <template v-else>暂无结账</template>
-            </NuxtLink>
-            <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
-            <span v-if="!wholeStore && todayClockIn" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
-            <NuxtLink v-if="view === 'blocks' && !wide && revisitsLeft" :to="{ query: { view: 'list' } }" class="tap-area font-semibold text-default hover:underline" data-testid="home-revisits-left">待回访 {{ revisitsLeft }} 位</NuxtLink>
-          </p>
-        </div>
-        <div class="ms-auto flex flex-wrap items-center gap-3 whitespace-nowrap">
-          <UButton v-if="can('attendance.clock') && (punchKnown || attendanceTried) && !todayClockIn" data-testid="home-punch" color="neutral" variant="ghost" icon="i-lucide-clock" :loading="punching" @click="punch">上班打卡</UButton>
-          <!-- 和 ViewTabs 一个样子；换看法要写进网址，所以用链接。 -->
-          <div v-if="canDraw" role="group" aria-label="今日视图" class="flex items-center gap-0.5 text-sm font-medium">
-            <NuxtLink
-              v-for="option in views"
-              :key="option.key"
-              :to="{ query: { view: option.key } }"
-              replace
-              class="inline-flex min-h-9 items-center gap-2 rounded-md px-3 transition-colors pointer-coarse:min-h-11"
-              :class="view === option.key ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
-              :aria-current="view === option.key ? 'true' : undefined"
-            ><UIcon :name="option.icon" class="size-5 shrink-0" aria-hidden="true" />{{ option.label }}</NuxtLink>
-          </div>
+  <div class="w-full">
+    <div class="px-(--gutter) pt-4 pb-16 sm:pt-7" :inert="!!picked">
+      <header class="mb-7 flex flex-wrap items-center gap-x-3 gap-y-2">
+        <h1 data-testid="home-greeting" class="text-title font-semibold whitespace-nowrap">{{ shortDate(titleDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(titleDay) }}</span></h1>
+        <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
+        <span v-if="!wholeStore && todayClockIn" class="text-meta text-dimmed tabular-nums" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
+        <div class="ms-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
+          <UButton v-if="can('attendance.clock') && (punchKnown || attendanceTried) && !todayClockIn" data-testid="home-punch" color="neutral" variant="ghost" :loading="punching" @click="punch">上班打卡</UButton>
+          <UButton v-if="can('booking.manage')" :to="{ path: '/bookings', query: { open: 'new' } }" color="neutral" variant="ghost">新建预约</UButton>
           <PrimaryAction>
             <UButton v-if="can('order.create')" :to="{ path: '/cashier', query: { open: 'walkin' } }" data-testid="walk-in">开单</UButton>
           </PrimaryAction>
         </div>
       </header>
 
-      <template v-if="view === 'blocks'">
-        <LoadError v-if="settingsError || day.failed.value" class="mx-4 sm:mx-8" title="今日安排加载失败" :hint="settingsError || day.failed.value" @retry="settingsError ? retrySettings() : day.load()" />
-        <ListSkeleton v-else-if="!day.loaded.value" :rows="6" class="mx-4 sm:mx-8" />
-        <DayBoard v-else class="min-h-0 flex-1" :day="blocks" :status-of="id => floor.statusOf(id)" :picked="picked" @open="openBlock">
-          <!-- 一块都没有时（还没人约、没人来，或还没有员工设岗位），浮一张纸条说清楚、给下一步；底下的人名和钟点照样看得到。 -->
-          <EmptyState v-if="nothingYet" :title="noStylist ? '未设置员工岗位' : wholeStore ? '今日暂无预约和在店顾客' : '本人今日暂无预约和在店顾客'" class="rounded-card bg-page px-5 py-4">
-            <UButton v-if="noStylist && can('staff.manage')" to="/staff" color="neutral" variant="ghost" icon="i-lucide-users" class="-ms-3">设置岗位</UButton>
-            <UButton v-if="!noStylist" to="/bookings" color="neutral" variant="ghost" icon="i-lucide-calendar-days" class="-ms-3">打开预约</UButton>
-            <UButton v-if="!noStylist && can('queue.operate')" to="/rotation" color="neutral" variant="ghost" icon="i-lucide-arrow-right">打开轮牌</UButton>
-          </EmptyState>
-        </DayBoard>
-      </template>
-      <div v-else class="grid gap-10 px-4 pt-6 pb-16 sm:px-8 lg:has-[>aside>*]:grid-cols-[minmax(0,1fr)_20rem]">
-        <div class="flex min-w-0 flex-col gap-8">
-          <LoadError v-if="settingsError" title="今日安排加载失败" :hint="settingsError" @retry="retrySettings()" />
-          <HomeNext
-            v-if="businessDate && can('booking.manage')"
-            :staff-id="wholeStore ? undefined : me?.staff.id"
-            :day="day"
-            :open-orders="orders.open.value"
-          />
+      <LoadError v-if="settingsError || day.failed.value" class="mb-8" title="今日安排加载失败" :hint="settingsError || day.failed.value" @retry="settingsError ? retrySettings() : day.load()" />
+
+      <section aria-label="店里现在" data-testid="home-floor" class="mb-11">
+        <div v-if="!people.length && !noStylist" class="wall" role="status" aria-label="加载中">
+          <div v-for="i in 8" :key="i" class="animate-pulse motion-reduce:animate-none"><div class="mb-2.5 aspect-4/5 rounded-photo bg-fill" /><div class="mb-2 h-4 w-3/5 rounded-md bg-fill" /><div class="h-3 w-4/5 rounded-md bg-fill" /></div>
         </div>
+        <EmptyState v-else-if="noStylist" title="未设置员工岗位">
+          <UButton v-if="can('staff.manage')" to="/staff" color="neutral" variant="ghost">设置岗位</UButton>
+        </EmptyState>
+        <ul v-else class="wall">
+          <StaffTile v-for="person in shownPeople" :key="person.id" :person="person" :me="person.id === mine" :clash="clashes[person.id]" @pick="openBlock" />
+        </ul>
+        <button v-if="people.length > WALL" type="button" class="tap-area mt-5 text-meta text-dimmed hover:text-default" @click="everyone = !everyone">{{ everyone ? '收起' : `展开全部 ${people.length} 位` }}</button>
+        <p v-if="rotationHint" class="mt-5 flex items-center gap-3 text-base text-dimmed" data-testid="home-rotation-hint">{{ rotationHint }}<UButton to="/rotation" size="sm" color="neutral" variant="ghost">打开轮牌</UButton></p>
+      </section>
 
-        <aside class="flex min-w-0 flex-col gap-8 empty:hidden">
-          <HomeInbox />
-          <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
-          <HomeFloor v-if="can('queue.view') && me" :staff-id="wholeStore ? undefined : me.staff.id" :serving="day.serving.value" />
-          <HomeWidget
-            v-if="can('queue.operate') && (rotationState === 'none' || rotationState === 'empty')"
-            title="在岗"
-            to="/rotation"
-            link-label="打开轮牌"
-            data-testid="home-rotation-hint"
-          >
-            <EmptyState
-              :title="rotationState === 'empty' ? '今日暂无到岗员工' : '轮牌未开启'"
-            />
-          </HomeWidget>
-          <HomeMyDay v-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />
-        </aside>
+      <div class="home-two first">
+        <HomeMoney v-if="can('report.view') && businessDate" :date="businessDate" :totals="totals" :figures="figures" :now="day.now.value" />
+        <HomeMyDay v-else-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />
+        <HomeInbox />
+        <HomeNext v-if="businessDate && can('booking.manage')" :staff-id="mine" :day="day" :blocks="all" :staff-name="staffName" @pick="openBlock" />
+        <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
       </div>
-    </div>
 
-    <!-- 台面右边：没点人时是接下来谁要来、等你定的事、该回访的。 -->
-    <aside v-if="docked" v-show="!picked" class="flex h-full w-90 shrink-0 flex-col gap-8 overflow-y-auto px-6 py-5 xl:w-104" aria-label="接下来和待处理" data-testid="home-side">
-      <HomeNext
-        v-if="businessDate"
-        :staff-id="wholeStore ? undefined : me?.staff.id"
-        :day="day"
-        :open-orders="orders.open.value"
-      />
-      <HomeInbox />
-      <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
-    </aside>
+      <HomeMonth v-if="can('report.view') && businessDate" class="mt-21" :date="businessDate" :figures="figures" />
+    </div>
 
     <CustomerStage
       v-if="picked && businessDate"
@@ -320,8 +250,7 @@ onMounted(retrySettings)
       v-model:busy="paying"
       :block="picked"
       :from="pickedFrom"
-      :docked="docked"
-      :staff-name="pickedStaff"
+      :staff-name="staffName(picked.staffId)"
       :now="day.now.value"
       :orders="orders"
       :business-date="businessDate"
@@ -334,7 +263,11 @@ onMounted(retrySettings)
 </template>
 
 <style scoped>
-aside:has([data-testid="home-floor"]) [data-testid="home-rotation-hint"] {
-  display: none;
-}
+.wall { --gap: 18px; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 28px var(--gap); }
+@media (width >= 1700px) { .wall { --gap: 26px; } }
+@media (width <= 1150px) { .wall { --gap: 10px; } }
+@media (width < 60rem) { .wall { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (width < 40rem) { .wall { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+/* 第一屏：大数和待处理撑到底栏上沿。 */
+@media (width > 1150px) { .first { grid-template-rows: minmax(calc(100vh - 475px), auto); row-gap: 72px; } }
 </style>

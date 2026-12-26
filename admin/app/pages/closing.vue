@@ -5,7 +5,7 @@ import { paymentLabel } from '~/utils/paymentLabels'
 // 日结：一页一天，默认昨天（今天还没营业完，后端也只收昨天及以前）。页头「‹ 日期 ›」换日子。
 // 顶上一句结论，下面按收款方式对：系统记的、你点的、差，格子就在表里填；对不上的那行标出来，旁边「写个原因」跳到备注。
 // 平时只要「确认日结」；封账过几天自动做（设置「自动封账天数」），想早点锁住才用「提前封账」。
-definePageMeta({ permission: 'closing.daily', title: '日结', width: 'table' })
+definePageMeta({ permission: 'closing.daily', title: '日结' })
 
 type SystemFigures = components['schemas']['SystemFigures']
 type DayCloseDetail = components['schemas']['DayCloseDetail']
@@ -29,6 +29,9 @@ const date = ref('')
 const sealedThrough = ref<string | null>(null)
 const autoSeal = ref<AutoSeal | null>(null)
 const pendingDays = ref<string[]>([])
+// 没结的日子先列几天，多了再展开。
+const PENDING = 4
+const allPending = ref(false)
 const otherPending = computed(() => pendingDays.value.filter(day => day !== date.value))
 const business = ref(false)
 const preview = ref<SystemFigures | null>(null)
@@ -183,7 +186,7 @@ function label(line: Line) {
 // 差额一栏的颜色：对上绿、对不上红，没填或系统和实点都是 0 灰。
 function tallyClass(d: number | null, system: string | number) {
   if (d === null || (d === 0 && zeroText(system))) return 'text-dimmed font-normal'
-  return d === 0 ? 'text-ink-green' : 'text-ink-red'
+  return d === 0 ? 'text-muted' : 'text-default font-medium'
 }
 
 function signedYuan(n: number) {
@@ -200,7 +203,9 @@ const brief = computed(() => {
   } else if (!business.value && !saved.value && !f.checkout_count && !systemTotal.value) {
     say('当日无营业，无需日结。')
   } else {
-    say(`当日现场收款 ${yuan(systemTotal.value)}，结账 ${f.checkout_count} 单${f.void_count ? `，撤单 ${f.void_count} 单` : ''}。`)
+    say('当日现场收款 ')
+    bold(yuan(systemTotal.value))
+    say(`，结账 ${f.checkout_count} 单${f.void_count ? `，撤单 ${f.void_count} 单` : ''}。`)
     const off = onSite.value.filter(l => (difference(l) ?? 0) !== 0)
     const matched = onSite.value.filter(l => difference(l) === 0 && !zeroText(l.amount))
     const blank = onSite.value.filter(l => difference(l) === null)
@@ -390,20 +395,16 @@ function saveUnseal() {
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div class="space-y-8">
     <PageActions>
-      <UButton v-if="canSealEarly" color="neutral" variant="ghost" icon="i-lucide-lock" :disabled="busy" @click="openSeal">提前封账…</UButton>
+      <UButton v-if="canSealEarly" color="neutral" variant="ghost" :disabled="busy" @click="openSeal">提前封账</UButton>
       <PrimaryAction>
         <UButton v-if="primaryLabel" :loading="closing" :disabled="loading" @click="saveClose">{{ primaryLabel }}</UButton>
       </PrimaryAction>
     </PageActions>
 
-    <div v-if="date" class="flex flex-wrap items-center gap-2">
-      <div class="flex items-center gap-1" role="group" aria-label="选择日期">
-        <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-left" aria-label="前一天" :disabled="busy" @click="go(addDays(date, -1))" />
-        <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-right" aria-label="后一天" :disabled="busy || date >= yesterday" @click="go(addDays(date, 1))" />
-      </div>
-      <DayPicker :model-value="date" :title="dayLabel(date)" :max="yesterday" label="日结日期" data-testid="close-date" @update:model-value="pickDate" />
+    <div v-if="date">
+      <DayPicker :model-value="date" :title="dayLabel(date)" :max="yesterday" :disabled="busy" label="日结日期" data-testid="close-date" @update:model-value="pickDate" />
     </div>
 
     <LoadError
@@ -415,131 +416,141 @@ function saveUnseal() {
     <ListSkeleton v-else-if="!figures" :rows="5" />
 
     <template v-else>
-      <ReportBrief :parts="brief" data-testid="close-brief" />
-
-      <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-meta text-muted">
-        <span data-testid="sealed-through">{{ sealedThrough ? `已封账至 ${sealedThrough}` : '未封账' }}</span>
-        <span v-if="autoSealNote" data-testid="auto-seal" :class="autoSealNote.blocked ? 'text-ink-yellow' : ''">{{ autoSealNote.text }}</span>
-        <!-- 默认落在昨天：今天还没营业完，后端也只收昨天及以前；不说一句，收银员会以为今天已经结过了。 -->
-        <span v-if="date === yesterday" data-testid="today-later">今天（{{ shortDate(today) }}）营业日结束后可日结</span>
-        <button v-if="sealedThrough && sealedThrough !== date && can('closing.unseal')" type="button" class="inline-flex items-center hover:underline" :disabled="busy" @click="go(sealedThrough)">前往 {{ sealedThrough.slice(5) }} 撤销封账<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></button>
-        <UButton v-if="canUnseal" size="xs" color="neutral" variant="ghost" @click="openUnseal">撤销封账…</UButton>
-        <!-- 只写还有几天，点开才列日子：一个月没结时手机上要占半屏。 -->
-        <details v-if="otherPending.length" class="group open:basis-full" data-testid="pending-days">
-          <summary class="tap-area inline-flex cursor-pointer list-none items-center hover:underline [&::-webkit-details-marker]:hidden">还有 {{ otherPending.length }} 天未日结<UIcon name="i-lucide-chevron-right" class="size-4 transition-transform group-open:rotate-90" aria-hidden="true" /></summary>
-          <div class="-mx-2 mt-1 flex flex-wrap">
-            <UButton v-for="d in otherPending" :key="d" size="sm" color="neutral" variant="ghost" class="tabular-nums" :disabled="busy" @click="go(d)">{{ d.slice(5) }}</UButton>
-          </div>
-        </details>
-      </div>
-
-      <section>
-        <h2 class="sec">
-          按收款方式核对
-          <span v-if="idleDay" class="font-normal text-muted">无营业收款，已自动填 0</span>
-        </h2>
-        <div class="overflow-x-auto">
-          <table ref="closeTable" class="w-full text-sm" data-testid="close-form">
-            <thead>
-              <tr class="border-b border-default text-sm whitespace-nowrap text-muted">
-                <th scope="col" class="px-3 py-2 text-start font-normal">方式</th>
-                <th scope="col" class="px-3 py-2 text-end font-normal">系统金额</th>
-                <th scope="col" class="px-3 py-2 text-end font-normal">实点金额</th>
-                <th scope="col" class="px-3 py-2 text-end font-normal">差额</th>
-                <th v-if="!sealed" scope="col" class="w-28 px-3 py-2"><span class="sr-only">说明</span></th>
-              </tr>
-            </thead>
-            <tbody class="divide-y divide-default">
-              <tr v-for="line in onSite" :key="line.method" :data-method="line.method" :data-field="line.method" :class="(difference(line) ?? 0) !== 0 ? 'bg-notice' : ''">
-                <td class="px-3 py-2 whitespace-nowrap">{{ label(line) }}</td>
-                <td class="px-3 py-2 text-end tabular-nums" :class="dimZero(line.amount)">{{ yuanCell(line.amount) }}</td>
-                <td class="px-3 py-1">
-                  <div class="flex flex-col items-end">
-                    <span v-if="sealed" class="tabular-nums" :class="dimZero(filled(line.method))">{{ filled(line.method) === null ? '未填' : yuanCell(filled(line.method)) }}</span>
-                    <template v-else>
-                      <!-- 往右让 8px，数字和表头、合计对齐。 -->
-                      <UInput
-                        v-model="actual[line.method as Method]"
-                        :disabled="busy"
-                        inputmode="decimal"
-                        :aria-label="`${line.label}实点金额`"
-                        :aria-invalid="actualErrors[line.method as Method] ? 'true' : undefined"
-                        :aria-describedby="actualErrors[line.method as Method] ? `actual-err-${line.method}` : undefined"
-                        :color="actualErrors[line.method as Method] ? 'error' : undefined"
-                        :highlight="!!actualErrors[line.method as Method]"
-                        placeholder="未填"
-                        variant="ghost"
-                        class="-me-2 w-28"
-                        :ui="{ base: ['h-8 py-1 px-2 text-sm text-end tabular-nums', zeroText(actual[line.method as Method]) && 'text-dimmed'] }"
-                        @update:model-value="actualFieldErrors.clear(line.method)"
-                      />
-                      <p v-if="actualErrors[line.method as Method]" :id="`actual-err-${line.method}`" role="alert" class="mt-1 text-end text-xs text-error">{{ actualErrors[line.method as Method] }}</p>
-                    </template>
-                  </div>
-                </td>
-                <td class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :class="tallyClass(difference(line), line.amount)">
-                  {{ difference(line) === 0 && zeroText(line.amount) ? '—' : tallyText(difference(line)) }}
-                </td>
-                <td v-if="!sealed" class="px-3 py-2">
-                  <button v-if="difference(line)" type="button" class="text-muted whitespace-nowrap hover:underline" @click="writeReason">填写原因</button>
-                </td>
-              </tr>
-              <tr class="font-semibold" data-testid="close-total">
-                <td class="px-3 py-2 whitespace-nowrap">现场合计</td>
-                <td class="px-3 py-2 text-end tabular-nums" :class="dimZero(systemTotal)">{{ yuanCell(systemTotal) }}</td>
-                <td class="px-3 py-2 text-end tabular-nums" :class="dimZero(actualTotal)">{{ actualTotal === null ? '' : yuanCell(actualTotal) }}</td>
-                <td class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :class="tallyClass(totalDifference, systemTotal)">{{ totalDifference === 0 && !systemTotal ? '—' : tallyText(totalDifference) }}</td>
-                <td v-if="!sealed" />
-              </tr>
-              <tr v-for="line in nonSite" :key="line.method" class="text-muted" :data-method="line.method">
-                <td class="px-3 py-2">{{ line.label }}<span class="text-muted">（不计入钱箱）</span></td>
-                <td class="px-3 py-2 text-end tabular-nums" :class="dimZero(line.amount)">{{ yuanCell(line.amount) }}</td>
-                <td class="px-3 py-2 text-end text-dimmed">—</td>
-                <td class="px-3 py-2 text-end text-dimmed">—</td>
-                <td v-if="!sealed" />
-              </tr>
-            </tbody>
-          </table>
+      <!-- 左边点钱对账，右边是封账、没结的日子和存过的记录。 -->
+      <div class="home-two items-start">
+        <div class="space-y-9">
+          <ReportBrief :parts="brief" data-testid="close-brief" />
+          <section>
+            <h2 class="mb-1 text-lead font-semibold">按收款方式核对<span v-if="idleDay" class="ms-3 text-meta font-normal text-muted">无营业收款，已自动填 0</span></h2>
+            <div class="-mx-3 overflow-x-auto px-3">
+              <table ref="closeTable" class="roster middle" data-testid="close-form">
+                <thead>
+                  <tr>
+                    <th scope="col" class="text-start">方式</th>
+                    <th scope="col" class="text-right">系统金额</th>
+                    <th scope="col" class="text-right">实点金额</th>
+                    <th scope="col" class="text-right">差额</th>
+                    <th v-if="!sealed" scope="col"><span class="sr-only">说明</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr v-for="line in onSite" :key="line.method" :data-method="line.method" :data-field="line.method">
+                    <td class="whitespace-nowrap">{{ label(line) }}</td>
+                    <td class="text-right tabular-nums" :class="dimZero(line.amount)">{{ yuanCell(line.amount) }}</td>
+                    <td class="py-1!">
+                      <div class="flex flex-col items-end">
+                        <span v-if="sealed" class="tabular-nums" :class="dimZero(filled(line.method))">{{ filled(line.method) === null ? '未填' : yuanCell(filled(line.method)) }}</span>
+                        <template v-else>
+                          <!-- 往右让 8px，数字和表头、合计对齐。 -->
+                          <UInput
+                            v-model="actual[line.method as Method]"
+                            :disabled="busy"
+                            inputmode="decimal"
+                            :aria-label="`${line.label}实点金额`"
+                            :aria-invalid="actualErrors[line.method as Method] ? 'true' : undefined"
+                            :aria-describedby="actualErrors[line.method as Method] ? `actual-err-${line.method}` : undefined"
+                            :color="actualErrors[line.method as Method] ? 'error' : undefined"
+                            :highlight="!!actualErrors[line.method as Method]"
+                            placeholder="未填"
+                            class="-me-2 w-28"
+                            :ui="{ base: ['h-8 py-1 px-2 text-sm text-right tabular-nums', zeroText(actual[line.method as Method]) && 'text-dimmed'] }"
+                            @update:model-value="actualFieldErrors.clear(line.method)"
+                          />
+                          <p v-if="actualErrors[line.method as Method]" :id="`actual-err-${line.method}`" role="alert" class="mt-1 text-right text-xs text-error">{{ actualErrors[line.method as Method] }}</p>
+                        </template>
+                      </div>
+                    </td>
+                    <td class="text-right tabular-nums whitespace-nowrap" :class="tallyClass(difference(line), line.amount)">
+                      {{ difference(line) === 0 && zeroText(line.amount) ? '—' : tallyText(difference(line)) }}
+                    </td>
+                    <td v-if="!sealed">
+                      <UButton v-if="difference(line)" size="sm" color="neutral" variant="ghost" @click="writeReason">填写原因</UButton>
+                    </td>
+                  </tr>
+                  <tr class="font-semibold" data-testid="close-total">
+                    <td class="whitespace-nowrap">现场合计</td>
+                    <td class="text-right tabular-nums" :class="dimZero(systemTotal)">{{ yuanCell(systemTotal) }}</td>
+                    <td class="text-right tabular-nums" :class="dimZero(actualTotal)">{{ actualTotal === null ? '' : yuanCell(actualTotal) }}</td>
+                    <td class="text-right tabular-nums whitespace-nowrap" :class="tallyClass(totalDifference, systemTotal)">{{ totalDifference === 0 && !systemTotal ? '—' : tallyText(totalDifference) }}</td>
+                    <td v-if="!sealed" />
+                  </tr>
+                  <tr v-for="line in nonSite" :key="line.method" class="text-muted" :data-method="line.method">
+                    <td>{{ line.label }}<span class="text-muted">（不计入钱箱）</span></td>
+                    <td class="text-right tabular-nums" :class="dimZero(line.amount)">{{ yuanCell(line.amount) }}</td>
+                    <td class="text-right text-dimmed">—</td>
+                    <td class="text-right text-dimmed">—</td>
+                    <td v-if="!sealed" />
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+            <p v-if="figures.unrecorded.count" class="mt-2 text-meta text-muted">另有 {{ figures.unrecorded.count }} 笔未记录收款方式，共 {{ yuan(figures.unrecorded.amount) }}，未计入上方合计</p>
+          </section>
+          <UFormField v-if="!sealed && (!idleDay || hasAnyDifference || note.trim())" label="备注">
+            <UTextarea ref="noteBox" v-model="note" :disabled="busy" :maxlength="200" :rows="2" class="w-full" placeholder="差异原因，例如：找零短少 5 元" />
+          </UFormField>
+          <p v-else-if="sealed && saved?.note" class="text-sm text-muted">备注：{{ saved.note }}</p>
         </div>
-        <p v-if="figures.unrecorded.count" class="mt-2 text-meta text-muted">另有 {{ figures.unrecorded.count }} 笔未记录收款方式，共 {{ yuan(figures.unrecorded.amount) }}，未计入上方合计</p>
-      </section>
 
-      <UFormField v-if="!sealed && (!idleDay || hasAnyDifference || note.trim())" label="备注">
-        <UTextarea ref="noteBox" v-model="note" :disabled="busy" :maxlength="200" :rows="2" class="w-full" placeholder="差异原因，例如：找零短少 5 元" />
-      </UFormField>
-      <p v-else-if="sealed && saved?.note" class="text-sm text-muted">备注：{{ saved.note }}</p>
+        <div class="space-y-11">
+          <section>
+            <h2 class="text-lead font-semibold">封账</h2>
+            <div class="mt-1 flex items-start justify-between gap-4 border-b border-line py-3">
+              <div>
+                <p class="text-base font-medium" data-testid="sealed-through">{{ sealedThrough ? `已封账至 ${sealedThrough}` : '未封账' }}</p>
+                <p v-if="autoSealNote" class="mt-0.5 text-meta" :class="autoSealNote.blocked ? 'text-default' : 'text-dimmed'" data-testid="auto-seal">{{ autoSealNote.text }}</p>
+              </div>
+              <UButton v-if="canUnseal" size="sm" color="neutral" variant="ghost" @click="openUnseal">撤销封账</UButton>
+              <UButton v-else-if="sealedThrough && sealedThrough !== date && can('closing.unseal')" size="sm" color="neutral" variant="ghost" :disabled="busy" @click="go(sealedThrough)">前往 {{ sealedThrough.slice(5) }} 撤销封账</UButton>
+            </div>
+          </section>
 
-      <details v-if="can('order.create') && (figures.checkout_count || figures.void_count)" :open="ordersOpen" class="border-t border-default pt-3" data-testid="close-orders" @toggle="ordersOpen = ($event.target as HTMLDetailsElement).open">
-        <summary class="cursor-pointer text-sm text-muted">当日 {{ figures.checkout_count }} 单</summary>
-        <ListSkeleton v-if="!orders" :rows="3" class="mt-2" />
-        <ul v-else class="mt-2 divide-y divide-default text-sm">
-          <li v-for="o in orders" :key="o.id" class="flex items-center gap-3 py-2">
-            <span class="w-12 text-meta text-muted tabular-nums">{{ storeTime(o.opened_at) }}</span>
-            <span class="min-w-0 flex-1 truncate">{{ o.items.map(i => i.item_name).join('、') || '无项目' }}</span>
-            <span v-if="o.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
-            <span class="text-muted tabular-nums">{{ payText(o) }}</span>
-          </li>
-          <li v-if="ordersTotal > orders.length" class="py-2 text-meta text-muted">仅列前 {{ orders.length }} 单，共 {{ ordersTotal }} 单</li>
-        </ul>
-      </details>
+          <section v-if="otherPending.length || date === yesterday" data-testid="pending-days">
+            <h2 class="text-lead font-semibold">未日结<span v-if="otherPending.length" class="ms-2 text-sm font-normal text-dimmed">还有 {{ otherPending.length }} 天</span></h2>
+            <ul class="mt-1">
+              <li v-for="d in allPending ? otherPending : otherPending.slice(0, PENDING)" :key="d" class="flex min-h-12 items-center justify-between gap-4 border-b border-line text-base">
+                <span>{{ dayLabel(d) }}</span>
+                <UButton size="sm" color="neutral" variant="ghost" :aria-label="d.slice(5)" :disabled="busy" @click="go(d)">核对</UButton>
+              </li>
+              <!-- 默认落在昨天：今天还没营业完，后端也只收昨天及以前；不说一句，收银员会以为今天已经结过了。 -->
+              <li v-if="date === yesterday" class="flex min-h-12 items-center border-b border-line text-sm text-dimmed" data-testid="today-later">今天（{{ shortDate(today) }}）营业日结束后可日结</li>
+            </ul>
+            <button v-if="otherPending.length > PENDING" type="button" class="tap-area mt-3 text-meta text-dimmed hover:text-default" @click="allPending = !allPending">{{ allPending ? '收起' : `展开全部 ${otherPending.length} 天` }}</button>
+          </section>
 
-      <details v-if="history.length" class="border-t border-default pt-3" data-testid="close-versions">
-        <summary class="cursor-pointer text-sm text-muted">日结记录（{{ history.length }} 版）</summary>
-        <ol class="mt-2 space-y-2 text-sm">
-          <li v-for="v in history" :key="v.id" class="flex flex-col">
-            <span><span class="font-medium">第 {{ v.version }} 版</span><span class="text-muted"> · {{ formatStamp(v.created_at) }}</span></span>
-            <span class="text-muted">{{ offText(v.differences) }}</span>
-          </li>
-        </ol>
-      </details>
+          <section v-if="history.length" data-testid="close-versions">
+            <h2 class="text-lead font-semibold">日结记录</h2>
+            <ol class="mt-1">
+              <li v-for="v in history" :key="v.id" class="border-b border-line py-3">
+                <p class="flex justify-between gap-4 text-base"><span class="font-medium">第 {{ v.version }} 版</span><span class="text-meta text-dimmed tabular-nums">{{ formatStamp(v.created_at) }}</span></p>
+                <p class="mt-0.5 text-meta text-dimmed">{{ offText(v.differences) }}</p>
+              </li>
+            </ol>
+          </section>
+
+          <details v-if="can('order.create') && (figures.checkout_count || figures.void_count)" :open="ordersOpen" data-testid="close-orders" @toggle="ordersOpen = ($event.target as HTMLDetailsElement).open">
+            <summary class="unfold">当日 {{ figures.checkout_count }} 单</summary>
+            <ListSkeleton v-if="!orders" :rows="3" class="mt-2" />
+            <ul v-else class="row-list mt-2 text-sm">
+              <li v-for="o in orders" :key="o.id" class="flex items-center gap-3 py-2">
+                <span class="w-12 text-meta text-muted tabular-nums">{{ storeTime(o.opened_at) }}</span>
+                <span class="min-w-0 flex-1 truncate">{{ o.items.map(i => i.item_name).join('、') || '无项目' }}</span>
+                <span v-if="o.status === 'voided'" class="tag bg-tag-gray">已撤单</span>
+                <span class="text-muted tabular-nums">{{ payText(o) }}</span>
+              </li>
+              <li v-if="ordersTotal > orders.length" class="py-2 text-meta text-muted">仅列前 {{ orders.length }} 单，共 {{ ordersTotal }} 单</li>
+            </ul>
+          </details>
+        </div>
+      </div>
     </template>
 
     <FormModal v-model:open="sealForm.open.value" :title="`提前封账到 ${sealDate}`" body-class="space-y-2 text-sm" submit-label="封账" :loading="sealForm.saving.value" @submit="saveSeal">
       <!-- 封之前把这天的数再摆一遍：收了多少、日结对出的差。 -->
-      <div class="rounded-card bg-elevated px-4 py-3" data-testid="seal-summary">
+      <div class="rounded-card bg-fill px-4 py-3" data-testid="seal-summary">
         <p>{{ sealDate }} 现场收款 <span class="font-semibold tabular-nums">{{ yuan(systemTotal) }}</span>，结账 {{ figures?.checkout_count ?? 0 }} 单。</p>
         <template v-if="saved">
-          <p :class="hasAnyDifference ? 'text-ink-red' : 'text-muted'">日结核对：{{ offText(saved.differences) }}</p>
+          <p :class="hasAnyDifference ? 'text-default' : 'text-muted'">日结核对：{{ offText(saved.differences) }}</p>
           <p v-if="saved.note" class="wrap-anywhere text-muted">备注：{{ saved.note }}</p>
         </template>
         <!-- empty-state-exempt: 日结结论里的一句，跟上一句并列 -->

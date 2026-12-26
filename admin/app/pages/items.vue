@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '项目与价格', width: 'narrow' })
+definePageMeta({ permission: 'settings.manage', title: '项目与价格' })
 type Item = components['schemas']['Item']
 type Level = components['schemas']['Level']
 type Position = components['schemas']['Position']
@@ -186,81 +186,74 @@ const tabs = computed(() => {
 })
 const tab = useQueryChoice('tab', () => tabs.value.map(t => t.key), 'all')
 
-// 名字下一句话：时长、各级别价、卖品和不常见的设置、本月做了几次。
+// 名字下一行只写和别人不一样的：卖品、不可预约、无折扣。
 function itemMeta(item: Item) {
-  const count = times.value.get(item.id)
   return [
-    item.duration_minutes ? `约 ${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '',
-    ...item.level_prices.map(l => `${levelNames.value.get(l.level_id) ?? '级别'} ${yuan(l.price)}`),
     item.kind === 'goods' ? '卖品' : '',
     item.kind === 'service' && !item.bookable ? '不可预约' : '',
-    item.discountable ? '' : '无折扣',
-    count ? `本月${item.kind === 'goods' ? '售出' : '服务'} ${count} 次` : ''
-  ].filter(Boolean).join(' · ')
+    item.discountable ? '' : '无折扣'
+  ].filter(Boolean).join('，')
 }
+
+const levelText = (item: Item) => item.level_prices.map(l => `${levelNames.value.get(l.level_id) ?? '级别'} ${yuan(l.price)}`).join('，')
+const sections = computed(() => [
+  ...groups.value.map(g => ({ ...g, title: `${g.name} ${g.items.length} 个`, off: false })),
+  ...(showInactive.value && inactive.value.length ? [{ key: 'off', name: '已停用', title: '已停用', items: inactive.value, off: true }] : [])
+])
 </script>
 
 <template>
-  <div class="space-y-4">
+  <div class="space-y-6">
     <PageActions>
-      <UButton v-if="services.length && !missing" color="neutral" variant="ghost" icon="i-lucide-palette" @click="basics?.start()">颜色和时长</UButton>
+      <UButton v-if="services.length && !missing" color="neutral" variant="ghost" @click="basics?.start()">颜色和时长</UButton>
       <PrimaryAction>
         <UButton @click="openEditor(null)">新建项目</UButton>
       </PrimaryAction>
     </PageActions>
-    <div v-if="missing" class="flex flex-wrap items-center gap-2 rounded-card bg-notice px-4 py-2 text-sm text-default" role="status" data-testid="items-missing">
-      <span class="me-auto">{{ missing }}</span>
-      <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-list-checks" @click="basics?.start()">批量填写</UButton>
-    </div>
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div class="flex flex-wrap items-center gap-x-3 gap-y-3">
       <ViewTabs v-model="tab" :items="tabs" label="项目类别" />
-      <UInput v-model="search" variant="ghost" size="sm" icon="i-lucide-search" :placeholder="search ? '' : '项目名'" aria-label="搜索项目" class="ms-auto w-40" />
+      <UInput v-model="search" icon="i-lucide-search" placeholder="项目名" aria-label="搜索项目" class="ms-auto w-56 max-sm:ms-0 max-sm:w-full" :ui="{ base: 'rounded-full' }" />
+    </div>
+    <div v-if="missing" class="flex flex-wrap items-center gap-3 text-sm text-muted" role="status" data-testid="items-missing">
+      <span>{{ missing }}</span>
+      <UButton size="sm" color="neutral" variant="ghost" @click="basics?.start()">批量填写</UButton>
     </div>
     <ListView :loading="loading" :error="loadError" :empty="!items.length" error-title="项目加载失败" empty-title="暂无项目" @retry="load()">
       <EmptyState v-if="!groups.length && search.trim()" title="未找到项目" />
-      <section v-for="group in groups" :key="group.key" :data-category="group.name">
-        <h2 class="mb-1 text-meta text-muted">{{ group.name }}<span class="ms-2">{{ group.items.length }} 个</span></h2>
-        <div class="row-list">
-          <button
-            v-for="item in group.items"
-            :key="item.id"
-            type="button"
-            :data-item="item.name"
-            class="-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-3 rounded-card px-3 py-3 text-start hover:bg-hover"
-            @click="openEditor(item)"
-          >
-            <ItemMark :ids="[item.id]" :goods="item.kind === 'goods'" class="sm:hidden" />
-            <span class="block min-w-0 flex-1 sm:w-56 sm:flex-none">
-              <span class="block font-medium">{{ item.name }}</span>
-              <span v-if="itemMeta(item)" class="block truncate text-meta text-muted">{{ itemMeta(item) }}</span>
-            </span>
-            <!-- 颜色是哪类项目，长度是做多久（一分钟一个像素，最长画四小时）。 -->
-            <span class="flex min-w-0 flex-1 overflow-hidden max-sm:hidden"><ItemMark :ids="[item.id]" :goods="item.kind === 'goods'" :minutes="item.duration_minutes ? Math.min(item.duration_minutes, 240) : undefined" /></span>
-            <!-- 价钱就是标准价（页面说明里写了），每行不再重复「标准价」三个字。 -->
-            <span class="block shrink-0 text-right tabular-nums" :class="zeroText(item.price) ? 'text-dimmed' : ''">{{ yuan(item.price) }}</span>
-          </button>
+      <div class="items">
+        <div v-if="groups.length" class="line head" aria-hidden="true">
+          <span>项目</span><span class="wide">级别价</span><span>时长</span><span class="wide text-right">本月</span><span class="text-right">标准价</span>
         </div>
-      </section>
-    </ListView>
-    <section v-if="inactive.length" data-testid="inactive-items">
-      <UButton color="neutral" variant="ghost" size="sm" class="-mx-2 text-muted" :trailing-icon="showInactive ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'" :aria-expanded="showInactive" @click="showInactive = !showInactive">已停用 {{ inactive.length }} 个</UButton>
-      <div v-if="showInactive" class="row-list">
-        <button
-          v-for="item in inactive"
-          :key="item.id"
-          type="button"
-          :data-item="item.name"
-          class="-mx-3 flex w-[calc(100%+1.5rem)] items-center gap-3 rounded-card px-3 py-3 text-start text-muted hover:bg-hover"
-          @click="openEditor(item)"
-        >
-          <span class="block min-w-0 flex-1">
-            <span class="block">{{ item.name }} <span class="tag bg-tag-gray">停用</span></span>
-            <span v-if="itemMeta(item)" class="block truncate text-meta">{{ itemMeta(item) }}</span>
-          </span>
-          <span class="block shrink-0 tabular-nums" :class="zeroText(item.price) ? 'text-dimmed' : ''">{{ yuan(item.price) }}</span>
-        </button>
+        <section v-for="group in sections.filter(g => !g.off)" :key="group.key" :data-category="group.name">
+          <h2 class="pt-5 pb-1 text-meta text-dimmed">{{ group.title }}</h2>
+          <button v-for="item in group.items" :key="item.id" type="button" :data-item="item.name" class="line item" :class="group.off && 'text-dimmed'" @click="openEditor(item)">
+            <span class="min-w-0">
+              <span class="block truncate font-medium">{{ item.name }}</span>
+              <span v-if="group.off || itemMeta(item)" class="block truncate text-meta text-dimmed">{{ [group.off ? '停用' : '', itemMeta(item)].filter(Boolean).join('，') }}</span>
+            </span>
+            <span class="wide truncate text-sm text-muted">{{ levelText(item) || '—' }}</span>
+            <span :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `约 ${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '—' }}</span>
+            <span class="wide text-right" :class="!times.get(item.id) && 'text-dimmed'">{{ times.get(item.id) ? `${times.get(item.id)} 次` : '—' }}</span>
+            <span class="text-right font-medium" :class="zeroText(item.price) && 'text-dimmed'">{{ yuan(item.price) }}</span>
+          </button>
+        </section>
+        <section v-if="inactive.length" data-testid="inactive-items" class="pt-6">
+          <UButton color="neutral" variant="ghost" size="sm" class="mx-3" :aria-expanded="showInactive" @click="showInactive = !showInactive">已停用 {{ inactive.length }} 个</UButton>
+          <template v-for="group in sections.filter(g => g.off)" :key="group.key">
+            <button v-for="item in group.items" :key="item.id" type="button" :data-item="item.name" class="line item" :class="group.off && 'text-dimmed'" @click="openEditor(item)">
+              <span class="min-w-0">
+                <span class="block truncate font-medium">{{ item.name }}</span>
+                <span v-if="group.off || itemMeta(item)" class="block truncate text-meta text-dimmed">{{ [group.off ? '停用' : '', itemMeta(item)].filter(Boolean).join('，') }}</span>
+              </span>
+              <span class="wide truncate text-sm text-muted">{{ levelText(item) || '—' }}</span>
+              <span :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `约 ${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '—' }}</span>
+              <span class="wide text-right" :class="!times.get(item.id) && 'text-dimmed'">{{ times.get(item.id) ? `${times.get(item.id)} 次` : '—' }}</span>
+              <span class="text-right font-medium" :class="zeroText(item.price) && 'text-dimmed'">{{ yuan(item.price) }}</span>
+            </button>
+          </template>
+        </section>
       </div>
-    </section>
+    </ListView>
     <ItemBasicsModal ref="basics" :groups="serviceGroups" @saved="load()" />
     <FormModal v-model:open="open" :title="editing ? '编辑项目' : '新建项目'" :ui="{ content: 'sm:max-w-[600px]' }" submit-label="保存" :loading="saving" @submit="save">
       <UFormField label="项目名称"><UInput v-model="name" aria-label="项目名称" :maxlength="40" class="w-full" /></UFormField>
@@ -286,7 +279,7 @@ function itemMeta(item: Item) {
           <UButton :disabled="index === positionRows.length - 1" icon="i-lucide-arrow-down" color="neutral" variant="ghost" aria-label="下移" @click="move(index, 1)" />
           <UButton color="error" variant="ghost" icon="i-lucide-x" aria-label="移除岗位" @click="positionRows.splice(index, 1)" />
         </div>
-        <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" variant="ghost" @click="addPositionRow">添加岗位</UButton>
+        <UButton color="neutral" class="self-start text-muted hover:text-default" variant="ghost" @click="addPositionRow">添加岗位</UButton>
       </FieldGroup>
       <PriceRowsField label="级别价" :rows="levelRows" :options="levelOptions" row-testid="level-row" select-prefix="级别" select-placeholder="选择级别" price-prefix="级别价" remove-label="移除级别价" add-label="添加级别价" @add="addPriceRow(levelRows, levels)" @remove="levelRows.splice($event, 1)" />
       <PriceRowsField label="会员价" :rows="memberRows" :options="memberOptions" row-testid="member-row" select-prefix="卡类型" select-placeholder="选择卡类型" price-prefix="会员价" remove-label="移除会员价" add-label="添加会员价" @add="addPriceRow(memberRows, cardTypes)" @remove="memberRows.splice($event, 1)" />
@@ -294,3 +287,16 @@ function itemMeta(item: Item) {
     </FormModal>
   </div>
 </template>
+
+<style scoped>
+.items { margin: 0 -12px; }
+.items h2 { padding-inline: 12px; }
+.line { display: grid; width: 100%; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) 110px 70px 110px; align-items: center; gap: 20px; padding: 12px; font-size: 15px; text-align: start; font-variant-numeric: tabular-nums; }
+.head { padding-block: 0; font-size: 13px; color: var(--ui-text-dimmed); }
+.item { min-height: 56px; border-bottom: 1px solid var(--color-line); }
+.item:hover { background: var(--color-row-hover); }
+@media (width < 1000px) {
+  .line { grid-template-columns: minmax(0, 1fr) auto 76px; gap: 12px; }
+  .wide { display: none; }
+}
+</style>

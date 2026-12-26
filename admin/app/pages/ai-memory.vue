@@ -7,7 +7,7 @@ import { coreRules, memoryFileLabel, MEMORY_KIND_LABELS, MEMORY_MAX_BYTES, MEMOR
 // 进行中的事和已经告诉过的由 AI 维护，人只能看和删（记错的删掉）。
 // AI 总结的常驻规矩（core.md）由夜间整理维护，每次做事都会读；人只能看、看以前的样子和恢复。
 // 门店的那套只有老板能看能改；本人的那套只有本人能看，老板也看不到别人的。
-definePageMeta({ title: 'AI 记忆', width: 'narrow' })
+definePageMeta({ title: 'AI 记忆' })
 
 type MemoryFile = components['schemas']['MemoryFile']
 type DeletedFile = components['schemas']['DeletedAIMemoryFile']
@@ -286,91 +286,95 @@ async function remove() {
     <ListSkeleton v-if="!loaded && !loadError" />
     <LoadError v-else-if="!loaded" title="AI 记忆加载失败" :hint="loadError" @retry="load()" />
 
-    <template v-else>
-      <section data-testid="memory-instructions">
-        <h2 class="sec">AI 规则</h2>
-        <UTextarea
-          v-model="draft"
-          :rows="8"
-          autoresize
-          class="w-full"
-          aria-label="AI 规则"
-          placeholder="每行一条规则，不含手机号"
-          data-testid="memory-instructions-input"
-        />
-        <div class="mt-2 flex items-center justify-end gap-2">
-          <span v-if="tooLong" class="me-auto text-meta text-error">内容过长，请精简后保存</span>
-          <UButton v-else-if="!dirty" class="me-auto" color="neutral" variant="ghost" icon="i-lucide-history" aria-label="AI 规则历史版本" data-testid="memory-instructions-history" @click="openHistory('instructions.md', 'AI 规则')">历史版本</UButton>
-          <UButton v-if="dirty" color="neutral" variant="ghost" icon="i-lucide-undo-2" @click="draft = saved">放弃修改</UButton>
-          <UButton :disabled="!dirty || tooLong" :loading="saving" data-testid="memory-instructions-save" @click="save">保存</UButton>
-        </div>
-      </section>
-
-      <section v-if="rules.length" data-testid="memory-core">
-        <h2 class="sec">常驻规则（AI 总结）</h2>
-        <ul class="list-disc space-y-1 ps-5 text-sm text-pretty" data-testid="memory-core-rules">
-          <li v-for="(rule, i) in rules" :key="i">{{ rule }}</li>
-        </ul>
-        <div class="mt-2 flex">
-          <UButton class="me-auto" color="neutral" variant="ghost" icon="i-lucide-history" size="sm" aria-label="常驻规则历史版本" data-testid="memory-core-history" @click="openHistory('core.md', '常驻规则（AI 总结）')">历史版本</UButton>
-        </div>
-      </section>
-
-      <section data-testid="memory-files">
-        <div class="mt-7 mb-2 flex items-center justify-between gap-2">
-          <h2 class="sec my-0!">记忆条目</h2>
-          <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" data-testid="memory-note-new" @click="openNew">新建</UButton>
-        </div>
-        <EmptyState v-if="!noted.length" title="暂无记忆条目" />
-        <ul v-else class="divide-y divide-default border-y border-default">
-          <li v-for="file in noted" :key="file.path" class="group py-2" :data-memory-file="file.path">
-            <details @toggle="toggle(file, $event)">
-              <summary class="flex cursor-pointer items-center gap-2 text-sm">
-                <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-has-[details[open]]:rotate-90" aria-hidden="true" />
-                <span class="min-w-0 flex-1 truncate">{{ fileTitle(file) }}</span>
-                <span v-if="file.kind" class="shrink-0 text-meta text-muted" data-testid="memory-file-kind">{{ MEMORY_KIND_LABELS[file.kind] ?? file.kind }}</span>
-                <span v-if="file.kind && !file.durable" class="shrink-0 text-meta text-muted">· 临时</span>
-                <span v-if="file.path.startsWith('topics/')" class="shrink-0 text-meta text-muted">主题页 · 夜间整理</span>
-                <span v-else-if="file.kind" class="shrink-0 text-meta text-muted">· {{ MEMORY_SOURCE_LABELS[file.source] ?? file.source }}</span>
-                <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.updated_at) }}</span>
-              </summary>
-              <div class="mt-2 ps-6">
-                <p v-if="reading[file.path]" class="text-meta text-muted">加载中…</p>
-                <pre v-else-if="file.path in contents" class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-file-content">{{ contents[file.path] }}</pre>
-                <p v-else class="text-meta text-muted">加载失败，请收起后重新展开。</p>
-                <div class="mt-2 flex gap-1">
-                  <template v-if="deletable(file)">
-                    <UButton v-if="editable(file) && file.path in contents" size="sm" color="neutral" variant="ghost" icon="i-lucide-pencil" @click="openEdit(file)">编辑</UButton>
-                    <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-trash-2" @click="askDelete(file)">删除</UButton>
-                  </template>
-                  <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-history" :aria-label="`「${fileTitle(file)}」历史版本`" @click="openHistory(file.path, fileTitle(file))">历史版本</UButton>
-                </div>
-              </div>
-            </details>
-          </li>
-        </ul>
-      </section>
-
-      <section data-testid="memory-deleted">
-        <details class="group" @toggle="toggleDeleted">
-          <summary class="mt-7 mb-2 flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
-            <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
-            <h2 class="sec my-0!">已删除（可恢复）</h2>
-          </summary>
-          <div class="mt-2">
-            <ListView :loading="!deleted && !deletedError" :error="deletedError" :empty="!deleted?.length" error-title="已删除的记忆加载失败" empty-title="暂无已删除的记忆" @retry="loadDeleted()">
-              <ul class="divide-y divide-default border-y border-default">
-                <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 py-2 text-sm" :data-memory-deleted="file.path">
-                  <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>
-                  <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(file.last_changed_at) }}</span>
-                  <UButton size="sm" color="neutral" variant="ghost" icon="i-lucide-rotate-ccw" :aria-label="`恢复「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">恢复</UButton>
-                </li>
-              </ul>
-            </ListView>
+    <!-- 左边是写给 AI 的规则，右边是它记下的东西。 -->
+    <div v-else class="home-two items-start">
+      <div class="min-w-0 space-y-11">
+        <section data-testid="memory-instructions">
+          <h2 class="mb-3 flex h-7 items-center text-lead font-semibold">AI 规则</h2>
+          <UTextarea
+            v-model="draft"
+            :rows="12"
+            autoresize
+            class="w-full"
+            aria-label="AI 规则"
+            placeholder="每行一条规则，不含手机号"
+            data-testid="memory-instructions-input"
+          />
+          <div class="mt-2 flex items-center justify-end gap-2">
+            <span v-if="tooLong" class="me-auto text-meta text-error">内容过长，请精简后保存</span>
+            <UButton v-else-if="!dirty" class="me-auto" color="neutral" variant="ghost" aria-label="AI 规则历史版本" data-testid="memory-instructions-history" @click="openHistory('instructions.md', 'AI 规则')">历史版本</UButton>
+            <UButton v-if="dirty" color="neutral" variant="ghost" @click="draft = saved">放弃修改</UButton>
+            <UButton :disabled="!dirty || tooLong" :loading="saving" data-testid="memory-instructions-save" @click="save">保存</UButton>
           </div>
-        </details>
-      </section>
-    </template>
+        </section>
+
+        <section v-if="rules.length" data-testid="memory-core">
+          <h2 class="text-lead font-semibold">常驻规则（AI 总结）</h2>
+          <ul class="row-list mt-1 text-base text-pretty *:py-3" data-testid="memory-core-rules">
+            <li v-for="(rule, i) in rules" :key="i">{{ rule }}</li>
+          </ul>
+          <div class="mt-2 flex">
+            <UButton class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="常驻规则历史版本" data-testid="memory-core-history" @click="openHistory('core.md', '常驻规则（AI 总结）')">历史版本</UButton>
+          </div>
+        </section>
+      </div>
+      <div class="min-w-0 space-y-11">
+        <section data-testid="memory-files">
+          <div class="mb-1 flex h-7 items-center justify-between gap-2">
+            <h2 class="text-lead font-semibold">记忆条目</h2>
+            <UButton size="sm" color="neutral" variant="ghost" data-testid="memory-note-new" @click="openNew">新建</UButton>
+          </div>
+          <EmptyState v-if="!noted.length" title="暂无记忆条目" />
+          <ul v-else>
+            <li v-for="file in noted" :key="file.path" class="group border-b border-line py-3" :data-memory-file="file.path">
+              <details @toggle="toggle(file, $event)">
+                <summary class="flex cursor-pointer flex-wrap items-center gap-x-2 text-base">
+                  <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed transition-transform group-has-[details[open]]:rotate-90" aria-hidden="true" />
+                  <span class="min-w-0 flex-1 basis-2/3 truncate font-medium">{{ fileTitle(file) }}</span>
+                  <span v-if="file.kind" class="shrink-0 text-meta text-dimmed" data-testid="memory-file-kind">{{ MEMORY_KIND_LABELS[file.kind] ?? file.kind }}</span>
+                  <span v-if="file.kind && !file.durable" class="shrink-0 text-meta text-dimmed">，临时</span>
+                  <span v-if="file.path.startsWith('topics/')" class="shrink-0 text-meta text-dimmed">主题页，夜间整理</span>
+                  <span v-else-if="file.kind" class="shrink-0 text-meta text-dimmed">，{{ MEMORY_SOURCE_LABELS[file.source] ?? file.source }}</span>
+                  <span class="shrink-0 text-meta text-dimmed tabular-nums">{{ formatStamp(file.updated_at) }}</span>
+                </summary>
+                <div class="mt-2 ps-6">
+                  <p v-if="reading[file.path]" class="text-meta text-dimmed">加载中…</p>
+                  <pre v-else-if="file.path in contents" class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-file-content">{{ contents[file.path] }}</pre>
+                  <p v-else class="text-meta text-dimmed">加载失败，请收起后重新展开。</p>
+                  <div class="mt-2 flex gap-1">
+                    <template v-if="deletable(file)">
+                      <UButton v-if="editable(file) && file.path in contents" size="sm" color="neutral" variant="ghost" @click="openEdit(file)">编辑</UButton>
+                      <UButton size="sm" color="neutral" variant="ghost" @click="askDelete(file)">删除</UButton>
+                    </template>
+                    <UButton size="sm" color="neutral" variant="ghost" :aria-label="`「${fileTitle(file)}」历史版本`" @click="openHistory(file.path, fileTitle(file))">历史版本</UButton>
+                  </div>
+                </div>
+              </details>
+            </li>
+          </ul>
+        </section>
+
+        <section data-testid="memory-deleted">
+          <details class="group" @toggle="toggleDeleted">
+            <summary class="flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
+              <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
+              <h2 class="text-lead font-semibold">已删除（可恢复）</h2>
+            </summary>
+            <div class="mt-2">
+              <ListView :loading="!deleted && !deletedError" :error="deletedError" :empty="!deleted?.length" error-title="已删除的记忆加载失败" empty-title="暂无已删除的记忆" @retry="loadDeleted()">
+                <ul>
+                  <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 border-b border-line py-3 text-base" :data-memory-deleted="file.path">
+                    <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>
+                    <span class="shrink-0 text-meta text-dimmed tabular-nums">{{ formatStamp(file.last_changed_at) }}</span>
+                    <UButton size="sm" color="neutral" variant="ghost" :aria-label="`恢复「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">恢复</UButton>
+                  </li>
+                </ul>
+              </ListView>
+            </div>
+          </details>
+        </section>
+      </div>
+    </div>
 
     <AiMemoryHistory v-model:open="historyOpen" :scope="scope" :path="historyPath" :title="historyTitle" @restored="restored" />
 

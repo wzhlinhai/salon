@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { components } from '../../app/utils/api'
-import { blockPath, colorDay, kindOf, segmentsOf, serviceProgress, staffItems, type ColorDayInput, moneyByKind } from '../../app/utils/colorDay'
+import { colorDay, kindOf, segmentsOf, serviceProgress, staffItems, type ColorDayInput, moneyByKind } from '../../app/utils/colorDay'
 
 type Appointment = components['schemas']['Appointment']
 type Walkin = components['schemas']['WalkinOccupancyView']
@@ -40,7 +40,7 @@ describe('kindOf', () => {
 })
 
 describe('segmentsOf', () => {
-  it('按时长分段，外形跟最长的那段走，没有项目时整块算剪吹', () => {
+  it('按时长分段，种类跟最长的那段走，没有项目时整块算剪吹', () => {
     const { kind, segments } = segmentsOf([{ kind: 'cut', minutes: 30 }, { kind: 'dye', minutes: 90 }])
     expect(kind).toBe('dye')
     expect(segments).toEqual([{ kind: 'cut', share: 0.25 }, { kind: 'dye', share: 0.75 }])
@@ -124,20 +124,6 @@ describe('serviceProgress', () => {
     expect(serviceProgress(at('14:00'), at('15:00'), Date.parse(at('14:15')))).toBe(25)
     expect(serviceProgress(at('14:00'), at('15:00'), Date.parse(at('16:00')))).toBe(100)
     expect(serviceProgress(at('14:00'), at('15:00'), Date.parse(at('13:00')))).toBe(0)
-  })
-})
-
-describe('blockPath', () => {
-  it('四种外形都画在宽高以内，很矮的也不出错', () => {
-    for (const kind of ['cut', 'dye', 'perm', 'care'] as const) {
-      for (const h of [12, 40, 400]) {
-        for (const corner of [0, 14]) {
-          const path = blockPath(kind, 160, h, corner)
-          expect(path).toMatch(/^M.*Z$/)
-          expect(path).not.toMatch(/NaN|Infinity|-\d/)
-        }
-      }
-    }
   })
 })
 

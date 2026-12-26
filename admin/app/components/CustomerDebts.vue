@@ -12,9 +12,18 @@ type Method = components['schemas']['RepayDebtInput']['method']
 const debts = ref<Debt[]>([])
 const totals = ref<components['schemas']['Totals'] | null>(null)
 const listAction = useGuardedAction()
+const owing = computed(() => debts.value.filter(debt => debt.status === 'outstanding'))
+const closed = computed(() => debts.value.filter(debt => debt.status !== 'outstanding'))
+const showClosed = ref(false)
 const statusNames = { outstanding: '未还清', repaid: '已还清', voided: '已撤单' }
 const methodNames: Record<Method, string> = { cash: paymentLabel('cash'), unionpay: paymentLabel('unionpay'), wechat: paymentLabel('wechat'), alipay: paymentLabel('alipay') }
 const methodItems = (Object.keys(methodNames) as Method[]).map(value => ({ label: methodNames[value], value }))
+
+function debtMeta(debt: Debt) {
+  return [debt.business_date, debt.outstanding !== debt.amount && `原欠 ${yuanFixed(debt.amount)}`, debt.note].filter(Boolean).join('，')
+}
+
+const repaidText = (r: Debt['repayments'][number]) => `${r.business_date} 还 ${yuanFixed(r.amount)}，${methodNames[r.method]}`
 
 async function load() {
   await listAction.post(
@@ -88,24 +97,31 @@ defineExpose({ editHistory })
 </script>
 
 <template>
-  <!-- 档案右栏：有欠款才出现；登记历史欠款在页头 ··· 菜单里（defineExpose）。 -->
-  <section v-if="debts.length" data-testid="debts">
-    <div class="flex min-h-7 items-center gap-2">
-      <h2 class="text-base font-semibold text-default">欠款</h2>
-      <span v-if="totals && Number(totals.outstanding) > 0" class="ms-auto text-sm text-ink-orange tabular-nums">未还 {{ yuanFixed(totals.outstanding) }}</span>
+  <!-- 顾客档案右栏：有欠款才出现，未还清的一笔一行，还清的收起。登记历史欠款在页头「更多」里（defineExpose）。 -->
+  <section v-if="debts.length" class="facts" data-testid="debts" aria-label="欠款">
+    <div v-for="debt in owing" :key="debt.id" :data-debt="debt.id" class="fact">
+      <div class="min-w-0 flex-1">
+        <p class="text-muted">{{ debt.kind === 'order' ? '挂账' : '历史欠款' }}</p>
+        <p class="text-meta wrap-anywhere text-muted tabular-nums">{{ debtMeta(debt) }}</p>
+        <p v-for="r in debt.repayments" :key="r.id" class="text-meta text-muted tabular-nums">{{ repaidText(r) }}</p>
+      </div>
+      <span class="text-base font-medium tabular-nums">未还 {{ yuanFixed(debt.outstanding) }}</span>
+      <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" :aria-label="`收还款 ${debt.business_date} 未还 ${yuanFixed(debt.outstanding)}`" @click="editRepay(debt)">收款</UButton>
     </div>
-    <div v-for="debt in debts" :key="debt.id" :data-debt="debt.id" class="space-y-1 border-t border-default py-2 text-sm first-of-type:border-t-0" :class="debt.status === 'outstanding' ? '' : 'text-muted'">
-      <p class="flex flex-wrap items-center gap-x-2 gap-y-1">
-        <span class="tag bg-tag-gray">{{ debt.kind === 'order' ? '挂账' : '历史欠款' }}</span>
-        <span class="font-medium tabular-nums">{{ yuanFixed(debt.amount) }}</span>
-        <span v-if="debt.status === 'outstanding'" class="tabular-nums text-ink-orange">未还 {{ yuanFixed(debt.outstanding) }}</span>
-        <span v-else class="tag bg-tag-gray">{{ statusNames[debt.status] }}</span>
-        <span class="ms-auto text-meta text-muted">{{ debt.business_date }}</span>
-      </p>
-      <p v-if="debt.note" class="text-meta text-muted">{{ debt.note }}</p>
-      <p v-for="r in debt.repayments" :key="r.id" class="text-meta text-muted tabular-nums">{{ r.business_date }} 还 {{ yuanFixed(r.amount) }} · {{ methodNames[r.method] }}</p>
-      <UButton v-if="can('payment.collect') && debt.status === 'outstanding'" size="sm" color="neutral" variant="ghost" icon="i-lucide-banknote" class="-mx-2" :aria-label="`收还款 ${debt.business_date} 未还 ${yuanFixed(debt.outstanding)}`" @click="editRepay(debt)">收还款</UButton>
-    </div>
+    <p v-if="owing.length > 1 && totals" class="fact justify-between"><span class="text-muted">欠款合计</span><span class="text-base font-medium tabular-nums">未还 {{ yuanFixed(totals.outstanding) }}</span></p>
+    <template v-if="closed.length">
+      <button type="button" class="unfold" :aria-expanded="showClosed" @click="showClosed = !showClosed">{{ showClosed ? '收起已结清欠款' : `已结清欠款 ${closed.length} 笔` }}</button>
+      <template v-if="showClosed">
+        <div v-for="debt in closed" :key="debt.id" :data-debt="debt.id" class="fact text-muted">
+          <div class="min-w-0 flex-1">
+            <p>{{ debt.kind === 'order' ? '挂账' : '历史欠款' }}，{{ statusNames[debt.status] }}</p>
+            <p class="text-meta wrap-anywhere tabular-nums">{{ [debt.business_date, debt.note].filter(Boolean).join('，') }}</p>
+            <p v-for="r in debt.repayments" :key="r.id" class="text-meta tabular-nums">{{ repaidText(r) }}</p>
+          </div>
+          <span class="tabular-nums">{{ yuanFixed(debt.amount) }}</span>
+        </div>
+      </template>
+    </template>
   </section>
   <FormModal v-model:open="historyOpen" title="登记历史欠款" description="系统上线前产生、无关联订单的欠款" submit-label="登记" :loading="historySaving" :blocked="historyBlocked" @submit="registerHistory">
     <UFormField label="欠款金额" required><UInput v-model="history.amount" inputmode="decimal" class="w-full" /></UFormField>

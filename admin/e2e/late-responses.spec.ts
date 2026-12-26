@@ -104,7 +104,8 @@ test('切换业绩区间后，不能用旧表的员工行打开新期间的明�
   await row.click()
   await expect(detail).toContainText('项目 ¥300')
   const held = await holdOp(page, 'get_staff_report', { times: 1, reply: { status: 200, json: summary('120') } })
-  await page.getByTestId('range-earlier').click()
+  // 侧滑开着时盖住右上角的区间按钮，但键盘仍走得到。
+  await page.getByTestId('range-earlier').press('Enter')
   await held.ready
   await expect(row).toHaveCount(0)
   await expect(detail).toHaveCount(0)
@@ -119,7 +120,7 @@ test('切换业绩区间后，不能用旧表的员工行打开新期间的明�
   await page.route('**/api/ops/get_staff_report', route => route.fulfill({
     status: 200, contentType: 'application/json', body: '{'
   }), { times: 1 })
-  await page.getByTestId('range-later').click()
+  await page.getByTestId('range-later').press('Enter')
   const error = page.getByTestId('load-error')
   await expect(error).toContainText('报表加载失败')
   await expect(row).toHaveCount(0)

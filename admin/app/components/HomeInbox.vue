@@ -1,11 +1,11 @@
 <script setup lang="ts">
-import type { Draft } from '~/composables/useDrafts'
+import type { Draft } from '~/utils/draftList'
 import { digestLabel } from '~/composables/useMyReminders'
 import { reminderLatest, reminderUnread } from '~/utils/inbox'
 
 // 首页的「待处理」（工单 #424）：要你确认的草稿在前，再是没看过的提醒，最后是我起草、等店长确认的；
-// 一条一行、细线分开，最多 5 条，点开到待处理页。非高风险草稿支持安静的行内一键确认，未读提醒支持行内标已读。
-// 标题旁的数和底栏同一口径（不含等别人确认的）。都没有时整块不出。
+// 一条一行、细线分开，最多 5 条，点开到待处理页。非高风险草稿可以就地确认，未读提醒可以标已读。
+// 高风险和紧急的在前面点一个红点。
 const { groups } = useInbox()
 const { staffName } = useDrafts()
 const { marking, markRead } = useMyReminders()
@@ -14,7 +14,8 @@ const { busy: confirming, confirm } = useDraftDecision()
 interface Row {
   id: string
   text: string
-  tag?: { label: string, tone: string }
+  tag?: string
+  urgent?: boolean
   meta: string
   confirmDraft?: Draft
   readReminderId?: string
@@ -28,8 +29,9 @@ const rows = computed<Row[]>(() => {
       out.push({
         id: entry.draft.id,
         text: entry.draft.summary,
-        tag: entry.draft.high_risk ? { label: '高风险', tone: 'bg-tag-red' } : undefined,
-        meta: `${who ? `${who}交办` : '门店 AI 起草'} · ${formatStamp(entry.draft.created_at)}`,
+        tag: entry.draft.high_risk ? '高风险' : undefined,
+        urgent: entry.draft.high_risk,
+        meta: `${who ? `${who}交办` : '门店 AI 起草'}，${formatStamp(entry.draft.created_at)}`,
         confirmDraft: entry.draft.can_confirm && !entry.draft.high_risk ? entry.draft : undefined
       })
     } else {
@@ -37,8 +39,9 @@ const rows = computed<Row[]>(() => {
         out.push({
           id: draft.id,
           text: draft.summary,
-          tag: draft.high_risk ? { label: '高风险', tone: 'bg-tag-red' } : undefined,
-          meta: `门店 AI 提醒后起草 · ${formatStamp(draft.created_at)}`,
+          tag: draft.high_risk ? '高风险' : undefined,
+          urgent: draft.high_risk,
+          meta: `门店 AI 提醒后起草，${formatStamp(draft.created_at)}`,
           confirmDraft: !draft.high_risk ? draft : undefined
         })
       }
@@ -49,64 +52,39 @@ const rows = computed<Row[]>(() => {
     const item = entry.reminder
     const latest = item.replies.at(-1) ?? item
     const tag = item.subject_kind === 'digest'
-      ? { label: digestLabel(item), tone: 'bg-tag-gray' }
-      : item.tier === 'now' ? { label: '紧急', tone: 'bg-tag-yellow' } : undefined
+      ? digestLabel(item)
+      : item.tier === 'now' ? '紧急' : undefined
     out.push({
       id: item.id,
       text: latest.body,
       tag,
-      meta: `门店 AI · ${formatStamp(reminderLatest(item))}`,
+      urgent: item.tier === 'now' && item.subject_kind !== 'digest',
+      meta: `门店 AI，${formatStamp(reminderLatest(item))}`,
       readReminderId: reminderUnread(item) ? item.id : undefined
     })
   }
   for (const draft of groups.value.mine) {
-    out.push({ id: draft.id, text: draft.summary, meta: `待店长确认 · ${formatStamp(draft.created_at)}` })
+    out.push({ id: draft.id, text: draft.summary, meta: `待店长确认，${formatStamp(draft.created_at)}` })
   }
   return out
 })
-const shown = computed(() => rows.value.slice(0, 5))
+// 紧急的排最前，其余保持原顺序。
+const shown = computed(() => [...rows.value.filter(row => row.urgent), ...rows.value.filter(row => !row.urgent)].slice(0, 5))
 </script>
 
 <template>
-  <HomeWidget v-if="rows.length" title="待处理" :count="groups.count" to="/inbox" link-label="全部" data-testid="home-inbox">
-    <ul class="divide-y divide-default">
-      <li v-for="row in shown" :key="row.id" class="flex items-center gap-2 py-3">
-        <NuxtLink to="/inbox" class="group flex min-w-0 flex-1 gap-2">
-          <AiMark class="mt-0.5 size-4 shrink-0" />
-          <span class="min-w-0">
-            <span class="block text-sm text-pretty underline-offset-4 group-hover:underline">{{ row.text }}</span>
-            <span class="flex flex-wrap items-center gap-x-2 text-meta text-muted tabular-nums">
-              <span v-if="row.tag" class="tag" :class="row.tag.tone">{{ row.tag.label }}</span>
-              <span>{{ row.meta }}</span>
-            </span>
-          </span>
+  <HomeWidget title="待处理" :to="rows.length ? '/inbox' : undefined" :link-label="groups.count > shown.length ? `全部 ${groups.count} 项` : '全部'" data-testid="home-inbox">
+    <EmptyState v-if="!rows.length" class="mt-3" title="暂无待处理" />
+    <ul v-else class="mt-1">
+      <li v-for="row in shown" :key="row.id" class="flex items-start gap-4 border-b border-line py-3.5 last:border-0">
+        <NuxtLink to="/inbox" class="group relative min-w-0 flex-1">
+          <i v-if="row.urgent" class="absolute top-2 -left-3.5 size-1.5 rounded-full bg-error" aria-hidden="true" />
+          <strong class="line-clamp-2 text-base font-medium text-pretty underline-offset-4 group-hover:underline">{{ row.text }}</strong>
+          <span class="mt-0.5 block text-meta text-dimmed tabular-nums">{{ [row.tag, row.meta].filter(Boolean).join('，') }}</span>
         </NuxtLink>
-        <UButton
-          v-if="row.confirmDraft"
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          icon="i-lucide-check"
-          class="shrink-0"
-          data-testid="home-inbox-confirm"
-          :loading="confirming[row.confirmDraft.id]"
-          @click="confirm(row.confirmDraft, { quietReload: true })"
-        >
-          确认
-        </UButton>
-        <UButton
-          v-else-if="row.readReminderId"
-          size="xs"
-          color="neutral"
-          variant="ghost"
-          icon="i-lucide-check"
-          class="shrink-0"
-          data-testid="home-inbox-read"
-          :loading="marking[row.readReminderId]"
-          @click="markRead(row.readReminderId)"
-        >
-          已读
-        </UButton>
+        <UButton v-if="row.confirmDraft" size="sm" color="neutral" variant="ghost" class="shrink-0" data-testid="home-inbox-confirm" :loading="confirming[row.confirmDraft.id]" @click="confirm(row.confirmDraft, { quietReload: true })">确认</UButton>
+        <UButton v-else-if="row.readReminderId" size="sm" color="neutral" variant="ghost" class="shrink-0" data-testid="home-inbox-read" :loading="marking[row.readReminderId]" @click="markRead(row.readReminderId)">已读</UButton>
+        <UButton v-else to="/inbox" size="sm" color="neutral" variant="ghost" class="shrink-0">查看</UButton>
       </li>
     </ul>
   </HomeWidget>

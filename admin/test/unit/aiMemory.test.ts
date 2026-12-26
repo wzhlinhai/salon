@@ -3,8 +3,8 @@ import { coreRules, memoryFileLabel, memoryVersionLabel, utf8Bytes } from '~/uti
 
 describe('memoryFileLabel', () => {
   it('笔记、进行中和已经告诉过的各有叫法', () => {
-    expect(memoryFileLabel('notes/coupon_rules.md')).toBe('笔记 · coupon rules')
-    expect(memoryFileLabel('progress/coupon-12ab.md')).toBe('进行中 · coupon 12ab')
+    expect(memoryFileLabel('notes/coupon_rules.md')).toBe('笔记，coupon rules')
+    expect(memoryFileLabel('progress/coupon-12ab.md')).toBe('进行中，coupon 12ab')
     expect(memoryFileLabel('reported.md')).toBe('已告知事项')
     expect(memoryFileLabel('core.md')).toBe('常驻规则（AI 总结）')
   })

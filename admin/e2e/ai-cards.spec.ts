@@ -51,7 +51,7 @@ test('问营业额：回答下面出现报表卡片，和营业报表页用同�
   const cardRevenue = ((await (await cardData).json()) as { totals: { service_revenue: string } }).totals.service_revenue
   expect(Number(cardRevenue)).toBeGreaterThan(0)
   const card = panel.locator('[data-testid="ai-result-card"][data-kind="report"]')
-  await expect(card).toContainText(`营业报表 · ${day}`)
+  await expect(card).toContainText(`营业报表，${day}`)
   await expect(card.getByTestId('ai-card-service-revenue')).toHaveText(yuanText(cardRevenue))
 
   const pageData = reportResponse(page, body)

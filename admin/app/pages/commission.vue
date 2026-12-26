@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 import type { CommissionValue } from '~/components/CommissionValueEditor.vue'
 import { LOG_PAGE_SIZE } from '~/utils/paging'
 
-definePageMeta({ permission: 'settings.manage', title: '提成规则', width: 'table' })
+definePageMeta({ permission: 'settings.manage', title: '提成规则' })
 type Schema = components['schemas']
 type Source = Schema['Rule']['source']
 type Cell = Schema['Cell']
@@ -267,70 +267,64 @@ function changeSource(o: OverrideForm) {
     </PageActions>
     <LoadError v-if="loadError" title="提成方案加载失败" :hint="loadError" @retry="reload()" />
     <EmptyState v-else-if="!versions.loading.value && !versions.items.value.length" title="暂无提成方案，当前不计提成" />
-    <section v-else>
-      <h2 class="sec">方案版本</h2>
-      <div class="overflow-x-auto">
-        <table class="data-table">
-          <thead class="text-left">
-            <tr><th scope="col">版本</th><th scope="col">生效日期</th><th scope="col">修改人</th><th scope="col">保存时间</th><th scope="col">状态</th></tr>
-          </thead>
-          <tbody>
-            <tr
-              v-for="v in versions.items.value"
-              :key="v.version"
-              :data-version="v.version"
-              class="cursor-pointer"
-              :class="selected === v.version ? 'bg-selected' : 'hover:bg-hover'"
-              @click="selectVersion(v.version)"
-            >
-              <td><button type="button" class="text-start font-medium whitespace-nowrap hover:underline" @click.stop="selectVersion(v.version)">版本 {{ v.version }}</button></td>
-              <td class="tabular-nums">{{ v.effective_from }}</td>
-              <td>{{ v.saved_by.name }}</td>
-              <td class="text-muted tabular-nums">{{ storeDateTimeCell(v.saved_at) }}</td>
-              <td><span v-if="inForce === v.version" class="tag" :class="selected === v.version ? 'bg-white shadow-line' : 'bg-tag-gray'">执行中</span><span v-else-if="v.effective_from > today" class="tag bg-tag-yellow">已安排</span></td>
-            </tr>
-          </tbody>
-        </table>
-        <UButton v-if="versions.hasMore.value" :loading="versions.loading.value" size="sm" color="neutral" variant="ghost" icon="i-lucide-chevron-down" class="m-2" @click="versions.loadMore">加载更多</UButton>
-      </div>
-    </section>
-    <ListSkeleton v-if="detailLoading" :rows="3" />
-    <section v-if="detail" data-testid="scheme-detail">
-      <h2 class="sec">版本 {{ detail.version }} · {{ detail.effective_from }} 起执行</h2>
-      <div class="overflow-x-auto">
-        <div v-for="source in shownSources(detail.scheme.rules.some(r => r.source === 'labor'))" :key="source.value" class="grid gap-x-6 gap-y-2 border-t border-default px-4 py-4 first:border-t-0 md:grid-cols-[10rem_minmax(0,1fr)]" :data-source="source.value">
-          <div class="text-sm font-medium">{{ source.label }}</div>
-          <div class="text-sm">
+    <!-- 左边是选中的那一版怎么计，右边是历次版本。 -->
+    <div v-else class="home-two items-start pt-2">
+      <div class="min-w-0">
+        <ListSkeleton v-if="detailLoading && !detail" :rows="6" />
+        <section v-if="detail" data-testid="scheme-detail" :class="detailLoading && 'opacity-60'">
+          <h2 class="text-section font-semibold">版本 {{ detail.version }}</h2>
+          <p class="mt-1 text-muted">{{ detail.effective_from }} 起执行</p>
+          <div v-for="source in shownSources(detail.scheme.rules.some(r => r.source === 'labor'))" :key="source.value" class="mt-9" :data-source="source.value">
+            <h3 class="text-lead font-semibold">{{ source.label }}</h3>
             <template v-for="rule in detail.scheme.rules.filter(r => r.source === source.value)" :key="rule.source">
-              <p class="text-muted">计提基数：{{ bases.find(b => b.value === rule.base)?.label }} · 区分：{{ [rule.by_position ? '岗位' : '', rule.by_designated ? '指定或非指定' : '', rule.by_member ? '会员或散客' : ''].filter(Boolean).join('、') || '不区分' }}</p>
-              <div class="mt-2 overflow-x-auto">
-                <table class="w-full max-w-xl">
-                  <thead class="text-left text-sm text-muted"><tr><th v-if="rule.by_position" scope="col" class="py-1 font-normal">岗位</th><th v-if="rule.by_designated" scope="col" class="font-normal">指定或非指定</th><th v-if="rule.by_member" scope="col" class="font-normal">会员或散客</th><th scope="col" class="font-normal">提成规则</th></tr></thead>
-                  <tbody><tr v-for="cell in rule.cells" :key="key(cell)" class="border-t border-default"><td v-if="rule.by_position" class="py-2">{{ cell.position?.name }}</td><td v-if="rule.by_designated">{{ cell.designated ? '指定' : '非指定' }}</td><td v-if="rule.by_member">{{ cell.member ? '会员' : '散客' }}</td><td class="py-2 font-medium tabular-nums">{{ valueText(cell) }}</td></tr></tbody>
-                </table>
-              </div>
+              <p class="mt-0.5 text-meta text-dimmed">按{{ bases.find(b => b.value === rule.base)?.label }}计提</p>
+              <ul class="mt-1">
+                <li v-for="cell in rule.cells" :key="key(cell)" class="flex min-h-12 items-center justify-between gap-6 border-b border-line py-2 text-base">
+                  <span>{{ [rule.by_position ? cell.position?.name : '', rule.by_designated ? (cell.designated ? '指定' : '非指定') : '', rule.by_member ? (cell.member ? '会员' : '散客') : ''].filter(Boolean).join('，') || '全部' }}</span>
+                  <span class="text-right font-medium tabular-nums">{{ valueText(cell) }}</span>
+                </li>
+              </ul>
             </template>
-            <p v-if="!detail.scheme.rules.some(r => r.source === source.value)" class="text-dimmed">不计提成</p>
+            <p v-if="!detail.scheme.rules.some(r => r.source === source.value)" class="mt-1 text-dimmed">不计提成</p>
           </div>
-        </div>
-        <div class="grid gap-x-6 gap-y-2 border-t border-default px-4 py-4 md:grid-cols-[10rem_minmax(0,1fr)]">
-          <div class="text-sm font-medium">覆盖比例</div>
-          <div class="space-y-1 text-sm">
+          <div class="mt-9">
+            <h3 class="text-lead font-semibold">覆盖比例</h3>
             <EmptyState v-if="!detail.scheme.overrides.length" title="无" />
-            <p v-for="(o, index) in detail.scheme.overrides" :key="index">
-              {{ sources.find(s => s.value === o.source)?.label }} ·
-              <template v-if="o.position_id">{{ o.position?.name }} × {{ o.category?.name }}</template>
-              <template v-else>{{ o.staff?.name ?? '全部员工' }} · {{ o.item?.name ?? '全部项目' }}</template>
-              · <span class="font-medium tabular-nums">{{ valueText(o) }}</span>
-            </p>
+            <ul v-else class="mt-1">
+              <li v-for="(o, index) in detail.scheme.overrides" :key="index" class="flex items-center justify-between gap-6 border-b border-line py-2.5 text-base">
+                <span>
+                  <template v-if="o.position_id">{{ o.position?.name }} × {{ o.category?.name }}</template>
+                  <template v-else>{{ o.staff?.name ?? '全部员工' }}，{{ o.item?.name ?? '全部项目' }}</template>
+                  <span class="block text-meta text-dimmed">{{ sources.find(s => s.value === o.source)?.label }}</span>
+                </span>
+                <span class="text-right font-medium tabular-nums">{{ valueText(o) }}</span>
+              </li>
+            </ul>
           </div>
-        </div>
-        <div class="grid gap-x-6 gap-y-2 border-t border-default px-4 py-4 md:grid-cols-[10rem_minmax(0,1fr)]">
-          <div class="text-sm font-medium">不计提成的员工</div>
-          <p class="text-sm" :class="detail.scheme.excluded_staff.length ? '' : 'text-dimmed'">{{ detail.scheme.excluded_staff.map(s => s.staff.name).join('、') || '无' }}</p>
-        </div>
+          <div class="mt-9">
+            <h3 class="text-lead font-semibold">不计提成的员工</h3>
+            <p class="mt-1 text-base" :class="!detail.scheme.excluded_staff.length && 'text-dimmed'">{{ detail.scheme.excluded_staff.map(s => s.staff.name).join('、') || '无' }}</p>
+          </div>
+        </section>
       </div>
-    </section>
+
+      <section>
+        <h2 class="text-lead font-semibold">历次版本</h2>
+        <ul class="mt-1">
+          <li v-for="v in versions.items.value" :key="v.version" :data-version="v.version">
+            <button type="button" class="-mx-3 flex w-[calc(100%+24px)] items-start justify-between gap-4 border-b border-line px-3 py-3 text-start hover:bg-row-hover" :class="selected === v.version && 'bg-row-hover'" :aria-current="selected === v.version || undefined" :aria-label="`版本 ${v.version}`" @click="selectVersion(v.version)">
+              <span>
+                <span class="block text-base font-medium">版本 {{ v.version }}</span>
+                <span class="block text-meta text-dimmed tabular-nums">{{ v.effective_from }} 起，{{ v.saved_by.name }} {{ storeDateTimeCell(v.saved_at) }} 保存</span>
+              </span>
+              <span v-if="inForce === v.version" class="text-sm font-medium">执行中</span>
+              <span v-else-if="v.effective_from > today" class="text-sm text-muted">已安排</span>
+            </button>
+          </li>
+        </ul>
+        <UButton v-if="versions.hasMore.value" :loading="versions.loading.value" size="sm" color="neutral" variant="ghost" class="mt-3" @click="versions.loadMore">加载更多</UButton>
+      </section>
+    </div>
     <FormModal
       v-model:open="open"
       :title="creating ? '新建提成方案' : '修改提成方案'"
@@ -345,7 +339,7 @@ function changeSource(o: OverrideForm) {
       <ListSkeleton v-if="loading" :rows="2" />
       <div v-if="ready" class="space-y-5">
         <UFormField label="生效日期" help="同日多次保存以最后一次为准" class="max-w-xs"><DateInput v-model="effectiveFrom" :min="minDate" /></UFormField>
-        <section v-for="rule in editRules" :key="rule.source" :data-rule="rule.source" class="space-y-3 rounded-card bg-side p-4">
+        <section v-for="rule in editRules" :key="rule.source" :data-rule="rule.source" class="space-y-3 border-b border-line pb-5">
           <USwitch v-model="rule.enabled" :label="`按${sources.find(s => s.value === rule.source)?.label}计提成`" @update:model-value="toggleRule(rule)" />
           <template v-if="rule.enabled">
             <UFormField label="计提基数"><USelect v-if="rule.source === 'item'" v-model="rule.base" :items="bases" /><span v-else>业绩</span></UFormField>
@@ -355,15 +349,15 @@ function changeSource(o: OverrideForm) {
               <USwitch v-model="rule.by_member" label="按会员或散客" @update:model-value="rebuild(rule)" />
             </div>
             <p class="text-sm text-muted">未填的单元格不计提成</p>
-            <div v-for="cell in rule.cells" :key="cell.key" data-testid="rule-cell" :data-position="cell.dimensions.position_id" class="space-y-2 border-t border-default py-3">
-              <p>{{ [positions.find(p => p.id === cell.dimensions.position_id)?.name, rule.by_designated ? (cell.dimensions.designated ? '指定' : '非指定') : '', rule.by_member ? (cell.dimensions.member ? '会员' : '散客') : ''].filter(Boolean).join(' · ') || '全部' }}</p>
+            <div v-for="cell in rule.cells" :key="cell.key" data-testid="rule-cell" :data-position="cell.dimensions.position_id" class="space-y-2 py-2">
+              <p>{{ [positions.find(p => p.id === cell.dimensions.position_id)?.name, rule.by_designated ? (cell.dimensions.designated ? '指定' : '非指定') : '', rule.by_member ? (cell.dimensions.member ? '会员' : '散客') : ''].filter(Boolean).join('，') || '全部' }}</p>
               <CommissionValueEditor v-model="cell.value" tiers />
             </div>
           </template>
         </section>
         <section class="space-y-3">
           <h3 class="font-medium">覆盖比例</h3>
-          <div v-for="(o, index) in overrides" :key="o._key" data-testid="override-row" class="space-y-2 rounded-card bg-side p-3">
+          <div v-for="(o, index) in overrides" :key="o._key" data-testid="override-row" class="space-y-3 border-b border-line pb-4">
             <UFormField label="目标"><USelect v-model="o.target" :items="targets" @update:model-value="changeTarget(o)" /></UFormField>
             <UFormField label="来源"><USelect v-model="o.source" :items="o.target === 'position_category' ? enabledSources.filter(s => s.value !== 'sale') : enabledSources" @update:model-value="changeSource(o)" /></UFormField>
             <template v-if="o.target === 'position_category'">
@@ -375,9 +369,9 @@ function changeSource(o: OverrideForm) {
               <UFormField v-if="o.source !== 'sale'" label="项目"><USelect v-model="o.item_id" :items="[{ label: '全部项目', value: '__all__' }, ...items.map(i => ({ label: i.name, value: i.id }))]" /></UFormField>
             </template>
             <CommissionValueEditor v-model="o.value" />
-            <UButton variant="ghost" icon="i-lucide-trash-2" @click="overrides.splice(index, 1)">删除覆盖</UButton>
+            <UButton variant="ghost" @click="overrides.splice(index, 1)">删除覆盖</UButton>
           </div>
-          <UButton color="neutral" class="-ms-2 self-start text-muted hover:text-default" :disabled="!enabledSources.length" variant="ghost" icon="i-lucide-plus" @click="addOverride">添加覆盖</UButton>
+          <UButton color="neutral" class="self-start text-muted hover:text-default" :disabled="!enabledSources.length" variant="ghost" @click="addOverride">添加覆盖</UButton>
         </section>
         <UFormField label="不计提成的员工"><USelect v-model="excludedStaff" multiple :items="staffOptions" class="w-full" /></UFormField>
       </div>

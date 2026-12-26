@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
-import type { Draft } from '~/composables/useDrafts'
+import type { Draft } from '~/utils/draftList'
 import type { OrderItemRow } from '~/components/OrderItemRows.vue'
 
 // 人工修改草稿：开单、新建顾客两类最常用的草稿，直接在表单里改参数和摘要，不经 AI。
