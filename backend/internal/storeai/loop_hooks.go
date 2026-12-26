@@ -14,6 +14,9 @@ import (
 // stopLimitDetail 是 BeforeStop 连续要求继续超过上限（ai.ErrStopLimit）时写进失败原因的说明。
 const stopLimitDetail = "排队输入连续不断，已中止"
 
+// roundLimitDetail 是模型调用轮数撞上上限（ai.ErrRoundLimit）时写进失败原因的说明。
+var roundLimitDetail = fmt.Sprintf("模型调用满 %d 轮还没办完，已中止", ai.DefaultMaxRounds)
+
 // 这个文件是后台运行挂在 ai.Loop 上的钩子：运行自己的规则（重复调用、起草上限、运行期限、写过数据、结束状态、排队输入）都在这里。
 
 // recordCompaction 是 Loop.OnCompact：把压缩记录写进 history。modelContext 里的下标比 sent 少一条开头的 system，所以第一条保留消息要减 1；

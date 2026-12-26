@@ -42,7 +42,7 @@ func runDeadlineHit(ctx context.Context) bool {
 	return ctx.Err() != nil && errors.Is(context.Cause(ctx), errRunDeadline)
 }
 
-// ErrRunLimit 表示一次后台运行被中止：同一调用连续重复，或运行期限到了（RunTimeout）；这样的运行算失败，不重试。
+// ErrRunLimit 表示一次后台运行被中止：同一调用连续重复、运行期限到了（RunTimeout），或模型调用满轮数上限（ai.DefaultMaxRounds）；这样的运行算失败，不重试。
 var ErrRunLimit = errors.New("store ai: run limit")
 
 // RunLimitError 是运行被中止的具体说明，Detail 是简短中文，会写进事件的失败原因和老板的提醒。
@@ -435,6 +435,8 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 	case loopErr == nil:
 	case errors.Is(loopErr, ai.ErrStopLimit):
 		limit = &RunLimitError{Detail: stopLimitDetail}
+	case errors.Is(loopErr, ai.ErrRoundLimit):
+		limit = &RunLimitError{Detail: roundLimitDetail}
 	case errors.As(loopErr, &limit):
 	case errors.Is(loopErr, ai.ErrDailyLimit):
 		// 今天的 AI 额度用完了：和撞上运行上限同一条路，事件交还给人、不重试，消息照样存下。
