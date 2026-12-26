@@ -90,7 +90,7 @@ defineExpose({ editHistory })
 <template>
   <!-- 档案右栏：有欠款才出现；登记历史欠款在页头 ··· 菜单里（defineExpose）。 -->
   <section v-if="debts.length" data-testid="debts">
-    <div class="flex h-7 items-center gap-2">
+    <div class="flex min-h-7 items-center gap-2">
       <h2 class="text-base font-semibold text-default">欠款</h2>
       <span v-if="totals && Number(totals.outstanding) > 0" class="ms-auto text-sm text-ink-orange tabular-nums">未还 {{ yuanFixed(totals.outstanding) }}</span>
     </div>

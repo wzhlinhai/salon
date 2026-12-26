@@ -12,6 +12,6 @@ defineProps<{ to: string, label: string, description?: string, figure?: string }
       </span>
       <span v-if="description" class="text-meta text-pretty text-muted">{{ description }}</span>
     </span>
-    <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed transition-transform group-hover:translate-x-0.5" aria-hidden="true" />
+    <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed transition-colors group-hover:text-default" aria-hidden="true" />
   </NuxtLink>
 </template>

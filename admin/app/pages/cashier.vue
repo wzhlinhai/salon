@@ -646,7 +646,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
       </div>
       <div v-else-if="newPhone" class="box flex flex-wrap items-center gap-2" data-testid="customer-new-phone">
         <span class="text-meta text-muted">顾客 · 这个号还没有档案</span>
-        <UButton v-if="can('customer.edit')" color="neutral" icon="i-lucide-user-plus" @click="createOpen = true">用这个号新建顾客</UButton>
+        <UButton v-if="can('customer.edit')" color="neutral" variant="ghost" icon="i-lucide-user-plus" @click="createOpen = true">用这个号新建顾客</UButton>
         <UButton v-if="canGroupbuy" color="neutral" variant="ghost" icon="i-lucide-ticket" @click="verifyAsCoupon">当券码验</UButton>
       </div>
       <!-- empty-state-exempt: 扫码框没认出顾客的一句状态，不是列表空了 -->

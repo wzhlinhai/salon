@@ -400,7 +400,7 @@ onMounted(cardLoad)
 <template>
   <!-- 档案右栏的卡（layout.md）：每张有效的卡画成一张卡面，储值卡写余额、次卡写剩几次；退了的收成一行灰字。流水类明细从右侧滑出。 -->
   <section data-testid="customer-cards">
-    <div class="mb-2 flex h-7 items-center gap-2">
+    <div class="mb-2 flex min-h-7 items-center gap-2">
       <h2 class="text-base font-semibold text-default">卡</h2>
       <UButton v-if="can('card.sell')" size="sm" color="neutral" variant="ghost" icon="i-lucide-plus" class="ms-auto -me-2" @click="cardEdit(null)">开卡</UButton>
     </div>

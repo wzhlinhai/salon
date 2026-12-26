@@ -35,8 +35,7 @@ import {
 
 definePageMeta({
   permission: 'report.view',
-  title: 'AI 健康度',
-  description: '任务一次命中、草稿确认、直执撤回、主动服务转化与工具调用总览。'
+  title: 'AI 健康度'
 })
 
 const api = useApi()

@@ -1248,6 +1248,13 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 </template>
 
 <style scoped>
+.people {
+  scrollbar-width: none;
+}
+.people::-webkit-scrollbar {
+  display: none;
+}
+
 .entry {
   box-shadow: inset 5px 0 0 var(--kind, transparent), inset 0 0 0 1px var(--ui-border-accented);
   padding-inline-start: 12px;
