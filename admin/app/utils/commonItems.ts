@@ -9,3 +9,10 @@ export function commonItems<T extends { id: string }>(items: T[], times: Map<str
   const ids = new Set(common.map(item => item.id))
   return [...common, ...items.filter(item => !ids.has(item.id) && picked.includes(item.id))]
 }
+
+// 按名字或别名搜全部项目，不分大小写；已经摆在前排的也算搜到。没打字时不算搜，什么都不给。
+export function searchItems<T extends { name: string, aliases: string[] }>(items: T[], query: string): T[] {
+  const q = query.trim().toLowerCase()
+  if (!q) return []
+  return items.filter(item => item.name.toLowerCase().includes(q) || item.aliases.some(alias => alias.toLowerCase().includes(q)))
+}
