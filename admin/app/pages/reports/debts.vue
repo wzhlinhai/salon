@@ -4,7 +4,7 @@
 // 按来源（单上挂账、历史欠款）的合计表收在最下面。撤单作废的挂账不计。逐笔列表要 customer.view，没有就只看合计。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '欠款对账' })
+definePageMeta({ permission: 'report.view', title: '欠款对账', width: 'table' })
 
 type Summary = components['schemas']['Summary']
 type Debt = components['schemas']['OutstandingDebt']

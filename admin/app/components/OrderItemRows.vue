@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import { staffCandidates, type StaffStatus } from '~/utils/staffFloor'
 
-// 开单的「项目」和「谁来做」：点「选项目」弹出全部项目，上面可以打字搜，点一下挑上、再点一下去掉，弹层不关可以连着挑。
+// 开单的「项目」和「谁来做」：常用的 6 个直接摆出来，点一下挑上、再点一下去掉；其余在上面打字搜。
 // 下面一项一行：项目名、按岗位选做的人、标价。收银开单和修改开单草稿共用。
 // 给了在岗状态（floor）时，下拉先列能做这个岗位的人、按轮牌顺序，每人后面写此刻在干什么，其他人放在最后；
 // 只是排顺序、标状态，不推举谁、不替前台选（设计审查 P0-4）。
@@ -39,14 +39,14 @@ function toggle(id: string) {
     : [...picked.value, { item_id: id, staff: {} }]
 }
 
-const pickerOpen = ref(false)
+// 次数只取打开那一刻的：开着的时候才读到也不重排，免得手指下面换了一个项目。
+const times = useItemTimes().times.value
 const query = ref('')
 const shown = computed(() => {
   const q = query.value.trim().toLowerCase()
-  return q ? props.items.filter(i => i.name.toLowerCase().includes(q)) : props.items
-})
-watch(pickerOpen, (value) => {
-  if (value) query.value = ''
+  return q
+    ? props.items.filter(i => i.name.toLowerCase().includes(q) || i.aliases.some(a => a.toLowerCase().includes(q)))
+    : commonItems(props.items, times, picked.value.map(r => r.item_id))
 })
 
 function positionsOf(itemID: string) {
@@ -92,40 +92,15 @@ function remove(row: OrderItemRow) {
     <div>
       <p class="mb-2 text-meta text-muted">项目</p>
       <EmptyState v-if="!items.length" title="还没有项目，先到「项目与价格」新建" />
-      <UPopover v-else v-model:open="pickerOpen" :content="{ align: 'start', sideOffset: 4 }">
-        <button
-          type="button"
-          class="inline-flex h-9 items-center gap-2 rounded-md px-3 text-sm text-default transition-colors hover:bg-hover data-[state=open]:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
-          data-first-field
-          data-testid="item-picker-trigger"
-        >
-          <UIcon name="i-lucide-scissors" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-          <span>{{ picked.length ? `已选 ${picked.length} 项` : '选择项目' }}</span>
-          <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-muted" aria-hidden="true" />
-        </button>
-        <template #content>
-          <div class="w-72 p-2 text-sm" data-testid="item-picker">
-            <UInput v-model="query" icon="i-lucide-search" size="sm" placeholder="项目名" aria-label="搜索项目" autofocus class="w-full" />
-            <ul class="mt-2 max-h-72 overflow-y-auto" role="group" aria-label="选择项目">
-              <li v-for="item in shown" :key="item.id">
-                <button
-                  type="button"
-                  class="flex w-full items-center gap-2 rounded-md px-2 py-2 text-start transition-colors focus-visible:outline-2 focus-visible:outline-primary"
-                  :class="isPicked(item.id) ? 'bg-selected' : 'hover:bg-hover'"
-                  :aria-pressed="isPicked(item.id)"
-                  data-testid="item-option"
-                  @click="toggle(item.id)"
-                >
-                  <UIcon name="i-lucide-check" class="size-4 shrink-0" :class="isPicked(item.id) ? '' : 'invisible'" aria-hidden="true" />
-                  <span class="min-w-0 flex-1 truncate">{{ item.name }}</span>
-                  <span class="shrink-0 text-muted tabular-nums">{{ yuan(item.price) }}</span>
-                </button>
-              </li>
-            </ul>
-            <EmptyState v-if="!shown.length" class="px-2" title="没有找到" />
-          </div>
-        </template>
-      </UPopover>
+      <div v-else class="space-y-2" data-testid="item-picker">
+        <!-- 搜索框里回车不提交整张单。 -->
+        <UInput v-if="items.length > COMMON_ITEMS" v-model="query" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" @keydown.enter.prevent />
+        <!-- 高度留够三行：边打字边变少时，下面的内容不跟着跳。 -->
+        <div class="-mx-3 grid max-h-72 content-start gap-x-2 gap-y-0.5 overflow-y-auto p-0.5 sm:grid-cols-2" :class="items.length > COMMON_ITEMS && 'sm:min-h-29'" role="group" aria-label="选择项目">
+          <ItemOption v-for="(item, index) in shown" :key="item.id" :item="item" :checked="isPicked(item.id)" :data-first-field="index === 0 ? '' : undefined" @toggle="toggle(item.id)">{{ yuan(item.price) }}</ItemOption>
+          <EmptyState v-if="!shown.length" class="px-3" title="没有这个项目" />
+        </div>
+      </div>
     </div>
 
     <div v-if="picked.length">

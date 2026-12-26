@@ -2,7 +2,7 @@
 import type { TableColumn, TableRow } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'attendance.manage', title: '考勤' })
+definePageMeta({ permission: 'attendance.manage', title: '考勤', width: 'table' })
 type Schema = components['schemas']
 
 const api = useApi()

@@ -57,7 +57,7 @@ async function pickDeal(page: Page, dealName: string, label = '团购商品') {
 
 async function chooseItem(page: Page, itemName: string, staffName: string) {
   const dialog = page.getByRole('dialog', { name: '开单' })
-  await pickItem(page, dialog, itemName)
+  await pickItem(dialog, itemName)
   await dialog.getByRole('combobox', { name: '项目1岗位1员工' }).click()
   await staffOption(page, staffName).click()
   return dialog
@@ -379,7 +379,7 @@ test('手机宽度开单不出框，点进行中的单占满整屏，返回回�
   await page.goto('/cashier?open=walkin')
   const dialog = page.getByRole('dialog', { name: '开单', exact: true })
   await expect(dialog.getByTestId('open-order-customer')).toContainText('未识别顾客')
-  await pickItem(page, dialog, s.item.name)
+  await pickItem(dialog, s.item.name)
   const row = dialog.getByTestId('order-item-row')
   await expect(row.getByRole('combobox', { name: '项目1岗位1员工' })).toBeVisible()
   const box = await dialog.boundingBox()
@@ -1293,7 +1293,7 @@ test('前台开单派人：做这个岗位的人按轮牌顺序排在前面，�
 
   await loginRole(page, '前台', '/cashier?open=walkin')
   const dialog = page.getByRole('dialog', { name: '开单' })
-  await pickItem(page, dialog, item.name)
+  await pickItem(dialog, item.name)
   await dialog.getByRole('combobox', { name: '项目1岗位1员工' }).click()
   const options = page.getByRole('option')
   await expect(options.first()).toContainText(fit.name)

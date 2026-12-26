@@ -71,10 +71,14 @@ const scale = computed(() => {
 
 const yTicks = computed(() => scale.value.ticks.map(value => ({ value, text: axisMoney(value) })))
 
+// 横轴最宽的那个日期。
+const labelWidth = computed(() => Math.max(...props.categories.map(textWidth), 32))
+
 const layout = computed(() => {
+  const halfLabel = Math.ceil(labelWidth.value / 2)
   const maxYWidth = Math.max(...yTicks.value.map(t => textWidth(t.text)), 28)
-  const left = Math.max(44, Math.ceil(maxYWidth) + 12)
-  const right = props.series.length > 1 ? 8 + SAMPLE + 4 + Math.max(...props.series.map(s => textWidth(s.name))) : 16
+  const left = Math.max(44, Math.ceil(maxYWidth) + 12, halfLabel)
+  const right = Math.max(halfLabel, props.series.length > 1 ? 8 + SAMPLE + 4 + Math.max(...props.series.map(s => textWidth(s.name))) : 16)
   const top = 10
   const bottom = 24
   const width = Math.max(size.value.width, left + right + 40)
@@ -109,7 +113,8 @@ const xTicks = computed(() => {
   const list = props.categories
   const n = list.length
   if (!n) return []
-  const maxLabelW = Math.max(...list.map(textWidth), 32) + 12
+  // 每个日期都对着自己那一格居中，间隔处处一样，头尾不会挤。
+  const maxLabelW = labelWidth.value + 24
   const maxVisible = Math.max(2, Math.floor(layout.value.plotW / maxLabelW))
   const indices: number[] = []
   if (n <= maxVisible) {
@@ -123,8 +128,7 @@ const xTicks = computed(() => {
   return indices.map(i => ({
     index: i,
     x: xOf(i),
-    label: list[i]!,
-    anchor: n === 1 ? 'middle' : i === 0 ? 'start' : i === n - 1 ? 'end' : 'middle'
+    label: list[i]!
   }))
 })
 
@@ -251,7 +255,7 @@ onBeforeUnmount(() => {
           :key="tick.index"
           :x="tick.x"
           :y="layout.height - 6"
-          :text-anchor="tick.anchor"
+          text-anchor="middle"
           fill="var(--ui-text-muted)"
           class="text-xs tabular-nums"
         >{{ tick.label }}</text>

@@ -4,7 +4,7 @@
 import type { components } from '~/utils/api'
 import { MONEY_KIND_LABELS, moneyByKind } from '~/utils/colorDay'
 
-definePageMeta({ permission: 'report.view', title: '项目报表', description: '每个服务、卖品做了几次、收了多少；实收是折后价，撤单在撤单那天冲回。' })
+definePageMeta({ permission: 'report.view', title: '项目报表', description: '每个服务、卖品做了几次、收了多少；实收是折后价，撤单在撤单那天冲回。', width: 'table' })
 
 type ItemReport = components['schemas']['ItemReport']
 type Row = components['schemas']['ItemReportRow']

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '团购商品' })
+definePageMeta({ permission: 'settings.manage', title: '团购商品', width: 'table' })
 
 type Deal = components['schemas']['Deal']
 type Item = components['schemas']['Item']

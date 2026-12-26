@@ -101,7 +101,23 @@ function open(block: DayBlock, event: MouseEvent) {
 
 // 下面还有几位没露全：滚动条平时看不见，得写出来。
 const scrolled = ref(0)
+const scrolledX = ref(0)
 const hiddenBelow = computed(() => boxHeight.value ? rows.value.filter(row => row.top + row.height > scrolled.value + boxHeight.value + 1) : [])
+
+// 空状态的纸条放在「现在」哪一边：哪边宽放哪边，不压着那条线。两边都放不下（手机）就居中。
+const NOTE_MIN = 240
+const noteEdges = computed(() => {
+  const whole = { left: names.value, right: 0 }
+  if (nowLeft.value === null) return whole
+  const now = Math.min(width.value, Math.max(names.value, nowLeft.value - scrolledX.value))
+  if (Math.max(now - names.value, width.value - now) < NOTE_MIN) return whole
+  return width.value - now >= now - names.value ? { left: now, right: 0 } : { left: names.value, right: width.value - now }
+})
+
+function onScroll() {
+  scrolled.value = box.value?.scrollTop ?? 0
+  scrolledX.value = box.value?.scrollLeft ?? 0
+}
 
 function showBelow() {
   const next = hiddenBelow.value[0]
@@ -167,10 +183,10 @@ onBeforeUnmount(() => observer?.disconnect())
 
 <template>
   <div class="relative h-full">
-    <div v-if="$slots.default" class="pointer-events-none absolute inset-x-0 z-30 flex justify-center px-4 *:pointer-events-auto" :style="{ top: `${AXIS + 24}px`, paddingLeft: `${names + 16}px` }">
+    <div v-if="$slots.default" class="pointer-events-none absolute inset-x-0 z-30 flex justify-center *:pointer-events-auto" :style="{ top: `${AXIS + 24}px`, paddingLeft: `${noteEdges.left + 16}px`, paddingRight: `${noteEdges.right + 16}px` }">
       <slot />
     </div>
-    <section ref="box" class="peer relative h-full overflow-auto outline-none" :aria-label="`今天的客人，一位发型师一行${day.now === null ? '' : `，现在 ${clockOf(day.now)}`}`" data-testid="day-canvas" tabindex="0" @scroll.passive="scrolled = box?.scrollTop ?? 0" @wheel="onWheel">
+    <section ref="box" class="peer relative h-full overflow-auto outline-none" :aria-label="`今天的客人，一位发型师一行${day.now === null ? '' : `，现在 ${clockOf(day.now)}`}`" data-testid="day-canvas" tabindex="0" @scroll.passive="onScroll" @wheel="onWheel">
       <div v-if="width" class="relative min-h-full" :style="{ width: `${total}px`, height: `${height}px` }">
         <!-- 钟点：停在顶上 -->
         <div class="sticky top-0 z-20 border-b border-default bg-lane" :style="{ height: `${AXIS}px` }" aria-hidden="true">

@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import { RED_LINES, groupPermissions, limitText, roleSentence } from '~/utils/roles'
 
-definePageMeta({ permission: 'role.manage', title: '角色与权限', description: '一个员工可以有几个角色，能做的事是这几个角色的合并。' })
+definePageMeta({ permission: 'role.manage', title: '角色与权限', description: '一个员工可以有几个角色，能做的事是这几个角色的合并。', width: 'table' })
 
 type Role = components['schemas']['Role']
 type Def = components['schemas']['Def']

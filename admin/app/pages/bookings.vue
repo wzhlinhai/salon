@@ -171,24 +171,9 @@ const bookableItems = computed(() => items.value.filter(item => item.active && i
 
 // 代约弹窗的项目：常用的几个做成胶囊摆前面，其余靠搜。
 // 常用 = 近 30 天做得多的（要 report.view）；看不到报表就取项目列表里排前面的。
-const COMMON_ITEMS = 6
-const itemTimes = ref(new Map<string, number>())
+const { times: itemTimes, load: loadItemTimes } = useItemTimes()
 const itemQuery = ref('')
-
-async function loadItemTimes(today: string) {
-  if (!can('report.view')) return
-  const r = await api.POST('/api/ops/get_item_report', { body: { from: addDays(today, -29), to: today } })
-  if (r.data) itemTimes.value = new Map(r.data.rows.map(row => [row.item_id, row.times]))
-}
-
-// 常用的之外，选中了的也留在前面，搜完点上后看得见。
-const shownItems = computed(() => {
-  const common = [...bookableItems.value]
-    .sort((a, b) => (itemTimes.value.get(b.id) ?? 0) - (itemTimes.value.get(a.id) ?? 0))
-    .slice(0, COMMON_ITEMS)
-  const ids = new Set(common.map(item => item.id))
-  return [...common, ...bookableItems.value.filter(item => !ids.has(item.id) && booking.item_ids.includes(item.id))]
-})
+const shownItems = computed(() => commonItems(bookableItems.value, itemTimes.value, booking.item_ids))
 const itemMatches = computed(() => {
   const query = itemQuery.value.trim()
   if (!query) return []
@@ -360,7 +345,7 @@ async function loadOptions() {
   businessDate.value = todayResult.business_date
   staffOptions.value = staffResult.data.staff
   items.value = itemsResult.data.items
-  loadItemTimes(todayResult.business_date)
+  void loadItemTimes()
   // 读的时候人已经换了日期就不拉回今天。
   if (!day.value) day.value = businessDate.value
   await bookFromQuery()
@@ -1069,12 +1054,12 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <UFormField label="项目">
         <div v-if="bookableItems.length" class="space-y-3">
           <div class="-mx-3 space-y-0.5">
-            <BookingItemOption v-for="item in shownItems" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
+            <ItemOption v-for="item in shownItems" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
           </div>
           <template v-if="bookableItems.length > shownItems.length || itemQuery">
             <UInput v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
             <div v-if="itemMatches.length" class="-mx-3 space-y-0.5">
-              <BookingItemOption v-for="item in itemMatches" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
+              <ItemOption v-for="item in itemMatches" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
             </div>
             <EmptyState v-else-if="itemQuery.trim()" title="没有这个项目" />
           </template>

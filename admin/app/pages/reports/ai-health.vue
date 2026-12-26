@@ -35,7 +35,8 @@ import {
 
 definePageMeta({
   permission: 'report.view',
-  title: 'AI 健康度'
+  title: 'AI 健康度',
+  width: 'table'
 })
 
 const api = useApi()

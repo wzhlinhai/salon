@@ -46,12 +46,12 @@ const siblings = computed(() => {
   return items.length > 1 && route.path !== RULES_PATH ? items : []
 })
 
-// 页面骨架（DESIGN.md）：今天有自己的画面，其余页面正文顶上统一一个大标题；宽度按页面元数据分两档，左边缘各页一样，换页时标题不跳。
+// 页面骨架（DESIGN.md）：今天有自己的画面，其余页面正文顶上统一一个大标题；宽度按页面元数据分三档，左边缘各页一样，换页时标题不跳。
 // 铺满的画面（meta.canvas：今天、这个月）不要页边距和标题，自己占满顶条和底栏之间的整块。
 const showPageHeader = computed(() => !route.meta.canvas && !route.meta.bare)
 const pageFrame = computed(() => {
   if (route.meta.canvas) return 'h-full'
-  const width = route.meta.width === 'narrow' ? 'max-w-[864px]' : ''
+  const width = { narrow: 'max-w-[864px]', table: 'max-w-[1120px]', full: '' }[route.meta.width ?? 'full']
   // 工作台页顶距更小：首屏要留给排班列和收银单。
   const top = quietHeader.value ? 'pt-2' : 'pt-4 sm:pt-8'
   const bottom = phone.value ? 'pb-6' : route.path === '/bookings' ? 'pb-2' : 'pb-16'

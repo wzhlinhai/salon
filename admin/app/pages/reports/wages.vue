@@ -4,7 +4,7 @@
 // 业绩合计 = 项目 + 耗卡 + 手工费 + 销售（四种来源互不重叠，见 GLOSSARY「业绩」）；没记到人的业绩不进表。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'payroll.manage', title: '业绩工资', description: '每人一个月的业绩和工资；工资表没锁定前是按现在的数试算。' })
+definePageMeta({ permission: 'payroll.manage', title: '业绩工资', description: '每人一个月的业绩和工资；工资表没锁定前是按现在的数试算。', width: 'table' })
 
 type Schema = components['schemas']
 type Perf = Schema['StaffReportRow']

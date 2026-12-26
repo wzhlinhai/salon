@@ -127,7 +127,7 @@ test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ pa
   expect(await page.evaluate(() => localStorage.getItem('salon_token'))).toBeNull()
 })
 
-test('页面骨架：后台页顶上一行标题，工作台页不放大标题；宽度只有铺满和窄栏两档，右边缘各页一样', async ({ page }) => {
+test('页面骨架：后台页顶上一行标题，工作台页不放大标题；宽度只有铺满、表格、窄栏三档，同一档右边缘一样', async ({ page }) => {
   // 要把导航里每一页都打开一遍，开发服务器上第一次编译慢，默认的 60 秒不够。
   test.setTimeout(150_000)
   await page.setViewportSize({ width: 1366, height: 900 })
@@ -145,27 +145,38 @@ test('页面骨架：后台页顶上一行标题，工作台页不放大标题�
   await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
   // 说明只写标题说不清的事；员工页没有说明，那一行不占位置。
   await expect(page.getByTestId('page-description')).toBeHidden()
-  const wide = await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)
-  const fullRight = await right()
   expect(await header.getByRole('heading', { level: 1 }).evaluate(element => Math.round(element.getBoundingClientRect().left))).toBe(homeLeft)
-  expect(homeRight).toBe(fullRight)
 
   await page.goto('/inbox')
   await expect(header.getByRole('heading', { level: 1, name: '待处理', exact: true })).toBeVisible()
   const narrow = await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)
   expect(narrow).toBeLessThanOrEqual(864)
-  expect(wide).toBeGreaterThan(narrow)
-  // 门店设置左边分组目录、右边一组，用宽版。
+  const narrowRight = await right()
+  // 门店设置左边分组目录、右边一组，铺满。
   await page.goto('/settings')
   await expect(header.getByRole('heading', { level: 1, name: '门店设置', exact: true })).toBeVisible()
-  expect(await header.evaluate(element => element.parentElement!.getBoundingClientRect().width)).toBe(wide)
+  const fullRight = await right()
+  expect(homeRight).toBe(fullRight)
   // 随数据变的半句接在说明末尾，不另起一行。
   await expect(page.getByTestId('page-description')).toHaveText(/^修改从选定的日期开始执行，之前的业务和已经下的单不受影响。今天是营业日 \d{4}-\d{2}-\d{2}。$/)
-  // 宽表、工作台和别的铺满页右边缘一样（不再有单独的 wide 档）。
-  for (const to of ['/reports/business', '/cashier', '/bookings', '/rotation', '/customers']) {
-    await page.goto(to)
-    await expect(main).toBeVisible()
-    expect(await right(), to).toBe(fullRight)
+  // 表格页比窄栏宽、不铺满：行再长眼睛就要跨很远才对得上。
+  await page.goto('/closing')
+  await expect(main).toBeVisible()
+  const tableRight = await right()
+  expect(tableRight).toBeGreaterThan(narrowRight)
+  expect(tableRight).toBeLessThan(fullRight)
+  // 同一档的页面右边缘一样。
+  const edges: [number, string[]][] = [
+    [fullRight, ['/cashier', '/bookings', '/rotation', '/customers']],
+    [tableRight, ['/reports/business', '/payroll', '/roles']],
+    [narrowRight, ['/staff', '/items']]
+  ]
+  for (const [edge, pages] of edges) {
+    for (const to of pages) {
+      await page.goto(to)
+      await expect(main).toBeVisible()
+      expect(await right(), to).toBe(edge)
+    }
   }
 
   // 导航里每一页（今天除外）都有标题；后台页看得见。

@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 
 // 工资表：页头写「10 月工资」，顶上一句话说一共多少、比上个月、谁缺卡；下面一张明细，点一行看提成从哪来。
-definePageMeta({ permission: 'payroll.manage', title: '工资表' })
+definePageMeta({ permission: 'payroll.manage', title: '工资表', width: 'table' })
 type Schema = components['schemas']
 type Line = Schema['PayrollLine']
 const api = useApi()

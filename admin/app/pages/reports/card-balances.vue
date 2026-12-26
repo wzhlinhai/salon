@@ -4,7 +4,7 @@
 // 要看顾客（customer.view）才列得出是谁的卡；可以只看一种卡、只看 30 天或 90 天内到期的（已过期的也在里面）。点一行进顾客档案。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '卡结余和到期', description: '截至今天有余额或次数的卡，按到期日排序；价值按购买的次数和本金算，赠送的不算。' })
+definePageMeta({ permission: 'report.view', title: '卡结余和到期', description: '截至今天有余额或次数的卡，按到期日排序；价值按购买的次数和本金算，赠送的不算。', width: 'table' })
 
 type Report = components['schemas']['CardBalanceReport']
 type Row = components['schemas']['CardBalanceRow']

@@ -5,7 +5,7 @@ import { paymentLabel } from '~/utils/paymentLabels'
 // 日结：一页一天，默认昨天（今天还没营业完，后端也只收昨天及以前）。页头「‹ 日期 ›」换日子。
 // 顶上一句结论，下面按收款方式对：系统记的、你点的、差，格子就在表里填；对不上的那行标出来，旁边「写个原因」跳到备注。
 // 平时只要「确认日结」；封账过几天自动做（设置「自动封账天数」），想早点锁住才用「提前封账」。
-definePageMeta({ permission: 'closing.daily', title: '日结' })
+definePageMeta({ permission: 'closing.daily', title: '日结', width: 'table' })
 
 type SystemFigures = components['schemas']['SystemFigures']
 type DayCloseDetail = components['schemas']['DayCloseDetail']
@@ -452,10 +452,10 @@ function saveUnseal() {
             <tbody class="divide-y divide-default">
               <tr v-for="line in onSite" :key="line.method" :data-method="line.method" :data-field="line.method" :class="(difference(line) ?? 0) !== 0 ? 'bg-notice' : ''">
                 <td class="px-3 py-2 whitespace-nowrap">{{ label(line) }}</td>
-                <td class="px-3 py-2 text-end tabular-nums" :class="zeroText(line.amount) ? 'text-dimmed' : ''">{{ yuan(line.amount) }}</td>
+                <td class="px-3 py-2 text-end tabular-nums" :class="dimZero(line.amount)">{{ yuanCell(line.amount) }}</td>
                 <td class="px-3 py-1">
                   <div class="flex flex-col items-end">
-                    <span v-if="sealed" class="tabular-nums">{{ filled(line.method) === null ? '—' : yuan(filled(line.method)) }}</span>
+                    <span v-if="sealed" class="tabular-nums" :class="dimZero(filled(line.method))">{{ filled(line.method) === null ? '未填' : yuanCell(filled(line.method)) }}</span>
                     <template v-else>
                       <!-- 往右让 8px，数字和表头、合计对齐。 -->
                       <UInput
@@ -470,7 +470,7 @@ function saveUnseal() {
                         placeholder="未填"
                         variant="ghost"
                         class="-me-2 w-28"
-                        :ui="{ base: 'h-8 py-1 px-2 text-sm text-end tabular-nums' }"
+                        :ui="{ base: ['h-8 py-1 px-2 text-sm text-end tabular-nums', zeroText(actual[line.method as Method]) && 'text-dimmed'] }"
                         @update:model-value="actualFieldErrors.clear(line.method)"
                       />
                       <p v-if="actualErrors[line.method as Method]" :id="`actual-err-${line.method}`" role="alert" class="mt-1 text-end text-xs text-error">{{ actualErrors[line.method as Method] }}</p>
@@ -486,14 +486,14 @@ function saveUnseal() {
               </tr>
               <tr class="font-semibold" data-testid="close-total">
                 <td class="px-3 py-2 whitespace-nowrap">现场合计</td>
-                <td class="px-3 py-2 text-end tabular-nums">{{ yuan(systemTotal) }}</td>
-                <td class="px-3 py-2 text-end tabular-nums">{{ actualTotal === null ? '' : yuan(actualTotal) }}</td>
+                <td class="px-3 py-2 text-end tabular-nums" :class="dimZero(systemTotal)">{{ yuanCell(systemTotal) }}</td>
+                <td class="px-3 py-2 text-end tabular-nums" :class="dimZero(actualTotal)">{{ actualTotal === null ? '' : yuanCell(actualTotal) }}</td>
                 <td class="px-3 py-2 text-end tabular-nums whitespace-nowrap" :class="tallyClass(totalDifference, systemTotal)">{{ totalDifference === 0 && !systemTotal ? '—' : tallyText(totalDifference) }}</td>
                 <td v-if="!sealed" />
               </tr>
               <tr v-for="line in nonSite" :key="line.method" class="text-muted" :data-method="line.method">
                 <td class="px-3 py-2">{{ line.label }}<span class="text-muted">（不进钱箱）</span></td>
-                <td class="px-3 py-2 text-end tabular-nums">{{ yuan(line.amount) }}</td>
+                <td class="px-3 py-2 text-end tabular-nums" :class="dimZero(line.amount)">{{ yuanCell(line.amount) }}</td>
                 <td class="px-3 py-2 text-end text-dimmed">—</td>
                 <td class="px-3 py-2 text-end text-dimmed">—</td>
                 <td v-if="!sealed" />

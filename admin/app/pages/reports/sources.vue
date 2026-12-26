@@ -3,7 +3,7 @@
 // 只有人数和金额，不列顾客。未识别顾客认不出是不是新客，单独写一句有几单。合计行用接口的 totals。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '新客来源', description: '新客是第一次在本店结账的顾客；导入的老顾客不算。' })
+definePageMeta({ permission: 'report.view', title: '新客来源', description: '新客是第一次在本店结账的顾客；导入的老顾客不算。', width: 'table' })
 
 type SourceReport = components['schemas']['CustomerSourceReport']
 type Row = components['schemas']['CustomerSourceReportRow']

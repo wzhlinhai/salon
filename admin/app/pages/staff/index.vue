@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 
 // 员工名册：按岗位分组的两行式行，名字下一句话写级别、角色、编号；右边大字写本月项目业绩，小字写今天的班次。
 // 点一行进员工详情 /staff/<id>，改档案、角色、登录账号、停用都在详情页。
-definePageMeta({ permission: 'staff.manage', title: '员工' })
+definePageMeta({ permission: 'staff.manage', title: '员工', width: 'narrow' })
 
 type Staff = components['schemas']['Staff']
 const api = useApi()
