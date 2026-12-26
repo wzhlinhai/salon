@@ -27,6 +27,7 @@ const customerName = ref('')
 const customerState = ref<'none' | 'ok' | 'missing' | 'unread'>('none')
 const designated = ref(false)
 const rows = ref<OrderItemRow[]>([])
+const { load: loadItemTimes } = useItemTimes()
 const items = ref<Item[]>([])
 const staffOptions = ref<StaffOption[]>([])
 const staffItems = computed(() => staffOptions.value.map(s => ({ label: s.name, value: s.id })))
@@ -66,7 +67,8 @@ function begin(target: Draft) {
     const [i, st, c] = await Promise.all([
       api.POST('/api/ops/list_items', { body: {} }),
       staffRoster.load({ force: true }),
-      customerID ? api.POST('/api/ops/get_customer', { body: { id: customerID } }) : Promise.resolve(null)
+      customerID ? api.POST('/api/ops/get_customer', { body: { id: customerID } }) : Promise.resolve(null),
+      loadItemTimes()
     ])
     if (!current()) return
     if (!i.data || !st.data) {

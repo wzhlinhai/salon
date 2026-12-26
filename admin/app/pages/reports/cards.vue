@@ -3,7 +3,7 @@
 // 一段营业日里：开卡、充值、补差价收进来多少，耗卡、扣次用掉多少，退卡退了多少，以及结束那天的余额和剩余次数。升级过的卡按升级后的卡类型算。合计行用接口的 totals。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '卡项报表', description: '各类卡的收入和消耗；余额和剩余次数是结束那天营业结束时的。' })
+definePageMeta({ permission: 'report.view', title: '卡项报表', description: '各类卡的收入和消耗；余额和剩余次数是结束那天营业结束时的。', width: 'table' })
 
 type CardReport = components['schemas']['CardReport']
 type Row = components['schemas']['CardReportRow']

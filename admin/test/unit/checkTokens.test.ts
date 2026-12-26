@@ -38,9 +38,9 @@ describe('输入框两种场合', () => {
   })
 })
 
-describe('宽度只有两档', () => {
+describe('宽度只有三档', () => {
   it('不再有 wide', () => {
-    expect(why('pages/reports/business.vue', 'definePageMeta({ title: \'营业报表\', width: \'wide\' })')).toContain('宽度只有两档：铺满，或 width: \'narrow\'')
+    expect(why('pages/reports/business.vue', 'definePageMeta({ title: \'营业报表\', width: \'wide\' })')).toContain('宽度只有三档：铺满，或 width: \'table\'、\'narrow\'')
   })
 
   it('页面不自己定宽度', () => {

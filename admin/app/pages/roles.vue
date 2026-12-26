@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import { RED_LINES, groupPermissions, limitText, roleSentence } from '~/utils/roles'
 
-definePageMeta({ permission: 'role.manage', title: '角色与权限', description: '一个员工可以有几个角色，能做的事是这几个角色的合并。' })
+definePageMeta({ permission: 'role.manage', title: '角色与权限', description: '一个员工可以有几个角色，能做的事是这几个角色的合并。', width: 'table' })
 
 type Role = components['schemas']['Role']
 type Def = components['schemas']['Def']
@@ -18,7 +18,7 @@ const staffCount = ref<Record<string, number> | null>(null)
 
 // 一次都没读到过时原地给「重试」，别只弹提示留一片空白；已经有角色（刷新失败）时弹提示就够（usePageLoad）。
 // 员工人数是补充信息：没权限不取，取不到也不提示（当作这次不取）。
-const { error: loadError, load } = usePageLoad({
+const { loading, error: loadError, load } = usePageLoad({
   fetch: () => [
     api.POST('/api/ops/list_roles', { body: {} }),
     api.POST('/api/ops/list_permissions', { body: {} }),
@@ -258,6 +258,7 @@ async function confirmRemove() {
     </PageActions>
 
     <LoadError v-if="loadError && !roles.length" title="角色加载失败" :hint="loadError" @retry="load()" />
+    <ListSkeleton v-else-if="loading && !catalogue.length" :rows="5" />
     <template v-else-if="catalogue.length">
       <!-- 红线：老板最要盯的三类事，写出除老板以外谁能做；点一条，下面的表只留那几项。 -->
       <div class="grid border-y border-default sm:grid-cols-3 sm:divide-x sm:divide-default" data-testid="red-lines">

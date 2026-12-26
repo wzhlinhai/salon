@@ -4,7 +4,7 @@
 // 撤单、售后退回卡里的钱算负的耗卡。可以只看本金、只看赠送或两样合起来；合计行取接口的 totals，只是按选的那样加起来。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '储值余额', description: '卡里的钱每天进多少、用多少、还剩多少；撤单和售后退回卡里的钱算负的耗卡。' })
+definePageMeta({ permission: 'report.view', title: '储值余额', description: '卡里的钱每天进多少、用多少、还剩多少；撤单和售后退回卡里的钱算负的耗卡。', width: 'table' })
 
 type Report = components['schemas']['StoredValueReport']
 type Day = components['schemas']['StoredValueDay']

@@ -37,6 +37,7 @@ const storeToday = useStoreToday()
 const items = ref<Item[]>([])
 const staffOptions = ref<StaffOption[]>([])
 const initGuard = useRequestGuard()
+const { load: loadItemTimes } = useItemTimes()
 const backfillMaxDays = computed(() => Number(storeToday.value('backfill_max_days')))
 const staffItems = computed(() => staffOptions.value.map(s => ({ label: s.name, value: s.id })))
 const activeStaffIds = computed(() => staffOptions.value.filter(s => s.active).map(s => s.id))
@@ -71,7 +72,7 @@ async function init() {
   staffOptions.value = st.data.staff
   // 在做的单和没关联的团购券互不依赖，一起读（团购券列表是子组件，等它渲染出来再读）。
   await nextTick()
-  await Promise.all([loadOrders(), loadUnlinked()])
+  await Promise.all([loadOrders(), loadUnlinked(), loadItemTimes()])
   if (!await openFromQuery()) focusScanIfFinePointer()
 }
 
@@ -610,19 +611,26 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
     <PrimaryAction v-if="phone && canBegin"><UButton @click="openOrderBegin(null)">开单</UButton></PrimaryAction>
     <section v-if="canCustomer || canGroupbuy" v-show="!orderShown" class="space-y-3">
       <form class="flex flex-wrap items-center gap-2" @submit.prevent="submitScan">
-        <UInput
-          v-model="scanValue"
-          :disabled="checkoutSaving"
-          autocomplete="off"
-          size="lg"
-          icon="i-lucide-scan-line"
-          :placeholder="canGroupbuy ? '扫码枪扫券，或输入姓名、手机号、券码' : '输入姓名、手机号或尾号'"
-          aria-label="扫码或输入手机号、券码"
-          data-testid="scan-input"
-          class="min-w-64 flex-1 lg:max-w-xl"
-        />
-        <USelect v-if="canGroupbuy" v-model="platform" :items="couponPlatformItems" variant="ghost" size="lg" class="w-32" aria-label="券码平台" :disabled="coupon?.locked" />
-        <UButton type="submit" size="lg" color="neutral" variant="ghost">确认</UButton>
+        <!-- 扫码框、券码平台、确认是一件事：共用一圈边，手机宽度折成两行也还在框里。 -->
+        <div class="flex min-w-0 flex-1 basis-64 flex-wrap items-center rounded-md lg:flex-none bg-field ring ring-(--ui-border-field) ring-inset hover:ring-(--ui-text-muted) has-[input:focus]:ring-primary" data-testid="scan-group">
+          <UInput
+            v-model="scanValue"
+            :disabled="checkoutSaving"
+            autocomplete="off"
+            size="lg"
+            icon="i-lucide-scan-line"
+            :placeholder="canGroupbuy ? '扫码枪扫券，或输入姓名、手机号、券码' : '输入姓名、手机号或尾号'"
+            aria-label="扫码或输入手机号、券码"
+            data-testid="scan-input"
+            variant="ghost"
+            class="flex-1 basis-64 lg:w-xl lg:flex-none"
+            :class="canGroupbuy && 'max-sm:basis-full'"
+            :ui="{ base: 'bg-transparent pointer-coarse:bg-transparent hover:not-focus:not-disabled:bg-transparent focus:bg-transparent focus-visible:ring-transparent focus-visible:outline-0' }"
+          />
+          <USelect v-if="canGroupbuy" v-model="platform" :items="couponPlatformItems" variant="ghost" size="lg" class="w-32 max-sm:flex-1 pointer-coarse:bg-transparent" aria-label="券码平台" :disabled="coupon?.locked" />
+          <span class="h-5 w-px shrink-0 bg-line" aria-hidden="true" />
+          <UButton type="submit" size="lg" color="neutral" variant="ghost">确认</UButton>
+        </div>
         <span v-if="scanLoading" class="text-meta text-muted">搜索中…</span>
         <span v-if="scanKind" data-testid="scan-kind" class="tag bg-tag-gray">识别为{{ scanKind }}</span>
         <div class="ms-auto flex items-center gap-2">
@@ -646,7 +654,7 @@ const otherDay = computed(() => !!businessDate.value && businessDate.value !== s
       </div>
       <div v-else-if="newPhone" class="box flex flex-wrap items-center gap-2" data-testid="customer-new-phone">
         <span class="text-meta text-muted">顾客 · 这个号还没有档案</span>
-        <UButton v-if="can('customer.edit')" color="neutral" icon="i-lucide-user-plus" @click="createOpen = true">用这个号新建顾客</UButton>
+        <UButton v-if="can('customer.edit')" color="neutral" variant="ghost" icon="i-lucide-user-plus" @click="createOpen = true">用这个号新建顾客</UButton>
         <UButton v-if="canGroupbuy" color="neutral" variant="ghost" icon="i-lucide-ticket" @click="verifyAsCoupon">当券码验</UButton>
       </div>
       <!-- empty-state-exempt: 扫码框没认出顾客的一句状态，不是列表空了 -->

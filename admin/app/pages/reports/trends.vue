@@ -3,7 +3,7 @@
 // 先放简报（结论），再放来源状态（哪个要重新登录），再放关键词表和每词的小走势，最后是文章。不做大屏。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '行业趋势', description: '每周日晚上搜一遍关键词、读一遍公众号，周一早上出简报；只发关键词和公众号名字出去。' })
+definePageMeta({ permission: 'report.view', title: '行业趋势', description: '每周日晚上搜一遍关键词、读一遍公众号，周一早上出简报；只发关键词和公众号名字出去。', width: 'table' })
 
 type Overview = components['schemas']['TrendOverview']
 type Snapshot = components['schemas']['TrendSnapshot']

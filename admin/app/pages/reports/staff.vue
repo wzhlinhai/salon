@@ -4,7 +4,7 @@
 // 点一个人从右侧滑出这段时间的每笔业绩和每笔提成。合计行直接用接口的 totals。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'performance.view', title: '员工业绩', description: '业绩按做单那天计；撤单在撤单那天冲回。' })
+definePageMeta({ permission: 'performance.view', title: '员工业绩', description: '业绩按做单那天计；撤单在撤单那天冲回。', width: 'table' })
 
 type StaffReport = components['schemas']['StaffReport']
 type Row = components['schemas']['StaffReportRow']

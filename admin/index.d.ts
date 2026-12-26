@@ -4,8 +4,8 @@ declare module '#app' {
   interface PageMeta {
     // 访问页面所需的权限，见后端 perm.Catalogue；数组表示有其中任一项即可。
     permission?: string | string[]
-    // 页面宽度（DESIGN.md 页面骨架）只有两档：不写就铺满；narrow 是读写一栏的页面（待处理、员工档案等），靠左、最宽 800px。
-    width?: 'narrow'
+    // 页面宽度（DESIGN.md 页面骨架）三档，都靠左：不写就铺满；narrow 是一栏读写和只有一两个数的清单（待处理、项目、员工等），最宽 800px；table 是表格页（日结、工资表、各张报表等），最宽 1056px，名字和数字不隔着半个屏幕。
+    width?: 'narrow' | 'table'
     // 标题下一句灰字：这页管什么、怎么用。
     description?: string
     // 工作台（收银、预约、轮牌）：顶栏面包屑已经写了页名，正文不放插画和大标题，高度留给内容；标题只留给读屏。

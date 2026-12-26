@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'settings.manage', title: '卡类型' })
+definePageMeta({ permission: 'settings.manage', title: '卡类型', width: 'table' })
 type CardType = components['schemas']['CardType']
 type DefinitionRow = components['schemas']['CardTypeItemInput'] & { _key: number }
 let nextItemKey = 1

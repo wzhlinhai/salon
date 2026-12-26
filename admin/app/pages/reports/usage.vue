@@ -3,7 +3,7 @@
 // AI 草稿的结果、开单到结账用了多久、员工问 AI 时多快有回答和模型用了多少。只有次数和时间，不列顾客。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '使用指标', description: '草稿按起草的营业日算；开单到结账只算现场结账的单，补录和撤单不算。' })
+definePageMeta({ permission: 'report.view', title: '使用指标', description: '草稿按起草的营业日算；开单到结账只算现场结账的单，补录和撤单不算。', width: 'table' })
 
 type Metrics = components['schemas']['UsageMetrics']
 type RunKind = components['schemas']['ModelUsageKind']['run_kind']

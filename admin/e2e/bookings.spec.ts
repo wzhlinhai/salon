@@ -1004,7 +1004,9 @@ test('预约到店开单：停用的发型师不填，读不到岗位时几格�
   // 等在岗状态读完（填人在它之后），再看停用的人没被填进去。
   const floorRead = page.waitForResponse(r => r.url().endsWith('/api/ops/get_staff_floor'))
   await page.goto('/cashier?open=appointment&appointment=gone-1')
-  await expect(dialog.getByText(one.name)).toBeVisible()
+  // 名字在选项和服务人员里各出现一次：选项勾上、服务人员那行也有了，才算带进来了。
+  await expect(dialog.getByRole('checkbox', { name: one.name })).toBeChecked()
+  await expect(dialog.getByRole('combobox', { name: '项目2岗位1员工' })).toBeVisible()
   await floorRead
   for (const name of ['项目1岗位1员工', '项目1岗位2员工', '项目2岗位1员工']) await expect(dialog.getByRole('combobox', { name })).not.toContainText(gone.name)
   await dismissDialog(page, dialog)

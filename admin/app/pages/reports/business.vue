@@ -3,7 +3,7 @@
 // 表格没竖线、金额两位小数、0 写成 —；整段时间都是 0 的收款方式和附加列不出现。合计行直接用接口的 totals，不在前端再加一遍。
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '营业报表', description: '实收不含办卡充值；撤单在撤单那天冲回。' })
+definePageMeta({ permission: 'report.view', title: '营业报表', description: '实收不含办卡充值；撤单在撤单那天冲回。', width: 'table' })
 
 type BusinessReport = components['schemas']['BusinessReport']
 type Row = components['schemas']['BusinessReportRow']

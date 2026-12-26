@@ -2,7 +2,7 @@
 import type { TableColumn } from '@nuxt/ui'
 import type { components } from '~/utils/api'
 
-definePageMeta({ permission: 'report.view', title: '团购对账' })
+definePageMeta({ permission: 'report.view', title: '团购对账', width: 'table' })
 
 type GroupbuyMonth = components['schemas']['GroupbuyMonth']
 type Platform = components['schemas']['GroupbuyMonthInput']['platform']
@@ -85,6 +85,7 @@ async function saveSettlement() {
     <ViewTabs v-model="platform" :items="platformTabs" label="平台" />
 
     <LoadError v-if="loadError" :title="`${monthLabel(month)}的对账加载失败`" :hint="loadError" @retry="load()" />
+    <ListSkeleton v-else-if="loading && !data" :rows="4" />
     <EmptyState v-else-if="empty" :title="`这个月${platformTabs.find(p => p.key === platform)?.label}没有核销的券`" hint="也还没录入结算" />
     <template v-else-if="data">
       <!-- 左边灰字属性名，右边值，一行 34px。 -->

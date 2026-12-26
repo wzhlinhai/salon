@@ -37,15 +37,15 @@ export async function expectTexts(locator: Locator, ...texts: (string | RegExp)[
   for (const text of texts) await expect(locator).toContainText(text)
 }
 
-export async function pickItem(page: Page, dialog: Locator, itemName: string) {
-  await dialog.getByTestId('item-picker-trigger').click()
-  const picker = page.getByTestId('item-picker')
-  await picker.getByPlaceholder('项目名').fill(itemName)
-  await picker.getByRole('button', { name: new RegExp(itemName) }).click()
-  await expect(picker.getByRole('button', { name: new RegExp(itemName) })).toHaveAttribute('aria-pressed', 'true')
-  await page.keyboard.press('Escape')
-  await expect(picker).toHaveCount(0)
-  await expect(dialog).toBeVisible()
+export async function pickItem(dialog: Locator, itemName: string) {
+  const picker = dialog.getByTestId('item-picker')
+  const option = picker.getByRole('checkbox', { name: new RegExp(itemName) })
+  await expect(picker.getByRole('checkbox').first()).toBeVisible()
+  // 项目不超过 6 个时全摆着，没有搜索框。
+  const search = picker.getByLabel('搜索项目')
+  if (await search.count()) await search.fill(itemName)
+  await option.click()
+  await expect(option).toBeChecked()
   await expect(dialog.locator(`[data-testid="order-item-row"][data-item="${itemName}"]`)).toBeVisible()
 }
 

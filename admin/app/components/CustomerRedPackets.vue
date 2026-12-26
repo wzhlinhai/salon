@@ -109,7 +109,7 @@ defineExpose({ editIssue })
 <template>
   <!-- 档案右栏：有红包才出现；发放红包在页头 ··· 菜单里（defineExpose）。 -->
   <section v-if="packets.length" data-testid="red-packets">
-    <div class="flex h-7 items-center gap-2">
+    <div class="flex min-h-7 items-center gap-2">
       <h2 class="text-base font-semibold text-default">红包</h2>
       <span class="ms-auto text-meta text-dimmed">{{ packets.length }} 个</span>
     </div>
