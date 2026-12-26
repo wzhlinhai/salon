@@ -155,11 +155,16 @@ const pickedFrom = shallowRef<DOMRect | null>(null)
 let pushed = false
 // 刚放回去的那位：网址要过一会儿才退回来，这中间台面刷新了也别照旧网址又打开。
 let closed = ''
+// 网址还没退回来时又点开的那一下：退回来再打开，不然会被当成已经开着，或被这次后退带走。
+let reopen: (() => void) | null = null
 // 单子正在提交结账时，台面先不让点。
 const paying = ref(false)
 
 function openBlock(block: DayBlock, el: HTMLElement) {
-  closed = ''
+  if (closed) {
+    reopen = () => openBlock(block, el)
+    return
+  }
   pickedKey.value = block.key
   pickedFrom.value = el.getBoundingClientRect()
   const to = { query: { ...route.query, order: block.orderId ?? undefined, appointment: block.orderId ? undefined : block.appointmentId ?? undefined } }
@@ -173,8 +178,11 @@ function openBlock(block: DayBlock, el: HTMLElement) {
 watch([() => route.query.order, () => route.query.appointment, blocks, pickedKey], ([order, appointment]) => {
   if (closed && closed === (order || appointment)) return
   closed = ''
+  const open = reopen
+  reopen = null
   if (!order && !appointment) {
     picked.value = null
+    open?.()
     return
   }
   const all = blocks.value.columns.flatMap(column => column.blocks).filter(block => order ? block.orderId === order : block.appointmentId === appointment)

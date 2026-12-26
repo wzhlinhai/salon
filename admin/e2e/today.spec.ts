@@ -104,6 +104,16 @@ test('今天：放回去时网址还没退回来台面就刷新了，单子不�
   // 放回去以后还能再点开同一位。
   await open.press('Enter')
   await expect(stage).toBeVisible()
+
+  // 又放回去，网址还没退回来就点开同一位：等退回来了再打开，不会白点。
+  await expect(page.getByTestId('stage-close')).toBeFocused()
+  await page.keyboard.press('Escape')
+  await expect(stage).toHaveCount(0)
+  await expect(open).toBeFocused()
+  await open.press('Enter')
+  await page.evaluate(() => (window as unknown as { releaseBack: () => void }).releaseBack())
+  await expect(stage.getByRole('heading', { level: 1 })).toHaveText(shop.customer.name)
+  await expect(page).toHaveURL(/order=/)
 })
 
 test('今天：单子开着时台面照样能点，直接换到另一位；返回键一次就放回去', async ({ page }) => {
