@@ -930,6 +930,25 @@ test('到店开的单在做的人那一列画成占用，点开去收银', async
   await expect(page.getByTestId('selected-order')).toContainText(item.name)
 })
 
+test('打烊后开的单贴着表的右边画，看得见也点得到', async ({ page }) => {
+  const { token, staff } = await seed()
+  const { businessDate: today, hours } = await settings(token)
+  const starts = Date.parse(`${today}T22:50:00+08:00`)
+  const late = {
+    ...mockWalkIn(today, hours, { staff, start: 0, end: 60, customerName: '夜场客人' }),
+    starts_at: new Date(starts).toISOString(),
+    ends_at: new Date(starts + 90 * 60_000).toISOString()
+  }
+  await mockListAppointments(page, [], [late])
+  await loginOwner(page, '/bookings')
+  const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="order-1"]`)
+  await expect(walk).toHaveAttribute('title', /22:50 到 00:20/)
+  const [box, grid] = await Promise.all([walk.boundingBox(), page.locator('[data-booking-grid]').boundingBox()])
+  expect(box!.width).toBeGreaterThan(20)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(grid!.x + grid!.width + 0.5)
+  await walk.click({ trial: true })
+})
+
 // 设计审查 P1-7：时间重叠的块上下分开画，两个名字都完整露出来；不和别的重叠的块仍占整行。
 // 后端不让两个约重叠，最常见的重叠是到店开的单压住了后面的约，这里用假数据摆出来。
 test('时间重叠的预约和到店的单上下分开画，名字都看得全', async ({ page }) => {

@@ -3,10 +3,20 @@ import type { Lane } from './lanes'
 // 预约排班表：一人一行，横着是营业时间。色块的状态只有这几种，颜色见 components/BookingBoard.vue。
 export type BoardTone = 'settled' | 'serving' | 'late' | 'booked' | 'pending' | 'gone' | 'hold'
 
+// 块画在哪：夹在营业时间里。开门前就做完的、快打烊或打烊后才开始的，贴着边沿留出半小时宽，不画到表外，也不窄得点不到。
+const EDGE = 30
+export function boardSpan(span: { start: number, end: number }, open: number, close: number) {
+  if (span.start > close - EDGE) return { start: close - EDGE, end: close }
+  if (span.start < open && span.end < open + EDGE) return { start: open, end: open + EDGE }
+  return { start: Math.max(open, span.start), end: Math.min(close, span.end) }
+}
+
 export interface BoardBlock {
   key: string
   start: number
   end: number
+  // 真实的几点到几点；start、end 夹在营业时间里，只管画在哪。
+  time: string
   title: string
   line: string
   // 过敏：写在姓名前面，做完的、取消的不写。

@@ -80,7 +80,7 @@ function attrs(block: BoardBlock) {
             class="grid-cell entry"
             :class="[block.tone, block.lane.lanes > 1 && 'thin', block.end - block.start <= STEP ? 'slim' : block.end - block.start < 60 && 'short']"
             :style="place(block)"
-            :title="`${clock(block.start)} 到 ${clock(block.end)}，${block.allergy ? '过敏，' : ''}${block.title}，${block.line}`"
+            :title="`${block.time}，${block.allergy ? '过敏，' : ''}${block.title}，${block.line}`"
             @click="block.entry && emit('entry', block.entry.id)"
           >
             <strong><span v-if="block.allergy" class="allergy" data-testid="block-allergy">过敏</span> {{ block.title }}</strong>
