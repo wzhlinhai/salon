@@ -13,11 +13,16 @@ export function useStoreDay(date: () => string, staffId: () => string | undefine
   const entries = ref<Appointment[]>([])
   const walkIns = ref<Walkin[]>([])
   const overviews = ref<Record<string, Overview>>({})
+  // 顾客概况没读到：过敏也跟着没有，界面要写明。
+  const overviewsFailed = ref('')
   const totals = ref<Totals | null>(null)
+  // 合计从没读到时的原因：没读到和真的收了 0 元要分得开。
+  const totalsFailed = ref('')
   const loaded = ref(false)
   const failed = ref('')
   const now = ref(Date.now())
   const guard = useRequestGuard()
+  let totalsDay = ''
 
   async function load() {
     const day = date()
@@ -30,6 +35,15 @@ export function useStoreDay(date: () => string, staffId: () => string | undefine
       !staff && can('report.view') ? api.POST('/api/ops/get_business_report', { body: { from: day, to: day, granularity: 'day' } }) : null
     ])
     if (!current()) return
+    // 合计、顾客概况各算各的：读过一次就留着旧的，换了营业日不拿前一天的顶着。
+    if (totalsDay !== day) totals.value = null
+    if (report?.data) {
+      totals.value = report.data.totals
+      totalsDay = day
+    }
+    totalsFailed.value = report && !totals.value ? errorText(report.error) : ''
+    if (overview?.data) overviews.value = Object.fromEntries(overview.data.items.map(row => [row.customer.id, row]))
+    overviewsFailed.value = overview && !overview.data ? errorText(overview.error) : ''
     if (!list.data) {
       // 拿过一次就留着旧的，一次失败不把整天换成报错。
       if (!loaded.value) failed.value = errorText(list.error)
@@ -37,8 +51,6 @@ export function useStoreDay(date: () => string, staffId: () => string | undefine
     }
     failed.value = ''
     walkIns.value = list.data.walk_ins.filter(walk => !staff || walk.staff.id === staff)
-    overviews.value = Object.fromEntries((overview?.data?.items ?? []).map(row => [row.customer.id, row]))
-    totals.value = report?.data?.totals ?? null
     entries.value = list.data.entries.filter(entry => entry.status !== 'cancelled')
     loaded.value = true
   }
@@ -66,7 +78,7 @@ export function useStoreDay(date: () => string, staffId: () => string | undefine
     document.removeEventListener('visibilitychange', tick)
   })
 
-  return { entries, walkIns, overviews, totals, loaded, failed, now, load, serving }
+  return { entries, walkIns, overviews, overviewsFailed, totals, totalsFailed, loaded, failed, now, load, serving }
 }
 
 export type StoreDay = ReturnType<typeof useStoreDay>

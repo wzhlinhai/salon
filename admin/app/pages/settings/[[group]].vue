@@ -87,9 +87,10 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
         </nav>
       </aside>
 
-      <div class="min-w-0">
+      <!-- 每页内容同宽：标题行右边的按钮和下面的列表右缘对齐。 -->
+      <div class="max-w-220 min-w-0">
         <LoadError v-if="loadError && !settings.length" title="设置加载失败" :hint="loadError" @retry="load()" />
-        <section v-else-if="searching" class="max-w-180" data-testid="settings-results">
+        <section v-else-if="searching" data-testid="settings-results">
           <SettingsHead :title="hits.length ? `找到 ${hits.length} 项` : '搜索结果'" />
           <EmptyState v-if="!hits.length" :title="`未找到与「${term.trim()}」相关的设置`" />
           <SettingRow v-for="s in hits" :key="s.key" :setting="s" :place="sectionLabel(placeOf(s).section)" :open="opened === s.key" @toggle="opened = opened === s.key ? '' : s.key" />

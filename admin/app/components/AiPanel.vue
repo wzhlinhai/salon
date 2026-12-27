@@ -410,6 +410,7 @@ watch(sending, (now, prev) => {
               variant="solid"
               size="md"
               icon="i-lucide-arrow-up"
+              class="disabled:bg-accented disabled:opacity-100"
               aria-label="发送"
               :loading="busy"
               :disabled="!text.trim()"

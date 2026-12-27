@@ -12,6 +12,8 @@ export interface CustomerGlance {
   counts: number
   last: { date: string, staff: string, items: string, result: string | null } | null
   formula: { date: string, item: string, formula: string, orderItemID: string } | null
+  // 没读到的那几样：不能当成没有余额、没来过。
+  missing: ('卡余额' | '到店记录')[]
 }
 
 export function useCustomerGlance() {
@@ -44,7 +46,8 @@ export function useCustomerGlance() {
             result: visit.find(item => item.record?.result)?.record?.result ?? null
           }
         : null,
-      formula: hit ? { date: hit.business_date, item: hit.item.name, formula: hit.record!.formula!, orderItemID: hit.order_item_id } : null
+      formula: hit ? { date: hit.business_date, item: hit.item.name, formula: hit.record!.formula!, orderItemID: hit.order_item_id } : null,
+      missing: [...(cards.data ? [] : ['卡余额' as const]), ...(history.data ? [] : ['到店记录' as const])]
     }
   }
 

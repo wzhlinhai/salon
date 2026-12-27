@@ -76,6 +76,7 @@ test('高风险草稿：卡片标出高风险，详情以代码算的标题和�
   // 行上不能直接确认高风险草稿，点开核对过数字才能。
   await expect(page.locator(`[data-inbox="${draft.id}"]`)).toContainText('高风险')
   await expect(page.locator(`[data-inbox="${draft.id}"]`).getByTestId('home-inbox-confirm')).toHaveCount(0)
+  await expect(page.locator(`[data-inbox="${draft.id}"]`).getByTestId('home-inbox-review')).toHaveText('核对详情')
   const detail = (await openInbox(page, draft.id)).getByTestId('draft-card')
   await expect(detail.getByTestId('draft-summary')).toContainText('充值本金 ¥50.00')
   await expect(detail.getByTestId('draft-ai-summary')).toHaveText('AI 摘要：给顾客充值')

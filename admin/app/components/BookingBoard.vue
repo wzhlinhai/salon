@@ -78,10 +78,10 @@ function attrs(block: BoardBlock) {
             class="grid-cell entry"
             :class="[block.tone, block.lane.lanes > 1 && 'thin', block.end - block.start <= STEP && 'slim']"
             :style="place(block)"
-            :title="`${clock(block.start)} 到 ${clock(block.end)}，${block.title}，${block.line}`"
+            :title="`${clock(block.start)} 到 ${clock(block.end)}，${block.allergy ? '过敏，' : ''}${block.title}，${block.line}`"
             @click="block.entry && emit('entry', block.entry.id)"
           >
-            <strong>{{ block.title }}</strong>
+            <strong><span v-if="block.allergy" class="allergy" data-testid="block-allergy">过敏</span> {{ block.title }}</strong>
             <small v-if="block.line">{{ block.line }}</small>
             <span class="sr-only">{{ block.hint }}</span>
           </component>
@@ -112,6 +112,9 @@ function attrs(block: BoardBlock) {
 .entry:hover, .entry:focus-visible { z-index: 2; filter: brightness(0.95); }
 .entry strong { display: -webkit-box; overflow: hidden; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; word-break: keep-all; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .entry small { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
+.allergy { color: var(--color-tag-red-text); }
+/* 服务中的蓝底深一些，红字压深到 4.5:1 以上。 */
+.serving .allergy { color: color-mix(in srgb, var(--color-tag-red-text) 86%, black); }
 .thin { padding-block: 0; border-radius: 4px; }
 .thin strong { font-size: 12px; -webkit-line-clamp: 1; }
 .thin small { display: none; }

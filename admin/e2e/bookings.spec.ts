@@ -340,6 +340,81 @@ test('完成预约时列出这位顾客当天已结的单，只有一张时先�
   await expect(detail.locator('dd').filter({ hasText: '已结账' })).toBeVisible()
 })
 
+test('新建预约在窗口里改日期：约到那天并翻过去，早于今天的不能提交', async ({ page }) => {
+  const { staff, suffix, today, tomorrow, hours } = await seedTomorrow()
+  const later = addDays(tomorrow, 1)
+  await openBookingsDay(page, tomorrow, today)
+  await openSlot(page, staff.id, clockAt(hours, 60))
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
+  const date = booking.getByLabel('预约日期', { exact: true })
+  await expect(date).toHaveValue(tomorrow)
+  const name = `改日期顾客${suffix}`
+  await booking.getByRole('button', { name: '新顾客', exact: true }).click()
+  await booking.getByLabel('姓名', { exact: true }).fill(name)
+  const submit = booking.getByRole('button', { name: '新建预约', exact: true })
+  await expect(submit).toBeEnabled()
+  await date.fill(addDays(today, -1))
+  await expect(booking.getByText('日期不能早于今天').first()).toBeVisible()
+  await expect(submit).toBeDisabled()
+  await date.fill('')
+  await expect(booking.getByText('请选择日期')).toBeVisible()
+  await expect(submit).toBeDisabled()
+
+  await date.fill(later)
+  const sent = page.waitForRequest(r => r.url().endsWith('/api/ops/create_appointment'))
+  await submit.click()
+  expect(new Date((await sent).postDataJSON().starts_at).getTime()).toBe(Date.parse(isoAt(later, hours, 60)))
+  await expect(booking).not.toBeVisible()
+  await expect(shownDay(page)).toHaveAttribute('data-day', later)
+  await expect(entry(page, staff.id, name)).toBeVisible()
+})
+
+test('新建预约认出老顾客：照上次到店填项目和发型师，更换顾客就撤回，自己选过的不动', async ({ page }) => {
+  const { token, staff, item, customer, suffix, today, tomorrow } = await seedTomorrow()
+  const position = await createPosition(token, `上次岗位${suffix}`)
+  const usual = await createBookableItem(token, `上次项目${suffix}`, [{ position_id: position.id, required: true }])
+  const order = await openOrder(token, { customerId: customer.id, itemId: usual.id, staffId: staff.id })
+  await checkoutOrder(token, order.id, cash('100.00'))
+  await openBookingsDay(page, tomorrow, today)
+  await page.getByRole('button', { name: '新建预约', exact: true }).click()
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
+  const items = booking.getByTestId('booking-items')
+  const pick = async () => {
+    await booking.getByPlaceholder(/姓名|手机/).first().fill(customer.phone)
+    await booking.getByText(customer.name).first().click()
+  }
+  await pick()
+  await expect(items).toContainText('按上次到店')
+  await expect(items.getByRole('checkbox', { name: new RegExp(usual.name) })).toBeChecked()
+  await expect(booking.getByRole('combobox', { name: '发型师' })).toContainText(staff.name)
+
+  await booking.getByRole('button', { name: '更换', exact: true }).click()
+  await expect(items).not.toContainText('按上次到店')
+  await expect(items.getByRole('checkbox', { checked: true })).toHaveCount(0)
+
+  // 先选了别的项目再认人：不替换。
+  await booking.getByLabel('搜索项目', { exact: true }).fill(item.name)
+  await items.getByRole('checkbox', { name: new RegExp(item.name) }).click()
+  const history = page.waitForResponse(r => r.url().endsWith('/api/ops/list_service_history'))
+  await pick()
+  await history
+  await expect(items.getByRole('checkbox', { checked: true })).toHaveCount(1)
+  await expect(items).not.toContainText('按上次到店')
+})
+
+test('排班表：过敏的顾客在姓名前写明，没读到时写加载失败', async ({ page }) => {
+  const { token, staff, customer, today, tomorrow } = await seedTomorrowBooked()
+  await api(token, 'add_safety_label', { customer_id: customer.id, kind: 'allergy', source: 'customer_said', observed_on: today, note: '染膏过敏' })
+  await page.route('**/api/ops/get_customers', route => route.abort())
+  await openBookingsDay(page, tomorrow, today)
+  const failed = page.getByTestId('allergy-error')
+  await expect(failed).toContainText('过敏提醒未显示')
+  await page.unroute('**/api/ops/get_customers')
+  await failed.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(entry(page, staff.id, customer.name).getByTestId('block-allergy')).toHaveText('过敏')
+  await expect(failed).toHaveCount(0)
+})
+
 test('时段冲突时显示后端提示', async ({ page }) => {
   const { staff, suffix, today, tomorrow, hours, existing } = await seedTomorrowBooked()
   await openBookingsDay(page, tomorrow, today)

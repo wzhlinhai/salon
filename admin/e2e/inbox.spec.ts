@@ -102,6 +102,11 @@ test('待处理：提醒没存上时退回没看过并提示；能收银的人�
     return false
   })
   await loginRole(page, '店长', '/')
+  // 紧急的行上直接去办，「标为已读」点开才有，免得没办就收走。
+  const row = page.locator(`[data-inbox="${NOW_ID}"]`)
+  await expect(row.getByTestId('home-inbox-go')).toHaveText('关联订单')
+  await expect(row.getByTestId('home-inbox-go')).toHaveAttribute('href', '/cashier')
+  await expect(row.getByRole('button', { name: '标为已读' })).toHaveCount(0)
   const item = await openInbox(page, NOW_ID)
   await expect(item.getByRole('link', { name: '关联订单' })).toHaveAttribute('href', '/cashier')
   await item.getByRole('button', { name: '标为已读' }).click()
@@ -144,7 +149,9 @@ for (const missing of ['order.create', 'groupbuy.redeem']) {
       await route.fulfill({ response, json: me })
     })
     await loginRole(page, '店长', '/')
-    const item = await openInbox(page, NOW_ID)
+    // 没有能去办的页面，行上给「查看」，点了在原位展开。
+    const item = page.locator(`[data-inbox="${NOW_ID}"]`)
+    await item.getByRole('button', { name: '查看', exact: true }).click()
     await expect(item.getByRole('button', { name: '标为已读' })).toBeVisible()
     await expect(item.getByRole('link', { name: '关联订单' })).toHaveCount(0)
   })

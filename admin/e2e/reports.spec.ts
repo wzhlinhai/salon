@@ -263,6 +263,7 @@ test('店长看快到期的卡：10 天后到期的次卡写剩几次、值多�
   })
   await loginRole(page, '店长', '/reports')
   const section = page.getByTestId('report-expiring')
+  await expect(section.getByRole('heading', { name: '已过期和快到期的卡' })).toBeVisible()
   const row = section.getByTestId('balance-row').and(page.locator(`[href="/customers/${customerId}"]`))
 
   async function showAll() {

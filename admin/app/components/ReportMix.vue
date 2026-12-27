@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 构成条（DESIGN.md 简报）：一根分段横条代替饼图，下面图例写名称和占比。颜色按顺序取图表色，最多五段；这一段就是某类项目时由外面传项目色。
+// 构成条（DESIGN.md 简报）：一根分段横条代替饼图，下面图例写名称和占比。颜色按顺序取图表色，最多五段；要从深到浅排的由外面传色。
 const props = defineProps<{ parts: { label: string, value: number, color?: string }[] }>()
 
 const colors = ['var(--color-chart-1)', 'var(--color-chart-2)', 'var(--color-chart-3)', 'var(--color-chart-4)', 'var(--color-chart-5)']

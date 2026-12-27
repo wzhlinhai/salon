@@ -130,6 +130,7 @@ usePageContext(() => ({
           <p class="mt-1 text-base text-muted tabular-nums">{{ time }}，<span :class="urgent ? 'text-error' : 'text-default'">{{ progress }}</span></p>
           <SafetyNote :labels="glance?.customer.active_safety_labels" class="mt-3" />
           <LoadError v-if="glanceFailed" title="顾客资料加载失败" hint="过敏等安全提醒未显示" class="mt-2" data-testid="glance-error" @retry="readGlance" />
+          <LoadError v-if="glance?.missing.length" :title="`${glance.missing.join('、')}加载失败`" class="mt-2" data-testid="glance-partial" @retry="readGlance" />
         </div>
         <div class="ms-auto flex flex-wrap items-center gap-2">
           <UButton v-if="block.appointmentId && block.state !== 'done' && block.state !== 'serving'" color="neutral" variant="ghost" :to="{ path: '/bookings', query: { appointment: block.appointmentId } }">改约、取消</UButton>
@@ -148,7 +149,7 @@ usePageContext(() => ({
           </template>
           <div v-if="block.amount && !collecting" class="fact"><dt>{{ block.state === 'done' ? '实收' : '应收' }}</dt><dd class="tabular-nums" data-testid="stage-amount">{{ yuan(block.amount) }}</dd></div>
           <div v-if="glance && (glance.balance || glance.counts)" class="fact"><dt>卡余额</dt><dd class="tabular-nums">{{ [glance.balance && yuan(money(glance.balance)), glance.counts && `次卡 ${glance.counts} 次`].filter(Boolean).join('，') }}</dd></div>
-          <div v-if="glance" class="fact"><dt>上次到店</dt><dd>{{ glance.last ? [monthDay(glance.last.date), glance.last.staff, glance.last.items].filter(Boolean).join('，') : '新客' }}</dd></div>
+          <div v-if="glance && !glance.missing.includes('到店记录')" class="fact"><dt>上次到店</dt><dd>{{ glance.last ? [monthDay(glance.last.date), glance.last.staff, glance.last.items].filter(Boolean).join('，') : '新客' }}</dd></div>
           <div v-if="glance?.formula" class="fact"><dt>上次配方</dt><dd class="text-pretty">{{ glance.formula.formula }}<small class="block text-meta text-dimmed">{{ monthDay(glance.formula.date) }} {{ glance.formula.item }}</small></dd></div>
           <div v-if="glance?.customer.preferences" class="fact"><dt>偏好</dt><dd class="said">{{ glance.customer.preferences }}</dd></div>
         </dl>

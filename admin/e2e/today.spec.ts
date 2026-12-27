@@ -3,7 +3,7 @@ import { createCustomer, getBusinessDate, openOrder, seedShop } from './fixtures
 import { loginOwner, payWith, stubPrint } from './fixtures/ui'
 import { api, uniquePhone } from './helpers'
 
-// 今天的照片墙、一位客人、本月经营。库里可能还有别的用例的客人和员工，所以都按本用例的名字找。
+// 今天的照片墙、一位客人、今天和本月实收。库里可能还有别的用例的客人和员工，所以都按本用例的名字找。
 
 // 库里有别的用例的单和预约：读回来的清单一律换成空的。
 async function noGuests(page: Page) {
@@ -237,6 +237,52 @@ test('今天：稍后到店在首屏，标题旁写今天实收', async ({ page 
   await expect(page.getByTestId('home-next').getByRole('heading', { name: '稍后到店' })).toBeInViewport()
   const [next, money] = await Promise.all([page.getByTestId('home-next').boundingBox(), page.getByTestId('home-today').boundingBox()])
   expect(next!.y).toBeLessThan(money!.y)
+})
+
+const broken = { status: 500, contentType: 'application/problem+json', body: JSON.stringify({ status: 500, detail: 'internal error' }) }
+
+test('今天：营业报表没读到时写加载失败，不写成 ¥0.00，重试后出现金额', async ({ page }) => {
+  await page.route('**/api/ops/get_business_report', route => route.fulfill(broken))
+  await loginOwner(page)
+  const failed = page.getByTestId('home-money-error')
+  await expect(failed).toContainText('今天实收加载失败')
+  // 今天的和本月的一起没读到，只写一条。
+  await expect(page.getByTestId('home-month-unread')).toHaveCount(0)
+  await expect(page.getByTestId('home-today')).toHaveCount(0)
+  await expect(page.getByTestId('home-sum')).toHaveCount(0)
+  await expect(page.getByText('¥0.00', { exact: true })).toHaveCount(0)
+
+  await page.unroute('**/api/ops/get_business_report')
+  await failed.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.getByTestId('home-today')).toHaveText(/^¥/)
+  await expect(page.getByTestId('home-month')).toContainText(/本月实收\s*¥/)
+  await expect(failed).toHaveCount(0)
+
+  // 读过一次以后再失败，留着旧的数。
+  await page.route('**/api/ops/get_business_report', route => route.fulfill(broken))
+  const again = page.waitForResponse(r => r.url().endsWith('/api/ops/get_business_report') && r.status() === 500)
+  await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
+  await again
+  await expect(page.getByTestId('home-today')).toHaveText(/^¥/)
+  await expect(failed).toHaveCount(0)
+})
+
+test('今天：卡和到店记录没读到时写明，不写成新客', async ({ page }) => {
+  const shop = await seedShop('没读全', { price: '88.00' })
+  const order = await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id })
+  await page.route('**/api/ops/list_service_history', route => route.fulfill(broken))
+  await page.route('**/api/ops/list_customer_cards', route => route.fulfill(broken))
+  await loginOwner(page)
+  await page.goto(`/?order=${order.id}`)
+  const stage = page.getByTestId('customer-stage')
+  const partial = stage.getByTestId('glance-partial')
+  await expect(partial).toContainText('卡余额、到店记录加载失败')
+  await expect(stage.getByText('新客', { exact: true })).toHaveCount(0)
+  await page.unroute('**/api/ops/list_service_history')
+  await page.unroute('**/api/ops/list_customer_cards')
+  await partial.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(partial).toHaveCount(0)
+  await expect(stage.getByText('新客', { exact: true })).toBeVisible()
 })
 
 test('键盘走到主按钮时是一圈实心墨线', async ({ page }) => {

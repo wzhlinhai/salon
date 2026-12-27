@@ -185,7 +185,9 @@ const isOver = (endsAt: string) => now.value - Date.parse(endsAt) >= 60_000
 const overOrders = computed(() => new Set(openOrders.value.filter(order => [...orderServing(staffFloor.floor.value, order.id).values()].some(isOver)).map(order => order.id)))
 const servingLines = computed(() => new Map(openOrders.value.map((order) => {
   const ends = orderServing(staffFloor.floor.value, order.id)
-  return [order.id, orderStaffIDs(order).map((id) => {
+  // 超时的人排最前：窄屏截断时先看到的是超时。
+  const late = (id: string) => isOver(ends.get(id) ?? '')
+  return [order.id, orderStaffIDs(order).toSorted((a, b) => Number(late(b)) - Number(late(a))).map((id) => {
     const endsAt = ends.get(id)
     return endsAt ? servingText(staffName(id), endsAt, isOver(endsAt) ? now.value : undefined) : staffName(id)
   }).join('，')]

@@ -71,7 +71,7 @@ const keys = (...list: string[]) => (s: { key: string }) => list.includes(s.key)
 const inGroup = (group: string) => (s: { group: string }) => s.group === group
 const PLACES: Place[] = [
   { section: 'store', block: 'hours', label: '营业时间', match: keys('business_hours', 'business_day_end') },
-  { section: 'store', block: 'books', label: '补录与封账', match: keys('backfill_max_days', 'auto_seal_days', 'draft_dual_confirm') },
+  { section: 'store', block: 'books', label: '补录与封账', match: keys('backfill_max_days', 'auto_seal_days') },
   { section: 'shifts', block: 'attendance', label: '迟到和早退', match: keys('attendance_grace_minutes') },
   { section: 'booking', block: 'booking', label: '预约规则', match: inGroup('booking') },
   { section: 'rotation', block: 'rotation', label: '轮牌规则', match: inGroup('rotation') },
@@ -84,7 +84,7 @@ const PLACES: Place[] = [
   { section: 'commission', block: 'payroll', label: '工资', match: keys('payroll_auto_lock_day') },
   { section: 'commission', block: 'ratios', label: '各支付方式业绩比例', match: s => isRatio(s.key) },
   { section: 'commission', block: 'performance', label: '业绩归属', match: inGroup('performance') },
-  { section: 'ai', block: 'ai', label: 'AI', match: inGroup('ai') },
+  { section: 'ai', block: 'ai', label: 'AI', match: s => s.group === 'ai' || s.key === 'draft_dual_confirm' },
   { section: 'store', block: 'other', label: '其他', match: () => true }
 ]
 
@@ -144,6 +144,7 @@ const AI_SUBGROUPS: { key: string, label: string, match: (key: string) => boolea
   { key: 'handover', label: '团购与交办', match: k => k.startsWith('ai_coupon_') || k.startsWith('ai_handover_') },
   { key: 'proactive', label: '回访与工资检查', match: k => k.startsWith('ai_revisit_') || k.startsWith('ai_payroll_') },
   { key: 'direct', label: 'AI 可直接执行，无需确认', match: k => k.startsWith('ai_direct_') },
+  { key: 'confirm', label: '草稿确认', match: k => k === 'draft_dual_confirm' },
   { key: 'budget', label: '费用与运行限制', match: k => k.startsWith('ai_budget_') || k.startsWith('ai_daily_cost') || k.startsWith('ai_wrap_up') || k.startsWith('ai_delegate_') || k.startsWith('ai_browse_') }
 ]
 

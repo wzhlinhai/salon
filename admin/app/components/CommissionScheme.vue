@@ -273,7 +273,7 @@ function changeSource(o: OverrideForm) {
     <EmptyState v-else-if="noScheme" title="暂无提成方案，当前不计提成" />
     <template v-else>
       <ListSkeleton v-if="!detail" :rows="6" />
-      <section v-else data-testid="scheme-detail" class="max-w-180" :class="detailLoading && 'opacity-60'">
+      <section v-else data-testid="scheme-detail" :class="detailLoading && 'opacity-60'">
         <h3 class="text-lead font-semibold">提成方案</h3>
         <p class="mt-0.5 text-sm text-dimmed tabular-nums">版本 {{ detail.version }}，{{ detail.effective_from }} 起执行</p>
         <div v-for="source in shownSources(detail.scheme.rules.some(r => r.source === 'labor'))" :key="source.value" class="mt-6" :data-source="source.value">

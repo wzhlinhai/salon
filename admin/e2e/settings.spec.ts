@@ -95,8 +95,10 @@ test('店长能看到设置和系统默认做法，但不能修改', async ({ pa
   const card = settingCard(page, 'business_hours')
   await expect(card).toContainText('营业时段')
   await expect(card.getByRole('button')).toHaveCount(0)
-  await expect(page.getByRole('main').getByRole('switch', { name: '高风险草稿双人确认' })).toHaveCount(0)
   await expect(section(page, 'changes')).toBeVisible()
+  await section(page, 'ai').click()
+  await expect(page.locator('[data-ai-subgroup="confirm"]')).toContainText('高风险草稿双人确认')
+  await expect(page.getByRole('main').getByRole('switch', { name: '高风险草稿双人确认' })).toHaveCount(0)
 })
 
 test('看不了修改记录的人目录里没有这一页，直接打地址说没有权限', async ({ page }) => {

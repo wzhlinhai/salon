@@ -248,7 +248,7 @@ async function save() {
             <span class="text-muted tabular-nums">，{{ shortDate(picked.business_date) }}，应收 {{ yuan(picked.receivable) }}</span>
           </p>
           <p class="text-meta text-muted tabular-nums">{{ orderIdentity(picked) }}</p>
-          <p class="text-meta text-muted tabular-nums">{{ orderItemNames(picked) }}，{{ picked.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`).join('，') }}</p>
+          <p class="text-meta text-muted tabular-nums">{{ [orderItemNames(picked), ...picked.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`)].filter(Boolean).join('，') }}</p>
         </div>
         <UButton color="neutral" variant="ghost" size="sm" data-testid="aftersale-change-order" @click="changeOrder">更换原单</UButton>
       </div>

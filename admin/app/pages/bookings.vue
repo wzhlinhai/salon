@@ -186,6 +186,33 @@ const daySummary = computed(() => {
   ].filter(([, n], i) => n || !i).map(part => part.join(' ')).join('，')
 })
 
+// 这天的顾客里谁过敏：写在色块姓名前。没读到要写明，不能看着像都没有。
+const allergic = ref(new Set<string>())
+const allergyFailed = ref(false)
+const allergyGuard = useRequestGuard()
+const CUSTOMER_BATCH = 200
+
+async function loadAllergies() {
+  const current = allergyGuard.next()
+  const ids = [...new Set([...entries.value, ...walkIns.value].map(row => row.customer?.id).filter((id): id is string => !!id))]
+  if (!can('customer.view') || !ids.length) {
+    allergyFailed.value = false
+    return
+  }
+  const batches = Array.from({ length: Math.ceil(ids.length / CUSTOMER_BATCH) }, (_, i) => ids.slice(i * CUSTOMER_BATCH, (i + 1) * CUSTOMER_BATCH))
+  const results = await Promise.all(batches.map(ids => api.POST('/api/ops/get_customers', { body: { ids } })))
+  if (!current()) return
+  allergyFailed.value = results.some(result => !result.data)
+  // 没读全就只加不减，读到过的过敏不收回。
+  allergic.value = new Set([
+    ...(allergyFailed.value ? allergic.value : []),
+    ...results.flatMap(result => result.data?.items ?? []).filter(customer => customer.active_safety_labels.some(label => label.kind === 'allergy')).map(customer => customer.id)
+  ])
+}
+
+watch(appointments, value => value && void loadAllergies())
+const isAllergic = (customer: { id: string } | null, tone: BoardTone) => tone !== 'settled' && tone !== 'gone' && !!customer && allergic.value.has(customer.id)
+
 const agendaEmpty = computed(() => {
   return agendaStaff.value && !selfOnly.value ? `${agendaStaff.value.name}暂无预约` : '暂无预约'
 })
@@ -306,10 +333,10 @@ const rows = computed(() => staffColumns.value.map((person): BoardRow => {
     urgent: duty === '未到岗' && upcoming,
     blocks: [
       ...mine.map(entry => ({
-        key: entry.id, ...entrySpan(entry), title: entryTitle(entry), line: entryLine(entry), tone: toneOf(entry), hint: stateText(entry), lane: lane(entry.id), over: serving(entry) && !!overText(entry), entry
+        key: entry.id, ...entrySpan(entry), title: entryTitle(entry), line: entryLine(entry), allergy: isAllergic(entry.customer, toneOf(entry)), tone: toneOf(entry), hint: stateText(entry), lane: lane(entry.id), over: serving(entry) && !!overText(entry), entry
       })),
       ...walks.map(walk => ({
-        key: walkInKey(walk), ...entrySpan(walk), title: walkInTitle(walk), line: walkInItems.value[walk.order_id] ?? '直接到店', tone: 'serving' as const, hint: `到店，${servingText(walk)}`, lane: lane(walkInKey(walk)), over: !!overText(walk), orderId: walk.order_id
+        key: walkInKey(walk), ...entrySpan(walk), title: walkInTitle(walk), line: walkInItems.value[walk.order_id] ?? '直接到店', allergy: isAllergic(walk.customer, 'serving'), tone: 'serving' as const, hint: `到店，${servingText(walk)}`, lane: lane(walkInKey(walk)), over: !!overText(walk), orderId: walk.order_id
       }))
     ]
   }
@@ -561,7 +588,9 @@ const newCustomer = ref(false)
 // 找了人却没选定时不让约：搜索框里的名字不会跟着预约存下来。
 const customerBlocked = computed(() => !selectedCustomer.value && !newCustomer.value && customerPicker.value?.query.trim() ? '请选择顾客或新建顾客' : '')
 // 什么都没填的预约没有用：项目和顾客至少要有一样（电话里常常只报得出其中一样）。
+const bookingDayError = computed(() => bookingDay.value && bookingDay.value < businessDate.value ? '日期不能早于今天' : '')
 const bookingBlocked = computed(() => customerBlocked.value
+  || (bookingDay.value ? bookingDayError.value : '请选择日期')
   || (booking.item_ids.length || selectedCustomer.value || booking.customer_name.trim() || booking.customer_phone.trim() ? '' : '请选择项目或顾客'))
 
 function startNewCustomer(query: string) {
@@ -577,7 +606,8 @@ function findCustomer() {
   booking.customer_phone = ''
 }
 
-function openBooking(staffID: string, time: string) {
+// auto：发型师是系统挑的，认出老顾客后可以换成上次给他做的人；从谁的空档点进来的就约谁，不换。
+function openBooking(staffID: string, time: string, auto = false) {
   bookingEditor.begin(() => {
     bookingDay.value = day.value
     Object.assign(booking, {
@@ -593,6 +623,10 @@ function openBooking(staffID: string, time: string) {
     newCustomer.value = false
     customerPicker.value?.reset()
     itemQuery.value = ''
+    autoStaff.value = auto
+    lastVisit.value = ''
+    prefilled = null
+    prefillGuard.next()
   })
 }
 
@@ -621,7 +655,7 @@ function nextSlot(length: number) {
 
 function newBooking() {
   const slot = nextSlot(30)
-  if (slot) openBooking(slot.staff, slot.time)
+  if (slot) openBooking(slot.staff, slot.time, true)
 }
 
 function newBlock() {
@@ -644,8 +678,47 @@ const itemChecked = (itemID: string) => booking.item_ids.includes(itemID)
 const toggleItem = (itemID: string, value: boolean | 'indeterminate') => {
   booking.item_ids = value === true ? [...booking.item_ids, itemID] : booking.item_ids.filter(id => id !== itemID)
 }
+
+// 认出老顾客：照最近一次到店填项目和发型师。自己选过的不动；换了顾客，没动过的预填撤回。
+const autoStaff = ref(false)
+const lastVisit = ref('')
+const prefillGuard = useRequestGuard()
+let prefilled: { items: string, staff: string, from: string } | null = null
+
+function undoPrefill() {
+  if (prefilled && booking.item_ids.join() === prefilled.items) booking.item_ids = []
+  if (prefilled?.staff && booking.staff_id === prefilled.staff) booking.staff_id = prefilled.from
+  prefilled = null
+  lastVisit.value = ''
+}
+
+async function prefillLast(customerID: string) {
+  const current = prefillGuard.next()
+  undoPrefill()
+  if (!can('customer.view')) return
+  const { data } = await api.POST('/api/ops/list_service_history', { body: { customer_id: customerID, limit: 20 } })
+  if (!current() || !bookingOpen.value || selectedCustomer.value?.id !== customerID || booking.item_ids.length) return
+  const last = data?.items[0]
+  const visit = data?.items.filter(row => row.order_id === last?.order_id && bookableItems.value.some(item => item.id === row.item.id)) ?? []
+  if (!last || !visit.length) return
+  booking.item_ids = [...new Set(visit.map(row => row.item.id))]
+  const from = booking.staff_id
+  const free = freeStaff(booking, bookingDay.value)
+  const staff = autoStaff.value && bookingScope.value === 'store' ? visit.flatMap(row => row.staff).find(person => free.some(option => option.value === person.id))?.id ?? '' : ''
+  if (staff) booking.staff_id = staff
+  prefilled = { items: booking.item_ids.join(), staff, from }
+  lastVisit.value = shortDate(last.business_date)
+}
+
+function changeCustomer() {
+  prefillGuard.next()
+  undoPrefill()
+  selectedCustomer.value = null
+}
+
 const pickCustomer = (customer: Customer) => {
   selectedCustomer.value = customer
+  void prefillLast(customer.id)
   newCustomer.value = false
   booking.customer_name = ''
   booking.customer_phone = ''
@@ -656,11 +729,13 @@ function submitBookingAction<R extends { data?: unknown, error?: unknown }>(
   editor: ReturnType<typeof useModalForm>,
   call: () => Promise<R>,
   successTitle: string,
-  opts: { refreshId?: string, close?: boolean } = {}
+  opts: { refreshId?: string, close?: boolean, showDay?: string } = {}
 ) {
   return editor.post(call, () => {
     if (opts.close !== false) editor.open.value = false
     toast.add({ title: successTitle, color: 'success' })
+    // 约到了别的日子：翻到那天，看得见刚约的。
+    if (opts.showDay) day.value = opts.showDay
   }, {
     onSaved: () => {
       void loadDay()
@@ -684,7 +759,7 @@ async function saveBooking() {
     if (booking.customer_name.trim()) body.customer_name = booking.customer_name.trim()
     if (booking.customer_phone.trim()) body.customer_phone = booking.customer_phone.trim()
   }
-  await submitBookingAction(bookingEditor, () => api.POST('/api/ops/create_appointment', { body }), '预约已创建')
+  await submitBookingAction(bookingEditor, () => api.POST('/api/ops/create_appointment', { body }), '预约已创建', { showDay: bookingDay.value })
 }
 
 const blockEditor = useModalForm()
@@ -728,7 +803,7 @@ const glanceID = computed(() => detail.value?.kind === 'appointment' ? detail.va
 
 async function readGlance() {
   const id = glanceID.value
-  if (id && id === glance.value?.customer.id) return
+  if (id && id === glance.value?.customer.id && !glance.value.missing.length) return
   glance.value = null
   glanceFailed.value = false
   if (!id || !can('customer.view')) return
@@ -1002,6 +1077,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <template v-else>
           <!-- empty-state-exempt: 下面的表还要能点，这里只说一句 -->
           <p v-if="dayEmpty" class="mt-5 text-sm text-dimmed" data-testid="booking-day-empty">暂无预约</p>
+          <LoadError v-if="allergyFailed" class="mt-3" title="顾客资料加载失败" hint="过敏提醒未显示" data-testid="allergy-error" @retry="loadAllergies" />
           <BookingBoard class="mt-4" :rows="rows" :from="openMinutes" :to="closeMinutes" :now="nowMinutes" :bookable-from="bookableFrom" :can-order="can('order.create')" @slot="openBooking" @entry="openDetail" />
         </template>
 
@@ -1016,26 +1092,11 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       </template>
     </div>
 
-    <FormModal v-model:open="bookingOpen" title="新建预约" :description="formDescription(bookingDay)" submit-label="新建预约" :loading="bookingSaving" :blocked="bookingBlocked" @submit="saveBooking">
-      <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="freeStaff(booking, bookingDay)" aria-label="发型师" class="w-full" /></UFormField>
-      <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
-        <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
-      </div>
-      <UFormField label="项目">
-        <div v-if="bookableItems.length" class="space-y-2">
-          <UInput v-if="bookableItems.length > COMMON_ITEMS" v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
-          <EmptyState v-if="itemQuery.trim() && !itemMatches.length" title="未找到该项目" />
-          <div class="-mx-3 space-y-0.5">
-            <ItemOption v-for="item in shownItems" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
-          </div>
-        </div>
-        <EmptyState v-else title="暂无可预约的服务项目" />
-      </UFormField>
+    <FormModal v-model:open="bookingOpen" title="新建预约" :description="selfOnly ? `${me?.staff.name}（本人）` : undefined" submit-label="新建预约" :loading="bookingSaving" :blocked="bookingBlocked" @submit="saveBooking">
       <UFormField label="顾客">
         <div v-if="selectedCustomer" class="flex items-center gap-3">
           <p class="min-w-0 flex-1 truncate text-base"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums">，{{ selectedCustomer.phone }}</span></p>
-          <UButton color="neutral" variant="ghost" size="sm" @click="selectedCustomer = null">更换</UButton>
+          <UButton color="neutral" variant="ghost" size="sm" @click="changeCustomer">更换</UButton>
         </div>
         <CustomerPicker v-else-if="!newCustomer" ref="customerPicker" mode="list" @picked="pickCustomer" @create="startNewCustomer" />
         <div v-else class="space-y-2">
@@ -1046,6 +1107,22 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
           <UButton size="sm" color="neutral" variant="ghost" @click="findCustomer">搜索已有顾客</UButton>
         </div>
       </UFormField>
+      <UFormField label="项目" :hint="lastVisit ? `按上次到店 ${lastVisit}` : undefined" data-testid="booking-items">
+        <div v-if="bookableItems.length" class="space-y-2">
+          <UInput v-if="bookableItems.length > COMMON_ITEMS" v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
+          <EmptyState v-if="itemQuery.trim() && !itemMatches.length" title="未找到该项目" />
+          <div class="-mx-3 space-y-0.5">
+            <ItemOption v-for="item in shownItems" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
+          </div>
+        </div>
+        <EmptyState v-else title="暂无可预约的服务项目" />
+      </UFormField>
+      <div class="grid grid-cols-1 gap-4 sm:grid-cols-[1.35fr_1fr_1fr]">
+        <UFormField label="日期" :error="bookingDayError || undefined"><DateInput v-model="bookingDay" :min="businessDate" aria-label="预约日期" class="w-full" /></UFormField>
+        <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
+        <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
+      </div>
+      <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="freeStaff(booking, bookingDay)" aria-label="发型师" class="w-full" @update:model-value="autoStaff = false" /></UFormField>
       <UFormField label="备注"><UInput v-model="booking.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
     </FormModal>
 
@@ -1072,6 +1149,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               <StaffFace :name="detail.staff.name" class="size-7 rounded-full text-xs" />{{ detail.staff.name }}，{{ rangeText(detail.starts_at, detail.ends_at) }}
             </p>
             <LoadError v-if="glanceFailed" title="顾客资料加载失败" hint="过敏等安全提醒未显示" class="mt-2" data-testid="glance-error" @retry="readGlance" />
+            <LoadError v-if="glance?.missing.length" :title="`${glance.missing.join('、')}加载失败`" class="mt-2" data-testid="glance-partial" @retry="readGlance" />
             <dl class="props -mx-2 mt-4">
               <template v-if="glance?.customer.active_safety_labels.length">
                 <dt>安全提醒</dt>
@@ -1124,7 +1202,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               <div class="ms-auto flex gap-2">
                 <UButton color="neutral" variant="ghost" @click="askReschedule">改约</UButton>
                 <UButton v-if="detail.status === 'pending'" :loading="detailSaving" @click="confirmAppointment">确认</UButton>
-                <UButton v-if="detail.status === 'confirmed'" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'ghost' : 'solid'" :loading="detailSaving" @click="askComplete">完成</UButton>
+                <UButton v-if="detail.status === 'confirmed'" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'ghost' : 'solid'" :loading="detailSaving" @click="askComplete">{{ arrivalAllowed ? '不开单，直接完成' : '完成' }}</UButton>
                 <UButton v-if="arrivalAllowed" :to="`/cashier?open=appointment&appointment=${detail.id}`" data-testid="booking-arrive">到店开单</UButton>
               </div>
             </template>

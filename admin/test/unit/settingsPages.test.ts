@@ -31,6 +31,7 @@ describe('规则归到哪一页', () => {
   it('规则跟着它管的东西走', () => {
     expect(place('card_refund_fee_percent', 'cashier')).toBe('卡与储值/退卡')
     expect(place('void_window_minutes', 'cashier')).toBe('收银与售后/撤单')
+    expect(place('draft_dual_confirm', 'business')).toBe('AI 助理/AI')
     expect(place('attendance_grace_minutes', 'business')).toBe('班次/迟到和早退')
     expect(place('performance_ratio_cash', 'performance')).toBe('业绩与提成/各支付方式业绩比例')
   })

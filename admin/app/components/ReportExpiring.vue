@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 快到期的卡：截至今天，不跟时间范围走。默认看 30 天内到期（含已过期）的，也能看全部有余额的卡；点一行进顾客档案。
+// 已过期和快到期的卡：截至今天，不跟时间范围走。默认看 30 天内到期（含已过期）的，也能看全部有余额的卡；点一行进顾客档案。
 type Report = components['schemas']['CardBalanceReport']
 type Row = components['schemas']['CardBalanceRow']
 type Within = '30' | '90' | 'all'
@@ -34,7 +34,7 @@ watch(within, () => {
 onDataChanged(['cards', 'orders'], load)
 
 const shown = computed(() => all.value ? report.value?.rows ?? [] : report.value?.rows.slice(0, SHORT) ?? [])
-const title = computed(() => within.value === 'all' ? '有余额的卡' : '快到期的卡')
+const title = computed(() => within.value === 'all' ? '有余额的卡' : '已过期和快到期的卡')
 
 function expiry(row: Row) {
   if (row.days_left === null || !row.expires_on) return '不过期'

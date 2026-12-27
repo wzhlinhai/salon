@@ -2,7 +2,7 @@
 import type { StoreDay } from '~/composables/useStoreDay'
 import type { DayBlock } from '~/utils/colorDay'
 
-// 稍后到店：还没开单的预约和占位，按时间一人一行；第二行是要提前知道的（迟到、待确认、上次配方、卡余额、备注）。
+// 稍后到店：还没开单的预约和占位，按时间一人一行；第二行是要提前知道的（过敏、迟到、待确认、上次配方、卡余额、备注）。
 // 正在做的在上面的照片墙里。传 staffId 时只列本人的，不写谁做。
 const props = defineProps<{ staffId?: string, day: StoreDay, blocks: DayBlock[], staffName: (id: string) => string }>()
 const emit = defineEmits<{ pick: [block: DayBlock, el: HTMLElement] }>()
@@ -10,7 +10,7 @@ const emit = defineEmits<{ pick: [block: DayBlock, el: HTMLElement] }>()
 const LIMIT = 6
 const api = useApi()
 const { can } = useMe()
-const { entries, overviews, totals, loaded, failed, load } = props.day
+const { entries, overviews, overviewsFailed, totals, loaded, failed, load } = props.day
 
 const notes = computed(() => new Map(entries.value.map(entry => [entry.id, entry.note ?? ''])))
 const rows = computed(() => props.blocks
@@ -50,6 +50,12 @@ function detail(row: DayBlock) {
   return out.join('，')
 }
 
+// 过敏排在最前：调染膏、备料之前就要看到。
+const allergy = (row: DayBlock) => (overviews.value[row.customerId ?? '']?.customer.active_safety_labels ?? []).filter(label => label.kind === 'allergy').map(safetyLabelText).join('，')
+const warning = (row: DayBlock) => [allergy(row), late(row)].filter(Boolean).join('，')
+// 列着的顾客里有没读到资料的才写：看着像没有过敏记录。
+const unread = computed(() => !!overviewsFailed.value && shown.value.some(row => row.customerId && !overviews.value[row.customerId]))
+
 const late = (row: DayBlock) => row.state === 'late' ? `超时 ${minutesLate(row.startsAt, props.day.now.value)} 分钟未到店` : ''
 const click = (row: DayBlock, event: MouseEvent) => emit('pick', row, event.currentTarget as HTMLElement)
 </script>
@@ -58,7 +64,8 @@ const click = (row: DayBlock, event: MouseEvent) => emit('pick', row, event.curr
   <HomeWidget title="稍后到店" to="/bookings" link-label="打开预约" data-testid="home-next">
     <LoadError v-if="failed" class="mt-3" title="今日预约加载失败" :hint="failed" @retry="load()" />
     <EmptyState v-else-if="loaded && !rows.length" class="mt-3" title="今日暂无待到店预约" />
-    <ul v-else-if="loaded" class="-mx-3 mt-2 tabular-nums">
+    <LoadError v-if="loaded && !failed && unread" class="mt-3" title="顾客资料加载失败" hint="过敏等安全提醒未显示" data-testid="next-unread" @retry="load()" />
+    <ul v-if="loaded && !failed && rows.length" class="-mx-3 mt-2 tabular-nums">
       <li v-for="row in shown" :key="row.key" data-testid="next-row" :data-state="row.state">
         <component
           :is="row.appointmentId ? 'button' : 'div'"
@@ -72,8 +79,8 @@ const click = (row: DayBlock, event: MouseEvent) => emit('pick', row, event.curr
           <b class="truncate font-medium" :title="row.title">{{ row.title }}</b>
           <span class="min-w-0 truncate text-sm text-muted max-sm:col-start-2 max-sm:row-start-2">{{ row.state === 'hold' ? '占位' : row.items.join('、') }}</span>
           <span v-if="!staffId" class="text-end text-sm text-muted">{{ staffName(row.staffId) }}</span>
-          <span v-if="late(row) || detail(row)" class="col-start-2 col-end-[-1] text-meta text-dimmed">
-            <span v-if="late(row)" class="text-error">{{ late(row) }}</span><template v-if="late(row) && detail(row)">，</template>{{ detail(row) }}
+          <span v-if="warning(row) || detail(row)" class="col-start-2 col-end-[-1] text-meta text-muted">
+            <span v-if="warning(row)" class="text-error">{{ warning(row) }}</span><template v-if="warning(row) && detail(row)">，</template>{{ detail(row) }}
           </span>
         </component>
       </li>

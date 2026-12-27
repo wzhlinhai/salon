@@ -11,8 +11,7 @@ const glance = ref<CustomerGlance | null>(null)
 const loading = ref(false)
 const failed = ref(false)
 
-watch(open, async (value) => {
-  if (!value || glance.value?.customer.id === props.customerId) return
+async function read() {
   loading.value = true
   failed.value = false
   const id = props.customerId
@@ -21,6 +20,11 @@ watch(open, async (value) => {
   loading.value = false
   glance.value = data
   failed.value = !data
+}
+
+// 有没读全的，再打开时重读。
+watch(open, (value) => {
+  if (value && (glance.value?.customer.id !== props.customerId || glance.value.missing.length)) void read()
 })
 </script>
 
@@ -30,7 +34,7 @@ watch(open, async (value) => {
     <template #content>
       <div class="w-80 p-4 text-sm" data-testid="customer-peek">
         <ListSkeleton v-if="loading" :rows="2" />
-        <p v-else-if="failed || !glance" class="text-muted">顾客资料加载失败</p>
+        <LoadError v-else-if="failed || !glance" title="顾客资料加载失败" hint="过敏等安全提醒未显示" @retry="read" />
         <template v-else>
           <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
           <p class="truncate text-meta text-muted tabular-nums">
@@ -42,11 +46,12 @@ watch(open, async (value) => {
               <p class="text-meta text-dimmed">上次，{{ monthDay(glance.last.date) }}<template v-if="glance.last.staff">，{{ glance.last.staff }}</template></p>
               <p>{{ glance.last.items }}<template v-if="glance.last.result">，{{ glance.last.result }}</template></p>
             </template>
-            <p v-else class="text-muted">新客</p>
+            <p v-else-if="!glance.missing.includes('到店记录')" class="text-muted">新客</p>
             <p v-if="glance.formula" class="text-meta text-muted">配方 {{ glance.formula.formula }}</p>
             <p v-if="glance.customer.preferences" class="said text-muted">{{ glance.customer.preferences }}</p>
             <p v-if="glance.counts" class="text-meta text-muted">次卡剩 <span class="text-default tabular-nums">{{ glance.counts }}</span> 次</p>
           </div>
+          <LoadError v-if="glance.missing.length" class="mt-2" :title="`${glance.missing.join('、')}加载失败`" data-testid="glance-partial" @retry="read" />
           <div class="mt-4">
             <UButton :to="`/customers/${glance.customer.id}`" size="sm" color="neutral" variant="ghost" @click="open = false">查看档案</UButton>
           </div>

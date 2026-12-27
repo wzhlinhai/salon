@@ -1,12 +1,21 @@
 <script setup lang="ts">
-// 轻量级使用说明与快捷键速查（DESIGN.md 弹窗骨架）：帮助店员快速上手键盘快捷键和门店常用术语。
+// 轻量级使用说明与快捷键速查（DESIGN.md 弹窗骨架）：帮助店员快速查到键盘快捷键、几件常见的事怎么办和门店常用术语。
 const open = defineModel<boolean>('open', { required: true })
 
 const shortcuts = [
   { keys: ['Ctrl / ⌘', 'K'], label: '全局搜索', detail: '搜索顾客、员工、设置和页面' },
   { keys: ['Alt', 'N'], label: '收银开单', detail: '收银页' },
+  { keys: ['Alt', '1–9'], label: '选择收款方式', detail: '收银页，按按钮从左到右的顺序' },
   { keys: ['[', ']'], label: '切换日期', detail: '预约页', separator: '/' },
   { keys: ['T'], label: '回到今天', detail: '预约页' }
+]
+
+const guides = [
+  { term: '日结', detail: '收银页换到要对账的日子，在右侧填各方式的实际金额，确认日结。' },
+  { term: '收款有误', detail: '收银页点开已结账的单，选「撤单」后重新收款；超过可撤时间或已封账的，按售后处理。' },
+  { term: '退款', detail: '收银页点开原单，选「售后」，提交后由有权限的人审批。' },
+  { term: '退卡', detail: '顾客档案里找到这张卡，在「···」里选「退卡」。' },
+  { term: '补录手工单', detail: '收银页开单时勾选「补录手工单」，填原单营业日。' }
 ]
 
 const glossary = [
@@ -40,10 +49,10 @@ const glossary = [
           </dl>
         </section>
 
-        <section>
-          <h3 class="mb-1 text-lead font-semibold">门店术语</h3>
+        <section v-for="part in [{ title: '常见操作', items: guides }, { title: '门店术语', items: glossary }]" :key="part.title">
+          <h3 class="mb-1 text-lead font-semibold">{{ part.title }}</h3>
           <dl class="row-list -mx-3 [--row-inset:12px]">
-            <div v-for="item in glossary" :key="item.term" class="px-3 py-2.5 text-base">
+            <div v-for="item in part.items" :key="item.term" class="px-3 py-2.5 text-base">
               <dt class="font-medium text-default">{{ item.term }}</dt>
               <dd class="mt-0.5 text-meta text-pretty text-muted">{{ item.detail }}</dd>
             </div>

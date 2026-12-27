@@ -1,11 +1,12 @@
 <script setup lang="ts">
 import { aiSettingSubgroups, blockItems } from '~/utils/settingsPages'
 
-// AI 助理：先是哪些事它能直接做，再是什么时候提醒、提醒谁；费用和运行限制平时收着，下面跟着用量。
+// AI 助理：先是哪些事它能直接做、草稿谁来确认，再是什么时候提醒、提醒谁；费用和运行限制平时收着，下面跟着用量。
 const { settings, editable, flash } = useSettingsPage()
 const groups = computed(() => {
   const all = aiSettingSubgroups(blockItems(settings.value, 'ai', 'ai'))
-  return [...all.filter(g => g.key === 'direct'), ...all.filter(g => g.key !== 'direct' && g.key !== 'budget')]
+  const first = ['direct', 'confirm']
+  return [...first.flatMap(key => all.filter(g => g.key === key)), ...all.filter(g => !first.includes(g.key) && g.key !== 'budget')]
 })
 const limits = computed(() => aiSettingSubgroups(blockItems(settings.value, 'ai', 'ai')).find(g => g.key === 'budget'))
 const showLimits = ref(false)
@@ -23,7 +24,7 @@ watch(flash, (key) => {
 <template>
   <div>
     <SettingsHead title="AI 助理" />
-    <div class="max-w-180 space-y-11">
+    <div class="space-y-11">
       <section v-for="group in groups" :key="group.key" :data-ai-subgroup="group.key">
         <h3 class="mb-1 text-lead font-semibold">{{ group.label }}</h3>
         <SettingRow v-for="s in group.items" :key="s.key" :setting="s" :open="opened === s.key" @toggle="toggle(s.key)" />

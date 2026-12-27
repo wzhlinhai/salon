@@ -99,7 +99,7 @@ async function save() {
         </section>
       </div>
     </ListView>
-    <PlatformConnections v-if="can('platform.browse')" :class="canManage && 'mt-11'" class="max-w-180" />
+    <PlatformConnections v-if="can('platform.browse')" :class="canManage && 'mt-11'" />
 
     <FormModal v-model:open="open" :title="editing ? '编辑团购商品' : '新建团购商品'" submit-label="保存" :loading="saving" @submit="save">
       <div class="grid grid-cols-2 gap-4">

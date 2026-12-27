@@ -96,7 +96,8 @@ const chart = computed(() => {
       </p>
     </div>
     <p v-if="glance.last" class="text-muted">上次，{{ monthDay(glance.last.date) }}<template v-if="glance.last.staff">，{{ glance.last.staff }}</template>，{{ glance.last.items }}</p>
-    <p v-else class="text-muted">新客</p>
+    <p v-else-if="!glance.missing.includes('到店记录')" class="text-muted">新客</p>
+    <p v-if="glance.missing.length" class="text-error">{{ glance.missing.join('、') }}加载失败</p>
     <NuxtLink :to="`/customers/${glance.customer.id}`" class="tap-area inline-flex items-center hover:underline">查看档案<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
   </section>
   <section v-else-if="customers" class="space-y-1 border-t border-default pt-3 text-sm" data-testid="ai-result-card" data-kind="customer_list">

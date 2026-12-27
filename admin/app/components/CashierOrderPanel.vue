@@ -66,13 +66,24 @@ const canPeek = computed(() => can('customer.view') && !!order.value && props.id
 const headName = computed(() => order.value ? props.customerName(order.value.customer_id) : '')
 // 只用这张单顾客的那份：换单后新顾客的还没取回来时，不拿上一位的配方和余额顶着。
 const orderGlance = computed(() => order.value && glance.value?.customer.id === order.value.customer_id ? glance.value : null)
+const facts = computed(() => {
+  const g = props.named ? null : orderGlance.value
+  if (!g) return []
+  const { last, formula, customer } = g
+  return [
+    { label: '上次到店', value: last?.items, note: last ? [monthDay(last.date), last.staff].filter(Boolean).join('，') : '', to: '' },
+    { label: '上次配方', value: formula?.formula, note: formula ? `${monthDay(formula.date)}，${formula.item}` : '', to: formula ? `/customers/${customer.id}?record=${formula.orderItemID}` : '' },
+    { label: '偏好', value: customer.preferences, note: '', to: '' }
+  ].filter(fact => fact.value)
+})
 const headMeta = computed(() => {
   if (!order.value) return ''
   const g = orderGlance.value
   return [
     order.value.gender === 'male' ? '男客' : '女客',
     g?.customer.phone,
-    g?.balance && !props.named ? `储值卡余 ${yuan(money(g.balance))}` : ''
+    g?.balance && !props.named ? `储值卡余 ${yuan(money(g.balance))}` : '',
+    !props.named && g?.missing.includes('卡余额') ? '卡余额加载失败' : ''
   ].filter(Boolean).join('，')
 })
 
@@ -84,7 +95,7 @@ async function loadHead() {
     glance.value = null
     return
   }
-  if (glance.value?.customer.id === target.customer_id) return
+  if (glance.value?.customer.id === target.customer_id && !glance.value.missing.length) return
   // 顾客头只是顺带看一眼，取不到（断网）不打断收银，姓名下面写明没读到、可以重试。
   const data = await loadGlance(target.customer_id).catch(() => null)
   if (!current() || order.value?.customer_id !== target.customer_id) return
@@ -161,9 +172,7 @@ async function loadOrder(id: string, isSelect: boolean) {
     if (isSelect) {
       await loadCards()
       if (!current()) return
-      // 只有一张有余额的储值卡：默认按它计价（工单 #539），免得忘了选卡把该扣卡的单收成现金。几张卡时不替人选，旁边提示选一张。
-      const only = cardItems.value.length === 1 ? cardItems.value[0] : undefined
-      if (only) selectedCardID.value = only.value
+      pickOnlyCard()
     }
     await previewCheckout()
   })
@@ -404,6 +413,11 @@ const selectedCardID = ref(NONE)
 const cardCoversAll = ref(false)
 const cards = ref<CustomerCard[]>([])
 const cardsGuard = useRequestGuard()
+// 储值卡没读到不等于没有卡：先挡住收款，重试读到，或者由前台明确按原价收。
+const cardsFailed = ref('')
+const withoutCards = ref(false)
+const cardsUnread = computed(() => !!cardsFailed.value && !cards.value.length && identified.value)
+const cardsBlocked = computed(() => cardsUnread.value && !withoutCards.value)
 const cardItems = computed(() => cards.value.filter(c => cents(c.principal) + cents(c.bonus) > 0).map(c => ({
   label: [c.card_type_name, `本金 ${yuan(c.principal)}`, cents(c.bonus) ? `赠送 ${yuan(c.bonus)}` : ''].filter(Boolean).join('，'),
   value: c.id
@@ -425,6 +439,8 @@ function resetCheckout() {
   cardsGuard.invalidate()
   selectedCardID.value = NONE
   cards.value = []
+  cardsFailed.value = ''
+  withoutCards.value = false
 }
 
 function invalidatePreview() {
@@ -474,9 +490,31 @@ async function loadCards() {
   const id = order.value?.customer_id
   if (!id || !can('customer.view')) return
   const current = cardsGuard.next()
-  const { data } = await api.POST('/api/ops/list_customer_cards', { body: { customer_id: id } })
+  const { data, error } = await api.POST('/api/ops/list_customer_cards', { body: { customer_id: id } })
   if (!current() || order.value?.customer_id !== id) return
-  cards.value = (data?.items ?? []).filter(c => c.status === 'active')
+  // 读过一次就留着旧的。
+  cardsFailed.value = data ? '' : errorText(error)
+  if (data) cards.value = data.items.filter(c => c.status === 'active')
+}
+
+// 只有一张有余额的储值卡：默认按它计价（工单 #539），免得忘了选卡把该扣卡的单收成现金。几张卡时不替人选，旁边提示选一张。
+function pickOnlyCard() {
+  const only = cardItems.value.length === 1 ? cardItems.value[0] : undefined
+  if (only) selectedCardID.value = only.value
+}
+
+// 重试读到了，就和刚选单时一样选卡、按卡价重新试算；已经选着卡、填了收款的不动。
+async function retryCards() {
+  const id = orderId.value
+  const first = !cards.value.length
+  await loadCards()
+  if (cardsFailed.value || orderId.value !== id) return
+  // 姓名下面的卡余额也跟着重读，不留着「加载失败」。
+  void loadHead()
+  if (!first) return
+  withoutCards.value = false
+  pickOnlyCard()
+  if (selectedCardID.value !== NONE) await previewCheckout()
 }
 
 // 次卡可用卡与可抵扣金额、剩余次数都来自后端 count_options（Card 本身不再决定哪张卡能用）。
@@ -603,17 +641,26 @@ const checkoutText = computed(() => checkoutUi.checkoutLabel({
   payments: payments.value, due: expectedCash.value, stale: pricingMismatch.value && !previewLoading.value, compact: !!props.payBar
 }))
 
+// 有必填岗位没选员工就结不了账：写在按钮上面，不等点了才报。
+const unstaffed = computed(() => order.value?.items.filter(item => !item.removed_at && item.positions.some(p => p.required && !p.staff_id)).map(item => item.item_name) ?? [])
+
+// 结账没成的原因写在结账按钮上面；改了收款、换了单或重新试算就收走。
+const checkoutError = ref('')
+watch([payments, preview, orderId], () => {
+  checkoutError.value = ''
+})
+
 async function checkout() {
   if (busy.value || !canCollect.value) return
   const target = order.value
-  if (!target || !preview.value) return
+  if (!target || !preview.value || cardsBlocked.value) return
   // 价钱和收款方式对不上：平时监听已经在重新试算、结账按钮也灰着；走到这里多半是上次重新试算失败了，再算一次，这次不结。
   if (pricingMismatch.value) {
     toast.add({ title: '收款方式变更，须重新计价后结账', color: 'warning' })
     if (!previewLoading.value) void repriceForPayments()
     return
   }
-  if (paymentIssue.value) return
+  if (paymentIssue.value || unstaffed.value.length) return
   const cashPayments: components['schemas']['PaymentInput'][] = payments.value.map(p => p.method === 'card'
     ? { method: 'card' as const, card_id: selectedCardID.value, amount: p.amount }
     : { method: p.method as components['schemas']['PaymentInput']['method'], amount: p.amount })
@@ -628,13 +675,14 @@ async function checkout() {
   const doneService = target.items.find(item => item.item_kind === 'service' && !item.removed_at)?.id
   const current = orderAction.hold()
   busy.value = true
+  checkoutError.value = ''
   try {
     const { data, error } = await api.POST('/api/ops/checkout_orders', {
       body: { orders: [{ order_id: target.id, payments: [...countInputs, ...cashPayments] }] }
     })
     if (!current() || orderId.value !== target.id) return
     if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
+      checkoutError.value = errorText(error)
       return
     }
     clear()
@@ -660,7 +708,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
   <section data-testid="selected-order" class="@container">
     <ListSkeleton v-if="orderLoading && !order" :rows="3" />
     <template v-else-if="order">
-      <div class="grid grid-cols-1 items-start gap-x-8 gap-y-6" :class="canCollect && '@2xl:grid-cols-[minmax(0,1fr)_21rem]'" data-testid="order-receipt">
+      <div class="grid grid-cols-1 items-start gap-x-8 gap-y-6" :class="canCollect && '@2xl:grid-rows-[auto_1fr] @2xl:grid-cols-[minmax(0,1fr)_21rem] @3xl:grid-cols-[minmax(0,1fr)_25rem]'" data-testid="order-receipt">
         <div class="min-w-0">
           <header class="flex items-center gap-4 pb-2">
             <div class="min-w-0 flex-1">
@@ -739,16 +787,15 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
           </div>
 
           <p v-if="!canCollect" class="pt-3 text-meta text-muted tabular-nums">应收 {{ yuanFixed(order.receivable) }}，未结账</p>
-
-          <p v-if="orderGlance?.formula && !named" class="mt-4 text-meta text-muted" data-testid="order-formula">
-            配方记在顾客档案里：{{ orderGlance.formula.formula }}（{{ monthDay(orderGlance.formula.date) }} {{ orderGlance.formula.item }}）。
-            <NuxtLink :to="`/customers/${order.customer_id}?record=${orderGlance.formula.orderItemID}`" class="tap-area inline-flex items-center text-default underline underline-offset-4 hover:no-underline">改配方</NuxtLink>
-          </p>
         </div>
 
-        <div v-if="canCollect" class="min-w-0 @2xl:sticky @2xl:top-2 @2xl:border-s @2xl:border-default @2xl:ps-8" data-testid="order-pay">
+        <div v-if="canCollect" class="min-w-0 @2xl:row-span-2 @2xl:sticky @2xl:top-2 @2xl:border-s @2xl:border-default @2xl:ps-8" data-testid="order-pay">
           <div class="space-y-3">
-            <div class="flex flex-wrap items-center gap-2 text-sm">
+            <div v-if="cardsFailed && identified" data-testid="cards-error">
+              <LoadError title="储值卡加载失败" :hint="cardsBlocked ? '重试后结账，或确认按原价收' : cardsFailed" class="justify-between" @retry="retryCards" />
+              <UButton v-if="cardsBlocked" size="sm" color="neutral" variant="ghost" :disabled="!preview" data-testid="cards-skip" @click="withoutCards = true">不使用卡，按原价收</UButton>
+            </div>
+            <div v-if="!cardsUnread" class="flex flex-wrap items-center gap-2 text-sm">
               <span class="text-muted">计价卡</span>
               <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" variant="ghost" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
               <span v-if="selectedCardID === NONE && cardItems.length > 1" class="text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
@@ -768,27 +815,37 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                 </div>
               </div>
             </template>
-            <p v-if="preview && (discountTotal || groupbuyTotal || countTotal)" class="text-meta text-muted tabular-nums">原价 {{ yuanFixed(order.receivable) }}，折后 {{ yuanFixed(preview.net) }}</p>
             <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
               <LoadError v-if="previewError" title="计价失败，暂不能结账" :hint="previewError" class="justify-between" :class="payBar && 'flex-1'" data-testid="preview-error" @retry="previewCheckout" />
-              <div v-else class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'flex-1' : 'pt-2'">
+              <div v-else-if="!cardsBlocked" class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'flex-1' : 'pt-2'">
                 <span class="text-sm font-medium">待收</span>
                 <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
                 <span v-if="preview" class="font-display font-medium tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">¥<span data-testid="cash-expected">{{ amountDigits(expectedCash) }}</span></span>
                 <span v-else class="font-display font-medium text-dimmed tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">{{ yuanFixed(order.net) }}</span>
               </div>
             </Teleport>
-            <template v-if="preview">
+            <template v-if="preview && !cardsBlocked">
               <PaymentEditor v-model="payments" v-model:touched="paymentsTouched" counter :expected="expectedCash" :methods="paymentMethods" :initial-method="initialMethod" :reset-key="paymentResetKey" :issue="paymentIssue" :submitting="busy" />
               <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
+                <p v-if="unstaffed.length" class="text-sm text-pretty text-ink-orange" :class="payBar && 'basis-full'" data-testid="checkout-unstaffed">{{ unstaffed.join('、') }}未选员工，暂不能结账</p>
+                <p v-if="checkoutError" role="alert" class="text-sm text-pretty text-error" :class="payBar && 'basis-full'" data-testid="checkout-error">结账失败，{{ checkoutError }}</p>
                 <div class="flex gap-2" :class="payBar && 'ms-auto'">
-                  <UButton size="lg" color="neutral" variant="ghost" :class="payBar && 'min-h-12'" :disabled="busy" @click="hold">挂起</UButton>
-                  <UButton size="lg" block class="flex-1 tabular-nums" :class="payBar && 'min-h-12'" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || (!pricingMismatch && !!paymentIssue)" @click="checkout">{{ checkoutText }}</UButton>
+                  <UButton size="lg" color="neutral" variant="ghost" :class="payBar ? 'min-h-12' : 'min-h-11'" :disabled="busy" @click="hold">挂起</UButton>
+                  <UButton size="lg" block class="flex-1 tabular-nums" :class="payBar ? 'min-h-12' : 'min-h-11'" data-testid="checkout" :loading="busy" :disabled="previewLoading || actionSaving || orderLoading || busy || !!unstaffed.length || (!pricingMismatch && !!paymentIssue)" @click="checkout">{{ checkoutText }}</UButton>
                 </div>
               </Teleport>
             </template>
           </div>
         </div>
+
+        <!-- 这位顾客上次来做了什么、用的什么配方；左边已经写了的（named）不重复。窄的时候排在付款区后面，不把结账按钮挤下去。 -->
+        <dl v-if="facts.length" class="min-w-0 text-base" data-testid="order-facts">
+          <div v-for="fact in facts" :key="fact.label" class="grid grid-cols-[76px_minmax(0,1fr)_auto] items-baseline gap-x-4 border-b border-line py-3 last:border-0">
+            <dt class="text-muted">{{ fact.label }}</dt>
+            <dd class="text-pretty">{{ fact.value }}<small v-if="fact.note" class="block text-meta text-muted tabular-nums">{{ fact.note }}</small></dd>
+            <dd v-if="fact.to"><UButton :to="fact.to" size="sm" color="neutral" variant="ghost">改配方</UButton></dd>
+          </div>
+        </dl>
       </div>
     </template>
   </section>
