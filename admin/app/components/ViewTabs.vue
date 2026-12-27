@@ -19,7 +19,7 @@ const model = defineModel<K>({ required: true })
       :title="v.hint || undefined"
       @click="model = v.key"
     >
-      {{ v.label }}<span v-if="v.count !== undefined" class="text-meta font-normal text-muted tabular-nums" :data-testid="testid ? `${testid}-count` : undefined">{{ v.count ?? '' }}</span>
+      {{ v.label }}<span v-if="v.count !== undefined" class="text-meta font-normal text-muted tabular-nums" :data-testid="testid ? `${testid}-count` : undefined">{{ v.count?.toLocaleString('zh-CN') ?? '' }}</span>
     </button>
   </div>
 </template>

@@ -116,7 +116,7 @@ function remove(row: OrderItemRow) {
                   :items="slotItems(position)"
                   variant="ghost"
                   size="sm"
-                  class="w-28 shrink-0"
+                  class="w-42 shrink-0"
                   :ui="{ content: 'min-w-60' }"
                   :aria-label="`项目${index + 1}岗位${position.slot}员工`"
                   :placeholder="position.required ? '选择员工（必填）' : '选择员工'"

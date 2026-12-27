@@ -109,7 +109,7 @@ export function compareRange(range: ReportRange, today: string): { range: Report
     if (range.to === today && today.startsWith(month)) return { range: { granularity: 'day', ...samePeriodLastMonth(today) }, label: '比上月同期' }
     if (range.to === addDays(`${addMonths(month, 1)}-01`, -1)) {
       const before = addMonths(month, -1)
-      return { range: { granularity: 'day', from: `${before}-01`, to: addDays(`${month}-01`, -1) }, label: `比 ${Number(before.slice(5))} 月` }
+      return { range: { granularity: 'day', from: `${before}-01`, to: addDays(`${month}-01`, -1) }, label: `比 ${Number(before.slice(5))}月` }
     }
   }
   return { range: previousRange(range), label: previousLabel(range) }
@@ -147,14 +147,14 @@ export function presetOf(range: ReportRange, today: string): string {
   return matches.includes('本月') ? '本月' : matches[0] ?? ''
 }
 
-// 范围写成字：同一天写一天，整月写「11 月」，其余写「12/1 至 12/10」；不是今年的带上年。
+// 范围写成字：同一天写一天，整月写「11月」，其余写「12月1日至12月10日」；不是今年的带上年。
 export function rangeText(range: ReportRange, today: string): string {
   const { from, to } = range
-  const year = (value: string) => value.slice(0, 4) === today.slice(0, 4) ? '' : `${value.slice(0, 4)} 年 `
+  const year = (value: string) => value.slice(0, 4) === today.slice(0, 4) ? '' : `${value.slice(0, 4)}年`
   const month = from.slice(0, 7)
-  if (from === `${month}-01` && to === addDays(`${addMonths(month, 1)}-01`, -1)) return `${year(from)}${Number(month.slice(5))} 月`
-  const day = (value: string) => `${year(value)}${Number(value.slice(5, 7))} 月 ${Number(value.slice(8))} 日`
-  return from === to ? day(from) : `${day(from)}至 ${day(to)}`
+  if (from === `${month}-01` && to === addDays(`${addMonths(month, 1)}-01`, -1)) return `${year(from)}${Number(month.slice(5))}月`
+  const day = (value: string) => `${year(value)}${Number(value.slice(5, 7))}月${Number(value.slice(8))}日`
+  return from === to ? day(from) : `${day(from)}至${day(to)}`
 }
 
 // 打开报表时的默认范围：按日是本月，按月是近 6 个月。

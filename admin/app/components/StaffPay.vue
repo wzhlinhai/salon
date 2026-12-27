@@ -150,7 +150,7 @@ const remove = () => removal.post(
 <template>
   <section data-testid="payroll-detail" :aria-busy="busy">
     <header class="flex min-h-8 items-center justify-between gap-3">
-      <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }} 月工资</h2>
+      <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月工资</h2>
       <UButton v-if="payroll && !locked" size="sm" color="neutral" variant="ghost" @click="addExtra">添加加减项</UButton>
     </header>
     <LoadError v-if="loadError && !payroll" title="工资加载失败" :hint="loadError" @retry="load()" />

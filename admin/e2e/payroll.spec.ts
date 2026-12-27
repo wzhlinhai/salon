@@ -219,7 +219,7 @@ test.describe('工资表全店数据 @payroll-store', () => {
     await loginOwner(page, '/staff')
     const brief = page.getByTestId('payroll-brief')
     // 本月还没过完：不能提前锁，只写到下个月几号自动锁定（开发库用默认的 15 号）。
-    await expect(brief).toContainText(`${nextMonth} 月 15 日自动锁定`)
+    await expect(brief).toContainText(`${nextMonth}月15日自动锁定`)
     await expect(moreButton(page)).toHaveCount(0)
     await showMonth(page, previous)
     await expect(pay(page, staff.name)).toHaveText(yuanFixed('123'))
@@ -350,7 +350,7 @@ test('工资旧请求结束不能冒充新月份', async ({ page }) => {
   await expect(page.getByTestId('staff-list')).toHaveCount(0)
   await finishOp(page, 'get_payroll', second.gate.resolve, { match: body => body.month === previous })
   await expect(page.getByTestId('staff-list')).toBeVisible()
-  await expect(page.getByTestId('payroll-brief')).toContainText(`${Number(previous.slice(5))} 月工资`)
+  await expect(page.getByTestId('payroll-brief')).toContainText(`${Number(previous.slice(5))}月工资`)
 })
 
 test('删除加减项拒绝和断网后可重试且空备注没有前导分隔符', async ({ page }) => {
@@ -444,7 +444,7 @@ async function lockScenario(page: Page, hasOpenBackfill = false) {
   await page.goto('/staff?month=2026-11')
   await expect(pay(page, staff.name)).toHaveText('¥3,000.00')
   // 上个月的工资也读完了，后面扣住的就只会是这个月的。
-  await expect(page.getByTestId('payroll-brief')).toContainText('较 10 月减少 ¥1,000')
+  await expect(page.getByTestId('payroll-brief')).toContainText('较 10月减少 ¥1,000')
   const dialog = page.getByRole('dialog', { name: '提前锁定 2026年11月', exact: true })
   return { staff, totals, locks, dialog, lock: dialog.getByRole('button', { name: '锁定', exact: true }) }
 }
@@ -553,6 +553,6 @@ test('工资锁定核对：重读失败或锁定前复读断网，都不能沿�
     expect(locks).toEqual([])
     await retry.getByRole('button', { name: '重试', exact: true }).click()
     await expect(pay(page, staff.name)).toHaveText('¥3,200.00')
-    await expect(page.getByTestId('payroll-brief')).toContainText('较 10 月减少 ¥800')
+    await expect(page.getByTestId('payroll-brief')).toContainText('较 10月减少 ¥800')
   }
 })

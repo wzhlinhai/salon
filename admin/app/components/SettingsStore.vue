@@ -70,9 +70,9 @@ onMounted(loadSources)
 </script>
 
 <template>
-  <div class="max-w-180">
+  <div>
     <SettingsHead title="门店" />
-    <div class="space-y-11">
+    <div class="max-w-180 space-y-11">
       <div>
         <div data-setting="store_name" class="border-b border-line">
           <component

@@ -112,7 +112,7 @@ async function submitNewCustomerBooking(booking: Locator, name: string) {
   await booking.getByRole('button', { name: '新顾客', exact: true }).click()
   await booking.getByLabel('姓名', { exact: true }).fill(name)
   await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
-  await booking.getByRole('button', { name: '约上', exact: true }).click()
+  await booking.getByRole('button', { name: '新建预约', exact: true }).click()
 }
 
 async function assertCancelledHiddenUntilToggled(page: Page, detail: Locator, staffID: string, text: string) {
@@ -251,6 +251,14 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   await expect(booking.getByRole('combobox', { name: '发型师', exact: true })).toContainText(staff.name)
   await expect(booking.getByLabel('开始时间', { exact: true })).toHaveValue(start)
+  // 项目和顾客一样都没填时不能提交，按钮旁写明缺什么。
+  await expect(booking.getByRole('button', { name: '新建预约', exact: true })).toBeDisabled()
+  await expect(booking).toContainText('请选择项目或顾客')
+  // 新建的项目不在常用的几个里，要先搜出来；项目少到全摆出来时没有搜索框。
+  const itemSearch = booking.getByLabel('搜索项目', { exact: true })
+  if (await itemSearch.isVisible()) await itemSearch.fill(item.name)
+  await booking.getByRole('checkbox', { name: item.name }).click()
+  await expect(booking.getByRole('checkbox', { name: item.name })).toBeChecked()
   // 选填的结束时间打错了不能悄悄当成没填：不用等离开框就标红报错，点保存也不发请求。
   const endInput = booking.getByLabel('结束时间', { exact: true })
   await endInput.fill('25:00')
@@ -261,20 +269,15 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   page.on('request', (request) => {
     if (request.url().endsWith('/api/ops/create_appointment')) creates++
   })
-  await booking.getByRole('button', { name: '约上', exact: true }).click()
+  await booking.getByRole('button', { name: '新建预约', exact: true }).click()
   await expect(booking).toBeVisible()
   await expect(endInput).toHaveValue('25:00')
   await endInput.fill(end)
   await expect(booking.getByText('时间格式须为 14:30')).toBeHidden()
-  // 新建的项目不在常用的几个里，要先搜出来；项目少到全摆出来时没有搜索框。
-  const itemSearch = booking.getByLabel('搜索项目', { exact: true })
-  if (await itemSearch.isVisible()) await itemSearch.fill(item.name)
-  await booking.getByRole('checkbox', { name: item.name }).click()
-  await expect(booking.getByRole('checkbox', { name: item.name })).toBeChecked()
   await booking.getByLabel('搜索顾客').fill(customer.name)
   await booking.locator('[data-customer-results]').getByRole('button', { name: new RegExp(customer.name) }).click()
   const reload = waitListAppointments(page, tomorrow)
-  await booking.getByRole('button', { name: '约上', exact: true }).click()
+  await booking.getByRole('button', { name: '新建预约', exact: true }).click()
   await expect(booking).not.toBeVisible()
   await reload
   expect(creates).toBe(1)
@@ -390,7 +393,7 @@ test('私约占位可以新增和取消', async ({ page }) => {
   await block.getByLabel('结束时间', { exact: true }).fill(end)
   await block.getByLabel('备注', { exact: true }).fill(`私事${suffix}`)
   const reload = waitListAppointments(page, tomorrow)
-  await block.getByRole('button', { name: '占住', exact: true }).click()
+  await block.getByRole('button', { name: '占位', exact: true }).click()
   await expect(block).not.toBeVisible()
   await reload
 
@@ -471,13 +474,13 @@ test('代约窗口改了搜索词，上一次搜到的顾客跟着清掉', async
   await expect(booking.locator('[data-customer-results]')).toHaveCount(0)
 })
 
-test('新建预约先找老顾客：没找到时不能约上，点「新顾客」把搜的名字带过去', async ({ page }) => {
+test('新建预约先找老顾客：没找到时不能提交，点「新顾客」把搜的名字带过去', async ({ page }) => {
   const { suffix } = await seed()
   const name = `没来过${suffix}`
   await loginOwner(page, '/bookings')
   await page.getByRole('button', { name: '新建预约', exact: true }).click()
   const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
-  const submit = booking.getByRole('button', { name: '约上', exact: true })
+  const submit = booking.getByRole('button', { name: '新建预约', exact: true })
   await booking.getByLabel('搜索顾客').fill(name)
   await expect(booking).toContainText(`未找到「${name}」`)
   await expect(submit).toBeDisabled()
@@ -614,7 +617,7 @@ test('只管本人预约时不显示同事的空档，新建预约直接约给�
   const block = page.getByRole('dialog', { name: '占位', exact: true })
   await expect(block).toContainText(staff.name)
   await expect(block.getByRole('combobox', { name: '员工' })).toHaveCount(0)
-  await block.getByRole('button', { name: '占住' }).click()
+  await block.getByRole('button', { name: '占位', exact: true }).click()
   await expect(mine('占位')).toHaveAttribute('data-entry-status', 'confirmed')
 
   await mine(name).click()

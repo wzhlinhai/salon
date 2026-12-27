@@ -1,6 +1,6 @@
 <template>
-  <div class="max-w-180">
+  <div>
     <SettingsHead title="预约" />
-    <SettingBlock section="booking" block="booking" />
+    <SettingBlock class="max-w-180" section="booking" block="booking" />
   </div>
 </template>

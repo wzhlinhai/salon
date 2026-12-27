@@ -21,7 +21,7 @@ const month = computed(() => props.date.slice(0, 7))
 const byDay = computed(() => new Map(f.days.value.map(row => [row.period, row])))
 const byMonth = computed(() => new Map(f.months.value.map(row => [row.period, row])))
 const revenue = (row?: { service_revenue: string }) => Number(row?.service_revenue ?? 0)
-const monthName = (key: string) => `${key.slice(0, 4) === month.value.slice(0, 4) ? '' : `${key.slice(0, 4)} 年 `}${Number(key.slice(5))} 月`
+const monthName = (key: string) => `${key.slice(0, 4) === month.value.slice(0, 4) ? '' : `${key.slice(0, 4)}年`}${Number(key.slice(5))}月`
 
 const bars = computed(() => {
   if (span.value === 'month') {

@@ -62,8 +62,8 @@ const tiles = computed(() => {
 })
 // 补充数字是整组的，不是搜索命中的子集。
 const activeHint = computed(() => query.value.trim() ? '' : tiles.value.find(t => t.key === segment.value)?.hint ?? '')
-// 搜索或筛了负责人，命中的人数和页签不一样，写在标题旁边。
-const totalLine = computed(() => loadError.value ? '' : segments.value || !loading.value ? `${total.value.toLocaleString()} 位` : '')
+// 总数写在页签上；搜索或筛了负责人，命中的人数和页签不一样，才写在标题旁边。
+const totalLine = computed(() => loadError.value || (!query.value.trim() && responsible.value === NONE) ? '' : segments.value || !loading.value ? `${total.value.toLocaleString()} 位` : '')
 
 const emptyTexts: Record<SegmentKey, { title: string, hint: string }> = {
   all: { title: '暂无顾客', hint: '首次到店开单时自动建档' },

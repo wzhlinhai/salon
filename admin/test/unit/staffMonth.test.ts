@@ -14,7 +14,7 @@ describe('员工页每人一行', () => {
       payroll: { lines: [{ staff: ref('a'), active: true, total: '3000.00' }] }
     }))
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ id: 'a', performance: '100.00', pay: '3000.00', jobs: ['大工', '发型师', '店长'] })
+    expect(rows[0]).toMatchObject({ id: 'a', performance: '100.00', pay: '3000.00', jobs: ['岗位 大工', '角色 发型师、店长'] })
   })
 
   it('看不到档案时名单从工资和考勤里来', () => {
@@ -30,7 +30,7 @@ describe('员工页每人一行', () => {
 
   it('身兼几职全列出来，同名的只写一次', () => {
     const staff = { ...ref('a'), level: ref('首席'), position: ref('助理'), roles: [ref('助理'), ref('收银')] }
-    expect(staffJobs(staff as unknown as Parameters<typeof staffJobs>[0])).toEqual(['首席', '助理', '收银'])
+    expect(staffJobs(staff as unknown as Parameters<typeof staffJobs>[0])).toEqual(['岗位 助理', '级别 首席', '角色 收银'])
   })
 
   it('业绩高的在前', () => {

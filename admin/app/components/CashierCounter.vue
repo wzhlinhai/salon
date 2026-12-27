@@ -172,11 +172,22 @@ function orderStaffNames(order: Order) {
 
 // 在做列表第三行：谁做到几点（和首页时间线同一句、同样单起一行，设计审查视觉统一）；手机宽度第二行的项目截断了也看得到。
 // 做到几点取在岗状态里的挂单；没有 queue.view 或还没读到时只写名字。做的人去重，没填的不写。
+// 过了点还没做完的标红，写超出几分钟，和今天页一样；没过点的不写剩余，行里放不下。
+const now = ref(Date.now())
+let clock: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  clock = setInterval(() => {
+    now.value = Date.now()
+  }, 60_000)
+})
+onBeforeUnmount(() => clearInterval(clock))
+const isOver = (endsAt: string) => now.value - Date.parse(endsAt) >= 60_000
+const overOrders = computed(() => new Set(openOrders.value.filter(order => [...orderServing(staffFloor.floor.value, order.id).values()].some(isOver)).map(order => order.id)))
 const servingLines = computed(() => new Map(openOrders.value.map((order) => {
   const ends = orderServing(staffFloor.floor.value, order.id)
   return [order.id, orderStaffIDs(order).map((id) => {
     const endsAt = ends.get(id)
-    return endsAt ? servingText(staffName(id), endsAt) : staffName(id)
+    return endsAt ? servingText(staffName(id), endsAt, isOver(endsAt) ? now.value : undefined) : staffName(id)
   }).join('，')]
 })))
 
@@ -680,7 +691,7 @@ defineExpose({
               <span class="text-meta text-muted tabular-nums">
                 <span v-if="order.backfill" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
                 <span class="inline-block">{{ formatStamp(order.opened_at) }} 开单</span>
-                <template v-if="servingLines.get(order.id)">，{{ servingLines.get(order.id) }}</template>
+                <template v-if="servingLines.get(order.id)">，<span :class="overOrders.has(order.id) && 'text-error'">{{ servingLines.get(order.id) }}</span></template>
                 <span v-if="orderHints.showID.has(order.id)" class="inline-block">，单号 {{ order.id.slice(0, 8) }}</span>
               </span>
             </span>
@@ -745,7 +756,7 @@ defineExpose({
               <span class="truncate" :title="orderItemNames(order)">{{ orderItemNames(order) }}</span>
             </span>
             <span v-if="servingLines.get(order.id) || clashText(order) || orderHints.showID.has(order.id)" class="doing min-w-0">
-              <span v-if="servingLines.get(order.id)" class="block truncate" :title="servingLines.get(order.id)" data-testid="open-order-serving">{{ servingLines.get(order.id) }}</span>
+              <span v-if="servingLines.get(order.id)" class="block truncate" :class="overOrders.has(order.id) && 'text-error'" :title="servingLines.get(order.id)" data-testid="open-order-serving">{{ servingLines.get(order.id) }}</span>
               <span v-if="orderHints.showID.has(order.id)" class="block truncate tabular-nums">单号 {{ order.id.slice(0, 8) }}</span>
               <span v-if="clashText(order)" data-testid="clash" class="block truncate text-default" :title="clashText(order)">{{ clashText(order) }}</span>
             </span>

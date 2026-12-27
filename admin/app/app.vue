@@ -23,7 +23,7 @@ const { groups: inboxGroups } = useInbox()
 // 每个项目是什么颜色，全站的色块共用这一份；AI 改了项目就重读。
 const { load: loadItemKinds } = useItemKinds()
 onDataChanged(['catalog'], () => void loadItemKinds())
-const { reset: resetAi, open: aiOpen, ask } = useAiChat()
+const { reset: resetAi, open: aiOpen, expanded: aiExpanded, ask } = useAiChat()
 const { toasts } = useToast()
 // 出错提示默认留 8 秒，让人有时间读清原因；调用方明确设了 duration 的不动。
 watch(toasts, (list) => {
@@ -43,7 +43,7 @@ const showPageHeader = computed(() => !route.meta.canvas && !route.meta.bare)
 const pageFrame = computed(() => {
   if (route.meta.canvas) return 'h-full'
   const top = phone.value ? (titleInBar.value ? 'pt-2' : 'pt-4') : 'pt-7'
-  const bottom = phone.value ? 'pb-6' : route.path === '/bookings' ? 'pb-2' : 'pb-16'
+  const bottom = phone.value ? 'pb-6' : 'pb-16'
   return `w-full px-(--gutter) ${top} ${bottom}`
 })
 const pageDescription = computed(() => String(route.meta.description || ''))
@@ -124,6 +124,8 @@ defineShortcuts({
 const aiMounted = ref(false)
 const aiReady = ref(false)
 const aiRef = useTemplateRef('aiRef')
+// 全屏或手机上问 AI 盖满整屏，后面的页面键盘走不进去；平时只盖住底部输入框，页面照常能点能滚。
+const aiCovers = computed(() => aiOpen.value && aiReady.value && (aiExpanded.value || phone.value))
 let openAiOnReady = false
 
 function openAi() {
@@ -196,7 +198,7 @@ onBeforeUnmount(() => {
   <UApp :locale="zh_cn" :toaster="{ position: 'bottom-center', expand: false, progress: false, max: 1, duration: 4000 }">
     <NuxtPage v-if="isLogin" />
     <!-- 外壳：左边侧栏，右边正文，正文下面常驻一个输入框（交给 AI、搜索）。手机上没有侧栏，换成顶条和底栏五格。 -->
-    <div v-else class="fixed inset-0 flex bg-page" data-testid="main-panel">
+    <div v-else class="fixed inset-0 flex bg-page" :inert="aiCovers" data-testid="main-panel">
       <!-- 键盘用户第一下 Tab 落在这里：跳过导航直接到正文；平时看不见，聚焦时左上角出一个深色小条。 -->
       <a href="#main" class="sr-only focus:not-sr-only focus:fixed focus:start-3 focus:top-3 focus:z-50 focus:rounded-md focus:bg-inverted focus:px-3 focus:py-2 focus:text-sm focus:text-white" data-testid="skip-link">跳到正文</a>
 
@@ -284,7 +286,7 @@ onBeforeUnmount(() => {
         </nav>
 
         <!-- 客人画面从侧栏右边盖到这一条上沿，所以高度用同一个 --dock。 -->
-        <footer v-else class="z-40 flex h-(--dock) shrink-0 justify-center bg-page px-(--gutter) pt-2">
+        <footer v-else class="dock-fade relative z-40 flex h-(--dock) shrink-0 justify-center bg-page px-(--gutter) pt-2" :inert="aiOpen && aiReady">
           <form class="flex h-11 w-full max-w-130 items-center gap-1 rounded-full bg-page ps-2 pe-2 shadow-dock has-[input:focus]:outline-1 has-[input:focus]:outline-inverted" data-testid="say-form" @submit.prevent="say">
             <!-- 只隐藏不卸载，关掉问 AI 时焦点能回到原处。 -->
             <button

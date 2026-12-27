@@ -4,11 +4,11 @@ const { can } = useMe()
 </script>
 
 <template>
-  <div class="max-w-180 space-y-11">
+  <div class="space-y-11">
     <CommissionScheme v-if="can('settings.manage')" />
     <SettingsHead v-else title="业绩与提成" />
-    <SettingBlock section="commission" block="performance" title="业绩归属" />
-    <SettingsRatios />
-    <SettingBlock section="commission" block="payroll" title="工资" />
+    <SettingBlock class="max-w-180" section="commission" block="performance" title="业绩归属" />
+    <SettingsRatios class="max-w-180" />
+    <SettingBlock class="max-w-180" section="commission" block="payroll" title="工资" />
   </div>
 </template>

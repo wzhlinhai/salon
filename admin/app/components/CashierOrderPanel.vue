@@ -405,7 +405,7 @@ const cardCoversAll = ref(false)
 const cards = ref<CustomerCard[]>([])
 const cardsGuard = useRequestGuard()
 const cardItems = computed(() => cards.value.filter(c => cents(c.principal) + cents(c.bonus) > 0).map(c => ({
-  label: `${c.card_type_name}（余额 ${c.principal} + ${c.bonus}）`,
+  label: [c.card_type_name, `本金 ${yuan(c.principal)}`, cents(c.bonus) ? `赠送 ${yuan(c.bonus)}` : ''].filter(Boolean).join('，'),
   value: c.id
 })))
 // #709：收款方式、默认方式、待收、次卡抵扣/可用性都不再在组件里重算。组件只接后端 preview_checkout 的结论与 checkout module。
@@ -756,9 +756,9 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <span v-if="balanceShort" class="text-meta text-ink-orange" data-testid="card-short">余额不足</span>
               <UButton v-if="canSell" size="sm" color="neutral" variant="ghost" :disabled="busy" data-testid="cashier-sell-card" @click="sellBegin">{{ rechargeCard ? '充值' : '办卡' }}</UButton>
               <span v-if="previewLoading" class="text-meta text-muted">试算中…</span>
-              <span v-if="preview && discountTotal" class="ms-auto text-muted tabular-nums">−{{ yuanFixed(discountTotal / 100) }}</span>
             </div>
             <template v-if="preview">
+              <div v-if="discountTotal" class="flex justify-between text-sm text-muted tabular-nums"><span>卡折扣</span><span>−{{ yuanFixed(discountTotal / 100) }}</span></div>
               <div v-if="groupbuyTotal" class="flex justify-between text-sm text-muted tabular-nums"><span>团购抵扣</span><span>−{{ yuanFixed(groupbuyTotal / 100) }}</span></div>
               <div v-if="countTotal" class="flex justify-between text-sm text-muted tabular-nums"><span>次卡抵扣</span><span>−{{ yuanFixed(countTotal / 100) }}</span></div>
               <div v-if="countPayments.length" class="space-y-1" data-testid="count-payments">
@@ -774,7 +774,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <div v-else class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'flex-1' : 'pt-2'">
                 <span class="text-sm font-medium">待收</span>
                 <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
-                <span v-if="preview" class="font-display font-medium tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>
+                <span v-if="preview" class="font-display font-medium tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">¥<span data-testid="cash-expected">{{ amountDigits(expectedCash) }}</span></span>
                 <span v-else class="font-display font-medium text-dimmed tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">{{ yuanFixed(order.net) }}</span>
               </div>
             </Teleport>

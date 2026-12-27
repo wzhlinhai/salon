@@ -104,7 +104,7 @@ const share = (r: StaffMonthRow) => top.value ? Math.max(0, Number(r.performance
 
 const odd = computed(() => rows.value.filter(r => attendanceOdds(r.attendance)))
 const missing = computed(() => rows.value.filter(r => r.attendance?.missing_count).map(r => `${r.name}缺卡 ${r.attendance!.missing_count} 次`))
-const monthName = computed(() => `${Number(month.value.slice(5))} 月`)
+const monthName = computed(() => `${Number(month.value.slice(5))}月`)
 const link = (id: string) => ({ path: `/staff/${id}`, query: isCurrent.value ? {} : { month: month.value } })
 
 // 大数字：管工资的看工资合计，只看业绩的看业绩合计。
@@ -120,7 +120,7 @@ const against = computed(() => {
   const before = previous.value
   if (!now || !before?.lines.length || isCurrent.value) return ''
   const diff = (cents(now.totals.total) - cents(before.totals.total)) / 100
-  const name = `${Number(before.month.slice(5))} 月`
+  const name = `${Number(before.month.slice(5))}月`
   return diff ? `较 ${name}${diff > 0 ? '增加' : '减少'} ${yuan(Math.abs(diff))}` : `与 ${name}持平`
 })
 

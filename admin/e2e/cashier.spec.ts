@@ -488,7 +488,7 @@ test('结账时卡余额不够原地充值，充完按卡余额收', async ({ pa
   await rechargeOnCashier(page, cardType.name, s.staff.name)
   // 回到这张单：余额 150 够付，收款默认卡余额。
   await expect(page.getByTestId('card-short')).toHaveCount(0)
-  await expect(page.getByLabel('计价卡')).toContainText('余额 150.00')
+  await expect(page.getByLabel('计价卡')).toContainText('本金 ¥150')
   await expect(cardBalance).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByTestId('payment-status')).toHaveText('待结账')
 })
@@ -537,7 +537,7 @@ test('结账时充值回来，已经点好的次卡抵扣还在', async ({ page 
   await expect(page.getByTestId('card-short')).toHaveText('余额不足')
 
   await rechargeOnCashier(page, cardType.name, s.staff.name)
-  await expect(page.getByLabel('计价卡')).toContainText('余额 110.00')
+  await expect(page.getByLabel('计价卡')).toContainText('本金 ¥110')
   await expect(page.getByTestId('count-payments')).toContainText(s.item.name)
   await expect(page.getByTestId('cash-expected')).toHaveText('30.00')
   await expect(page.getByTestId('sale-payments').getByRole('radio', { name: '卡余额', exact: true })).toHaveAttribute('aria-checked', 'true')
