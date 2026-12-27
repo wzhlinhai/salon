@@ -57,6 +57,8 @@ const itemOptions = computed(() => props.items.map(i => ({ label: `${i.name}（$
 // 顾客头：名字，下一行性别、手机、储值卡余；选单时顺手取一眼顾客（没有 customer.view 就只有性别）。
 const { load: loadGlance } = useCustomerGlance()
 const glance = ref<CustomerGlance | null>(null)
+// 顾客资料没读到：写出来，不然看着像没有过敏记录。
+const glanceFailed = ref(false)
 const glanceGuard = useRequestGuard()
 // 称呼和左栏一样从名册来（未识别顾客、未留姓名的顾客）；还没查清的先算认出了。
 const identified = computed(() => !!order.value && props.identifiedCustomers[order.value.customer_id] !== false)
@@ -77,14 +79,17 @@ const headMeta = computed(() => {
 async function loadHead() {
   const target = order.value
   const current = glanceGuard.next()
+  glanceFailed.value = false
   if (!target || props.identifiedCustomers[target.customer_id] === false) {
     glance.value = null
     return
   }
   if (glance.value?.customer.id === target.customer_id) return
-  // 顾客头只是顺带看一眼，取不到（断网）就只写性别，不打断收银。
+  // 顾客头只是顺带看一眼，取不到（断网）不打断收银，姓名下面写明没读到、可以重试。
   const data = await loadGlance(target.customer_id).catch(() => null)
-  if (current() && order.value?.customer_id === target.customer_id) glance.value = data
+  if (!current() || order.value?.customer_id !== target.customer_id) return
+  glance.value = data
+  glanceFailed.value = !data && can('customer.view')
 }
 
 // 名字（是否认出是谁）是页面异步查的，查清后再取一次。
@@ -385,6 +390,8 @@ async function unlinkCoupon(redemptionID: string) {
 
 // —— 结账 ——
 const preview = ref<components['schemas']['PreviewCheckout'] | null>(null)
+// 第一次试算就没成：待收那里原位写原因和「重试」，不写金额。已有试算时再算失败只提示，按钮会变成「重新计价」。
+const previewError = ref('')
 const previewAction = useGuardedAction()
 const { busy: previewLoading } = previewAction
 const payments = ref<PaymentRow[]>([])
@@ -423,6 +430,7 @@ function resetCheckout() {
 function invalidatePreview() {
   previewAction.invalidate()
   cardCoversAll.value = false
+  previewError.value = ''
   preview.value = null
   payments.value = []
   paymentsTouched.value = false
@@ -536,18 +544,23 @@ async function runPreview(cardId: string | undefined, resetPayments: boolean) {
   if (!target || !canCollect.value) return
   if (resetPayments) cardCoversAll.value = false
   const countPaymentsBody = countPayments.value.map(p => ({ order_item_id: p.order_item_id, card_id: p.card_id }))
-  await previewAction.post(
-    () => api.POST('/api/ops/preview_checkout', { body: { order_id: target.id, card_id: cardId, count_payments: countPaymentsBody } }),
-    (data) => {
-      preview.value = data
-      if (resetPayments) {
-        paymentsTouched.value = false
-        payments.value = []
-        paymentResetKey.value++
-      }
-      repriceCountPayments(data)
+  previewError.value = ''
+  await previewAction.run(async (current) => {
+    const { data, error } = await api.POST('/api/ops/preview_checkout', { body: { order_id: target.id, card_id: cardId, count_payments: countPaymentsBody } })
+    if (!current()) return
+    if (!data) {
+      if (preview.value) toast.add({ title: errorText(error), color: 'error' })
+      else previewError.value = errorText(error)
+      return
     }
-  )
+    preview.value = data
+    if (resetPayments) {
+      paymentsTouched.value = false
+      payments.value = []
+      paymentResetKey.value++
+    }
+    repriceCountPayments(data)
+  })
 }
 
 const previewCheckout = () => runPreview(selectedCardID.value === NONE ? undefined : selectedCardID.value, true)
@@ -660,6 +673,8 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                 <span v-if="order.backfill" data-testid="selected-backfill" class="tag bg-tag-yellow text-xs font-normal">补录 {{ order.business_date }}</span>
               </h2>
               <p class="mt-0.5 truncate text-meta text-muted tabular-nums">{{ headMeta }}</p>
+              <SafetyNote v-if="!named" :labels="orderGlance?.customer.active_safety_labels" class="mt-2" />
+              <LoadError v-if="glanceFailed && !named" title="顾客资料加载失败" hint="过敏等安全提醒未显示" data-testid="glance-error" @retry="loadHead" />
             </div>
           </header>
 
@@ -725,7 +740,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
 
           <p v-if="!canCollect" class="pt-3 text-meta text-muted tabular-nums">应收 {{ yuanFixed(order.receivable) }}，未结账</p>
 
-          <p v-if="orderGlance?.formula" class="mt-4 text-meta text-muted" data-testid="order-formula">
+          <p v-if="orderGlance?.formula && !named" class="mt-4 text-meta text-muted" data-testid="order-formula">
             配方记在顾客档案里：{{ orderGlance.formula.formula }}（{{ monthDay(orderGlance.formula.date) }} {{ orderGlance.formula.item }}）。
             <NuxtLink :to="`/customers/${order.customer_id}?record=${orderGlance.formula.orderItemID}`" class="tap-area inline-flex items-center text-default underline underline-offset-4 hover:no-underline">改配方</NuxtLink>
           </p>
@@ -755,7 +770,8 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
             </template>
             <p v-if="preview && (discountTotal || groupbuyTotal || countTotal)" class="text-meta text-muted tabular-nums">原价 {{ yuanFixed(order.receivable) }}，折后 {{ yuanFixed(preview.net) }}</p>
             <Teleport defer :to="payBar ?? 'body'" :disabled="!payBar">
-              <div class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'flex-1' : 'pt-2'">
+              <LoadError v-if="previewError" title="计价失败，暂不能结账" :hint="previewError" class="justify-between" :class="payBar && 'flex-1'" data-testid="preview-error" @retry="previewCheckout" />
+              <div v-else class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'flex-1' : 'pt-2'">
                 <span class="text-sm font-medium">待收</span>
                 <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
                 <span v-if="preview" class="font-display font-medium tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">¥<span data-testid="cash-expected">{{ expectedCash }}</span></span>

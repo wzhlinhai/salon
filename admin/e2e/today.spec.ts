@@ -1,5 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { createCustomer, openOrder, seedShop } from './fixtures/seed'
+import { createCustomer, getBusinessDate, openOrder, seedShop } from './fixtures/seed'
 import { loginOwner, payWith, stubPrint } from './fixtures/ui'
 import { api, uniquePhone } from './helpers'
 
@@ -194,4 +194,58 @@ test('今天：没人约也没人来时，照片墙照样列出员工；都没�
   await page.reload()
   await expect(page.getByTestId('home-next')).toBeVisible()
   await expect(page.getByText('未设置员工岗位')).toHaveCount(0)
+})
+
+test('今天：电脑上收款和收银页同一个付款栏，按钮写金额，紧跟在付款方式下面', async ({ page }) => {
+  const shop = await seedShop('付款栏', { price: '88.00' })
+  await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id })
+  await loginOwner(page)
+  await openGuest(await tileOf(page, shop.staff.name))
+  const stage = page.getByTestId('customer-stage')
+  const pay = stage.getByTestId('order-pay')
+  await pay.getByRole('radio', { name: '现金', exact: true }).click()
+  await expect(pay.getByTestId('checkout')).toHaveText('现金收 ¥88.00')
+  await expect(pay.getByTestId('cash-expected')).toHaveText('88.00')
+  const [methods, button] = await Promise.all([pay.getByTestId('sale-payments').boundingBox(), pay.getByTestId('checkout').boundingBox()])
+  expect(button!.y - (methods!.y + methods!.height)).toBeLessThan(40)
+  // 项目只在单子上写一遍。
+  await expect(stage.getByText(shop.item.name, { exact: true })).toHaveCount(1)
+})
+
+test('今天、收银：顾客资料没读到时写明安全提醒没显示，重试后出现过敏内容', async ({ page }) => {
+  const shop = await seedShop('没读到', { price: '88.00' })
+  const note = `染膏过敏${shop.suffix}`
+  await api(shop.token, 'add_safety_label', { customer_id: shop.customer.id, kind: 'allergy', source: 'customer_said', observed_on: await getBusinessDate(shop.token), note })
+  const order = await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id })
+  await loginOwner(page)
+  for (const [path, scope] of [[`/?order=${order.id}`, 'customer-stage'], [`/cashier?order=${order.id}`, 'selected-order']] as const) {
+    await page.route('**/api/ops/get_customer', route => route.abort())
+    await page.goto(path)
+    const box = page.getByTestId(scope)
+    await expect(box.getByTestId('glance-error')).toContainText('过敏等安全提醒未显示')
+    await page.unroute('**/api/ops/get_customer')
+    await box.getByTestId('glance-error').getByRole('button', { name: '重试', exact: true }).click()
+    await expect(box.getByTestId('safety-note')).toHaveText(`过敏：${note}`)
+    await expect(box.getByTestId('glance-error')).toHaveCount(0)
+  }
+})
+
+test('今天：稍后到店在首屏，标题旁写今天实收', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await loginOwner(page)
+  await expect(page.getByTestId('home-sum')).toContainText('实收 ¥')
+  await expect(page.getByTestId('home-next').getByRole('heading', { name: '稍后到店' })).toBeInViewport()
+  const [next, money] = await Promise.all([page.getByTestId('home-next').boundingBox(), page.getByTestId('home-today').boundingBox()])
+  expect(next!.y).toBeLessThan(money!.y)
+})
+
+test('键盘走到主按钮时是一圈实心墨线', async ({ page }) => {
+  await loginOwner(page)
+  const open = page.getByTestId('walk-in')
+  await expect(open).toBeVisible()
+  await open.focus()
+  await page.keyboard.press('Shift+Tab')
+  await page.keyboard.press('Tab')
+  await expect(open).toBeFocused()
+  await expect(open).toHaveCSS('outline', 'rgb(35, 38, 47) solid 2px')
 })

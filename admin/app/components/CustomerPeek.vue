@@ -36,6 +36,7 @@ watch(open, async (value) => {
           <p class="truncate text-meta text-muted tabular-nums">
             {{ [glance.customer.phone, glance.balance ? `储值卡余 ${yuan(money(glance.balance))}` : ''].filter(Boolean).join('，') || '未留手机号' }}
           </p>
+          <SafetyNote :labels="glance.customer.active_safety_labels" class="mt-3" />
           <div class="mt-4 space-y-1.5">
             <template v-if="glance.last">
               <p class="text-meta text-dimmed">上次，{{ monthDay(glance.last.date) }}<template v-if="glance.last.staff">，{{ glance.last.staff }}</template></p>

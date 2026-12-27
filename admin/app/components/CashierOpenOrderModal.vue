@@ -305,12 +305,12 @@ defineExpose({ begin, open })
               <p class="truncate text-base font-medium" :class="customer ? '' : 'text-muted'">{{ customer ? customerLabel(customer) : UNIDENTIFIED_CUSTOMER }}</p>
               <p v-if="customerLine" class="truncate text-meta text-muted">{{ customerLine }}</p>
             </div>
-            <span v-if="customer?.active_safety_labels.length" class="shrink-0 text-meta text-ink-red">有安全提醒</span>
             <div class="ms-auto flex shrink-0 items-center gap-3">
               <UButton v-if="can('customer.view') && !finding && !pendingAppointment" size="sm" color="neutral" variant="ghost" data-testid="open-order-find-customer" @click="finding = true">{{ customer ? '换人' : '识别顾客' }}</UButton>
               <MethodPicker v-model="gender" label="顾客性别" :items="[{ label: '女客', value: 'female' }, { label: '男客', value: 'male' }]" />
             </div>
           </div>
+          <SafetyNote :labels="customer?.active_safety_labels" class="mt-2" />
           <CustomerPicker v-if="finding" class="mt-2" :closable="!!customer || !!pendingDeal" @picked="pickCustomer" @cancel="finding = false" />
           <div v-if="todayAppointment && !backfill" class="mt-2 flex items-center gap-2 text-sm" role="status" data-testid="open-order-appointment">
             <span class="min-w-0 flex-1">{{ storeTime(todayAppointment.starts_at) }} 预约{{ todayAppointment.staff.name }}{{ pendingAppointment ? '，开单后预约自动完成' : '' }}</span>

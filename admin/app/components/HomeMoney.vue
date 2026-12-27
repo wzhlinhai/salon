@@ -21,9 +21,9 @@ const pays = computed(() => [...(props.totals?.on_site ?? []), ...(props.totals?
 </script>
 
 <template>
-  <HomeWidget :title="shown ? `${shortDate(shown)}实收` : '今天实收'" class="flex flex-col">
+  <HomeWidget :title="shown ? `${shortDate(shown)}实收` : '今天实收'">
     <template #aside><button type="button" class="tap-area hover:text-default" @click="methods = !methods">{{ methods ? '每日实收' : '收款方式' }}</button></template>
-    <NuxtLink to="/reports" class="mt-1 w-fit text-amount font-semibold tracking-tight tabular-nums" data-testid="home-today">{{ yuanFixed(shown ? revenue(shown) : totals?.service_revenue) }}</NuxtLink>
+    <NuxtLink to="/reports" class="mt-1 block w-fit text-amount font-semibold tracking-tight tabular-nums" data-testid="home-today">{{ yuanFixed(shown ? revenue(shown) : totals?.service_revenue) }}</NuxtLink>
     <p class="text-base text-dimmed tabular-nums">
       <template v-if="shown">{{ weekdayOf(shown) }}全天，{{ formatGuest(byDay.get(shown)?.guest_total ?? 0) }} 位</template>
       <template v-else>{{ guests ? `已结 ${formatGuest(guests)} 位` : '暂无结账' }}<template v-if="figures.days.value.length">，上{{ weekdayOf(lastWeek) }}全天 {{ yuan(revenue(lastWeek)) }}</template></template>
@@ -33,7 +33,7 @@ const pays = computed(() => [...(props.totals?.on_site ?? []), ...(props.totals?
       <li class="flex justify-between gap-4 py-2"><span class="text-dimmed">办卡充值（不含在实收内）</span>{{ yuanFixed(totals?.sales_revenue) }}</li>
     </ul>
     <template v-else-if="figures.days.value.length">
-      <BarColumns v-model:at="at" :bars="bars" class="mt-5 h-44 min-h-28 xl:h-auto xl:max-h-58 xl:flex-1 min-[1700px]:max-h-75" />
+      <BarColumns v-model:at="at" :bars="bars" class="mt-5 h-44" />
       <p class="mt-2 flex justify-between pe-10 text-meta text-dimmed tabular-nums"><span>{{ shortDate(bars[0]!.key) }}</span><span>今天截至 {{ storeTime(now) }}</span></p>
     </template>
   </HomeWidget>

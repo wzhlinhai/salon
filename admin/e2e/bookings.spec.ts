@@ -356,7 +356,11 @@ test('取消原因选其他必须填写说明，取消后保留记录并隐藏�
   await openBookingsDay(page, tomorrow, today)
 
   const detail = await openEntry(page, staff.id, customer.name)
-  await detail.getByRole('button', { name: '取消', exact: true }).click()
+  // 「关闭」只关详情，不动预约；取消要点写全的「取消预约」。
+  await detail.getByRole('button', { name: '关闭', exact: true }).click()
+  await expect(detail).toHaveCount(0)
+  await openEntry(page, staff.id, customer.name)
+  await detail.getByRole('button', { name: '取消预约', exact: true }).click()
   const cancel = page.getByRole('dialog', { name: '取消预约', exact: true })
   await choose(page, cancel, '取消原因', '其他')
   const confirm = cancel.getByRole('button', { name: '取消预约', exact: true })
@@ -1028,4 +1032,17 @@ test('预约到店开单：停用的发型师不填，读不到岗位时几格�
   await expect(dialog.getByRole('combobox', { name: '项目2岗位1员工' })).toContainText(here.name)
   await expect(dialog.getByRole('combobox', { name: '项目1岗位1员工' })).not.toContainText(here.name)
   await expect(dialog.getByRole('combobox', { name: '项目1岗位2员工' })).not.toContainText(here.name)
+})
+
+test('预约详情读不出来时写明失败，重试后照常显示', async ({ page }) => {
+  const { staff, customer, today, tomorrow } = await seedTomorrowBooked()
+  await openBookingsDay(page, tomorrow, today)
+  await page.route('**/api/ops/get_appointment', route => route.fulfill({ status: 404, contentType: 'application/problem+json', body: JSON.stringify({ status: 404, detail: 'not found' }) }))
+  await entry(page, staff.id, customer.name).click()
+  const detail = page.getByRole('dialog', { name: '预约详情', exact: true })
+  await expect(detail.getByTestId('load-error')).toContainText('预约加载失败')
+  await expect(page.getByText('记录不存在或已删除，请刷新').first()).toBeVisible()
+  await page.unroute('**/api/ops/get_appointment')
+  await detail.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(detail.locator('[data-detail-customer]')).toHaveText(customer.name)
 })

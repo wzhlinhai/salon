@@ -12,6 +12,8 @@ export interface WallPerson {
   // 照片左下角那句，和名字下面那句。
   cover: string
   line: string
+  // 轮到接下一位散客，但照片上写的是别的（在忙、约的顾客没到）：另外标在名字旁边。
+  turn: boolean
   // 要马上处理的。
   hot: boolean
   // 不在岗、在休息。
@@ -79,12 +81,12 @@ export function floorWall({ floor, day, now, me, customerName }: WallInput): Wal
     const turn = (floor?.queues ?? []).some(queue => queue.next_staff_id === person.id)
     const upcoming = next?.startsAt ?? person.floor?.next_appointment_at ?? null
     const later = upcoming ? `${storeTime(upcoming)} 有约` : '暂无预约'
-    const base = { id: person.id, name: person.name, current, others, next, hot: false, off: false }
+    const base = { id: person.id, name: person.name, current, others, next, turn, hot: false, off: false }
     const mine = person.id === me
     const place = (rank: number) => mine ? -1 : rank
 
     if (late && !serving) {
-      return { ...base, cover: `未到 ${-minutesUntil(late.startsAt, now)} 分`, line: `${late.title} ${storeTime(late.startsAt)}`, hot: true, rank: place(0) }
+      return { ...base, cover: '顾客未到', line: `迟到 ${-minutesUntil(late.startsAt, now)} 分，${late.title}`, hot: true, rank: place(0) }
     }
     const endsAt = serving?.endsAt ?? order?.ends_at
     if (endsAt) {
@@ -93,9 +95,9 @@ export function floorWall({ floor, day, now, me, customerName }: WallInput): Wal
       const who = (serving?.title || (order && customerName(order.customer_id)) || '服务中') + more
       return left < 0
         ? { ...base, cover: `超时 ${-left} 分`, line: who, hot: true, rank: place(1) }
-        : { ...base, cover: `剩 ${left} 分`, line: turn ? `${who}，轮到` : who, rank: place(100 + left) }
+        : { ...base, cover: `剩 ${left} 分`, line: who, rank: place(100 + left) }
     }
-    if (turn) return { ...base, cover: mine ? '轮到你' : '轮到', line: later, rank: place(700) }
+    if (turn) return { ...base, turn: false, cover: mine ? '轮到你' : '轮到', line: later, rank: place(700) }
     const resting = turns.find(entry => entry.turn.status === 'resting')
     if (resting) return { ...base, cover: '休息', line: resting.turn.rest_until ? `${storeTime(resting.turn.rest_until)} 回来` : later, off: true, rank: place(900) }
     if (turns.some(entry => entry.turn.status === 'serving')) return { ...base, cover: '服务中', line: later, rank: place(600) }
