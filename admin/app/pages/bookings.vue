@@ -671,6 +671,10 @@ function freeStaff(form: { staff_id: string, start_time: string, end_time: strin
   return activeStaffItems.value.filter(person => person.value === form.staff_id || isFree(person.value, start, end))
 }
 
+// 时间或人没变就沿用同一份名单，弹窗里打字不重建下拉。
+const bookingStaff = computed(() => freeStaff(booking, bookingDay.value))
+const blockStaff = computed(() => freeStaff(blockForm, blockDay.value))
+
 // 这天既没有有效预约、也没有直接到店的客人时，表上写一句暂无预约。
 const dayEmpty = computed(() => !loading.value && !walkIns.value.length && !entries.value.some(entry => entry.status !== 'cancelled'))
 
@@ -1122,12 +1126,12 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
         <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
       </div>
-      <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="freeStaff(booking, bookingDay)" aria-label="发型师" class="w-full" @update:model-value="autoStaff = false" /></UFormField>
+      <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="bookingStaff" aria-label="发型师" class="w-full" @update:model-value="autoStaff = false" /></UFormField>
       <UFormField label="备注"><UInput v-model="booking.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
     </FormModal>
 
     <FormModal v-model:open="blockOpen" title="占位" :description="formDescription(blockDay)" submit-label="占位" :loading="blockSaving" @submit="saveBlock">
-      <UFormField v-if="bookingScope === 'store'" label="员工"><USelect v-model="blockForm.staff_id" :items="freeStaff(blockForm, blockDay)" aria-label="员工" class="w-full" /></UFormField>
+      <UFormField v-if="bookingScope === 'store'" label="员工"><USelect v-model="blockForm.staff_id" :items="blockStaff" aria-label="员工" class="w-full" /></UFormField>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <UFormField label="开始时间" :error="timeError(blockForm.start_time)"><TimeInput v-model="blockForm.start_time" aria-label="开始时间" class="w-full" /></UFormField>
         <UFormField label="结束时间" :error="blockEndError"><TimeInput v-model="blockForm.end_time" aria-label="结束时间" class="w-full" /></UFormField>
