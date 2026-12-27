@@ -388,7 +388,7 @@ watch(sending, (now, prev) => {
         </p>
         <!-- 平时就是面板的最下面一行，和页面底部那条输入框在同一个位置；全屏时是一张输入卡。圆形的发送按钮在右下角。 -->
         <!-- one-input-exempt: 外面这张纸才是输入框，里面的多行输入不再画底 -->
-        <div :class="docked ? 'flex items-end' : 'rounded-sheet bg-default shadow-dock'" data-testid="ai-composer">
+        <div :class="docked ? 'flex items-end rounded-bubble bg-page' : 'rounded-sheet bg-default shadow-dock'" data-testid="ai-composer">
           <UTextarea
             ref="input"
             v-model="text"

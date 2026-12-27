@@ -66,7 +66,10 @@ function pickSingle(method: string) {
 }
 
 // 收银台快捷键：Alt 加数字选第几种收款方式；有弹窗、菜单开着或正在提交时不动。
+const altHeld = ref(false)
+
 function onKeydown(event: KeyboardEvent) {
+  altHeld.value = event.altKey && !event.ctrlKey && !event.metaKey
   if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
   const method = /^Digit[1-9]$/.test(event.code) ? methods.value[Number(event.code.slice(5)) - 1] : undefined
   if (!method || !collapsed.value || props.submitting || cents(props.expected) <= 0) return
@@ -75,8 +78,22 @@ function onKeydown(event: KeyboardEvent) {
   pickSingle(method.value)
 }
 
-onMounted(() => props.counter && window.addEventListener('keydown', onKeydown))
-onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+// 松开 Alt、切到别的窗口都收起数字。
+function releaseAlt(event: Event) {
+  if (event.type === 'blur' || (event as KeyboardEvent).key === 'Alt') altHeld.value = false
+}
+
+onMounted(() => {
+  if (!props.counter) return
+  window.addEventListener('keydown', onKeydown)
+  window.addEventListener('keyup', releaseAlt)
+  window.addEventListener('blur', releaseAlt)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('keyup', releaseAlt)
+  window.removeEventListener('blur', releaseAlt)
+})
 
 function split() {
   splitting.value = true
@@ -135,7 +152,7 @@ function remove(index: number) {
       <p class="text-meta text-muted tabular-nums">应收合计 {{ yuanFixed(expected) }}</p>
     </div>
     <div v-if="collapsed" data-testid="payment-single">
-      <MethodPicker v-if="cents(expected) > 0" v-model="single" :items="methods" counter @pick="pickSingle" />
+      <MethodPicker v-if="cents(expected) > 0" v-model="single" :items="methods" counter :numbered="altHeld" @pick="pickSingle" />
     </div>
     <template v-else>
       <div v-for="(payment, index) in payments" :key="keyOf(payment)" class="flex items-center gap-2" :class="!rowPicker && 'flex-wrap'" data-testid="payment-row">

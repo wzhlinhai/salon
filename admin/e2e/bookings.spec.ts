@@ -949,6 +949,26 @@ test('打烊后开的单贴着表的右边画，看得见也点得到', async ({
   await walk.click({ trial: true })
 })
 
+test('1280 宽下一小时的块写得出项目，爽约的写得出状态；整天没约时画成细线表', async ({ page }) => {
+  const { token, staff } = await seed()
+  const { businessDate: today, hours } = await settings(token)
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await mockListAppointments(page, [
+    mockAppointment(today, hours, { id: 'hour', staff, customerName: '沈知夏', start: 60, duration: 60, items: [{ id: 'cut', name: '总监剪发' }] }),
+    mockAppointment(today, hours, { id: 'gone', staff, customerName: '白露', start: 180, duration: 60, items: [{ id: 'cut', name: '总监剪发' }], extra: { status: 'no_show' } })
+  ])
+  await loginOwner(page, '/bookings')
+  const board = page.locator('[data-booking-grid]')
+  await expect(entry(page, staff.id, '沈知夏').locator('small')).toBeVisible()
+  await expect(entry(page, staff.id, '白露').getByText('爽约', { exact: true }).first()).toBeVisible()
+  await expect(board).not.toHaveClass(/quiet/)
+
+  await mockListAppointments(page, [])
+  await page.reload()
+  await expect(page.getByTestId('booking-day-empty')).toBeVisible()
+  await expect(board).toHaveClass(/quiet/)
+})
+
 // 设计审查 P1-7：时间重叠的块上下分开画，两个名字都完整露出来；不和别的重叠的块仍占整行。
 // 后端不让两个约重叠，最常见的重叠是到店开的单压住了后面的约，这里用假数据摆出来。
 test('时间重叠的预约和到店的单上下分开画，名字都看得全', async ({ page }) => {

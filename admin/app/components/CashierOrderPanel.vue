@@ -756,7 +756,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                   <!-- 必填只在还没填人时提醒，填上了就不占位置。 -->
                   <span v-if="position.required && !position.staff_id" class="tag bg-tag-yellow">必填</span>
                 </template>
-                <!-- 用次卡、改价、去掉跟在同一行，改价和去掉悬停才出来；不另起一行，免得每个项目下面空一截。 -->
+                <!-- 用次卡、改价、去掉跟在同一行，改价和移除平时收成「···」，移到这一行就原位换成两个按钮；不另起一行，免得每个项目下面空一截。 -->
                 <template v-if="canCollect">
                   <template v-if="countPaymentFor(item.id)">
                     <span class="tag bg-tag-gray">已用次卡 {{ countPaymentFor(item.id)?.card_name }}</span>
@@ -765,9 +765,12 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                   <UButton v-else-if="countCardsFor(item.id).length" size="sm" color="neutral" variant="ghost" :disabled="!preview || busy" @click="countBegin(item)">次卡扣次</UButton>
                 </template>
                 <span class="ms-auto flex items-center gap-1">
-                  <span v-if="canReprice || canOrderEdit" class="flex gap-1 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100">
-                    <UButton v-if="canReprice" size="sm" color="neutral" variant="ghost" @click="repriceBegin(item)">改价</UButton>
-                    <UButton v-if="canOrderEdit" size="sm" color="error" variant="ghost" :loading="actionSaving" @click="removeItem(item)">移除</UButton>
+                  <span v-if="canReprice || canOrderEdit" class="me-1.5 grid items-center justify-items-end">
+                    <UIcon name="i-lucide-ellipsis" class="col-start-1 row-start-1 size-4.5 text-muted group-focus-within/row:opacity-0 group-hover/row:opacity-0 any-pointer-coarse:opacity-0" aria-hidden="true" />
+                    <span class="col-start-1 row-start-1 flex gap-1 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 any-pointer-coarse:opacity-100">
+                      <UButton v-if="canReprice" size="sm" color="neutral" variant="ghost" @click="repriceBegin(item)">改价</UButton>
+                      <UButton v-if="canOrderEdit" size="sm" color="error" variant="ghost" :loading="actionSaving" @click="removeItem(item)">移除</UButton>
+                    </span>
                   </span>
                   <span class="min-w-14 text-right font-medium tabular-nums">{{ yuanFixed(item.price) }}</span>
                 </span>

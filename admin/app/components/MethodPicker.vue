@@ -8,7 +8,9 @@ const props = withDefaults(defineProps<{
   items: { label: string, value: T }[]
   label?: string
   counter?: boolean
-}>(), { label: '方式', counter: false })
+  // 按住 Alt 时在每个按钮角上写数字，照着按。
+  numbered?: boolean
+}>(), { label: '方式', counter: false, numbered: false })
 const model = defineModel<T | undefined>()
 const emit = defineEmits<{ pick: [value: T] }>()
 
@@ -41,7 +43,7 @@ function move(event: KeyboardEvent, step: number) {
   <div v-if="counter" class="@container w-full">
     <div role="radiogroup" :aria-label="label" :class="items.length <= 4 ? 'grid w-full grid-cols-2 gap-2 @sm:grid-flow-col @sm:auto-cols-fr @sm:grid-cols-none' : 'grid w-full grid-cols-3 gap-2'">
       <UButton
-        v-for="m in items"
+        v-for="(m, i) in items"
         :key="m.value"
         role="radio"
         :aria-checked="model === m.value"
@@ -49,7 +51,7 @@ function move(event: KeyboardEvent, step: number) {
         size="lg"
         color="neutral"
         variant="ghost"
-        class="min-h-11 justify-center px-0"
+        class="relative min-h-11 justify-center px-0"
         :class="model === m.value ? 'bg-white font-semibold ring-2 ring-inset ring-(--color-ink) hover:bg-white active:bg-white' : 'font-medium'"
         @click="pick(m.value)"
         @keydown.left.prevent="move($event, -1)"
@@ -57,7 +59,7 @@ function move(event: KeyboardEvent, step: number) {
         @keydown.up.prevent="move($event, -1)"
         @keydown.down.prevent="move($event, 1)"
       >
-        {{ m.label }}
+        {{ m.label }}<span v-if="numbered && i < 9" class="absolute inset-e-3 text-meta font-normal text-muted tabular-nums" aria-hidden="true" data-testid="method-key">{{ i + 1 }}</span>
       </UButton>
     </div>
   </div>

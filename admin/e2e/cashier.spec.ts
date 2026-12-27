@@ -806,6 +806,11 @@ test('结账没成时原因写在结账按钮上面，换收款方式就收走�
   const pay = page.getByTestId('order-pay')
   await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
   const methods = pay.getByRole('radio')
+  // 按住 Alt 时按钮上写数字，松开收起。
+  await page.keyboard.down('Alt')
+  await expect(page.getByTestId('method-key').first()).toHaveText('1')
+  await page.keyboard.up('Alt')
+  await expect(page.getByTestId('method-key')).toHaveCount(0)
   await page.keyboard.press('Alt+Digit3')
   await expect(methods.nth(2)).toHaveAttribute('aria-checked', 'true')
   await page.keyboard.press('Alt+Digit1')

@@ -126,7 +126,7 @@ const facts = computed(() => {
   const average = earned.reduce((sum, r) => sum + cents(r.performance ?? '0'), 0) / 100 / earned.length
   return [
     ...(headline.value?.amount === t.item_performance ? [] : [{ label: '项目业绩', value: yuanFixed(t.item_performance) }]),
-    { label: '人均业绩', value: yuanFixed(average) },
+    { label: earned.length === rows.value.length ? '人均业绩' : `人均业绩（${earned.length} 人有业绩）`, value: yuanFixed(average) },
     { label: '服务顾客', value: `${formatGuest(t.guest_total)} 位` },
     { label: '指定', value: `${formatGuest(t.guest_designated)} 位` }
   ]

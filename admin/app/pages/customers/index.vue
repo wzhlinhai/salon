@@ -212,8 +212,12 @@ const has = computed(() => ({
   next: items.value.some(row => row.next_appointment),
   responsible: items.value.some(row => row.customer.responsible)
 }))
+// 收掉两列后按比例分宽，不让「上次项目」独占空出来的地方。
+const sparse = computed(() => !has.value.next && !has.value.responsible)
 const columns = computed(() => 5 + Number(inSelectionMode.value) + Number(has.value.next) + Number(has.value.responsible))
 
+// 只按负责人筛、一位都没有时写明是谁名下没有。
+const nobody = computed(() => responsible.value === NONE || query.value.trim() || segment.value !== 'all' ? '未找到顾客' : `${responsibleItems.value.find(item => item.value === responsible.value)?.label ?? '该员工'}名下暂无顾客`)
 const responsibleItems = computed(() => [{ label: '全部负责人', value: NONE }, ...staffItems.value])
 
 const moreItems = computed<MoreAction[]>(() => [
@@ -324,7 +328,7 @@ async function handover() {
 
       <LoadError v-if="loadError && !loading" class="mt-6" title="顾客名册加载失败" :hint="loadError" @retry="load()" />
       <template v-else-if="!items.length && !loading">
-        <EmptyState v-if="query || responsible !== NONE" title="未找到顾客" class="mt-6">
+        <EmptyState v-if="query || responsible !== NONE" :title="nobody" class="mt-6">
           <UButton color="neutral" variant="ghost" @click="clearFilters">清除筛选</UButton>
         </EmptyState>
         <EmptyState v-else v-bind="emptyTexts[segment]" class="mt-6" />
@@ -336,7 +340,7 @@ async function handover() {
           <thead>
             <tr>
               <th v-if="inSelectionMode"><span class="sr-only">选择</span></th>
-              <th>顾客</th><th>上次项目</th><th>平均间隔</th><th v-if="has.next">下次预约</th><th v-if="has.responsible">负责人</th><th class="text-right">累计消费</th><th class="text-right">卡余额</th>
+              <th :class="sparse && 'w-1/4'">顾客</th><th :class="sparse && 'w-3/10'">上次项目</th><th :class="sparse && 'w-3/20'">平均间隔</th><th v-if="has.next">下次预约</th><th v-if="has.responsible">负责人</th><th class="text-right">累计消费</th><th class="text-right">卡余额</th>
             </tr>
           </thead>
           <tbody v-for="group in groups" :key="group.title">

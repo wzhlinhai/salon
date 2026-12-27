@@ -18,6 +18,9 @@ const hours = computed(() => {
 })
 const slots = computed(() => Array.from({ length: Math.ceil(span.value / STEP) }, (_, i) => props.from + i * STEP).filter(slot => slot >= props.bookableFrom))
 
+// 整天没有色块时不铺灰条，画成一张细线表，行也收矮。
+const quiet = computed(() => props.rows.every(row => !row.blocks.length))
+
 const place = (block: BoardBlock) => ({
   left: pct(block.start),
   width: `calc(${(block.end - block.start) / span.value * 100}% - 2px)`,
@@ -32,7 +35,7 @@ function attrs(block: BoardBlock) {
 </script>
 
 <template>
-  <div class="board" data-booking-grid :style="{ '--rows': rows.length }">
+  <div class="board" :class="quiet && 'quiet'" data-booking-grid :style="{ '--rows': rows.length }">
     <div class="row axis" data-testid="booking-time-axis">
       <div class="who" />
       <div class="relative h-full text-meta text-dimmed tabular-nums">
@@ -108,6 +111,10 @@ function attrs(block: BoardBlock) {
 /* 整点一道细线，空行里也看得出是几点。 */
 .hour { position: absolute; inset-block: 0; width: 1px; background: var(--color-line); pointer-events: none; }
 
+.quiet { --row: 44px; --face: 32px; }
+.quiet .row:not(.axis) { border-bottom: 1px solid var(--color-line); }
+.quiet .line { height: 100%; border-radius: 0; background: none; }
+
 .slot { position: absolute; top: 0; bottom: 0; min-height: 0; cursor: pointer; }
 .slot::after { content: attr(data-slot-time); position: absolute; inset-block: 0; inset-inline-start: 0; z-index: 1; display: none; width: max(300%, 48px); place-items: center; border-radius: 9px; background: var(--color-page); box-shadow: 0 0 0 1.5px var(--color-booked-line); font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; }
 .slot:focus-visible::after { display: grid; }
@@ -128,11 +135,12 @@ function attrs(block: BoardBlock) {
 .thin small { display: none; }
 /* 只占一格的块：左右留白会把它撑得比格子宽，盖住下一格。 */
 .entry.slim { padding-inline: 2px; }
-/* 不到一小时的块留白收窄，三个字的名字放得下一行。 */
+/* 不到一小时的块留白收窄，三个字的名字放得下一行；屏幕窄时一小时的也收，留出地方写项目。 */
 .entry.short { padding-inline: 5px; }
 /* 高度放不下两行姓名加一行项目时，姓名一行、写不下的省略。 */
 @container (height < 62px) and (width >= 56px) { .entry strong { -webkit-line-clamp: 1; } }
-@container (width < 56px) { .entry small { display: none; } .entry strong { font-size: 12px; } }
+@container (width < 56px) { .entry strong { font-size: 12px; } }
+@container (width < 34px) { .entry:not(.gone) small { display: none; } }
 @container (36px <= width < 56px) { .entry strong { display: block; text-overflow: clip; white-space: nowrap; } }
 
 .settled { background: var(--color-settled); color: var(--ui-text-muted); }
@@ -140,18 +148,20 @@ function attrs(block: BoardBlock) {
 .late { background: var(--color-late); color: var(--color-tag-red-text); }
 .booked { background: var(--color-booked); }
 .pending { background: var(--color-page); box-shadow: inset 0 0 0 1px var(--color-booked-line); }
-.gone { background: var(--color-page); box-shadow: inset 0 0 0 1px var(--color-line); color: var(--ui-text-muted); }
+.gone { background: var(--color-page); box-shadow: inset 0 0 0 1px var(--ui-border-accented); color: var(--ui-text-muted); }
 .gone strong { text-decoration: line-through; }
 .hold { background: repeating-linear-gradient(135deg, var(--color-hatch) 0 5px, var(--color-row-hover) 5px 10px); color: var(--ui-text-muted); }
 
-@media (width < 1400px) { .entry.short { padding-inline: 3px; } }
+@media (width < 1400px) { .entry { padding-inline: 5px; } .entry.short { padding-inline: 3px; } }
 @media (width >= 1700px) {
-  .board { --who: 210px; --face: 60px; }
+  .board { --who: 210px; }
+  .board:not(.quiet) { --face: 60px; }
   .entry strong { font-size: 15px; }
   .entry small { font-size: 13px; }
 }
 @media (width <= 1150px) {
-  .board { --who: 150px; --face: 38px; overflow-x: auto; }
+  .board { --who: 150px; overflow-x: auto; }
+  .board:not(.quiet) { --face: 38px; }
   .row { min-width: 860px; }
   .who { position: sticky; left: 0; z-index: 3; height: 100%; background: var(--color-page); }
   .entry { padding-inline: 5px; }

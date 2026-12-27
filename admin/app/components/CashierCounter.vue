@@ -629,7 +629,7 @@ defineExpose({
 
 <template>
   <div class="desk" :class="working && 'working'">
-    <section v-if="canCustomer || canGroupbuy" v-show="!orderShown" class="find min-w-0 space-y-4">
+    <section v-if="canCustomer || canGroupbuy" v-show="!orderShown && !(initError && !pickedCustomer)" class="find min-w-0 space-y-4">
       <form class="flex flex-wrap items-center gap-2" @submit.prevent="submitScan">
         <div class="flex max-w-160 min-w-0 flex-1 flex-wrap items-center gap-2" data-testid="scan-group">
           <UInput
