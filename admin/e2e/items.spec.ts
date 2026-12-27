@@ -266,3 +266,24 @@ test('新建类别断网后恢复并可重试', async ({ page }) => {
   await expect(panel).toHaveCount(0)
   await expect(page.locator(`[data-category="${name}"]`)).toBeVisible()
 })
+
+test('项目类别迟到的旧列表不覆盖后来新建的类别', async ({ page }) => {
+  await loginOwner(page, '/settings/items')
+  const suffix = uniqueSuffix()
+  const create = async (name: string) => {
+    await page.getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('menuitem', { name: '新建类别', exact: true }).click()
+    const panel = page.getByRole('form', { name: '新建类别', exact: true })
+    await panel.getByLabel('类别名称', { exact: true }).fill(name)
+    await panel.getByRole('button', { name: '保存', exact: true }).click()
+    await expect(panel).toHaveCount(0)
+  }
+  const gate = await holdOp(page, 'list_item_categories', { once: true })
+  await create(`先建类别${suffix}`)
+  await gate.ready
+  await create(`后建类别${suffix}`)
+  const later = page.locator(`[data-category="后建类别${suffix}"]`)
+  await expect(later).toBeVisible()
+  await releaseStale(page, 'list_item_categories', gate)
+  await expect(later).toBeVisible()
+})

@@ -146,6 +146,7 @@ test('补卡、核准、撤销和作废后统计更新', async ({ page }) => {
   await expect(day).toContainText('下班 19:00')
   await expect(summary).toHaveText('出勤 1 天')
   await expect(approveBtn).toHaveCount(0)
+  await expect(revokeBtn).toHaveCount(0)
   const closingPunch = day.getByTestId('attendance-punch').filter({ hasText: '19:00' })
   await expect(closingPunch).toContainText('补卡，补下班卡')
   await closingPunch.getByRole('button', { name: '作废', exact: true }).click()
@@ -245,6 +246,24 @@ test('考勤明细切换员工后丢弃迟到的旧详情', async ({ page }) => 
   await releaseStale(page, 'get_staff_attendance', held, b => b.staff_id === first.id)
   await expect(detailOf(page)).toContainText('乙专属')
   await expect(detailOf(page)).not.toContainText('甲专属')
+})
+
+test('员工详情切月后又切回来，考勤丢弃迟到的旧月份', async ({ page }) => {
+  const { month } = await businessDate()
+  const previous = previousMonth(month)
+  const staff = await hire('发型师')
+  await api(await apiLogin(staff.account, staff.password), 'clock_in', {})
+  await loginOwner(page, `/staff/${staff.id}`)
+  const summary = page.getByTestId('attendance-summary-line')
+  await expect(summary).toContainText('出勤 1 天')
+
+  const held = await holdOp(page, 'get_staff_attendance', { match: b => b.month === previous })
+  await showMonth(page, previous)
+  await held.ready
+  await showMonth(page, month)
+  await expect(summary).toContainText('出勤 1 天')
+  await releaseStale(page, 'get_staff_attendance', held, b => b.month === previous)
+  await expect(summary).toContainText('出勤 1 天')
 })
 
 test('同一员工的迟到旧明细不覆盖新明细', async ({ page }) => {

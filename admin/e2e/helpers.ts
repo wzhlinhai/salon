@@ -87,10 +87,13 @@ export const shownDay = (page: Page) => page.locator('h2[data-day], [data-testid
 export async function showDay(page: Page, day: string) {
   await page.getByTestId('day-picker').click()
   const box = page.getByRole('textbox', { name: '营业日', exact: true })
+  // 打完整就换日子；切回今天时柜台会把焦点收到扫码框，日历跟着收起，来不及按回车也算对。
   await box.fill(day)
-  await box.press('Enter')
   await expect(shownDay(page)).toHaveAttribute('data-day', day)
-  await expect(box).toHaveCount(0)
+  await expect(async () => {
+    if (await box.count()) await box.press('Enter', { timeout: 1000 })
+    await expect(box).toHaveCount(0, { timeout: 500 })
+  }).toPass()
 }
 
 // 看一个月的页（考勤、工资表、团购对账）：点标题行的月份打一个新的。
