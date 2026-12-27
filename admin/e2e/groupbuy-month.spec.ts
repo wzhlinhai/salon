@@ -50,7 +50,7 @@ test('团购对账显示核销分类并录入结算 @groupbuy-month', async ({ p
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   await expect(page.getByTestId('settlement-amount')).toHaveText('¥150')
-  await expect(page.getByTestId('difference')).toHaveText(yuanFixed(150 - Number(expected.purchase_total)))
+  await expect(page.getByTestId('difference')).toHaveText(yuan(150 - Number(expected.purchase_total)))
   await page.getByRole('button', { name: /^录入记录 \d+ 条$/ }).click()
   await expect(page.getByTestId('settlement-history')).toContainText('¥150')
   await expect(page.getByTestId('settlement-history')).toContainText('平台后台账单')

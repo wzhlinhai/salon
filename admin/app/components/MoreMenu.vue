@@ -1,8 +1,9 @@
 <script setup lang="ts">
 // 收起来的操作：点开后按钮在原位变成一列竖着的菜单，首行是「收起」；下方放不下时往上长。
+// above：放在弹窗最下面一排时固定往上长，不被弹窗裁掉。
 // 有 label 的是带字的胶囊（更多），没有的是三个点。
 export interface MoreAction { label: string, run: () => void, disabled?: boolean, danger?: boolean, testid?: string }
-const props = withDefaults(defineProps<{ items: MoreAction[], label?: string, ariaLabel?: string, disabled?: boolean, loading?: boolean }>(), { label: '', ariaLabel: '其他操作' })
+const props = withDefaults(defineProps<{ items: MoreAction[], label?: string, ariaLabel?: string, disabled?: boolean, loading?: boolean, above?: boolean }>(), { label: '', ariaLabel: '其他操作' })
 
 const open = ref(false)
 const up = ref(false)
@@ -20,7 +21,7 @@ async function show() {
   const box = root.value!.getBoundingClientRect()
   const height = (props.items.length + 1) * 32 + 8
   // 底下 90px 是全站的输入框。
-  up.value = box.top + height > innerHeight - 90 && box.bottom - height > 0
+  up.value = props.above || (box.top + height > innerHeight - 90 && box.bottom - height > 0)
   open.value = true
   await nextTick()
   rows()[0]?.focus({ preventScroll: true })

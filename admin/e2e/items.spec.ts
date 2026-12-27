@@ -179,7 +179,7 @@ test('项目读不出来时原地给重试，不写「还没有项目」', async
   await expect(error).toHaveCount(0)
 })
 
-test('批量补项目的颜色和时长，看不出颜色的要选一次', async ({ page }) => {
+test('批量补项目的报表分类和时长，看不出分类的要选一次', async ({ page }) => {
   const token = await ownerToken()
   const suffix = uniqueSuffix()
   const category = await api<{ id: string, name: string }>(token, 'create_item_category', { name: `烫染${suffix}` })
@@ -190,13 +190,13 @@ test('批量补项目的颜色和时长，看不出颜色的要选一次', async
   const row = page.locator(`[data-item="打蜡${suffix}"]`)
   await expect(row).toContainText('未填时长')
   await page.getByTestId('items-missing').getByRole('button', { name: '批量填写' }).click()
-  const dialog = page.getByRole('dialog', { name: '颜色和时长', exact: true })
+  const dialog = page.getByRole('dialog', { name: '报表分类和时长', exact: true })
   const group = dialog.locator(`[data-basics-group="${category.name}"]`)
-  await expect(group.getByRole('combobox', { name: `染发${suffix}的颜色` })).toContainText('染发')
-  await expect(group.getByRole('combobox', { name: `打蜡${suffix}的颜色` })).toContainText('未选')
+  await expect(group.getByRole('combobox', { name: `染发${suffix}的报表分类` })).toContainText('染发')
+  await expect(group.getByRole('combobox', { name: `打蜡${suffix}的报表分类` })).toContainText('未选')
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeDisabled()
   await group.getByLabel(`染发${suffix}的时长（分钟）`).fill('150')
-  await choose(page, group, `打蜡${suffix}的颜色`, '护理')
+  await choose(page, group, `打蜡${suffix}的报表分类`, '护理')
   await group.getByLabel(`打蜡${suffix}的时长（分钟）`).fill('20')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
@@ -214,7 +214,7 @@ test('一组没填的时长一次填上，填过的不动', async ({ page }) => 
   }
   await loginOwner(page, '/settings/items')
   await page.getByTestId('items-missing').getByRole('button', { name: '批量填写' }).click()
-  const dialog = page.getByRole('dialog', { name: '颜色和时长', exact: true })
+  const dialog = page.getByRole('dialog', { name: '报表分类和时长', exact: true })
   const group = dialog.locator(`[data-basics-group="${category.name}"]`)
   await group.getByLabel(`${category.name}未填项目统一时长（分钟）`).fill('60')
   await group.getByRole('button', { name: '填入' }).click()

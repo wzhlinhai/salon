@@ -1011,6 +1011,13 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
   await dismissDialog(page, pendingDetail)
 
   const detail = await openEntry(page, staff.id, cut.name)
+  // 过了钟点按钮有五个，「记爽约」和「不开单，直接完成」收进「更多」，其余排成一行。
+  if (Date.now() >= Date.parse(current.starts_at)) {
+    await expect(detail.getByRole('button', { name: '记爽约', exact: true })).toHaveCount(0)
+    await detail.getByRole('button', { name: '更多', exact: true }).click()
+    await expect(detail.getByRole('menuitem')).toHaveText(['收起', '记爽约', '不开单，直接完成'])
+    await detail.getByRole('menuitem', { name: '收起' }).click()
+  }
   await detail.getByTestId('booking-arrive').click()
   await expect(page).toHaveURL(/\/cashier$/)
   const dialog = page.getByRole('dialog', { name: '开单', exact: true })

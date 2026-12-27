@@ -195,7 +195,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <UApp :locale="zh_cn" :toaster="{ position: 'bottom-center', expand: false, progress: false, max: 1, duration: 4000 }">
+  <UApp :locale="zh_cn" :toaster="{ position: 'bottom-center', expand: false, progress: false, max: 1, duration: 4000, class: isLogin ? '' : 'sm:left-[calc(50%+var(--side)/2)]' }">
     <NuxtPage v-if="isLogin" />
     <!-- 外壳：左边侧栏，右边正文，正文下面常驻一个输入框（交给 AI、搜索）。手机上没有侧栏，换成顶条和底栏五格。 -->
     <div v-else class="fixed inset-0 flex bg-page" :inert="aiCovers" data-testid="main-panel">

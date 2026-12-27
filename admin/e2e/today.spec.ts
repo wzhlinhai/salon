@@ -299,6 +299,22 @@ test('今天：营业日没读到时只写加载失败，不再画占位', async
 
 const broken = { status: 500, contentType: 'application/problem+json', body: JSON.stringify({ status: 500, detail: 'internal error' }) }
 
+test('今天：好几块都没读到时合成一条，重试后一起回来，读到的照常显示', async ({ page }) => {
+  const down = ['list_appointments', 'get_business_report', 'get_staff_floor']
+  for (const op of down) await page.route(`**/api/ops/${op}`, route => route.fulfill(broken))
+  await loginOwner(page)
+  const errors = page.getByTestId('load-error').filter({ visible: true })
+  await expect(errors).toHaveCount(1)
+  await expect(errors).toContainText('多项内容加载失败')
+  await expect(page.getByTestId('home-next')).toBeHidden()
+  await expect(page.getByTestId('home-inbox')).toBeVisible()
+  for (const op of down) await page.unroute(`**/api/ops/${op}`)
+  await errors.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(errors).toHaveCount(0)
+  await expect(page.getByTestId('home-next')).toBeVisible()
+  await expect(page.getByTestId('home-today')).toHaveText(/^¥/)
+})
+
 test('今天：营业报表没读到时写加载失败，不写成 ¥0.00，重试后出现金额', async ({ page }) => {
   await page.route('**/api/ops/get_business_report', route => route.fulfill(broken))
   await loginOwner(page)

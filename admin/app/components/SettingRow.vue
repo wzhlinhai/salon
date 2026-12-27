@@ -86,7 +86,7 @@ function save() {
       v-else
       :type="editable ? 'button' : undefined"
       class="flex min-h-13 items-center gap-6 py-2.5 text-start text-base"
-      :class="editable ? '-mx-3 w-[calc(100%+24px)] px-3 hover:bg-row-hover' : 'w-full'"
+      :class="editable ? ['-mx-3 w-[calc(100%+24px)] rounded-md px-3', !open && 'hover:bg-row-hover'] : 'w-full'"
       :aria-expanded="editable ? open : undefined"
       @click="editable && emit('toggle')"
     >
@@ -116,10 +116,10 @@ function save() {
         <UFormField v-else label="时间" :error="timeError(form.time)" class="w-36"><TimeInput v-model="form.time" class="w-full" /></UFormField>
         <UFormField label="生效日期" class="w-44"><DateInput v-model="form.from" :min="today" class="w-full" /></UFormField>
       </div>
-      <div class="flex items-center gap-2">
-        <UButton type="submit" size="sm" :loading="saving" :disabled="invalid">保存</UButton>
+      <div class="flex items-center justify-end gap-2">
+        <UButton v-if="!setting.is_default || setting.upcoming.length" size="sm" color="neutral" variant="ghost" :disabled="saving" class="me-auto" @click="change(null, form.from)">恢复默认：{{ text(setting.default) || '空' }}</UButton>
         <UButton size="sm" color="neutral" variant="ghost" :disabled="saving" @click="emit('toggle')">取消</UButton>
-        <UButton v-if="!setting.is_default || setting.upcoming.length" size="sm" color="neutral" variant="ghost" :disabled="saving" class="ms-auto" @click="change(null, form.from)">恢复默认：{{ text(setting.default) || '空' }}</UButton>
+        <UButton type="submit" size="sm" :loading="saving" :disabled="invalid">保存</UButton>
       </div>
     </form>
   </div>

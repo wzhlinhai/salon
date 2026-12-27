@@ -53,7 +53,7 @@ watch(open, (value) => {
           </div>
           <LoadError v-if="glance.missing.length" class="mt-2" :title="`${glance.missing.join('、')}加载失败`" data-testid="glance-partial" @retry="read" />
           <div class="mt-4">
-            <UButton :to="`/customers/${glance.customer.id}`" size="sm" color="neutral" variant="ghost" @click="open = false">查看档案</UButton>
+            <UButton :to="`/customers/${glance.customer.id}`" size="sm" color="neutral" variant="ghost" class="bg-page" @click="open = false">查看档案</UButton>
           </div>
         </template>
       </div>

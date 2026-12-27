@@ -44,14 +44,14 @@ const sample = computed<Receipt>(() => ({
 <template>
   <div>
     <SettingsHead title="收银与售后" />
-    <div class="space-y-11">
+    <div class="max-w-192 space-y-11">
       <SettingBlock section="cashier" block="channels" title="收款方式" />
       <SettingBlock section="cashier" block="void" title="撤单" />
       <SettingBlock section="cashier" block="aftersale" title="售后" />
     </div>
-    <div class="mt-11 grid items-start gap-x-14 gap-y-8 xl:grid-cols-[minmax(0,1fr)_auto]">
+    <div class="mt-11 grid max-w-192 items-start gap-x-14 gap-y-8 min-[1800px]:max-w-none min-[1800px]:grid-cols-[48rem_auto]">
       <SettingBlock section="cashier" block="receipt" title="小票" />
-      <div v-if="today" class="receipt-sample rounded-sheet bg-fill p-6" aria-hidden="true" data-testid="receipt-sample">
+      <div v-if="today" class="receipt-sample w-fit rounded-sheet bg-fill p-6" aria-hidden="true" data-testid="receipt-sample">
         <div class="perforated bg-white pb-4 text-default" :style="{ width: sample.paper_width === '58mm' ? '58mm' : '80mm' }"><ReceiptBody :receipt="sample" /></div>
       </div>
     </div>

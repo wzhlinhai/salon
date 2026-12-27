@@ -126,7 +126,7 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
 
 <template>
   <section data-testid="report-revenue" :aria-busy="loading">
-    <LoadError v-if="(months ? yearFailed : failed) && !shown" title="营业数据加载失败" :hint="months ? yearFailed : failed" @retry="months ? loadYear() : load()" />
+    <LoadError v-if="(months ? yearFailed : failed) && !shown" whole title="营业数据加载失败" :hint="months ? yearFailed : failed" @retry="months ? loadYear() : load()" />
     <div v-else-if="!shown || !totals" class="home-two items-start min-[60rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]!">
       <HomeWidget :title="title"><FigureSkeleton large chart :rows="0" /></HomeWidget>
       <HomeWidget title="收款方式"><FigureSkeleton :rows="4" /></HomeWidget>

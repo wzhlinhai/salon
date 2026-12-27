@@ -80,7 +80,7 @@ const emptyTitle = computed(() => status.value === 'voided' ? '暂无撤单' : p
       <template #aside>
         <span class="flex gap-4" role="group" aria-label="单据状态"><button v-for="[key, label] in ([['all', '全部'], ['voided', '已撤单']] as const)" :key="key" type="button" class="tap-area hover:text-default" :class="status === key && 'text-default'" :aria-pressed="status === key" @click="status = key">{{ label }}</button></span>
       </template>
-      <LoadError v-if="failed && !ready" title="单据加载失败" :hint="failed" @retry="load()" />
+      <LoadError v-if="failed && !ready" whole title="单据加载失败" :hint="failed" @retry="load()" />
       <ListSkeleton v-else-if="!ready" :rows="4" />
       <EmptyState v-else-if="!orders.length" :title="emptyTitle" />
       <p v-if="ready && orders.length && listedDay !== day" class="mt-1 text-base text-muted" data-testid="settled-earlier">今日未结账，以下是 {{ dayLabel(listedDay) }}</p>

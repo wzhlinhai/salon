@@ -123,10 +123,10 @@ async function save() {
         </div>
       </section>
     </div>
-    <div class="flex items-center gap-2">
-      <UButton type="submit" size="sm" :loading="saving">保存</UButton>
+    <div class="flex items-center justify-end gap-2">
+      <UButton v-if="role" size="sm" color="neutral" variant="ghost" class="me-auto" @click="emit('remove')">删除角色</UButton>
       <UButton size="sm" color="neutral" variant="ghost" @click="emit('close')">取消</UButton>
-      <UButton v-if="role" size="sm" color="neutral" variant="ghost" class="ms-auto" @click="emit('remove')">删除角色</UButton>
+      <UButton type="submit" size="sm" :loading="saving">保存</UButton>
     </div>
   </form>
 </template>

@@ -240,7 +240,7 @@ async function submitVoid() {
           <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
           <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
           <UButton v-if="canAftersale(order)" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`售后 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="emit('aftersale', order)">售后</UButton>
-          <UButton v-if="order.status === 'paid' && order.actions?.void" size="sm" color="error" variant="ghost" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
+          <UButton v-if="order.status === 'paid' && order.actions?.void" size="sm" color="neutral" variant="ghost" class="bg-page hover:text-error" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
         </div>
       </div>
     </li>

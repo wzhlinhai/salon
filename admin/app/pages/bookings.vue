@@ -1219,11 +1219,13 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
             <UButton v-if="detail.kind === 'block' && detail.status === 'confirmed'" color="neutral" variant="ghost" :loading="detailSaving" @click="cancelBlock">取消占位</UButton>
             <template v-if="detail.kind === 'appointment'">
               <UButton color="neutral" variant="ghost" @click="askCancel">取消预约</UButton>
-              <UButton v-if="noShowAllowed" color="neutral" variant="ghost" :loading="detailSaving" @click="markNoShow">记爽约</UButton>
+              <!-- 五个按钮一排放不下：「记爽约」和「不开单，直接完成」都在时收进「更多」。 -->
+              <MoreMenu v-if="noShowAllowed && arrivalAllowed" label="更多" above :loading="detailSaving" :items="[{ label: '记爽约', run: markNoShow }, { label: '不开单，直接完成', run: askComplete }]" />
+              <UButton v-else-if="noShowAllowed" color="neutral" variant="ghost" :loading="detailSaving" @click="markNoShow">记爽约</UButton>
               <div class="ms-auto flex gap-2">
                 <UButton color="neutral" variant="ghost" @click="askReschedule">改约</UButton>
                 <UButton v-if="detail.status === 'pending'" :loading="detailSaving" @click="confirmAppointment">确认</UButton>
-                <UButton v-if="detail.status === 'confirmed'" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'ghost' : 'solid'" :loading="detailSaving" @click="askComplete">{{ arrivalAllowed ? '不开单，直接完成' : '完成' }}</UButton>
+                <UButton v-if="detail.status === 'confirmed' && !(noShowAllowed && arrivalAllowed)" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'ghost' : 'solid'" :loading="detailSaving" @click="askComplete">{{ arrivalAllowed ? '不开单，直接完成' : '完成' }}</UButton>
                 <UButton v-if="arrivalAllowed" :to="`/cashier?open=appointment&appointment=${detail.id}`" data-testid="booking-arrive">到店开单</UButton>
               </div>
             </template>

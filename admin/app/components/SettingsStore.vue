@@ -78,7 +78,7 @@ onMounted(loadSources)
           <component
             :is="can('settings.manage') ? 'button' : 'div'"
             class="flex min-h-13 items-center gap-6 py-2.5 text-start text-base"
-            :class="can('settings.manage') ? '-mx-3 w-[calc(100%+24px)] px-3 hover:bg-row-hover' : 'w-full'"
+            :class="can('settings.manage') ? ['-mx-3 w-[calc(100%+24px)] rounded-md px-3', !renameOpen && 'hover:bg-row-hover'] : 'w-full'"
             :aria-expanded="can('settings.manage') ? renameOpen : undefined"
             @click="can('settings.manage') && (renameOpen ? renameOpen = false : editName())"
           >
@@ -88,9 +88,9 @@ onMounted(loadSources)
           </component>
           <form v-if="renameOpen" class="edit-panel mb-3" aria-label="修改门店名" @submit.prevent="rename" @keydown.esc.stop.prevent="renameOpen = false">
             <UFormField label="门店名" class="w-80"><UInput v-model="newName" :maxlength="100" class="w-full" aria-label="门店名" /></UFormField>
-            <div class="flex items-center gap-2">
-              <UButton type="submit" size="sm" :loading="renaming" :disabled="!newName.trim() || newName.trim() === storeName">保存</UButton>
+            <div class="flex items-center justify-end gap-2">
               <UButton size="sm" color="neutral" variant="ghost" @click="renameOpen = false">取消</UButton>
+              <UButton type="submit" size="sm" :loading="renaming" :disabled="!newName.trim() || newName.trim() === storeName">保存</UButton>
             </div>
           </form>
         </div>

@@ -50,13 +50,13 @@ async function loadTimes() {
   if (r.data) times.value = new Map(r.data.rows.map(row => [row.item_id, row.times]))
 }
 
-// 「今天」的色块按颜色和时长画：这两样没定的先提出来，一个弹窗里补完。
+// 经营页的「项目收入」按报表分类汇总，预约占多久看时长：这两样没定的先提出来，一个弹窗里补完。
 const { unsure, load: loadKinds } = useItemKinds()
 const basics = useTemplateRef('basics')
 const services = computed(() => items.value.filter(i => i.active && i.kind === 'service'))
 const missing = computed(() => [
   { count: services.value.filter(i => !i.duration_minutes).length, text: '未填时长，按 30 分钟计' },
-  { count: services.value.filter(i => unsure.value.has(i.id)).length, text: '未设置颜色' }
+  { count: services.value.filter(i => unsure.value.has(i.id)).length, text: '未选报表分类' }
 ].filter(part => part.count).map(part => `${part.count} 个${part.text}`).join('；'))
 // 没设岗位的服务，开单时选不了做的人，业绩没处记：单独提醒，一次设完。
 const positionsModal = useTemplateRef('positionsModal')
@@ -263,7 +263,7 @@ async function restoreCategory(category: ItemCategory) {
 
 const moreItems = computed<MoreAction[]>(() => [
   { label: '新建类别', run: () => editCategory(null) },
-  ...(services.value.length ? [{ label: '颜色和时长', run: () => basics.value?.start() }] : [])
+  ...(services.value.length ? [{ label: '报表分类和时长', run: () => basics.value?.start() }] : [])
 ])
 </script>
 
@@ -287,9 +287,9 @@ const moreItems = computed<MoreAction[]>(() => [
         <UFormField label="类别名称" class="w-64"><UInput v-model="categoryDraft.name" :maxlength="40" class="w-full" aria-label="类别名称" /></UFormField>
         <UFormField label="业绩比例" :error="ratioError" class="w-32"><UInput v-model.number="categoryDraft.ratio" type="number" min="0" max="100" class="w-full" aria-label="业绩比例"><template #trailing>%</template></UInput></UFormField>
       </div>
-      <div class="flex items-center gap-2">
-        <UButton type="submit" size="sm" :loading="categorySaving" :disabled="!categoryDraft.name.trim() || !!ratioError">保存</UButton>
+      <div class="flex items-center justify-end gap-2">
         <UButton size="sm" color="neutral" variant="ghost" @click="categoryOpen = false">取消</UButton>
+        <UButton type="submit" size="sm" :loading="categorySaving" :disabled="!categoryDraft.name.trim() || !!ratioError">保存</UButton>
       </div>
     </form>
     <ListView :loading="loading" :error="loadError" :empty="!items.length && !categories.length" error-title="项目加载失败" empty-title="暂无项目" @retry="load()">
@@ -307,10 +307,10 @@ const moreItems = computed<MoreAction[]>(() => [
               <UFormField label="类别名称" class="w-64"><UInput v-model="categoryDraft.name" :maxlength="40" class="w-full" aria-label="类别名称" /></UFormField>
               <UFormField label="业绩比例" :error="ratioError" class="w-32"><UInput v-model.number="categoryDraft.ratio" type="number" min="0" max="100" class="w-full" aria-label="业绩比例"><template #trailing>%</template></UInput></UFormField>
             </div>
-            <div class="flex items-center gap-2">
-              <UButton type="submit" size="sm" :loading="categorySaving" :disabled="!categoryDraft.name.trim() || !!ratioError">保存</UButton>
+            <div class="flex items-center justify-end gap-2">
+              <USwitch v-if="categoryEditing" v-model="categoryDraft.active" label="启用类别" class="me-auto" />
               <UButton size="sm" color="neutral" variant="ghost" @click="categoryOpen = false">取消</UButton>
-              <USwitch v-if="categoryEditing" v-model="categoryDraft.active" label="启用类别" class="ms-auto" />
+              <UButton type="submit" size="sm" :loading="categorySaving" :disabled="!categoryDraft.name.trim() || !!ratioError">保存</UButton>
             </div>
           </form>
           <table v-if="group.items.length" class="roster lines">
