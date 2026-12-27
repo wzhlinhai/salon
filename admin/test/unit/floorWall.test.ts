@@ -94,6 +94,8 @@ describe('floorWall', () => {
   it('空着的按牌序排，写第几位', () => {
     const people = wall([block('乙', 'waiting', '18:00', '19:00', '甲客')], [turn('丙', 'serving'), turn('乙', 'waiting'), turn('甲', 'waiting')], null, { idle: ['丁'] })
     expect(people.filter(row => row.cover === '空闲').map(row => [row.id, row.line])).toEqual([['乙', '第 1 位，18:00 有约'], ['甲', '第 2 位'], ['丁', '暂无预约']])
+    // 只有不在轮牌里、手上没事的才算空着，首页据此收起照片墙。
+    expect(people.filter(row => row.idle).map(row => row.id)).toEqual(['丁'])
   })
 })
 

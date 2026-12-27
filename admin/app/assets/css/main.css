@@ -76,7 +76,7 @@
   --color-scrim: rgba(35, 38, 47, 0.4);
   --color-field: #f1f3f7;
 
-  /* 字号：标题 22 text-title，分区 18 text-lead，首屏以下的大分区 24 text-section，次级数字 26 text-item，姓名 38 text-name，
+  /* 字号：标题 22 text-title，分区 18 text-lead，首屏以下的大分区 24 text-section，次级数字 26 text-item，经营页各块的大数 32 text-sum，姓名 38 text-name，
      数字 20 text-figure，列表主文字 15 text-base，正文 14 text-sm，次要 13 text-meta，注 12 text-xs；主数字 46 text-amount，一屏只出现一次。 */
   --text-meta: 0.8125rem;
   --text-figure: 1.25rem;
@@ -89,6 +89,8 @@
   --text-section--line-height: 1.35;
   --text-item: 1.625rem;
   --text-item--line-height: 1.35;
+  --text-sum: 2rem;
+  --text-sum--line-height: 1.3;
   --text-name: 2.375rem;
   --text-name--line-height: 1.2;
   --text-amount: 2.875rem;

@@ -207,6 +207,13 @@ const groups = computed(() => segment.value === 'due' && sort.value === 'overdue
     ].filter(g => g.rows.length)
   : [{ title: '', rows: items.value }])
 
+// 这一批里一位都没有的列收起来，不排一整列横线。
+const has = computed(() => ({
+  next: items.value.some(row => row.next_appointment),
+  responsible: items.value.some(row => row.customer.responsible)
+}))
+const columns = computed(() => 5 + Number(inSelectionMode.value) + Number(has.value.next) + Number(has.value.responsible))
+
 const responsibleItems = computed(() => [{ label: '全部负责人', value: NONE }, ...staffItems.value])
 
 const moreItems = computed<MoreAction[]>(() => [
@@ -329,11 +336,11 @@ async function handover() {
           <thead>
             <tr>
               <th v-if="inSelectionMode"><span class="sr-only">选择</span></th>
-              <th>顾客</th><th>上次项目</th><th>平均间隔</th><th>下次预约</th><th>负责人</th><th class="text-right">累计消费</th><th class="text-right">卡余额</th>
+              <th>顾客</th><th>上次项目</th><th>平均间隔</th><th v-if="has.next">下次预约</th><th v-if="has.responsible">负责人</th><th class="text-right">累计消费</th><th class="text-right">卡余额</th>
             </tr>
           </thead>
           <tbody v-for="group in groups" :key="group.title">
-            <tr v-if="group.title" class="group-title"><th colspan="8" scope="rowgroup">{{ group.title }}</th></tr>
+            <tr v-if="group.title" class="group-title"><th :colspan="columns" scope="rowgroup">{{ group.title }}</th></tr>
             <tr v-for="row in group.rows" :key="row.customer.id" class="person" :class="selected.includes(row.customer.id) && 'picked'" data-testid="customer-row" @click="inSelectionMode ? toggle(row.customer.id, !selected.includes(row.customer.id)) : openDetail(row.customer.id)">
               <td v-if="inSelectionMode" @click.stop>
                 <UCheckbox :aria-label="`选择顾客 ${displayName(row.customer)}`" :model-value="selected.includes(row.customer.id)" @update:model-value="v => toggle(row.customer.id, v)" />
@@ -342,13 +349,13 @@ async function handover() {
                 <button type="button" class="block text-start font-medium wrap-anywhere" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
                 <p><span data-testid="customer-phone">{{ row.customer.phone || '未留手机号' }}</span><span v-for="label in row.customer.active_safety_labels" :key="label.id" class="ms-2" :class="label.kind === 'allergy' && 'text-error'">{{ safetyLabelNames[label.kind] }}</span></p>
               </td>
-              <td>{{ row.last_visit_items.join('、') || (row.last_visit_date ? '' : '暂无已结订单') }}<p v-if="row.last_visit_date" :title="row.last_visit_date">{{ lastVisitText(row) }}</p></td>
-              <td>{{ row.cycle_days ? `${row.cycle_days} 天` : '' }}<p v-if="row.overdue_days" :class="!row.next_appointment && 'text-default!'">逾期 {{ row.overdue_days }} 天</p></td>
               <!-- empty-state-exempt: 表格里的一格，不是列表空了 -->
-              <td><template v-if="row.next_appointment">{{ nextText(row.next_appointment.starts_at) }}<p>{{ nextStaff(row) }}</p></template><span v-else class="text-dimmed">暂无</span></td>
-              <td>
+              <td>{{ row.last_visit_items.join('、') }}<span v-if="!row.last_visit_date" class="text-dimmed">暂无已结订单</span><p v-if="row.last_visit_date" :title="row.last_visit_date">{{ lastVisitText(row) }}</p></td>
+              <td><template v-if="row.cycle_days">{{ row.cycle_days }} 天</template><span v-else-if="!row.overdue_days" class="text-dimmed">—</span><p v-if="row.overdue_days" :class="!row.next_appointment && 'text-default!'">逾期 {{ row.overdue_days }} 天</p></td>
+              <td v-if="has.next"><template v-if="row.next_appointment">{{ nextText(row.next_appointment.starts_at) }}<p>{{ nextStaff(row) }}</p></template><span v-else class="text-dimmed">—</span></td>
+              <td v-if="has.responsible">
                 <span v-if="row.customer.responsible" class="flex items-center gap-2.5"><StaffFace :name="row.customer.responsible.name" class="face -my-1 size-7.5 rounded-full text-meta" />{{ row.customer.responsible.name }}</span>
-                <span v-else class="text-dimmed">不设</span>
+                <span v-else class="text-dimmed">—</span>
               </td>
               <td class="text-right whitespace-nowrap">{{ yuanFixed(row.total_spend) }}<p>已结 {{ row.visit_count }} 单</p></td>
               <td class="text-right whitespace-nowrap">{{ yuanFixed(row.stored_balance) }}<p v-if="countsText(row)">{{ countsText(row) }}</p></td>

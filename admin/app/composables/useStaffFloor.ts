@@ -7,6 +7,8 @@ export function useStaffFloor() {
   const api = useApi()
   const { can } = useMe()
   const floor = ref<components['schemas']['StaffFloor'] | null>(null)
+  // 一次都没读到时的原因：今天页据此写加载失败，不一直画占位。
+  const failed = ref('')
   const guard = useRequestGuard()
   const roster = useCustomerRoster()
 
@@ -14,12 +16,18 @@ export function useStaffFloor() {
     if (!can('queue.view')) return
     const current = guard.next()
     try {
-      const { data } = await api.POST('/api/ops/get_staff_floor', { body: {} })
-      if (!current() || !data) return
+      const { data, error } = await api.POST('/api/ops/get_staff_floor', { body: {} })
+      if (!current()) return
+      if (!data) {
+        if (!floor.value) failed.value = errorText(error)
+        return
+      }
+      failed.value = ''
       await roster.resolve(data.staff.flatMap(s => s.open_orders.map(o => o.customer_id)))
       if (!current()) return
       floor.value = data
-    } catch {
+    } catch (error) {
+      if (current() && !floor.value) failed.value = errorText(error)
       // 断网等：留着上一份，下次轮询或牌面变了再读。
     }
   }
@@ -33,5 +41,5 @@ export function useStaffFloor() {
     return staffStatus(floor.value, staffID, { ...options, customerName })
   }
 
-  return { floor, load, statusOf }
+  return { floor, failed, load, statusOf }
 }

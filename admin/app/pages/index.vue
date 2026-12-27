@@ -122,7 +122,16 @@ const queues = computed(() => wallFloor.value?.queues ?? [])
 const noQueue = computed(() => can('queue.operate') && !!wallFloor.value && !queues.value.length)
 const noStylist = computed(() => !!wallFloor.value && !people.value.length)
 
+// 全店都空着：照片墙收成一行小头像，不拿一整面「空闲」压住下面的事。预约读完才算数，免得先收起再铺开。
+const settledDay = computed(() => day.loaded.value || !can('booking.manage'))
+const quiet = computed(() => !mine.value && settledDay.value && people.value.length > 1 && people.value.every(person => person.idle))
+// 稍后也没有预约：今天实收和近一个月的走势提到最前。
+const moneyFirst = computed(() => quiet.value && !all.value.some(block => ['late', 'waiting', 'pending', 'hold'].includes(block.state) && Date.parse(block.endsAt) > day.now.value))
+const pageFailed = computed(() => settingsError.value || day.failed.value)
+
 const figures = useShopFigures(() => businessDate.value)
+const moneyShown = computed(() => can('report.view') && !!businessDate.value)
+const moneyProps = computed(() => ({ date: businessDate.value, totals: totals.value, figures, now: day.now.value, failed: day.totalsFailed.value }))
 
 // 单、预约、在岗一起重读：钟每走一分钟、AI 改了东西、收了款都来一次。
 async function refresh() {
@@ -219,7 +228,7 @@ onMounted(loadQueues)
     <div class="px-(--gutter) pt-4 pb-16 sm:pt-7" :inert="!!picked">
       <header class="mb-7 flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 data-testid="home-greeting" class="text-title font-semibold whitespace-nowrap">{{ shortDate(titleDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(titleDay) }}</span></h1>
-        <NuxtLink v-if="can('report.view') && totals" to="/reports" class="tap-area text-base text-dimmed tabular-nums hover:text-default" data-testid="home-sum">实收 <b class="font-medium text-default">{{ yuanFixed(totals.service_revenue) }}</b></NuxtLink>
+        <NuxtLink v-if="can('report.view') && totals && !moneyFirst" to="/reports" class="tap-area text-base text-dimmed tabular-nums hover:text-default" data-testid="home-sum">实收 <b class="font-medium text-default">{{ yuanFixed(totals.service_revenue) }}</b></NuxtLink>
         <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
         <span v-if="!wholeStore && todayClockIn" class="text-meta text-dimmed tabular-nums" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
         <div class="ms-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
@@ -231,29 +240,43 @@ onMounted(loadQueues)
         </div>
       </header>
 
-      <LoadError v-if="settingsError || day.failed.value" class="mb-8" title="今日安排加载失败" :hint="settingsError || day.failed.value" @retry="settingsError ? retrySettings() : day.load()" />
+      <LoadError v-if="pageFailed" class="mb-8" title="今日安排加载失败" :hint="pageFailed" @retry="settingsError ? retrySettings() : day.load()" />
 
-      <section aria-label="店里现在" data-testid="home-floor" class="mb-11">
-        <div v-if="!people.length && !noStylist" class="wall" role="status" aria-label="加载中">
+      <section v-if="people.length || !pageFailed" aria-label="店里现在" data-testid="home-floor" :data-quiet="quiet || undefined" class="mb-11">
+        <header v-if="quiet" class="mb-4 flex min-h-7 items-baseline gap-x-4">
+          <h2 class="text-lead font-semibold tabular-nums">{{ people.length }} 人空闲</h2>
+          <p v-if="noQueue" class="ms-auto flex items-baseline gap-3 text-meta text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
+        </header>
+        <LoadError v-if="!people.length && floor.failed.value" title="员工状态加载失败" :hint="floor.failed.value" @retry="floor.load()" />
+        <div v-else-if="!people.length && !noStylist" class="wall" role="status" aria-label="加载中">
           <div v-for="i in 8" :key="i" class="animate-pulse motion-reduce:animate-none"><div class="mb-2.5 aspect-4/5 rounded-photo bg-fill" /><div class="mb-2 h-4 w-3/5 rounded-md bg-fill" /><div class="h-3 w-4/5 rounded-md bg-fill" /></div>
         </div>
         <EmptyState v-else-if="noStylist" title="未设置员工岗位">
           <UButton v-if="can('staff.manage')" to="/staff" color="neutral" variant="ghost">设置岗位</UButton>
         </EmptyState>
-        <ul v-else class="wall" :class="oneRow && 'crew'" :style="{ '--all': shownPeople.length, '--half': Math.ceil(shownPeople.length / 2) }">
-          <StaffTile v-for="person in shownPeople" :key="person.id" :person="person" :me="person.id === mine" :clash="clashes[person.id]" :queues="queues" :orders="orders" @pick="openBlock" @turned="refresh" />
+        <ul v-else class="wall" :class="[oneRow && 'crew', quiet && 'quiet']" :style="{ '--all': shownPeople.length, '--half': Math.ceil(shownPeople.length / 2) }">
+          <StaffTile v-for="person in shownPeople" :key="person.id" :person="person" :me="person.id === mine" :clash="clashes[person.id]" :queues="queues" :orders="orders" :small="quiet" @pick="openBlock" @turned="refresh" />
         </ul>
         <!-- 展开员工和接客记录并在一行；没有轮牌时只剩前一个。 -->
         <RotationLog v-if="people.length" class="mt-5" :queues="queues" :orders="orders">
           <button v-if="people.length > WALL" type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="everyone" data-testid="wall-toggle" @click="everyone = !everyone">{{ everyone ? '收起' : `展开全部 ${people.length} 位` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="everyone && 'rotate-180'" aria-hidden="true" /></button>
         </RotationLog>
-        <p v-if="noQueue" class="mt-5 flex items-center gap-3 text-base text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
+        <p v-if="noQueue && !quiet" class="mt-5 flex items-center gap-3 text-base text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
       </section>
 
-      <div class="home-two rows">
+      <!-- 闲时：左边实收和走势，右边把待处理、稍后到店、回访叠成一栏，空着的各只占两行，一屏看完。 -->
+      <div v-if="moneyFirst && moneyShown" class="home-two">
+        <HomeMoney v-bind="moneyProps" @retry="day.load()" />
+        <div class="min-w-0 space-y-12">
+          <HomeInbox />
+          <HomeNext v-if="can('booking.manage')" :day="day" :blocks="all" :staff-name="staffName" @pick="openBlock" />
+          <HomeRevisits v-if="can('customer.view')" :date="businessDate" />
+        </div>
+      </div>
+      <div v-else class="home-two rows">
         <HomeNext v-if="businessDate && can('booking.manage')" :staff-id="mine" :day="day" :blocks="all" :staff-name="staffName" @pick="openBlock" />
         <HomeInbox />
-        <HomeMoney v-if="can('report.view') && businessDate" :date="businessDate" :totals="totals" :figures="figures" :now="day.now.value" :failed="day.totalsFailed.value" @retry="day.load()" />
+        <HomeMoney v-if="moneyShown" v-bind="moneyProps" @retry="day.load()" />
         <HomeMyDay v-else-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />
         <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
       </div>
@@ -283,6 +306,11 @@ onMounted(loadQueues)
 @media (width <= 1150px) { .wall { --gap: 10px; } }
 @media (width > 1150px) and (width < 1400px) { .crew { grid-template-columns: repeat(var(--half), minmax(0, 1fr)); } }
 @media (width >= 1400px) { .crew { --gap: 14px; --tile-span: 3; grid-template-columns: repeat(var(--all), minmax(0, 1fr)); } }
+/* 都空着：一行小头像，手机上照旧。 */
+@media (width >= 60rem) {
+  .quiet { --gap: 16px; --tile-span: 3; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); row-gap: 20px; }
+  .quiet.crew { grid-template-columns: repeat(var(--all), minmax(0, 1fr)); }
+}
 @media (width < 60rem) { .wall { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (width < 40rem) { .wall { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (width > 1150px) { .rows { row-gap: 72px; } }

@@ -772,7 +772,7 @@ onBeforeUnmount(() => {
         </section>
       </template>
       <LoadError v-else-if="loadError" title="顾客档案加载失败" :hint="loadError" @retry="load()" />
-      <ListSkeleton v-else :rows="6" />
+      <CustomerSkeleton v-else />
     </div>
     <USlideover v-model:open="logsOpen" title="修改记录">
       <template #body>

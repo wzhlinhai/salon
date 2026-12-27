@@ -49,8 +49,12 @@ let prefilled = ''
 
 // itemIDs：从顾客档案「照这个开单」带来的上次项目，只预填项目，做的人照常选。
 // appointment：从预约详情「到店开单」来，项目和发型师照预约填（fillFromAppointment）。
+// staffID：从首页点开空着的员工来，之后选的项目先派给这位，照样能改。
 // 每次打开记一个序号，读回来时弹窗已经关了或重开过就不填。
 let beginSeq = 0
+const assigned = ref('')
+// 没开成的原因写在开单按钮旁边，改了内容就收起。
+const saveError = ref('')
 let floorReady: Promise<void> = Promise.resolve()
 
 // 开好单关框时光标交给收银页：它把当前单滚到眼前（手机宽度）后自己把光标放回扫码框、不滚页面。弹窗自带的还光标
@@ -70,9 +74,11 @@ function onOpenAutoFocus(event: Event) {
   field.focus()
 }
 
-function begin(who: Customer | null, deal: Deal | null = null, redemption: Redemption | null = null, itemIDs: string[] = [], appointment: Appointment | null = null) {
+function begin(who: Customer | null, deal: Deal | null = null, redemption: Redemption | null = null, itemIDs: string[] = [], appointment: Appointment | null = null, staffID = '') {
   beginSeq++
   handOffFocus = false
+  assigned.value = props.activeStaffIds.includes(staffID) ? staffID : ''
+  saveError.value = ''
   form.begin(() => {
     // 「来了一位」先问是谁：直接露出找顾客的输入框，散客不用管它。
     finding.value = !who && !deal && can('customer.view')
@@ -131,6 +137,7 @@ async function findTodayAppointment(customerID: string) {
 // 按预约开单：前台还没自己挑项目时换成预约的项目和发型师，挑过的不动，只把这张单挂到预约上。
 function acceptAppointment(appointment: Appointment) {
   pendingAppointment.value = appointment
+  assigned.value = ''
   finding.value = false
   backfill.value = false
   const replace = !rows.value.length || (!!lastVisit.value && untouchedPrefill())
@@ -168,6 +175,22 @@ async function prefillLast(customerID: string) {
   lastVisit.value = monthDay(last.business_date)
 }
 
+// 从某位员工来的：新添的项目派给他，改过、清掉的不再填回去。
+const placed = new WeakSet<OrderItemRow>()
+watch(() => rows.value.length, async () => {
+  const staffID = assigned.value
+  const seq = beginSeq
+  if (!staffID) return
+  await floorReady
+  if (seq !== beginSeq || !open.value) return
+  const fresh = rows.value.filter(row => !placed.has(toRaw(row)))
+  fresh.forEach(row => placed.add(toRaw(row)))
+  placeStaff(staffID, fresh)
+})
+watch([rows, customer, gender, designated, backfill, paperDate, pendingAppointment], () => {
+  saveError.value = ''
+}, { deep: true })
+
 // 预填的项目前台全删了：那句「照上次填好了」不再成立，之后自己挑的不再算照上次。
 watch(() => rows.value.length, (count) => {
   if (!count) lastVisit.value = ''
@@ -202,6 +225,7 @@ async function save() {
     toast.add({ title: '请选择项目', color: 'warning' })
     return
   }
+  saveError.value = ''
   await form.save(async (current) => {
     const redemption = pendingRedemption.value
     const deal = pendingDeal.value
@@ -219,7 +243,7 @@ async function save() {
       })
       if (!current()) return
       if (!data) {
-        toast.add({ title: errorText(error), color: 'error' })
+        saveError.value = errorText(error)
         return
       }
       toast.add({ title: '已开单并关联团购券', color: 'success' })
@@ -252,7 +276,7 @@ async function save() {
     // 预约到店开单已经成功后，即使保存中途关了弹窗也要通知页面重读；但不把刚开的另一个开单弹窗关掉。
     if (!current() && !(appointment && data)) return
     if (!data) {
-      toast.add({ title: errorText(error), color: 'error' })
+      saveError.value = errorText(error)
       return
     }
     toast.add({ title: appointment ? '已开单并关联预约' : '已开单', color: 'success' })
@@ -338,8 +362,9 @@ defineExpose({ begin, open })
           <span v-if="listTotal" class="me-2 font-semibold tabular-nums" data-testid="open-order-total">{{ yuan(listTotal) }}</span>
         </template>
         <template #leading>
-          <span class="text-meta text-muted tabular-nums" data-testid="open-order-summary">{{ summary }}</span>
-          <span v-if="unstaffed" class="block text-meta text-muted" data-testid="open-order-unstaffed">必填岗位未选员工，结账前须补上</span>
+          <span v-if="saveError" class="block text-meta text-pretty text-error" role="alert" data-testid="open-order-error">{{ saveError }}</span>
+          <span v-else class="text-meta text-muted tabular-nums" data-testid="open-order-summary">{{ summary }}</span>
+          <span v-if="unstaffed && !saveError" class="block text-meta text-muted" data-testid="open-order-unstaffed">必填岗位未选员工，结账前须补上</span>
         </template>
         <UButton :disabled="!picked.length" :loading="saving" @click="save">开单</UButton>
       </ModalActions>

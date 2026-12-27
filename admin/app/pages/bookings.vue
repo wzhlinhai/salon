@@ -420,11 +420,12 @@ async function loadOptions() {
   openFromQuery()
 }
 
-// 首页和 AI 的「新建预约」带着 ?open=new。
+// 首页和 AI 的「新建预约」带着 ?open=new；点开首页空着的员工来，还带着 staff，就约给这位。
 function openFromQuery() {
   if (route.query.open !== 'new') return
-  void router.replace({ query: { ...route.query, open: undefined } })
-  newBooking()
+  const staffID = typeof route.query.staff === 'string' ? route.query.staff : undefined
+  void router.replace({ query: { ...route.query, open: undefined, staff: undefined } })
+  void newBooking(staffID)
 }
 
 // 全局搜索「给某某约时间」带着 ?book=<顾客>：照顶栏「新建预约」开弹窗，顾客已经选好。
@@ -633,7 +634,8 @@ function openBooking(staffID: string, time: string, auto = false) {
 
 // 「新建预约」「新建占位」默认从下一个整刻钟往后第一个有人空着的时段，只排在岗的人（一个都不在岗才不分），弹窗里都能改。
 // 今天已经打烊，或已过午夜（营业日还没切换）时，默认约到下一天开门。
-function nextSlot(length: number) {
+// 指定了 staffID 就只看这位的空档。
+function nextSlot(length: number, staffID?: string) {
   if (!activeStaffItems.value.length) {
     toast.add({ title: '暂无在职发型师', description: '请在「员工」页添加员工', color: 'warning' })
     return
@@ -646,7 +648,8 @@ function nextSlot(length: number) {
   // 没有岗位又不在轮牌里的（多半是老板、店长）不接客，不替人约给他们，要约可以自己选；和今天页的照片墙同一个口径。
   const serving = new Set(onWall(floor.value).map(row => row.staff.id))
   const hands = activeStaffItems.value.filter(person => serving.has(person.value))
-  const crew = hands.length ? hands : activeStaffItems.value
+  const asked = activeStaffItems.value.filter(person => person.value === staffID)
+  const crew = asked.length ? asked : hands.length ? hands : activeStaffItems.value
   const onDuty = crew.filter(person => !dutyOf(person.value))
   const people = onDuty.length ? onDuty : crew
   const freeAt = (start: number) => people.filter(person => isFree(person.value, start, start + length))
@@ -658,10 +661,10 @@ function nextSlot(length: number) {
   return { staff: person.value, time: clockText(minutes) }
 }
 
-async function newBooking() {
+async function newBooking(staffID?: string) {
   if (!floor.value) await loadFloor()
-  const slot = nextSlot(30)
-  if (slot) openBooking(slot.staff, slot.time, true)
+  const slot = nextSlot(30, staffID)
+  if (slot) openBooking(slot.staff, slot.time, slot.staff !== staffID)
 }
 
 async function newBlock() {
@@ -1019,7 +1022,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <div class="ms-auto flex items-center gap-2">
           <UButton color="neutral" variant="ghost" :disabled="!businessDate" @click="newBlock">新建占位</UButton>
           <PrimaryAction>
-            <UButton class="shrink-0" :disabled="!businessDate" @click="newBooking">新建预约</UButton>
+            <UButton class="shrink-0" :disabled="!businessDate" @click="newBooking()">新建预约</UButton>
           </PrimaryAction>
         </div>
       </header>

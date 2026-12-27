@@ -140,7 +140,7 @@ const right = computed(() => can('attendance.manage') || !!staff.value)
         </div>
       </template>
       <LoadError v-else-if="loadError" title="员工档案加载失败" :hint="loadError" @retry="load()" />
-      <ListSkeleton v-else :rows="6" />
+      <StaffSkeleton v-else />
     </div>
 
     <StaffEditors v-if="can('staff.manage')" ref="editors" @changed="load" />

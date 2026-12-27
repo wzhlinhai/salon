@@ -27,6 +27,8 @@ const paymentIssue = computed(() => props.issue ?? paymentAmountIssue(payments.v
 const splitting = ref(false)
 const single = ref(initial())
 const collapsed = computed(() => props.counter && !splitting.value && payments.value.length <= 1)
+// 一行一笔：左边下拉选方式、右边填金额。只有一笔时（售卡、补款）照旧平铺，一眼看全、一下点到。
+const rowPicker = computed(() => props.counter || payments.value.length > 1)
 // 还没点收款方式是正常的第一步，不是错误：提示用灰字，不用橙字。
 const unpicked = computed(() => collapsed.value && paymentIssue.value === PICK_METHOD)
 
@@ -94,6 +96,11 @@ function add() {
   payments.value = [...payments.value, nextSplitRow(payments.value, methods.value, props.expected)]
 }
 
+function pickRow(payment: Payment, method: string) {
+  payment.method = method
+  change()
+}
+
 let nextPaymentKey = 1
 const paymentKeys = new WeakMap<object, number>()
 
@@ -131,9 +138,10 @@ function remove(index: number) {
       <MethodPicker v-if="cents(expected) > 0" v-model="single" :items="methods" counter @pick="pickSingle" />
     </div>
     <template v-else>
-      <div v-for="(payment, index) in payments" :key="keyOf(payment)" class="flex flex-wrap items-center gap-2" data-testid="payment-row">
-        <MethodPicker v-model="payment.method" :items="methods" :counter="counter" @pick="change" />
-        <UInput v-model="payment.amount" aria-label="金额" inputmode="decimal" :size="counter ? 'lg' : 'md'" class="min-w-32 flex-1 tabular-nums" @update:model-value="change">
+      <div v-for="(payment, index) in payments" :key="keyOf(payment)" class="flex items-center gap-2" :class="!rowPicker && 'flex-wrap'" data-testid="payment-row">
+        <USelect v-if="rowPicker" :model-value="payment.method || undefined" :items="methods" value-key="value" :aria-label="`第 ${index + 1} 笔收款方式`" placeholder="选择方式" :size="counter ? 'lg' : 'md'" class="w-32 shrink-0" @update:model-value="pickRow(payment, $event)" />
+        <MethodPicker v-else v-model="payment.method" :items="methods" @pick="change" />
+        <UInput v-model="payment.amount" aria-label="金额" inputmode="decimal" :size="counter ? 'lg' : 'md'" class="flex-1 tabular-nums" :class="rowPicker ? 'min-w-0' : 'min-w-32'" @update:model-value="change">
           <template #leading><span class="text-meta text-muted">¥</span></template>
         </UInput>
         <UButton v-if="!counter || payments.length > 1" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="删除" @click="remove(index)" />

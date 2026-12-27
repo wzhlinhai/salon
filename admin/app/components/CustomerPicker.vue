@@ -139,13 +139,14 @@ defineExpose({ query, reset })
       />
       <UButton v-if="closable" color="neutral" variant="ghost" @click="emit('cancel')">收起</UButton>
     </div>
-    <div v-if="matches.length" :id="listId" class="-mx-2" data-customer-results>
+    <!-- 最多露四位半，看得出下面还有；再往下在这一块里滚，不把项目挤出屏幕。 -->
+    <div v-if="matches.length" :id="listId" class="-mx-2 max-h-41 overflow-y-auto overscroll-contain" data-customer-results>
       <button v-for="(customer, index) in matches" :id="`${listId}-${index}`" :key="customer.id" type="button" class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary" :class="index === at && 'bg-hover'" @click="emit('picked', customer)">
         <span class="min-w-0 flex-1 truncate">{{ customerLabel(customer) }}<span v-if="customer.name && namesakes.has(customer.name) && visits[customer.id]" class="ms-2 text-meta text-muted tabular-nums">{{ visits[customer.id] }}</span></span>
         <span class="shrink-0 text-muted tabular-nums">{{ customer.phone || '无手机号' }}</span>
       </button>
-      <p v-if="matches.length === LIMIT" class="px-2 pt-1 text-meta text-muted">已列出 {{ LIMIT }} 位，请输入更多字符缩小范围</p>
     </div>
+    <p v-if="matches.length === LIMIT" class="text-meta text-muted">已列出 {{ LIMIT }} 位，请输入更多字符缩小范围</p>
     <div v-if="mode === 'list' || (searched && !matches.length)" class="flex flex-wrap items-center gap-2">
       <!-- empty-state-exempt: 搜索没对上的一句状态，旁边紧跟新顾客 -->
       <span v-if="searched && !matches.length" class="text-meta text-muted">未找到「{{ searched }}」</span>

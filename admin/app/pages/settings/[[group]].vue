@@ -87,8 +87,8 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
         </nav>
       </aside>
 
-      <!-- 每页内容同宽：标题行右边的按钮和下面的列表右缘对齐。 -->
-      <div class="max-w-220 min-w-0">
+      <!-- 每页内容铺满，右缘和其他页对齐；输入框自己限宽。 -->
+      <div class="min-w-0">
         <LoadError v-if="loadError && !settings.length" title="设置加载失败" :hint="loadError" @retry="load()" />
         <section v-else-if="searching" data-testid="settings-results">
           <SettingsHead :title="hits.length ? `找到 ${hits.length} 项` : '搜索结果'" />

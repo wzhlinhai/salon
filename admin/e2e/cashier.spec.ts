@@ -758,7 +758,7 @@ test('计价卡打折时按付款方式计价：不用卡余额付就按原价�
   await pay.getByRole('button', { name: '拆分支付', exact: true }).click()
   const rows = pay.getByTestId('payment-row')
   await rows.nth(0).getByLabel('金额').fill('20.00')
-  await rows.nth(1).getByRole('radio', { name: '微信', exact: true }).click()
+  await choose(page, pay, '第 2 笔收款方式', '微信')
   await rows.nth(1).getByLabel('金额').fill('54.80')
   await expect(status).toHaveText('金额已配齐，待结账')
   await expect(due).toHaveText('74.80')
@@ -1555,7 +1555,11 @@ test('收款平时只露付款方式，点「分开付」才填各自金额', as
   // 还没点方式就分开付：两笔都等前台选，不替他填现金；删到剩一行就回到没点过的样子。
   await pay.getByRole('button', { name: '拆分支付', exact: true }).click()
   await expect(rows).toHaveCount(2)
-  await expect(pay.getByRole('radio', { checked: true })).toHaveCount(0)
+  await expect(rows.getByRole('combobox')).toHaveText(['选择方式', '选择方式'])
+  // 一笔一行：左边方式、右边金额，不折行。
+  const [method, amount] = await Promise.all([rows.nth(0).getByRole('combobox').boundingBox(), rows.nth(0).getByLabel('金额').boundingBox()])
+  expect(Math.abs(method!.y - amount!.y)).toBeLessThan(4)
+  expect(amount!.x).toBeGreaterThan(method!.x + method!.width)
   await expect(page.getByTestId('payment-status')).toHaveText('第 1 笔请选择收款方式')
   await rows.nth(1).getByRole('button', { name: '删除', exact: true }).click()
   await expect(page.getByTestId('checkout')).toHaveText('请选择收款方式')
@@ -1572,8 +1576,8 @@ test('收款平时只露付款方式，点「分开付」才填各自金额', as
   await expect(page.getByTestId('payment-status')).toHaveText('请填写第 2 笔金额，或删除该行')
   await expect(page.getByTestId('checkout')).toBeDisabled()
   expect(checkoutCalls).toBe(0)
-  await expect(rows.nth(0).getByRole('radio', { name: '现金', exact: true })).toHaveAttribute('aria-checked', 'true')
-  await expect(rows.nth(1).getByRole('radio', { name: '现金', exact: true })).toHaveAttribute('aria-checked', 'false')
+  await expect(rows.nth(0).getByRole('combobox')).toHaveText('现金')
+  await expect(rows.nth(1).getByRole('combobox')).not.toHaveText('现金')
   await rows.nth(1).getByRole('button', { name: '删除', exact: true }).click()
   await expect(pay.getByLabel('金额')).toHaveCount(0)
 
@@ -1590,7 +1594,7 @@ test('收款平时只露付款方式，点「分开付」才填各自金额', as
 
   await pay.getByRole('button', { name: '拆分支付', exact: true }).click()
   await expect(rows).toHaveCount(2)
-  await expect(rows.nth(0).getByRole('radio', { name: '微信', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(rows.nth(0).getByRole('combobox')).toHaveText('微信')
   await expect(rows.nth(0).getByLabel('金额')).toHaveValue('88.00')
   await rows.nth(0).getByLabel('金额').fill('50.00')
   await expect(page.getByTestId('payment-status')).toContainText('尚差 ¥38.00')
@@ -1912,4 +1916,45 @@ test('第一次计价就失败：待收处写明原因和重试，不写金额�
   await expect(failed).toHaveCount(0)
   await payWith(page)
   await expect(page.getByTestId('receipt')).toBeVisible()
+})
+
+test('开单搜顾客：结果最多露四位多，其余在原处滚，项目不被挤走；没开成的原因写在开单按钮旁', async ({ page }) => {
+  const s = await seed()
+  const name = `同姓${s.suffix}`
+  await Promise.all(Array.from({ length: 7 }, (_, i) => createCustomer(s.token, `${name}${i}`, { phone: uniquePhone() })))
+  await loginOwner(page, '/cashier?open=walkin')
+  const dialog = page.getByRole('dialog', { name: '开单', exact: true })
+  const search = dialog.getByLabel('识别顾客')
+  await search.fill(name)
+  const list = dialog.locator('[data-customer-results]')
+  await expect(list.getByRole('button')).toHaveCount(7)
+  expect((await list.boundingBox())!.height).toBeLessThan(180)
+  expect(await list.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+  // 键盘挑到最后一位，自己滚进来。
+  for (let i = 0; i < 7; i++) await search.press('ArrowDown')
+  await expect(list.getByRole('button').last()).toBeInViewport()
+
+  await pickItem(dialog, s.item.name)
+  await abortOnce(page, 'open_order')
+  await dialog.getByRole('button', { name: '开单', exact: true }).click()
+  const error = dialog.getByTestId('open-order-error')
+  await expect(error).toHaveText('网络连接失败，请重试')
+  await dialog.getByText('顾客指定', { exact: true }).click()
+  await expect(error).toHaveCount(0)
+  await dialog.getByRole('button', { name: '开单', exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+})
+
+test('现场收款旁边写另有多少不进钱箱', async ({ page }) => {
+  await loginOwner(page)
+  await page.route('**/api/ops/preview_day_close', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    await route.fulfill({ response, json: { ...json, on_site: json.on_site.map((line: { method: string }) => ({ ...line, amount: line.method === 'cash' ? '50.00' : '0.00' })), non_site: [{ method: 'groupbuy', label: '团购', amount: '74.70' }] } })
+  })
+  await page.goto('/cashier')
+  const money = page.getByTestId('cashier-money')
+  await expect(money.getByRole('heading', { name: '今日现场收款' })).toBeVisible()
+  await expect(money.locator('[data-figure="on_site"]')).toHaveText('¥50.00')
+  await expect(money.getByTestId('off-site')).toHaveText('另有团购 ¥74.70')
 })
