@@ -39,7 +39,7 @@ describe('floorWall', () => {
       block('等', 'late', '14:40', '15:30', '丁')
     ], [], null, { idle: ['闲'] })
     expect(people.map(row => [row.id, row.cover, row.hot])).toEqual([
-      ['等', '未到 20 分', true], ['超', '超时 10 分', true], ['快', '剩 10 分', false], ['慢', '剩 60 分', false], ['闲', '空闲', false]
+      ['等', '顾客未到', true], ['超', '超时 10 分', true], ['快', '剩 10 分', false], ['慢', '剩 60 分', false], ['闲', '空闲', false]
     ])
   })
 
@@ -66,8 +66,15 @@ describe('floorWall', () => {
     expect(people[0]!.id).toBe('未到')
     expect(of('未到')).toMatchObject({ cover: '未到岗', line: '15:30 有约', hot: true })
     expect(of('走')).toMatchObject({ cover: '未到岗', hot: false, off: true })
-    expect(of('轮')).toMatchObject({ cover: '轮到', line: '暂无预约' })
+    expect(of('轮')).toMatchObject({ cover: '轮到', line: '暂无预约', turn: false })
     expect(of('歇')).toMatchObject({ cover: '休息', line: '15:20 回来', off: true })
+  })
+
+  it('轮到的人手上有事时，照片写眼前的事，另外标出轮到', () => {
+    const late = wall([block('甲', 'late', '14:40', '15:30', '丁')], [turn('甲', 'waiting'), turn('乙', 'waiting')], '甲')
+    expect(late.find(row => row.id === '甲')).toMatchObject({ cover: '顾客未到', line: '迟到 20 分，丁', turn: true, hot: true })
+    expect(late.find(row => row.id === '乙')).toMatchObject({ turn: false })
+    expect(wall([block('甲', 'serving', '14:00', '15:10', '乙客')], [turn('甲', 'waiting')], '甲')[0]).toMatchObject({ cover: '剩 10 分', line: '乙客', turn: true })
   })
 
   it('看自己时排第一，写排第几、轮到你', () => {

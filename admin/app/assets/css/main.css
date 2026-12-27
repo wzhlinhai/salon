@@ -153,8 +153,8 @@
   --ui-border-muted: var(--color-line);
   --ui-border-accented: #d5dae3;
   --ui-border-inverted: var(--color-ink);
-  /* 勾选框的边。 */
-  --ui-border-field: #aab2c0;
+  /* 输入框、勾选框和关着的开关的边：对白底和灰底都 ≥ 3:1。 */
+  --ui-border-field: #858c9b;
 }
 
 @media (width >= 40rem) {
@@ -193,6 +193,13 @@ body {
     outline: 2px solid var(--ui-primary);
     outline-offset: 2px;
   }
+}
+
+/* 组件库自带的焦点是一圈 25% 的淡影，在白底上几乎看不出：按钮、开关、勾选框一律换成同一圈墨线。输入框和下拉自己的边已经变墨，不再套一圈。 */
+[class*="focus-visible:outline-3"]:focus-visible:not(input, textarea, [role="combobox"]),
+[class*="has-focus-visible:outline-3"]:has(:focus-visible) {
+  outline: 2px solid var(--ui-primary);
+  outline-offset: 2px;
 }
 
 @layer base {

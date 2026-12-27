@@ -3,7 +3,7 @@ import { colorDay, type DayBlock } from '~/utils/colorDay'
 import { floorWall, onWall, withAbsent } from '~/utils/floorWall'
 import type { components } from '~/utils/api'
 
-// 今天：照片墙说每位员工此刻在做什么、轮到谁，点开就地看顾客、派轮牌，点进去收款；往下是今天实收和待处理、稍后到店和回访、本月经营。
+// 今天：照片墙说每位员工此刻在做什么、轮到谁，点开就地看顾客、派轮牌，点进去收款；往下是稍后到店和待处理、今天实收和回访、本月经营。标题旁写今天实收，首屏就看得到。
 // 管店、收银、派轮牌的人看全店；其余员工看自己的，钱的部分换成本人今天的业绩提成。有打卡权限的没打卡时最上面提醒一句。
 definePageMeta({ title: '今天', canvas: true })
 
@@ -217,6 +217,7 @@ onMounted(loadQueues)
     <div class="px-(--gutter) pt-4 pb-16 sm:pt-7" :inert="!!picked">
       <header class="mb-7 flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 data-testid="home-greeting" class="text-title font-semibold whitespace-nowrap">{{ shortDate(titleDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(titleDay) }}</span></h1>
+        <NuxtLink v-if="can('report.view') && totals" to="/reports" class="tap-area text-base text-dimmed tabular-nums hover:text-default" data-testid="home-sum">实收 <b class="font-medium text-default">{{ yuanFixed(totals.service_revenue) }}</b></NuxtLink>
         <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
         <span v-if="!wholeStore && todayClockIn" class="text-meta text-dimmed tabular-nums" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
         <div class="ms-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
@@ -247,11 +248,11 @@ onMounted(loadQueues)
         <p v-if="noQueue" class="mt-5 flex items-center gap-3 text-base text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
       </section>
 
-      <div class="home-two first">
+      <div class="home-two rows">
+        <HomeNext v-if="businessDate && can('booking.manage')" :staff-id="mine" :day="day" :blocks="all" :staff-name="staffName" @pick="openBlock" />
+        <HomeInbox />
         <HomeMoney v-if="can('report.view') && businessDate" :date="businessDate" :totals="totals" :figures="figures" :now="day.now.value" />
         <HomeMyDay v-else-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />
-        <HomeInbox />
-        <HomeNext v-if="businessDate && can('booking.manage')" :staff-id="mine" :day="day" :blocks="all" :staff-name="staffName" @pick="openBlock" />
         <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
       </div>
 
@@ -282,6 +283,5 @@ onMounted(loadQueues)
 @media (width <= 1150px) { .wall { --gap: 10px; } }
 @media (width < 60rem) { .wall { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (width < 40rem) { .wall { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-/* 第一屏：大数和待处理撑到底栏上沿。 */
-@media (width > 1150px) { .first { grid-template-rows: minmax(calc(100vh - 475px), auto); row-gap: 72px; } }
+@media (width > 1150px) { .rows { row-gap: 72px; } }
 </style>

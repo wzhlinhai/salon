@@ -211,8 +211,11 @@ export async function openInbox(page: Page, id: string) {
 export async function findTile(page: Page, staffId: string) {
   const tile = page.locator(`[data-testid="floor-row"][data-staff="${staffId}"]`)
   const folded = page.locator('[data-testid="wall-toggle"][aria-expanded="false"]')
-  await expect(tile.or(folded).first()).toBeVisible()
-  if (!await tile.count()) await folded.click()
-  await expect(tile).toBeVisible()
+  // 单据比照片晚到：刚看见这位，别人的单一读回来又把他挤到两排之外，所以没看见就再展开一次。
+  await expect(async () => {
+    await expect(tile.or(folded).first()).toBeVisible()
+    if (!await tile.count()) await folded.click()
+    await expect(tile).toBeVisible({ timeout: 1000 })
+  }).toPass()
   return tile
 }

@@ -92,7 +92,11 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
         <StaffFace :name="person.name" class="size-full text-item" :class="[open && 'bg-page', person.off && 'opacity-60']" />
         <b class="absolute bottom-2 left-2 rounded-md text-base font-semibold whitespace-nowrap tabular-nums max-xl:text-sm max-sm:left-1.5 max-[22rem]:left-1 max-[22rem]:text-meta" :class="person.hot ? 'bg-error px-2 py-0.5 max-sm:px-1.5 max-[22rem]:px-1 text-white' : 'px-1'">{{ person.cover }}</b>
       </span>
-      <strong class="block truncate text-base font-medium max-xl:text-sm" :title="person.name">{{ person.name }}<template v-if="me">（我）</template></strong>
+      <span class="flex items-baseline gap-2">
+        <strong class="min-w-0 truncate text-base font-medium max-xl:text-sm" :title="person.name">{{ person.name }}<template v-if="me">（我）</template></strong>
+        <!-- 手上有事也可能轮到：和照片上的状态分开写。 -->
+        <span v-if="person.turn" class="shrink-0 text-meta font-medium" data-testid="tile-turn">{{ me ? '轮到你' : '轮到' }}</span>
+      </span>
       <span class="block truncate text-meta tabular-nums" :class="person.hot ? 'text-error' : 'text-dimmed'">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
     </button>
 
@@ -102,6 +106,7 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
           <p class="text-base leading-snug font-semibold text-default">{{ person.current.title }}</p>
           <p v-if="person.current.items.length" class="mt-1">{{ person.current.items.join('、') }}</p>
           <p>{{ span(person.current) }}</p>
+          <SafetyNote :labels="glance?.customer.active_safety_labels" class="mt-2" />
           <p v-if="glance?.balance" class="mt-2">卡余额<br>{{ yuan(money(glance.balance)) }}</p>
           <p v-if="glance?.counts" class="mt-2">次卡剩 {{ glance.counts }} 次</p>
         </template>

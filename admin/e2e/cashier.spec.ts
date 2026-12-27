@@ -1796,3 +1796,46 @@ test('今日已结里一次改多行做的人：两次选择合成一次整批�
   expect(saved.staff_changes).toHaveLength(2)
   for (const item of saved.items) expect(item.positions[0]!.staff_id).toBe(other.id)
 })
+
+test('有过敏记录的顾客：开单、收银当前单、今天页的单子都写明过敏内容', async ({ page }) => {
+  const s = await seed()
+  const note = `染膏过敏须先皮试${s.suffix}`
+  await api(s.token, 'add_safety_label', { customer_id: s.customer.id, kind: 'allergy', source: 'customer_said', observed_on: await getBusinessDate(s.token), note })
+  await loginCashier(page)
+  await scanEnter(page, s.phone)
+  await page.getByRole('button', { name: '为该顾客开单' }).click()
+  const dialog = page.getByRole('dialog', { name: '开单' })
+  await expect(dialog.getByTestId('safety-note')).toHaveText(`过敏：${note}`)
+
+  const order = await openSeedOrder(s)
+  await page.goto(`/cashier?order=${order.id}`)
+  await expect(page.getByTestId('selected-order').getByTestId('safety-note')).toHaveText(`过敏：${note}`)
+  // 今天页的单子只在名字下面写一遍，收款那块不重复。
+  await page.goto(`/?order=${order.id}`)
+  await expect(page.getByTestId('customer-stage').getByTestId('safety-note')).toHaveText(`过敏：${note}`)
+})
+
+test('第一次计价就失败：待收处写明原因和重试，不写金额；重试成功后可以结账', async ({ page }) => {
+  const s = await seed()
+  const order = await openSeedOrder(s)
+  let fail = true
+  await page.route('**/api/ops/preview_checkout', async (route) => {
+    if (fail) await route.fulfill({ status: 500, contentType: 'application/problem+json', body: JSON.stringify({ status: 500, detail: 'internal error' }) })
+    else await route.continue()
+  })
+  await loginCashier(page, order.id)
+  const pay = page.getByTestId('order-pay')
+  const failed = pay.getByTestId('preview-error')
+  await expect(failed).toContainText('计价失败，暂不能结账')
+  await expect(failed).toContainText('服务器出错，请稍后重试')
+  await expect(page.getByText('internal error')).toHaveCount(0)
+  await expect(pay.getByText('待收', { exact: true })).toHaveCount(0)
+  await expect(page.getByTestId('checkout')).toHaveCount(0)
+
+  fail = false
+  await failed.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
+  await expect(failed).toHaveCount(0)
+  await payWith(page)
+  await expect(page.getByTestId('receipt')).toBeVisible()
+})

@@ -718,13 +718,23 @@ let nowTimer: ReturnType<typeof setInterval> | undefined
 // 顾客的安全提醒、上次配方、卡余额，照收银台那份取。
 const { load: loadGlance } = useCustomerGlance()
 const glance = ref<CustomerGlance | null>(null)
-watch(() => detail.value?.kind === 'appointment' ? detail.value.customer?.id : undefined, async (id) => {
-  if (id === glance.value?.customer.id) return
+const glanceFailed = ref(false)
+const glanceID = computed(() => detail.value?.kind === 'appointment' ? detail.value.customer?.id : undefined)
+
+async function readGlance() {
+  const id = glanceID.value
+  if (id && id === glance.value?.customer.id) return
   glance.value = null
-  if (!id) return
+  glanceFailed.value = false
+  if (!id || !can('customer.view')) return
   const data = await loadGlance(id).catch(() => null)
-  if (id === detail.value?.customer?.id) glance.value = data
-})
+  if (id !== glanceID.value) return
+  glance.value = data
+  // 没读到要说出来：不然看着像这位没有过敏记录。
+  glanceFailed.value = !data
+}
+
+watch(glanceID, readGlance)
 
 // 直接到店的占用不带项目，照开着的单写；读不到（没有开单权限、单刚结）就写「直接到店」。
 const walkInItems = ref<Record<string, string>>({})
@@ -1043,12 +1053,12 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <UFormField label="备注"><UInput v-model="blockForm.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
     </FormModal>
 
-    <UModal v-model:open="detailOpen" title="预约详情" :ui="{ content: 'sm:max-w-[440px]' }">
+    <UModal v-model:open="detailOpen" title="预约详情" :ui="{ content: 'sm:max-w-[480px]' }">
       <template #content>
         <div class="flex min-h-0 flex-col p-7 pb-6">
           <ListSkeleton v-if="detailLoading" :rows="4" />
           <div v-else-if="detail" class="-mx-2 min-h-0 overflow-y-auto px-2" data-appointment-detail :data-detail-id="detail.id" :data-detail-status="detail.status">
-            <header class="flex items-baseline gap-3">
+            <header class="flex items-baseline gap-3 pe-7">
               <h2 class="min-w-0 truncate text-title font-semibold" data-detail-customer>{{ entryTitle(detail) }}</h2>
               <span class="ms-auto shrink-0 text-sm tabular-nums" :class="toneOf(detail) === 'late' || (serving(detail) && overText(detail)) ? 'text-error' : 'text-muted'" :data-testid="serving(detail) ? 'detail-serving' : undefined">{{ stateText(detail) }}</span>
             </header>
@@ -1056,10 +1066,11 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
             <p class="mt-3 flex items-center gap-2.5 text-sm tabular-nums">
               <StaffFace :name="detail.staff.name" class="size-7 rounded-full text-xs" />{{ detail.staff.name }}，{{ rangeText(detail.starts_at, detail.ends_at) }}
             </p>
+            <LoadError v-if="glanceFailed" title="顾客资料加载失败" hint="过敏等安全提醒未显示" class="mt-2" data-testid="glance-error" @retry="readGlance" />
             <dl class="props -mx-2 mt-4">
               <template v-if="glance?.customer.active_safety_labels.length">
                 <dt>安全提醒</dt>
-                <dd class="text-error">{{ glance.customer.active_safety_labels.map(label => [safetyLabelNames[label.kind] ?? label.kind, label.note].filter(Boolean).join('：')).join('；') }}</dd>
+                <dd><SafetyNote :labels="glance.customer.active_safety_labels" /></dd>
               </template>
               <template v-if="detail.customer?.phone"><dt>电话</dt><dd class="tabular-nums">{{ detail.customer.phone }}</dd></template>
               <template v-if="glance?.last"><dt>上次到店</dt><dd>{{ [monthDay(glance.last.date), glance.last.staff, glance.last.items, glance.last.result].filter(Boolean).join('，') }}</dd></template>
@@ -1099,22 +1110,21 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               </ol>
             </section>
           </div>
-          <footer v-if="detail && !detailLoading" class="mt-5 flex shrink-0 flex-wrap items-center gap-2">
-            <template v-if="detailActionable">
-              <UButton v-if="detail.kind === 'appointment'" color="neutral" variant="ghost" @click="askCancel">取消</UButton>
-              <UButton v-if="detail.kind === 'block' && detail.status === 'confirmed'" color="neutral" variant="ghost" :loading="detailSaving" @click="cancelBlock">取消占位</UButton>
+          <LoadError v-else title="预约加载失败" class="pe-7" @retry="loadDetail(detailID)" />
+          <footer v-if="detail && !detailLoading && detailActionable" class="mt-5 flex shrink-0 flex-wrap items-center gap-2">
+            <UButton v-if="detail.kind === 'block' && detail.status === 'confirmed'" color="neutral" variant="ghost" :loading="detailSaving" @click="cancelBlock">取消占位</UButton>
+            <template v-if="detail.kind === 'appointment'">
+              <UButton color="neutral" variant="ghost" @click="askCancel">取消预约</UButton>
               <UButton v-if="noShowAllowed" color="neutral" variant="ghost" :loading="detailSaving" @click="markNoShow">记爽约</UButton>
-            </template>
-            <div class="ms-auto flex gap-2">
-              <UButton v-if="!detailActionable || detail.kind === 'block'" color="neutral" variant="ghost" @click="detailOpen = false">关闭</UButton>
-              <template v-else>
+              <div class="ms-auto flex gap-2">
                 <UButton color="neutral" variant="ghost" @click="askReschedule">改约</UButton>
                 <UButton v-if="detail.status === 'pending'" :loading="detailSaving" @click="confirmAppointment">确认</UButton>
                 <UButton v-if="detail.status === 'confirmed'" :color="arrivalAllowed ? 'neutral' : 'primary'" :variant="arrivalAllowed ? 'ghost' : 'solid'" :loading="detailSaving" @click="askComplete">完成</UButton>
                 <UButton v-if="arrivalAllowed" :to="`/cashier?open=appointment&appointment=${detail.id}`" data-testid="booking-arrive">到店开单</UButton>
-              </template>
-            </div>
+              </div>
+            </template>
           </footer>
+          <UButton icon="i-lucide-x" color="neutral" variant="ghost" aria-label="关闭" class="absolute end-5 top-7 size-7 min-h-0 justify-center rounded-full bg-transparent p-0 text-muted hover:text-default" @click="detailOpen = false" />
         </div>
       </template>
     </UModal>

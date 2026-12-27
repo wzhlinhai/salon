@@ -51,12 +51,26 @@ export function useApi() {
   return client
 }
 
+const STATUS_TEXT: Record<number, string> = {
+  401: '登录已失效，请重新登录',
+  403: '没有操作权限',
+  404: '记录不存在或已删除，请刷新',
+  409: '当前状态不能操作，请刷新后重试',
+  422: '填写内容有误，请检查',
+  429: '操作过于频繁，请稍后重试'
+}
+const chinese = (text: string | undefined): text is string => !!text && /\p{Script=Han}/u.test(text)
+
 // 后端错误的说明文字（RFC 9457 problem details 的 detail 字段）。
+// 业务规则的说明是中文，照写；框架自带的是英文（not found、internal error），店员看不懂，按状态码换成中文和下一步。
 export function errorText(error: unknown): string {
   if (error && typeof error === 'object') {
-    const e = error as { detail?: string, errors?: { message?: string }[] }
-    if (e.errors?.length) return e.errors.map(x => x.message).join('；')
-    if (e.detail) return e.detail
+    const e = error as { status?: number, detail?: string, errors?: { message?: string }[] }
+    const messages = e.errors?.map(x => x.message).filter(chinese)
+    if (messages?.length) return messages.join('；')
+    if (chinese(e.detail)) return e.detail
+    if (e.status && e.status >= 500) return '服务器出错，请稍后重试'
+    if (e.status && STATUS_TEXT[e.status]) return STATUS_TEXT[e.status]!
   }
   return '操作失败'
 }

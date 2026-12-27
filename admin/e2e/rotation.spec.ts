@@ -276,7 +276,9 @@ test('轮到谁听后端的：有约占着的人跳过，在忙也轮到的照�
 
   await loginRole(page, '前台', '/')
   await expectTurn(page, a!, 'waiting', false)
-  await expect(await findTile(page, b!.id)).toContainText('散客，轮到')
+  const busy = await findTile(page, b!.id)
+  await expect(busy).toContainText('散客')
+  await expect(busy.getByTestId('tile-turn')).toHaveText('轮到')
   await pick(await openTurn(page, b!), 'assign')
   await expect(page.getByText(`轮到${b!.name}接客`, { exact: true })).toBeVisible()
   // 只剩甲在等、又有约：不标轮到，也不给接散客。
