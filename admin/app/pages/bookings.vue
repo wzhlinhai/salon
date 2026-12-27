@@ -157,7 +157,10 @@ const staffColumns = computed(() => {
   // 这天有约、有占位或手上有单的人排前面，其余照员工编号（设计审查 P1-8）：十个人的店在平板上一屏放不下，先看到有事的。
   const busy = new Set([...entries.value.filter(entry => entry.status !== 'cancelled').map(entry => entry.staff.id), ...walkIns.value.map(walk => walk.staff.id)])
   const people = [...byID.values()]
-  return [...people.filter(person => busy.has(person.id)), ...people.filter(person => !busy.has(person.id))]
+  // 没设岗位也不排轮牌的（多半是老板）平时不接客，放最后；读不到岗位时不动。
+  const serves = new Set(onWall(floor.value).map(person => person.staff.id))
+  const rank = (person: StaffOption) => busy.has(person.id) ? 0 : !serves.size || serves.has(person.id) ? 1 : 2
+  return people.toSorted((a, b) => rank(a) - rank(b))
 })
 const bookableItems = computed(() => items.value.filter(item => item.active && item.kind === 'service' && item.bookable))
 
@@ -310,7 +313,7 @@ const timeText = (entry: Pick<Appointment, 'starts_at' | 'ends_at'>) => `${store
 
 // —— 排班表 ——
 // 今天各人在不在岗；没有轮牌权限时读不到，就只写约了几位。
-const { floor, load: loadFloor, statusOf } = useStaffFloor()
+const { floor, load: loadFloor } = useStaffFloor()
 const viewingToday = computed(() => !!day.value && day.value === businessDate.value)
 
 function dutyOf(staffID: string) {
@@ -1021,7 +1024,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <h1 class="sr-only">预约</h1>
         <!-- 营业日还没读到（或读不到）时先写今天，标题的位置不空着。 -->
         <p v-if="!day" class="text-title font-semibold whitespace-nowrap tabular-nums" aria-hidden="true">{{ shortDate(calendarDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(calendarDay) }}</span></p>
-        <DayPicker v-else v-model="day" :title="dayTitle" label="营业日" :today="businessDate" data-testid="booking-day-title" @today="goToday" />
+        <DayPicker v-else v-model="day" :title="dayTitle" label="营业日" keys :today="businessDate" data-testid="booking-day-title" @today="goToday" />
         <span class="inline-flex items-center justify-center text-dimmed sm:w-4" role="status" aria-live="polite">
           <template v-if="loading">
             <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
@@ -1117,7 +1120,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
           <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="shrink-0" />
         </div>
 
-        <QueueWall v-if="viewingToday && can('queue.view')" class="mt-16" :floor="floor" :status-of="statusOf" @changed="loadFloor" />
+        <QueueWall v-if="viewingToday && can('queue.view')" class="mt-16" :floor="floor" @changed="loadFloor" />
         <BookingWeek class="mt-16" :day="day" :in-scope="inBookingScope" @pick="day = $event" />
       </template>
     </div>

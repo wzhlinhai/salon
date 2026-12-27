@@ -67,7 +67,7 @@ const save = () => form.post(
 <template>
   <HomeWidget id="groupbuy" title="团购对账" data-testid="report-groupbuy" :aria-busy="busy">
     <template #aside>
-      <span class="flex items-center gap-4"><MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" class="shrink-0 text-default" /><span class="flex gap-4" role="group" aria-label="平台"><button v-for="[key, label] in choices" :key="key" type="button" class="tap-area hover:text-default" :class="platform === key && 'text-default'" :aria-pressed="platform === key" @click="platform = key">{{ label }}</button></span></span>
+      <span class="-my-2 flex items-center gap-4"><MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" class="shrink-0 text-default" /><span class="flex gap-4" role="group" aria-label="平台"><button v-for="[key, label] in choices" :key="key" type="button" class="tap-area hover:text-default" :class="platform === key && 'text-default'" :aria-pressed="platform === key" @click="platform = key">{{ label }}</button></span></span>
     </template>
     <LoadError v-if="failed" whole title="团购对账加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" />

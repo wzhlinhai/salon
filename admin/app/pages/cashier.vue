@@ -94,7 +94,7 @@ usePageContext(() => isToday.value
       <!-- 还没读到项目和员工时先置灰占着位置，读到了再点亮，不让右上角的按钮跳出来。 -->
       <PrimaryAction v-if="canOrder && (isToday || !today) && (!counter?.ready || counter.canBegin)">
         <!-- 一屏一个主按钮：选着单时主角是「结账」，「开单」退成灰胶囊。 -->
-        <UButton :color="counter?.working ? 'neutral' : 'primary'" :variant="counter?.working ? 'ghost' : 'solid'" :disabled="!counter?.ready" @click="counter?.begin()">开单</UButton>
+        <UButton :color="counter?.working ? 'neutral' : 'primary'" :variant="counter?.working ? 'ghost' : 'solid'" :disabled="!counter?.ready" title="开单（Alt N）" @click="counter?.begin()">开单</UButton>
       </PrimaryAction>
     </PageActions>
 

@@ -44,10 +44,11 @@ function choose(value: ReportRange) {
     <ErrorGroup v-else class="pt-2">
       <div class="space-y-20">
         <ReportRevenue v-model:months="months" :range="range" :today="today" />
-        <!-- 两栏各自往下排：一边短了下一块就接上来，不留半屏空白。 -->
-        <div class="home-two items-start">
-          <div class="min-w-0 space-y-20"><ReportItems :range="range" /><ReportCards :range="range" /></div>
-          <div class="min-w-0 space-y-20"><ReportSources :range="range" /><ReportExpiring v-if="can('customer.view')" /><ReportGroupbuy :until="range.to" :today="today" /><ReportDebts :today="today" /></div>
+        <!-- 一行两块，左右标题对齐。 -->
+        <div class="home-two items-start gap-y-20!">
+          <ReportItems :range="range" /><ReportSources :range="range" />
+          <ReportCards :range="range" /><ReportExpiring v-if="can('customer.view')" />
+          <ReportGroupbuy :until="range.to" :today="today" /><ReportDebts :today="today" />
         </div>
       </div>
     </ErrorGroup>
