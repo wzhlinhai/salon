@@ -36,7 +36,7 @@ describe('resultCardRequest', () => {
 
 describe('营业报表卡片的链接和时间段', () => {
   it('点开报表页带上同样的范围', () => {
-    expect(businessReportLink({ from: '2026-12-01', to: '2026-12-12', granularity: 'day' })).toBe('/reports/business?g=day&from=2026-12-01&to=2026-12-12')
+    expect(businessReportLink({ from: '2026-12-01', to: '2026-12-12', granularity: 'day' })).toBe('/reports?g=day&from=2026-12-01&to=2026-12-12')
     expect(periodText({ from: '2026-12-12', to: '2026-12-12', granularity: 'day' })).toBe('2026-12-12')
     expect(periodText({ from: '2026-11', to: '2026-12', granularity: 'month' })).toBe('2026-11 至 2026-12')
   })

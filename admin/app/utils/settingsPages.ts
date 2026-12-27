@@ -1,4 +1,6 @@
-// 门店设置页的分组目录、改过几项、业绩比例并表和搜索（工单 #425）。分组和顺序由后端目录给，这里只在前后加上页面自己的几组。
+import { yuan } from './money'
+
+// 设置页的目录、规则归哪一页、业绩比例并表、搜索和值的写法。
 
 export interface SettingLike {
   key: string
@@ -11,30 +13,99 @@ export interface SettingLike {
 export interface SettingSection {
   key: string
   label: string
+  // 不写就是人人看得到；没有权限改的人只能看。
+  permission?: string | string[]
 }
 
-// 门店名排第一，顾客来源和修改记录排在后端分组之后；修改记录只给能看修改记录的人。
-export function settingSections(groups: { key: string, label: string }[], canViewChanges: boolean, canBrowse: boolean, canViewTrends = false): SettingSection[] {
-  return [
-    { key: 'store', label: '门店' },
-    ...groups.map(g => ({ key: g.key, label: g.label })),
-    { key: 'sources', label: '顾客来源' },
-    // 行业趋势的关键词表和公众号名单（#641）：看得到趋势报表（report.view）的人才看得到名单。
-    ...(canViewTrends ? [{ key: 'trends', label: '行业趋势' }] : []),
-    // 连接美团、点评商家后台（#559）：只给有 platform.browse 的人。
-    ...(canBrowse ? [{ key: 'platforms', label: '商家后台' }] : []),
-    ...(canViewChanges ? [{ key: 'changes', label: '修改记录' }] : [])
-  ]
+export interface SectionGroup { label: string, items: SettingSection[] }
+
+// 目录按「管什么」分，不照后端分组：规则和它管的东西放一页，例如用卡规则跟着卡类型、业绩比例跟着提成。
+export const SETTING_SECTIONS: SectionGroup[] = [
+  {
+    label: '营业',
+    items: [
+      { key: 'store', label: '门店' },
+      { key: 'booking', label: '预约' },
+      { key: 'rotation', label: '轮牌' },
+      { key: 'cashier', label: '收银与售后' }
+    ]
+  },
+  {
+    label: '价目',
+    items: [
+      { key: 'items', label: '项目与价格', permission: 'settings.manage' },
+      { key: 'card-types', label: '卡与储值' },
+      { key: 'groupbuy-deals', label: '团购', permission: ['settings.manage', 'platform.browse'] }
+    ]
+  },
+  {
+    label: '员工',
+    items: [
+      { key: 'options', label: '岗位与级别', permission: 'staff.manage' },
+      { key: 'shifts', label: '班次', permission: 'attendance.manage' },
+      { key: 'commission', label: '业绩与提成' },
+      { key: 'roles', label: '角色与权限', permission: 'role.manage' }
+    ]
+  },
+  {
+    label: 'AI',
+    items: [
+      { key: 'ai', label: 'AI 助理' },
+      { key: 'ai-memory', label: 'AI 记忆' }
+    ]
+  },
+  { label: '记录', items: [{ key: 'changes', label: '修改记录', permission: 'audit_log.view' }] }
+]
+
+export function visibleSections(can: (permission: string | string[]) => boolean): SectionGroup[] {
+  return SETTING_SECTIONS
+    .map(group => ({ ...group, items: group.items.filter(item => !item.permission || can(item.permission)) }))
+    .filter(group => group.items.length)
 }
 
-// 地址里的组不存在时回第一组。
-export function currentSection(sections: SettingSection[], wanted: string | undefined): SettingSection | undefined {
-  return sections.find(s => s.key === wanted) ?? sections[0]
+export const sectionLabel = (key: string) => SETTING_SECTIONS.flatMap(g => g.items).find(s => s.key === key)?.label ?? ''
+
+// 一项规则落在哪一页的哪一块。从上往下第一条认得的算数；后端新加、这里没认出来的落到「其他」，不会在页面上消失。
+interface Place { section: string, block: string, label: string, match: (s: Pick<SettingLike, 'key' | 'group'>) => boolean }
+const keys = (...list: string[]) => (s: { key: string }) => list.includes(s.key)
+const inGroup = (group: string) => (s: { group: string }) => s.group === group
+const PLACES: Place[] = [
+  { section: 'store', block: 'hours', label: '营业时间', match: keys('business_hours', 'business_day_end') },
+  { section: 'store', block: 'books', label: '补录与封账', match: keys('backfill_max_days', 'auto_seal_days', 'draft_dual_confirm') },
+  { section: 'shifts', block: 'attendance', label: '迟到和早退', match: keys('attendance_grace_minutes') },
+  { section: 'booking', block: 'booking', label: '预约规则', match: inGroup('booking') },
+  { section: 'rotation', block: 'rotation', label: '轮牌规则', match: inGroup('rotation') },
+  { section: 'cashier', block: 'channels', label: '收款方式', match: s => s.key.startsWith('collection_channel_') },
+  { section: 'cashier', block: 'void', label: '撤单', match: keys('void_window_minutes') },
+  { section: 'cashier', block: 'aftersale', label: '售后', match: inGroup('aftersale') },
+  { section: 'cashier', block: 'receipt', label: '小票', match: inGroup('receipt') },
+  { section: 'card-types', block: 'refund', label: '退卡', match: s => s.key.startsWith('card_refund_') },
+  { section: 'card-types', block: 'use', label: '用卡与积分', match: inGroup('cashier') },
+  { section: 'commission', block: 'payroll', label: '工资', match: keys('payroll_auto_lock_day') },
+  { section: 'commission', block: 'ratios', label: '各支付方式业绩比例', match: s => isRatio(s.key) },
+  { section: 'commission', block: 'performance', label: '业绩归属', match: inGroup('performance') },
+  { section: 'ai', block: 'ai', label: 'AI', match: inGroup('ai') },
+  { section: 'store', block: 'other', label: '其他', match: () => true }
+]
+
+export const placeOf = (s: Pick<SettingLike, 'key' | 'group'>) => PLACES.find(p => p.match(s))!
+
+export function blockItems<T extends SettingLike>(items: T[], section: string, block: string): T[] {
+  return items.filter((s) => {
+    const place = placeOf(s)
+    return place.section === section && place.block === block
+  })
 }
 
-// 改过几项：这一天执行的不是系统默认做法的项数。
-export function changedCount(items: SettingLike[]): number {
-  return items.filter(s => !s.is_default).length
+// 小标题已经写了「小票」「AI 直接执行」，行里就不再重复。
+export const ruleLabel = (label: string) => label.replace(/^AI 直接执行：/, '').replace(/^小票(?=.)/, '')
+
+// 只有「开」和「关」的规则，行里直接放开关，返回开和关各交什么值。
+export function switchValues(s: { kind: string, options?: { value: string, label: string }[] }) {
+  if (s.kind !== 'choice' || s.options?.length !== 2) return null
+  const values = s.options.map(o => o.value)
+  for (const [on, off] of [['on', 'off'], ['show', 'hide']] as const) if (values.includes(on) && values.includes(off)) return { on, off }
+  return null
 }
 
 // 数字框清空时交出空字符串，不能用 Number 把它转为 0；非有限数转成 JSON 的 null 又会被当成恢复默认。
@@ -72,8 +143,8 @@ const AI_SUBGROUPS: { key: string, label: string, match: (key: string) => boolea
   { key: 'digest', label: '通知与汇总', match: k => k.includes('digest') || k === 'ai_off_duty_now_redirect' },
   { key: 'handover', label: '团购与交办', match: k => k.startsWith('ai_coupon_') || k.startsWith('ai_handover_') },
   { key: 'proactive', label: '回访与工资检查', match: k => k.startsWith('ai_revisit_') || k.startsWith('ai_payroll_') },
-  { key: 'direct', label: 'AI 直接执行', match: k => k.startsWith('ai_direct_') },
-  { key: 'budget', label: '预算与运行限制', match: k => k.startsWith('ai_budget_') || k.startsWith('ai_daily_cost') || k.startsWith('ai_wrap_up') || k.startsWith('ai_delegate_') || k.startsWith('ai_browse_') }
+  { key: 'direct', label: 'AI 可直接执行，无需确认', match: k => k.startsWith('ai_direct_') },
+  { key: 'budget', label: '费用与运行限制', match: k => k.startsWith('ai_budget_') || k.startsWith('ai_daily_cost') || k.startsWith('ai_wrap_up') || k.startsWith('ai_delegate_') || k.startsWith('ai_browse_') }
 ]
 
 export function aiSettingSubgroups<T extends SettingLike>(items: T[]): { key: string, label: string, items: T[] }[] {
@@ -106,4 +177,52 @@ export function settingValueText(setting: ValueShape | undefined, value: unknown
     return setting.options?.find(o => o.value === value)?.label ?? String(value)
   }
   return String(value)
+}
+
+const CENT_BUDGET_KEYS = new Set([
+  'ai_budget_store_run_cents',
+  'ai_budget_staff_run_cents',
+  'ai_budget_conversation_cents',
+  'ai_budget_subrun_cents'
+])
+
+const INTEGER_UNITS: Record<string, string> = {
+  points_per_recharge_yuan: '元',
+  card_refund_fee_percent: '%',
+  void_window_minutes: '分钟',
+  attendance_grace_minutes: '分钟',
+  rotation_half_price_below: '元',
+  booking_min_lead_minutes: '分钟',
+  booking_max_days_ahead: '天',
+  booking_default_minutes: '分钟',
+  aftersale_window_days: '天',
+  backfill_max_days: '天',
+  auto_seal_days: '天',
+  ai_coupon_link_wait_minutes: '分钟',
+  ai_handover_remind_minutes: '分钟',
+  ai_handover_manager_margin_minutes: '分钟',
+  ai_handover_max_reminders: '次',
+  ai_revisit_lapsed_days: '天',
+  ai_revisit_card_idle_days: '天',
+  ai_revisit_cooldown_days: '天',
+  ai_revisit_per_staff: '人',
+  ai_payroll_precheck_days: '天',
+  ai_daily_cost_limit_yuan: '元',
+  ai_wrap_up_margin_seconds: '秒',
+  ai_delegate_hint_reads: '次',
+  ai_browse_daily_pages: '页'
+}
+
+// 行上写的值：带单位；按分存的写成元。
+export function ruleValueText(setting: ValueShape & { key: string }, value: unknown): string {
+  if (setting.kind !== 'integer') return settingValueText(setting, value)
+  const n = Number(value)
+  if (!Number.isFinite(n)) return settingValueText(setting, value)
+  if (CENT_BUDGET_KEYS.has(setting.key)) return n === 0 ? '不限' : yuan(n / 100)
+  if (setting.key === 'payroll_auto_lock_day') return `每月 ${n} 日`
+  const unit = INTEGER_UNITS[setting.key]
+  if (!unit) return settingValueText(setting, value)
+  if (unit === '%') return `${n}%`
+  if (n === 0 && setting.key === 'ai_daily_cost_limit_yuan') return '不限'
+  return `${n} ${unit}`
 }

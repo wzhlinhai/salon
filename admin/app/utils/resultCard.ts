@@ -49,7 +49,7 @@ export function resultCardRequest(card: ResultCard): ResultCardRequest | null {
 // 营业报表卡片点开的报表页：同样的粒度和起止，报表页按地址栏还原范围。
 export function businessReportLink(body: BusinessReportInput) {
   const query = new URLSearchParams({ g: body.granularity, from: body.from, to: body.to })
-  return `/reports/business?${query.toString()}`
+  return `/reports?${query.toString()}`
 }
 
 // 卡片标题上的时间段：同一天写一天，否则写起止。

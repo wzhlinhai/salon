@@ -27,7 +27,7 @@ const sort = ref<SortKey>(segment.value === 'due' ? 'overdue' : 'last_visit')
 const responsible = ref(NONE)
 const offset = ref(0)
 const selected = ref<string[]>([])
-// 手机从「更多」进入批量选择后才显示勾选框；桌面端每行都有。
+// 从「更多」点「批量更换负责人」后才显示勾选框，换完或取消就收起。
 const selecting = ref(false)
 const inSelectionMode = computed(() => selecting.value || selected.value.length > 0)
 const listAction = useGuardedAction()
@@ -210,7 +210,7 @@ const groups = computed(() => segment.value === 'due' && sort.value === 'overdue
 const responsibleItems = computed(() => [{ label: '全部负责人', value: NONE }, ...staffItems.value])
 
 const moreItems = computed<MoreAction[]>(() => [
-  ...(compact.value ? [{ label: inSelectionMode.value ? '退出批量选择' : '批量选择', run: toggleSelecting }] : []),
+  { label: inSelectionMode.value ? '退出批量选择' : '批量更换负责人', run: toggleSelecting },
   { label: '负责人交接', run: () => {
     handoverOpen.value = true
   } }
@@ -255,6 +255,7 @@ async function assign() {
     () => {
       assignOpen.value = false
       toast.add({ title: '负责人已分配', color: 'success' })
+      clearSelection()
     },
     { onSaved: () => reload() }
   )
@@ -295,7 +296,7 @@ async function handover() {
         <template v-if="inSelectionMode">
           <p class="me-2 text-sm tabular-nums">已选 {{ selected.length }} 位</p>
           <UButton color="neutral" variant="ghost" :disabled="!selected.length" @click="openAssign">更换负责人</UButton>
-          <UButton color="neutral" variant="ghost" @click="clearSelection">取消选择</UButton>
+          <UButton color="neutral" variant="ghost" @click="clearSelection">取消</UButton>
         </template>
         <template v-else>
           <UInput
@@ -327,14 +328,14 @@ async function handover() {
         <table v-if="!compact" class="roster">
           <thead>
             <tr>
-              <th v-if="can('customer.assign')"><span class="sr-only">选择</span></th>
+              <th v-if="inSelectionMode"><span class="sr-only">选择</span></th>
               <th>顾客</th><th>上次项目</th><th>平均间隔</th><th>下次预约</th><th>负责人</th><th class="text-right">累计消费</th><th class="text-right">卡余额</th>
             </tr>
           </thead>
           <tbody v-for="group in groups" :key="group.title">
             <tr v-if="group.title" class="group-title"><th colspan="8" scope="rowgroup">{{ group.title }}</th></tr>
-            <tr v-for="row in group.rows" :key="row.customer.id" class="person" :class="selected.includes(row.customer.id) && 'picked'" data-testid="customer-row" @click="openDetail(row.customer.id)">
-              <td v-if="can('customer.assign')" @click.stop>
+            <tr v-for="row in group.rows" :key="row.customer.id" class="person" :class="selected.includes(row.customer.id) && 'picked'" data-testid="customer-row" @click="inSelectionMode ? toggle(row.customer.id, !selected.includes(row.customer.id)) : openDetail(row.customer.id)">
+              <td v-if="inSelectionMode" @click.stop>
                 <UCheckbox :aria-label="`选择顾客 ${displayName(row.customer)}`" :model-value="selected.includes(row.customer.id)" @update:model-value="v => toggle(row.customer.id, v)" />
               </td>
               <td>

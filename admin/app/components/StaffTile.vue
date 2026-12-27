@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import type { CustomerGlance } from '~/composables/useCustomerGlance'
+import type { components } from '~/utils/api'
 import { BLOCK_STATE_LABELS, type DayBlock } from '~/utils/colorDay'
 import type { WallPerson } from '~/utils/floorWall'
 
 // 照片墙上的一位员工：点开后照片不动，说明在原位展开，正好占满旁边一张照片的位置；最右边的往左展。
-const props = defineProps<{ person: WallPerson, me?: boolean, clash?: string }>()
-const emit = defineEmits<{ pick: [block: DayBlock, el: HTMLElement] }>()
+// 单据、预约下面接着轮牌操作（StaffTurn）。
+const props = defineProps<{ person: WallPerson, me?: boolean, clash?: string, queues: components['schemas']['FloorQueue'][], orders: DayOrders }>()
+const emit = defineEmits<{ pick: [block: DayBlock, el: HTMLElement], turned: [] }>()
 
-const { can } = useMe()
 const root = useTemplateRef<HTMLElement>('root')
 const photo = useTemplateRef<HTMLElement>('photo')
 const open = ref(false)
@@ -50,6 +51,15 @@ watch([open, () => props.person.current?.customerId], async ([shown, id]) => {
 function pick(block: DayBlock) {
   open.value = false
   emit('pick', block, photo.value!)
+}
+
+const turns = computed(() => props.queues.filter(queue => queue.entries.some(turn => turn.staff_id === props.person.id)))
+
+async function turned() {
+  open.value = false
+  emit('turned')
+  await nextTick()
+  root.value?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -112,8 +122,8 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
           <span class="min-w-0"><span class="block truncate">下一位 {{ storeTime(person.next.startsAt) }} {{ person.next.title }}</span><small class="block truncate text-xs text-muted">{{ person.next.items.join('、') }}{{ person.next.state === 'pending' ? '，待确认' : '' }}</small></span>
           <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
         </button>
-        <NuxtLink v-if="can('queue.view')" to="/rotation" class="act">轮牌顺序<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></NuxtLink>
       </div>
+      <StaffTurn v-if="turns.length" class="col-span-full" :class="(person.current || person.others.length || person.next) && 'mt-2 border-t border-line pt-2'" :staff-id="person.id" :name="person.name" :queues="turns" :orders="orders" @done="turned" />
     </div>
   </li>
 </template>
@@ -135,8 +145,11 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
 .flip .pane { left: auto; right: -8px; animation-name: grow-left; }
 .flip .pane::before { grid-column: -2 / -1; }
 .flip .info { grid-column: 1 / -2; }
-.act { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 4px 6px; border-radius: 8px; text-align: start; font-size: 14px; color: var(--ui-text); outline: 0; transition: background-color 0.15s; }
-.act:hover, .act:focus-visible { background: var(--color-page); box-shadow: var(--shadow-picked); }
+:deep(.act) { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 32px; padding: 4px 6px; border-radius: 8px; text-align: start; font-size: 14px; color: var(--ui-text); outline: 0; transition: background-color 0.15s; }
+:deep(.act:hover:not(:disabled)), :deep(.act:focus-visible) { background: var(--color-page); box-shadow: var(--shadow-picked); }
+:deep(.act:disabled) { color: var(--ui-text-dimmed); }
+:deep(.act.fold) { color: var(--ui-text-muted); }
+:deep(.act.fold:hover) { background: none; box-shadow: none; color: var(--ui-text); }
 @keyframes grow { from { clip-path: inset(0 50% 45% 0 round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }
 @keyframes grow-left { from { clip-path: inset(0 0 45% 50% round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }
 @media (width <= 1150px) { .tile { --n: 3; } }

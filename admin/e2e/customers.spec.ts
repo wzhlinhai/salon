@@ -424,12 +424,19 @@ test('店长多选分配负责人，可清空负责人', async ({ page }) => {
   const b = await phoneCustomer(token, `${prefix}乙`)
   await loginAs(page, manager, '/customers')
   await search(page, prefix)
-  // 勾了才浮出批量栏，Esc 取消选择
+  // 平时没有勾选框，从「更多」进批量才有，Esc 退出
+  const startBulk = async () => {
+    await expect(page.getByRole('checkbox', { name: /^选择顾客/ })).toHaveCount(0)
+    await page.getByRole('main').getByRole('button', { name: '更多', exact: true }).click()
+    await page.getByRole('menuitem', { name: '批量更换负责人' }).click()
+  }
+  await startBulk()
   await page.getByRole('checkbox', { name: `选择顾客 ${prefix}甲`, exact: true }).check()
   await expect(page.getByTestId('bulk-bar')).toContainText('已选 1 位')
   await page.keyboard.press('Escape')
   await expect(page.getByTestId('bulk-bar')).toHaveCount(0)
   const selectBoth = async () => {
+    await startBulk()
     await page.getByRole('checkbox', { name: `选择顾客 ${prefix}甲`, exact: true }).check()
     await page.getByRole('checkbox', { name: `选择顾客 ${prefix}乙`, exact: true }).check()
     await page.getByTestId('bulk-bar').getByRole('button', { name: '更换负责人', exact: true }).click()
@@ -450,7 +457,7 @@ test('店长多选分配负责人，可清空负责人', async ({ page }) => {
 test('老板管理顾客来源，发型师只读且新建时不列停用来源', async ({ page }) => {
   const stylist = await hire('发型师')
   const name = `来源${Date.now()}`
-  await loginOwner(page, '/settings/sources')
+  await loginOwner(page, '/settings/store')
   const card = page.locator('[data-setting=customer_sources]')
   await card.getByLabel('新顾客来源', { exact: true }).fill(name)
   await card.getByRole('button', { name: '添加', exact: true }).click()
@@ -459,8 +466,11 @@ test('老板管理顾客来源，发型师只读且新建时不列停用来源',
   await row.getByRole('switch').uncheck()
   await expect(row.getByRole('switch')).not.toBeChecked()
   expect((await deactivated).ok()).toBe(true)
-  await loginAs(page, stylist, '/settings/sources')
-  await expect(card).toContainText(name)
+  await loginAs(page, stylist, '/settings/store')
+  const all = card.getByTestId('show-all')
+  await expect(card.locator('div.flex').first()).toBeVisible()
+  if (await all.count()) await all.click()
+  await expect(card).toContainText(`${name}，停用`)
   await expect(card.getByRole('textbox')).toHaveCount(0)
   await expect(card.getByRole('switch')).toHaveCount(0)
   await expect(card.getByRole('button', { name: '添加', exact: true })).toHaveCount(0)

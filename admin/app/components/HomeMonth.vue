@@ -64,8 +64,8 @@ const facts = computed(() => {
     { label: '办卡充值', value: yuan(now.sales_revenue), past: past && `上月同期 ${yuan(past.sales_revenue)}` },
     { label: '卡金消费', value: yuan(sum(now.card_principal, now.card_bonus)) },
     { label: '撤单', value: `${now.void_count} 单` },
-    { label: '储值余额', value: f.stored.value && yuan(sum(f.stored.value.closing_principal, f.stored.value.closing_bonus)), to: '/reports/card-balances' },
-    { label: '顾客欠款', value: f.debts.value && yuan(f.debts.value.amount), past: f.debts.value?.count ? `${f.debts.value.count} 位` : '', to: '/reports/debts' }
+    { label: '储值余额', value: f.stored.value && yuan(sum(f.stored.value.closing_principal, f.stored.value.closing_bonus)), to: '/reports#cards' },
+    { label: '顾客欠款', value: f.debts.value && yuan(f.debts.value.amount), past: f.debts.value?.count ? `${f.debts.value.count} 位` : '', to: '/reports#debts' }
   ].filter(row => row.value)
 })
 </script>
@@ -78,7 +78,7 @@ const facts = computed(() => {
           <button v-for="[key, label] in ([['day', '每日'], ['month', '近 12 个月']] as const)" :key="key" type="button" class="tap-area hover:text-default" :class="span === key && 'text-default'" :aria-pressed="span === key" @click="span = key">{{ label }}</button>
         </span>
       </template>
-      <NuxtLink to="/reports/business" class="mt-1 block w-fit text-amount font-semibold tracking-tight tabular-nums">{{ yuan(amount) }}</NuxtLink>
+      <NuxtLink to="/reports" class="mt-1 block w-fit text-amount font-semibold tracking-tight tabular-nums">{{ yuan(amount) }}</NuxtLink>
       <p class="min-h-6 text-base text-dimmed tabular-nums">{{ against }}</p>
       <BarColumns v-model:at="at" :bars="bars" labels class="mt-6 h-65" />
     </HomeWidget>
@@ -113,7 +113,7 @@ const facts = computed(() => {
       </HomeWidget>
     </div>
 
-    <HomeWidget v-if="can('performance.view') && people.length" title="员工业绩" large to="/reports/staff" link-label="本月明细" data-testid="home-team">
+    <HomeWidget v-if="can('performance.view') && people.length" title="员工业绩" large to="/staff" link-label="全部员工" data-testid="home-team">
       <ul class="mt-4 tabular-nums">
         <li v-for="row in people" :key="row.staff!.id" class="team">
           <StaffFace :name="row.staff!.name" class="face size-13 rounded-photo text-lead" />

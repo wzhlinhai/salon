@@ -56,9 +56,9 @@ test('问营业额：回答下面出现报表卡片，和营业报表页用同�
 
   const pageData = reportResponse(page, body)
   await card.getByRole('link', { name: '打开营业报表' }).click()
-  await expect(page).toHaveURL(new RegExp(`/reports/business\\?g=day&from=${day}&to=${day}$`))
+  await expect(page).toHaveURL(new RegExp(`/reports\\?g=day&from=${day}&to=${day}$`))
   const pageRevenue = ((await (await pageData).json()) as { totals: { service_revenue: string } }).totals.service_revenue
-  await expect(page.getByTestId('business-totals').locator('[data-col="service_revenue"]')).toHaveText(yuanFixed(pageRevenue))
+  await expect(page.getByTestId('report-revenue').locator('[data-figure="service_revenue"]')).toHaveText(yuanFixed(pageRevenue))
 })
 
 test('问顾客：顾客卡片显示真名并能打开档案；前端不认识的卡片不画', async ({ page }) => {

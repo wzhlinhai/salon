@@ -1,4 +1,4 @@
-// 报表共用：报表目录、日期范围（快捷范围、上一段、范围上限）和数字显示。
+// 报表共用：日期范围（快捷范围、上一段、范围上限）和数字显示。
 import type { components } from '~/utils/api'
 import { addDays } from './datetime'
 import { yuan } from './money'
@@ -6,21 +6,6 @@ import { PAYMENT_LABELS, paymentLabel } from './paymentLabels'
 
 export type Granularity = 'day' | 'month'
 export interface ReportRange { granularity: Granularity, from: string, to: string }
-
-// 报表入口的目录（DESIGN.md 简报）：报表首页「细看」下的子页面链接。只列做好了的报表。
-export const reportCatalog: { key: string, label: string, permission: string }[] = [
-  { key: 'business', label: '营业报表', permission: 'report.view' },
-  { key: 'debts', label: '欠款对账', permission: 'report.view' },
-  { key: 'staff', label: '员工业绩', permission: 'performance.view' },
-  { key: 'wages', label: '业绩工资', permission: 'payroll.manage' },
-  { key: 'items', label: '项目报表', permission: 'report.view' },
-  { key: 'cards', label: '卡项报表', permission: 'report.view' },
-  { key: 'stored-value', label: '储值余额', permission: 'report.view' },
-  { key: 'card-balances', label: '卡结余和到期', permission: 'report.view' },
-  { key: 'sources', label: '新客来源', permission: 'report.view' },
-  { key: 'trends', label: '行业趋势', permission: 'report.view' },
-  { key: 'usage', label: '使用指标', permission: 'report.view' }
-]
 
 // 业绩明细里每笔的来源方式：项目、耗卡、手工费按支付方式，销售按开卡、充值这类动作。
 export const performanceMethodNames: Record<components['schemas']['PerformanceEntry']['method'], string> = {
@@ -117,6 +102,19 @@ export function previousLabel(range: ReportRange) {
   return n === 1 ? '比前一天' : `比前 ${n} 天`
 }
 
+// 一段日子和谁比：本月比上月同期，过完的整月比再上一个月，其余比紧挨着的前面同样长的一段。
+export function compareRange(range: ReportRange, today: string): { range: ReportRange, label: string } {
+  const month = range.from.slice(0, 7)
+  if (range.granularity === 'day' && range.from === `${month}-01`) {
+    if (range.to === today && today.startsWith(month)) return { range: { granularity: 'day', ...samePeriodLastMonth(today) }, label: '比上月同期' }
+    if (range.to === addDays(`${addMonths(month, 1)}-01`, -1)) {
+      const before = addMonths(month, -1)
+      return { range: { granularity: 'day', from: `${before}-01`, to: addDays(`${month}-01`, -1) }, label: `比 ${Number(before.slice(5))} 月` }
+    }
+  }
+  return { range: previousRange(range), label: previousLabel(range) }
+}
+
 // 快捷范围。today 是门店营业日 YYYY-MM-DD。
 export function rangePresets(granularity: Granularity, today: string): { label: string, range: ReportRange }[] {
   const month = today.slice(0, 7)
@@ -147,6 +145,16 @@ export function presetOf(range: ReportRange, today: string): string {
     .filter(p => p.range.from === range.from && p.range.to === range.to)
     .map(p => p.label)
   return matches.includes('本月') ? '本月' : matches[0] ?? ''
+}
+
+// 范围写成字：同一天写一天，整月写「11 月」，其余写「12/1 至 12/10」；不是今年的带上年。
+export function rangeText(range: ReportRange, today: string): string {
+  const { from, to } = range
+  const year = (value: string) => value.slice(0, 4) === today.slice(0, 4) ? '' : `${value.slice(0, 4)} 年 `
+  const month = from.slice(0, 7)
+  if (from === `${month}-01` && to === addDays(`${addMonths(month, 1)}-01`, -1)) return `${year(from)}${Number(month.slice(5))} 月`
+  const day = (value: string) => `${year(value)}${Number(value.slice(5, 7))} 月 ${Number(value.slice(8))} 日`
+  return from === to ? day(from) : `${day(from)}至 ${day(to)}`
 }
 
 // 打开报表时的默认范围：按日是本月，按月是近 6 个月。

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { Draft } from '~/utils/draftList'
+import type { Draft, DraftView } from '~/utils/draftList'
 import { digestLabel, type MyReminder } from '~/composables/useMyReminders'
 import { reminderAiPrompt, reminderSubjectLink, reminderUnread } from '~/utils/inbox'
 import { requestOptionLabel } from '~/utils/requestOptions'
@@ -8,7 +8,8 @@ import { requestOptionLabel } from '~/utils/requestOptions'
 // 这条提醒带出的草稿接在正文下面：本人能确认的画成草稿卡，等别人确认的只写一行。
 // 门店 AI 在这件事上交办给本人、还没处理的，正文下面给处理入口（工单 #421）：要选的点选项，只是通知的点「办好了」，
 // 可以顺手留一句说明。说明只记在交办上，不会发给门店 AI。
-const props = defineProps<{ reminder: MyReminder, drafts?: Draft[] }>()
+// details：点开核对过的草稿详情，带代码算的改前改后；有了才能确认高风险的。inline：在灰底里展开，按钮和输入框用白底。
+const props = defineProps<{ reminder: MyReminder, drafts?: Draft[], details?: Record<string, DraftView>, inline?: boolean }>()
 const emit = defineEmits<{ open: [id: string] }>()
 
 const { can } = useMe()
@@ -92,7 +93,7 @@ function askAiToHandle() {
       </li>
     </ul>
     <div v-if="confirmable.length" class="row-list mt-2">
-      <DraftCard v-for="draft in confirmable" :key="draft.id" class="py-3" :draft="draft" @open="emit('open', $event)" />
+      <DraftCard v-for="draft in confirmable" :key="`${draft.id}-${details?.[draft.id]?.version}`" class="py-3" :draft="details?.[draft.id] ?? draft" :solid="!!details?.[draft.id]" inline @open="emit('open', $event)" />
     </div>
     <div v-if="reminder.request" class="mt-3 max-w-180 space-y-2" data-testid="reminder-request">
       <p class="text-meta text-muted">{{ requestPrompt }}</p>
@@ -102,17 +103,19 @@ function askAiToHandle() {
         class="w-full"
         maxlength="200"
         placeholder="说明（选填）"
+        :ui="inline ? { base: 'bg-page' } : undefined"
         aria-label="说明"
         :disabled="answering"
       />
       <div class="flex flex-wrap gap-2">
         <template v-if="reminder.request.kind === 'inform'">
-          <UButton size="sm" color="neutral" variant="ghost" :loading="answeringKey === '__inform__'" :disabled="answering" @click="answer()">标记完成</UButton>
+          <UButton :class="inline && 'bg-page'" size="sm" color="neutral" variant="ghost" :loading="answeringKey === '__inform__'" :disabled="answering" @click="answer()">标记完成</UButton>
         </template>
         <template v-else>
           <UButton
             v-for="option in reminder.request.options"
             :key="option"
+            :class="inline && 'bg-page'"
             size="sm"
             color="neutral"
             variant="ghost"
@@ -126,8 +129,9 @@ function askAiToHandle() {
       </div>
     </div>
     <div class="mt-3 flex flex-wrap gap-2">
-      <UButton v-if="subjectLink" :to="subjectLink.to" size="sm" color="neutral" variant="ghost">{{ subjectLink.label }}</UButton>
+      <UButton v-if="subjectLink" :class="inline && 'bg-page'" :to="subjectLink.to" size="sm" color="neutral" variant="ghost">{{ subjectLink.label }}</UButton>
       <UButton
+        :class="inline && 'bg-page'"
         size="sm"
         color="neutral"
         variant="ghost"
@@ -138,6 +142,7 @@ function askAiToHandle() {
       </UButton>
       <UButton
         v-if="unread"
+        :class="inline && 'bg-page'"
         size="sm"
         color="neutral"
         variant="ghost"

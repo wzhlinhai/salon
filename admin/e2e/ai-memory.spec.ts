@@ -26,7 +26,7 @@ async function mockConsolidatedMemory(
 
 test('老板写门店的规矩，「我的」是另一套，重新打开还在', async ({ page }) => {
   const rule = `团购券先找核销的人 ${Date.now()}`
-  await loginOwner(page, '/ai-memory')
+  await loginOwner(page, '/settings/ai-memory')
   await expect(page.getByTestId('memory-scope-store')).toHaveAttribute('aria-pressed', 'true')
   const input = page.getByTestId('memory-instructions-input')
   const save = page.getByTestId('memory-instructions-save')
@@ -47,7 +47,7 @@ test('老板写门店的规矩，「我的」是另一套，重新打开还在',
 })
 
 test('发型师只看到自己的一套；写了手机号保存不了', async ({ page }) => {
-  await loginRole(page, '发型师', '/ai-memory')
+  await loginRole(page, '发型师', '/settings/ai-memory')
   await expect(page.getByTestId('memory-scope-store')).toHaveCount(0)
   const input = page.getByTestId('memory-instructions-input')
   await input.fill('有事打 13812345678')
@@ -81,7 +81,7 @@ test('AI 自己记下的展开能看，记错的删掉', async ({ page }) => {
     return route.fulfill({ json: { path } })
   })
 
-  await loginOwner(page, '/ai-memory')
+  await loginOwner(page, '/settings/ai-memory')
   const list = page.getByTestId('memory-files')
   // index.md 是系统维护的目录，不列出来。
   await expect(list.locator('[data-memory-file]')).toHaveCount(3)
@@ -124,7 +124,7 @@ test('AI 自己记下的展开能看，记错的删掉', async ({ page }) => {
 })
 
 test('自己写一条笔记，展开能改，写了手机号存不了', async ({ page }) => {
-  await loginRole(page, '发型师', '/ai-memory')
+  await loginRole(page, '发型师', '/settings/ai-memory')
   const list = page.getByTestId('memory-files')
 
   await page.getByTestId('memory-note-new').click()
@@ -155,7 +155,7 @@ test('自己写一条笔记，展开能改，写了手机号存不了', async ({
 })
 
 test('改过的笔记能看以前的样子并恢复，删掉的能找回', async ({ page }) => {
-  const stylist = await loginRole(page, '发型师', '/ai-memory')
+  const stylist = await loginRole(page, '发型师', '/settings/ai-memory')
   const list = page.getByTestId('memory-files')
 
   await page.getByTestId('memory-note-new').click()
@@ -210,7 +210,7 @@ test('改过的笔记能看以前的样子并恢复，删掉的能找回', async
 })
 
 test('规矩改过后也能看以前的样子', async ({ page }) => {
-  await loginRole(page, '发型师', '/ai-memory')
+  await loginRole(page, '发型师', '/settings/ai-memory')
   const input = page.getByTestId('memory-instructions-input')
   const save = page.getByTestId('memory-instructions-save')
   await input.fill('提醒早上发')
@@ -243,7 +243,7 @@ test('夜间整理的主题页保留已替代条目，可看版本和恢复', as
   await page.setViewportSize({ width: 1366, height: 900 })
   await mockConsolidatedMemory(page, topic, version, current, earlier)
 
-  await loginOwner(page, '/ai-memory')
+  await loginOwner(page, '/settings/ai-memory')
   const row = page.locator(`[data-memory-file="${path}"]`)
   await expect(row).toContainText('主题页，夜间整理')
   await row.locator('summary').click()
@@ -274,7 +274,7 @@ test('夜间整理总结的常驻规矩单独一节，只能看和看以前的�
   await page.setViewportSize({ width: 1366, height: 900 })
   await mockConsolidatedMemory(page, core, version, current, earlier)
 
-  await loginOwner(page, '/ai-memory')
+  await loginOwner(page, '/settings/ai-memory')
   const section = page.getByTestId('memory-core')
   const rules = section.getByTestId('memory-core-rules')
   await expect(rules.getByRole('listitem')).toHaveText(['团购券先找核销的人', '提醒合成一条早上发'])
@@ -298,7 +298,7 @@ test('没有常驻规矩时不显示那一节', async ({ page }) => {
     const request = route.request().postDataJSON() as { path: string }
     return route.fulfill({ json: { path: request.path, exists: false, content: '' } })
   })
-  await loginOwner(page, '/ai-memory')
+  await loginOwner(page, '/settings/ai-memory')
   await expect(page.getByTestId('memory-instructions')).toBeVisible()
   await expect(page.getByTestId('memory-core')).toHaveCount(0)
 })

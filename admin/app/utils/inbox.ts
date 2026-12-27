@@ -49,19 +49,15 @@ function linkForSubjectKind(kind: string, can: (permission: string) => boolean):
     case 'coupon_redemption':
       return can('order.create') && can('groupbuy.redeem') ? { to: '/cashier', label: '关联订单' } : null
     case 'aftersale':
-      return can('aftersales.manage') ? { to: '/aftersales', label: '处理售后' } : null
+      return can('aftersales.manage') ? { to: '/cashier#aftersales', label: '处理售后' } : null
     case 'payroll_month':
-      return can('payroll.manage') ? { to: '/payroll', label: '查看工资表' } : null
+      return can('payroll.manage') ? { to: '/staff', label: '查看工资表' } : null
     case 'appointment':
       return can('booking.manage') ? { to: '/bookings', label: '查看预约' } : null
     case 'order':
       return can('order.create') ? { to: '/cashier', label: '打开收银台' } : null
     case 'closing_day':
-      return can('closing.daily') ? { to: '/closing', label: '查看日结' } : null
-    case 'ai_alert':
-      return { to: '/ai-runs', label: '看 AI 记录' }
-    case 'trend_brief':
-      return can('report.view') ? { to: '/reports/trends', label: '查看简报' } : null
+      return can('closing.daily') ? { to: '/cashier?view=close', label: '查看日结' } : null
     default:
       return null
   }

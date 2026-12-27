@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { colorDay, type DayBlock } from '~/utils/colorDay'
-import { floorWall, onWall } from '~/utils/floorWall'
+import { floorWall, onWall, withAbsent } from '~/utils/floorWall'
 import type { components } from '~/utils/api'
 
-// 今天：照片墙说每位员工此刻在做什么，点开就地看顾客、点进去收款；往下是今天实收和待处理、稍后到店和回访、本月经营。
+// 今天：照片墙说每位员工此刻在做什么、轮到谁，点开就地看顾客、派轮牌，点进去收款；往下是今天实收和待处理、稍后到店和回访、本月经营。
 // 管店、收银、派轮牌的人看全店；其余员工看自己的，钱的部分换成本人今天的业绩提成。有打卡权限的没打卡时最上面提醒一句。
 definePageMeta({ title: '今天', canvas: true })
 
 const route = useRoute()
+const root = useTemplateRef<HTMLElement>('root')
+useHashSection(root)
 const router = useRouter()
 
 const toast = useToast()
@@ -50,6 +52,18 @@ async function loadAttendance() {
 const mine = computed(() => onlyStaff())
 const orders = useDayOrders(() => businessDate.value, onlyStaff)
 const floor = useStaffFloor()
+// 队列名单很少变，进来和别处改了轮牌时读。
+const queueRows = ref<components['schemas']['Queue'][]>([])
+const queueGuard = useRequestGuard()
+const wallFloor = computed(() => withAbsent(floor.floor.value, queueRows.value))
+
+async function loadQueues() {
+  if (!can('queue.view')) return
+  const current = queueGuard.next()
+  const { data } = await api.POST('/api/ops/list_rotation_queues', { body: {} })
+  if (current() && data) queueRows.value = data.entries
+}
+
 const { kinds: itemKinds } = useItemKinds()
 
 function minutesOf(value: string | undefined, fallback: number) {
@@ -59,7 +73,7 @@ function minutesOf(value: string | undefined, fallback: number) {
 
 const blocks = computed(() => {
   const hours = setting('business_hours') as components['schemas']['TimeRange'] | undefined
-  const people = onWall(floor.floor.value).map(row => row.staff)
+  const people = onWall(wallFloor.value).map(row => row.staff)
   return colorDay({
     day: businessDate.value,
     now: day.now.value,
@@ -80,8 +94,8 @@ const all = computed(() => blocks.value.columns.flatMap(column => column.blocks)
 const staffName = (id: string) => blocks.value.columns.find(column => column.staff.id === id)?.staff.name ?? orders.staff.name(id)
 
 const people = computed(() => {
-  const wall = floorWall({ floor: floor.floor.value, day: blocks.value, now: day.now.value, me: mine.value, customerName: orders.customerName })
-  return mine.value ? wall.filter(person => person.id === mine.value || floor.floor.value) : wall
+  const wall = floorWall({ floor: wallFloor.value, day: blocks.value, now: day.now.value, me: mine.value, customerName: orders.customerName })
+  return mine.value ? wall.filter(person => person.id === mine.value || wallFloor.value) : wall
 })
 // 人多的店先放两排，其余展开。
 const WALL = 16
@@ -102,14 +116,9 @@ const clashes = computed(() => {
   return out
 })
 
-// 轮牌还没开，或今天没人到岗：墙下面一句话加去轮牌的按钮。
-const rotationHint = computed(() => {
-  const queues = floor.floor.value?.queues
-  if (!can('queue.operate') || !queues) return ''
-  if (!queues.length) return '轮牌未开启'
-  return queues.some(queue => queue.entries.some(turn => turn.status !== 'off')) ? '' : '今日暂无到岗员工'
-})
-const noStylist = computed(() => !!floor.floor.value && !people.value.length)
+const queues = computed(() => wallFloor.value?.queues ?? [])
+const noQueue = computed(() => can('queue.operate') && !!wallFloor.value && !queues.value.length)
+const noStylist = computed(() => !!wallFloor.value && !people.value.length)
 
 const figures = useShopFigures(() => businessDate.value)
 
@@ -120,9 +129,10 @@ async function refresh() {
 }
 
 watch([businessDate, day.now], () => void refresh())
-onDataChanged(['orders', 'appointments'], () => {
+onDataChanged(['orders', 'appointments', 'rotation'], () => {
   void day.load()
   void refresh()
+  void loadQueues()
   void figures.load()
 })
 
@@ -199,10 +209,11 @@ async function retrySettings() {
 }
 
 onMounted(retrySettings)
+onMounted(loadQueues)
 </script>
 
 <template>
-  <div class="w-full">
+  <div ref="root" class="w-full">
     <div class="px-(--gutter) pt-4 pb-16 sm:pt-7" :inert="!!picked">
       <header class="mb-7 flex flex-wrap items-center gap-x-3 gap-y-2">
         <h1 data-testid="home-greeting" class="text-title font-semibold whitespace-nowrap">{{ shortDate(titleDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(titleDay) }}</span></h1>
@@ -227,10 +238,13 @@ onMounted(retrySettings)
           <UButton v-if="can('staff.manage')" to="/staff" color="neutral" variant="ghost">设置岗位</UButton>
         </EmptyState>
         <ul v-else class="wall">
-          <StaffTile v-for="person in shownPeople" :key="person.id" :person="person" :me="person.id === mine" :clash="clashes[person.id]" @pick="openBlock" />
+          <StaffTile v-for="person in shownPeople" :key="person.id" :person="person" :me="person.id === mine" :clash="clashes[person.id]" :queues="queues" :orders="orders" @pick="openBlock" @turned="refresh" />
         </ul>
-        <button v-if="people.length > WALL" type="button" class="tap-area mt-5 text-meta text-dimmed hover:text-default" @click="everyone = !everyone">{{ everyone ? '收起' : `展开全部 ${people.length} 位` }}</button>
-        <p v-if="rotationHint" class="mt-5 flex items-center gap-3 text-base text-dimmed" data-testid="home-rotation-hint">{{ rotationHint }}<UButton to="/rotation" size="sm" color="neutral" variant="ghost">打开轮牌</UButton></p>
+        <!-- 展开员工和接客记录并在一行；没有轮牌时只剩前一个。 -->
+        <RotationLog v-if="people.length" class="mt-5" :queues="queues" :orders="orders">
+          <button v-if="people.length > WALL" type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="everyone" data-testid="wall-toggle" @click="everyone = !everyone">{{ everyone ? '收起' : `展开全部 ${people.length} 位` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="everyone && 'rotate-180'" aria-hidden="true" /></button>
+        </RotationLog>
+        <p v-if="noQueue" class="mt-5 flex items-center gap-3 text-base text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
       </section>
 
       <div class="home-two first">

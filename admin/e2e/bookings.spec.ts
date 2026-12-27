@@ -858,7 +858,7 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
     extra: { status, order_id: orderID, order: orderID ? { id: orderID, status: 'open' } : null }
   })
   let current = appointment('arrive-1', 'confirmed')
-  const waiting = { ...appointment('arrive-2', 'pending'), items: [], starts_at: isoAt(today, hours, 200), ends_at: isoAt(today, hours, 260) }
+  const waiting = { ...appointment('arrive-2', 'pending'), customer: { id: customer.id, name: `待确认顾客${suffix}` }, items: [], starts_at: isoAt(today, hours, 200), ends_at: isoAt(today, hours, 260) }
   // 日历的到店占用照真的读，预约换成假的；单开着还是结了由后端带在预约的 order 上（后端测试管它对不对）。
   await page.route('**/api/ops/list_appointments', async (route) => {
     const real = await (await route.fetch()).json() as { walk_ins: unknown[] }
@@ -880,7 +880,8 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
 
   await loginOwner(page, '/bookings')
   // 待确认的先确认，不给到店开单。
-  const pendingDetail = await openEntry(page, staff.id, '待确认')
+  // 过了钟点色块改写「超时未到」，所以按顾客名找。
+  const pendingDetail = await openEntry(page, staff.id, waiting.customer.name)
   await expect(pendingDetail.getByTestId('booking-arrive')).toHaveCount(0)
   await dismissDialog(page, pendingDetail)
 

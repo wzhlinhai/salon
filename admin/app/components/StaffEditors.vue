@@ -162,7 +162,7 @@ defineExpose({ openProfile, openRoles, openLogin, setActive, activeSaving })
     </div>
     <div class="grid grid-cols-2 gap-4">
       <UFormField label="级别"><USelect v-model="profile.level" :items="optionItems(levels)" class="w-full" /></UFormField>
-      <UFormField label="岗位"><USelect v-model="profile.position" :items="optionItems(positions)" class="w-full" /></UFormField>
+      <UFormField label="主要岗位"><USelect v-model="profile.position" :items="optionItems(positions)" class="w-full" /></UFormField>
     </div>
     <AliasField v-model="profile.aliases" placeholder="例如：阿峰" />
     <USwitch v-model="profile.self_bookable" label="顾客可在小程序预约" />

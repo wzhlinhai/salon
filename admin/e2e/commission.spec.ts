@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import type { components } from '../app/utils/api'
 import { createItem, createPosition, createStaff, getBusinessDate, ownerToken } from './fixtures/seed'
 import { addDays, choose, expectTexts, holdOp, loginOwner, loginRole, releaseStale } from './fixtures/ui'
-import { api, navLabels, uniqueSuffix } from './helpers'
+import { api, uniqueSuffix } from './helpers'
 
 type Schema = components['schemas']
 type View = Schema['CommissionSchemeVersionView']
@@ -42,6 +42,10 @@ async function saved(page: Page) {
   return view
 }
 
+async function openVersions(page: Page) {
+  await page.getByTestId('versions-toggle').click()
+}
+
 // API 返回的 refs 仅用于显示；这里去掉 refs，逐字段核对 UI 写入的方案。
 function inputScheme(view: View): Schema['CommissionScheme'] {
   return {
@@ -51,12 +55,11 @@ function inputScheme(view: View): Schema['CommissionScheme'] {
   }
 }
 
-test('手机提成空态按按钮名指引新建方案', async ({ page }) => {
-  await page.setViewportSize({ width: 390, height: 844 })
+test('提成空态按按钮名指引新建方案', async ({ page }) => {
   await loginOwner(page)
   await page.route('**/api/ops/list_commission_scheme_versions', route => route.fulfill({ json: { versions: [] } }))
   await page.route('**/api/ops/get_commission_scheme', route => route.fulfill({ status: 404, json: { detail: '没有提成方案' } }))
-  await page.goto('/commission')
+  await page.goto('/settings/commission')
   await expect(page.getByText('暂无提成方案，当前不计提成', { exact: true })).toBeVisible()
   await page.getByRole('button', { name: '新建方案', exact: true }).click()
   await expect(page.getByRole('dialog', { name: '新建提成方案', exact: true })).toBeVisible()
@@ -72,12 +75,12 @@ test('老板新建方案', async ({ page }) => {
   // 从空方案开始，避免先前运行留下的规则影响本次表单。
   const list = await api<Schema['CommissionSchemeVersionList']>(token, 'list_commission_scheme_versions', { limit: 1 })
   await api(token, 'save_commission_scheme', { effective_from: list.versions[0]!.effective_from, scheme: empty })
-  await loginOwner(page, '/commission')
+  await loginOwner(page, '/settings/commission')
   const dialog = await openEditor(page)
   const item = dialog.locator('[data-rule=item]')
   await item.getByRole('switch', { name: '按项目业绩计提成', exact: true }).click()
   await choose(page, item, '计提基数', '实收（折后价）')
-  await item.getByRole('switch', { name: '按岗位', exact: true }).click()
+  await item.getByRole('checkbox', { name: '按岗位', exact: true }).click()
   const firstCell = item.locator(`[data-position="${first.id}"]`)
   const secondCell = item.locator(`[data-position="${second.id}"]`)
   await choose(page, firstCell, '数值类型', '比例')
@@ -91,7 +94,7 @@ test('老板新建方案', async ({ page }) => {
   await sale.getByRole('switch').click()
   await choose(page, sale, '数值类型', '固定金额')
   await sale.getByLabel('固定金额', { exact: true }).fill('5.00')
-  await dialog.getByRole('button', { name: '添加覆盖', exact: true }).click()
+  await dialog.getByRole('button', { name: '添加约定', exact: true }).click()
   const override = dialog.getByTestId('override-row')
   await choose(page, override, '员工', staff.name)
   await override.getByLabel('比例', { exact: true }).fill('20.00')
@@ -101,11 +104,12 @@ test('老板新建方案', async ({ page }) => {
   expect(min! >= today).toBe(true)
   await expect(dialog.getByLabel('生效日期')).toHaveValue(min!)
   const result = await saved(page)
+  await openVersions(page)
   const top = page.locator('[data-version]').first()
   await expect(top).toHaveAttribute('data-version', String(result.version))
   await expectTexts(top, result.saved_by.name, result.effective_from > today ? '已安排' : '执行中')
   const detail = page.getByTestId('scheme-detail')
-  for (const text of ['实收（折后价）', first.name, second.name, '10.00%', '超额累进', '从 10000.00 元起 15.00%', '固定 5.00 元', '20.00%', staff.name]) await expect(detail).toContainText(text)
+  for (const text of ['实收（折后价）', first.name, second.name, '10%', '每段按各自的档算', '满 ¥10,000 15%', '固定 ¥5', '20%', staff.name]) await expect(detail).toContainText(text)
   const actual = await api<View>(token, 'get_commission_scheme', { version: result.version })
   expect(inputScheme(actual)).toEqual({
     rules: [
@@ -124,9 +128,9 @@ test('保存岗位×类别覆盖并在详情显示名称', async ({ page }) => {
   const position = await createPosition(token, `类别岗位${suffix}`)
   const category = await api<Schema['ItemCategory']>(token, 'create_item_category', { name: `类别${suffix}`, performance_ratio: 90 })
   await createItem(token, { name: `类别项目${suffix}`, price: '100.00', category_id: category.id })
-  await loginOwner(page, '/commission')
+  await loginOwner(page, '/settings/commission')
   const dialog = await openEditor(page)
-  await dialog.getByRole('button', { name: '添加覆盖', exact: true }).click()
+  await dialog.getByRole('button', { name: '添加约定', exact: true }).click()
   const row = dialog.getByTestId('override-row')
   await choose(page, row, '目标', '岗位 × 类别')
   const source = row.getByRole('combobox', { name: '来源', exact: true })
@@ -140,7 +144,7 @@ test('保存岗位×类别覆盖并在详情显示名称', async ({ page }) => {
   await row.getByLabel('固定金额', { exact: true }).fill('3.00')
   const result = await saved(page)
   const detail = page.getByTestId('scheme-detail')
-  await expectTexts(detail, `${position.name} × ${category.name}`, '固定 3.00 元')
+  await expectTexts(detail, `${position.name} × ${category.name}`, '固定 ¥3')
   const actual = await api<View>(token, 'get_commission_scheme', { version: result.version })
   expect(inputScheme(actual).overrides).toContainEqual({ source: 'item', position_id: position.id, category_id: category.id, fixed_amount: '3.00' })
   expect(inputScheme(actual).rules).toEqual(inputScheme(version).rules)
@@ -153,7 +157,7 @@ test('保存岗位×类别覆盖并在详情显示名称', async ({ page }) => {
 
 test('编辑提成方案时迟到的类别列表不覆盖重开后的选项', async ({ page }) => {
   const { token } = await seed()
-  await loginOwner(page, '/commission')
+  await loginOwner(page, '/settings/commission')
   await expect(page.getByTestId('scheme-detail')).toBeVisible()
   const suffix = uniqueSuffix()
   const gate = await holdOp(page, 'list_item_categories', { once: true })
@@ -167,7 +171,7 @@ test('编辑提成方案时迟到的类别列表不覆盖重开后的选项', as
   gate.release()
   // eslint-disable-next-line no-restricted-syntax -- 旧响应没有可观察状态变化，等回调执行后核对类别选项。
   await page.waitForTimeout(500)
-  await dialog.getByRole('button', { name: '添加覆盖', exact: true }).click()
+  await dialog.getByRole('button', { name: '添加约定', exact: true }).click()
   const row = dialog.getByTestId('override-row')
   await choose(page, row, '目标', '岗位 × 类别')
   await row.getByRole('combobox', { name: '类别', exact: true }).click()
@@ -176,7 +180,7 @@ test('编辑提成方案时迟到的类别列表不覆盖重开后的选项', as
 
 test('关闭修改方案后重开不保留类别加载状态', async ({ page }) => {
   await seed()
-  await loginOwner(page, '/commission')
+  await loginOwner(page, '/settings/commission')
   await expect(page.getByTestId('scheme-detail')).toBeVisible()
   const gate = await holdOp(page, 'list_item_categories', { once: true })
   let positionCalls = 0
@@ -198,7 +202,7 @@ test('关闭修改方案后重开不保留类别加载状态', async ({ page }) 
 
 test('类别列表断网后复位加载状态并可重试', async ({ page }) => {
   await seed()
-  await loginOwner(page, '/commission')
+  await loginOwner(page, '/settings/commission')
   await expect(page.getByTestId('scheme-detail')).toBeVisible()
   let calls = 0
   await page.route('**/api/ops/list_item_categories', async (route) => {
@@ -220,7 +224,7 @@ test('类别列表断网后复位加载状态并可重试', async ({ page }) => 
 
 test('安排下一版并查看历史', async ({ page }) => {
   const { version, today } = await seed('12.00')
-  await loginOwner(page, '/commission')
+  await loginOwner(page, '/settings/commission')
   // 选中的旧版与最新版本不同，编辑仍应读取最新版本。
   const dialog = await openEditor(page)
   const percent = dialog.locator('[data-rule=item]').getByLabel('比例', { exact: true })
@@ -231,10 +235,11 @@ test('安排下一版并查看历史', async ({ page }) => {
   await dialog.getByLabel('生效日期').fill(tomorrow)
   await percent.fill('18.00')
   const next = await saved(page)
+  await openVersions(page)
   await expect(page.locator(`[data-version="${next.version}"]`)).toContainText('已安排')
   await page.getByRole('button', { name: `版本 ${version.version}`, exact: true }).click()
-  await expect(page.getByTestId('scheme-detail')).toContainText('12.00%')
-  await expect(page.getByTestId('scheme-detail')).not.toContainText('18.00%')
+  await expect(page.getByTestId('scheme-detail')).toContainText('12%')
+  await expect(page.getByTestId('scheme-detail')).not.toContainText('18%')
   const latestEditor = await openEditor(page)
   await expect(latestEditor.getByLabel('生效日期')).toHaveAttribute('min', tomorrow)
   await expect(latestEditor.getByLabel('生效日期')).toHaveValue(tomorrow)
@@ -243,7 +248,7 @@ test('安排下一版并查看历史', async ({ page }) => {
 
 test('服务器拒绝时显示提示', async ({ page }) => {
   const { token, version } = await seed()
-  await loginOwner(page, '/commission')
+  await loginOwner(page, '/settings/commission')
   const dialog = await openEditor(page)
   const item = dialog.locator('[data-rule=item]')
   await choose(page, item, '数值类型', '阶梯')
@@ -260,32 +265,32 @@ test('服务器拒绝时显示提示', async ({ page }) => {
   await expect(page.getByText('提成规则阶梯起点必须严格递增：项目业绩', { exact: true })).toBeVisible()
   await expect(dialog).toBeVisible()
   await expect(dialog.getByRole('button', { name: '保存', exact: true })).toBeEnabled()
-  await expect(page.locator('[data-version]').first()).toHaveAttribute('data-version', String(version.version))
   const list = await api<Schema['CommissionSchemeVersionList']>(token, 'list_commission_scheme_versions', { limit: 1 })
   expect(list.versions[0]!.version).toBe(version.version)
 })
 
-test('店长看不到提成规则', async ({ page }) => {
-  await loginRole(page, '店长')
-  expect(await navLabels(page)).not.toContain('提成规则')
-  await page.goto('/commission')
-  await expect(page).toHaveURL('/forbidden')
+test('店长只看业绩规则，看不到提成方案', async ({ page }) => {
+  await loginRole(page, '店长', '/settings/commission')
+  await expect(page.locator('[data-setting=performance_split]')).toBeVisible()
+  await expect(page.getByTestId('scheme-detail')).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '修改方案' })).toHaveCount(0)
 })
 
 test('提成版本迟到的旧详情不覆盖当前版本', async ({ page }) => {
   const { version: a } = await seed('21.00')
   const { version: b } = await seed('32.00')
-  await loginOwner(page, '/commission')
+  await loginOwner(page, '/settings/commission')
   await expect(page.getByTestId('scheme-detail')).toBeVisible()
   const gate = await holdOp(page, 'get_commission_scheme', { match: body => body.version === a.version })
+  await openVersions(page)
   await page.getByRole('button', { name: `版本 ${a.version}`, exact: true }).click()
   await gate.ready
   await page.getByRole('button', { name: `版本 ${b.version}`, exact: true }).click()
-  await expect(page.getByTestId('scheme-detail')).toContainText('32.00%')
+  await expect(page.getByTestId('scheme-detail')).toContainText('32%')
   await releaseStale(page, 'get_commission_scheme', gate, body => body.version === a.version)
   await expect(page.getByTestId('scheme-detail')).toContainText(`版本 ${b.version}`)
-  await expect(page.getByTestId('scheme-detail')).toContainText('32.00%')
-  await expect(page.getByTestId('scheme-detail')).not.toContainText('21.00%')
+  await expect(page.getByTestId('scheme-detail')).toContainText('32%')
+  await expect(page.getByTestId('scheme-detail')).not.toContainText('21%')
 })
 
 test('历史岗位和离职员工在编辑后保留', async ({ page }) => {
@@ -307,13 +312,14 @@ test('历史岗位和离职员工在编辑后保留', async ({ page }) => {
     const data = await response.json() as Schema['PositionList']
     await route.fulfill({ response, json: { items: data.items.filter(p => p.id !== position.id) } })
   })
-  await page.goto('/commission')
+  await page.goto('/settings/commission')
+  await openVersions(page)
   await page.getByRole('button', { name: `版本 ${old.version}`, exact: true }).click()
   const detail = page.getByTestId('scheme-detail')
   await expectTexts(detail, position.name, '指定', '散客')
   const dialog = await openEditor(page)
   const cell = dialog.locator(`[data-position="${position.id}"]`).filter({ has: page.getByLabel('比例', { exact: true }) })
-  await expect(cell).toContainText(`${position.name}，指定，散客`)
+  await expect(cell).toHaveAttribute('aria-label', `${position.name}，指定，散客`)
   await expect(cell.getByLabel('比例', { exact: true })).toHaveValue('13.00')
   await expect(dialog.getByRole('combobox', { name: '不计提成的员工', exact: true })).toContainText(`${staff.name}（离职）`)
   const next = await saved(page)
@@ -325,13 +331,13 @@ test('提成方案加载中的自动选择不覆盖手动选择', async ({ page 
   await seed('32.00')
   await loginOwner(page)
   const gate = await holdOp(page, 'get_commission_scheme', { match: body => Boolean(body.date) })
-  await page.goto('/commission')
+  await page.goto('/settings/commission')
   await gate.ready
   await page.getByRole('button', { name: `版本 ${clicked.version}`, exact: true }).click()
   const detail = page.getByTestId('scheme-detail')
-  await expect(detail).toContainText('21.00%')
+  await expect(detail).toContainText('21%')
   await releaseStale(page, 'get_commission_scheme', gate, body => !!body.date)
-  await expectTexts(detail, `版本 ${clicked.version}`, '21.00%')
+  await expectTexts(detail, `版本 ${clicked.version}`, '21%')
 })
 
 test('关闭来源规则时移除该来源的覆盖比例', async ({ page }) => {
@@ -342,7 +348,7 @@ test('关闭来源规则时移除该来源的覆盖比例', async ({ page }) => 
   scheme.rules.push({ source: 'consume', base: 'performance', by_position: false, by_designated: false, by_member: false, cells: [{ percent: '10.00' }] })
   scheme.overrides.push({ source: 'consume', staff_id: staff.id, percent: '20.00' })
   await api(token, 'save_commission_scheme', { effective_from: version.effective_from, scheme })
-  await loginOwner(page, '/commission')
+  await loginOwner(page, '/settings/commission')
   const dialog = await openEditor(page)
   await expect(dialog.getByTestId('override-row')).toContainText('耗卡业绩')
   await dialog.getByRole('switch', { name: '按耗卡业绩计提成', exact: true }).click()

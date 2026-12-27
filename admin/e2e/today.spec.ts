@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { checkoutOrder, createCustomer, openOrder, seedShop } from './fixtures/seed'
+import { createCustomer, openOrder, seedShop } from './fixtures/seed'
 import { loginOwner, payWith, stubPrint } from './fixtures/ui'
-import { api, cash, uniquePhone } from './helpers'
+import { api, uniquePhone } from './helpers'
 
 // 今天的照片墙、一位客人、本月经营。库里可能还有别的用例的客人和员工，所以都按本用例的名字找。
 
@@ -171,25 +171,6 @@ test('今天：手机上照片一排三张，整页不横着滚', async ({ page 
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
-test('这个月：每天一根色柱，默认看最近一天，左右键换天', async ({ page }) => {
-  const shop = await seedShop('月度', { price: '88.00' })
-  const order = await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id })
-  await checkoutOrder(shop.token, order.id, cash(order.net))
-  await loginOwner(page, '/reports')
-
-  await expect(page.getByTestId('month-total')).toHaveText(/^¥[1-9]/)
-  const bars = page.getByTestId('month-columns').getByRole('button')
-  const count = await bars.count()
-  await expect(bars.last()).toHaveAttribute('aria-pressed', 'true')
-  await expect(bars.last()).toHaveAttribute('aria-label', /，¥[1-9]/)
-  await expect(page.getByTestId('month-day')).toContainText(/位顾客/)
-  if (count > 1) {
-    await bars.last().press('ArrowLeft')
-    await expect(bars.nth(count - 2)).toHaveAttribute('aria-pressed', 'true')
-    await expect(bars.nth(count - 2)).toBeFocused()
-  }
-})
-
 test('今天：没人约也没人来时，照片墙照样列出员工；都没设岗位时说清缺什么', async ({ page }) => {
   const { token, staff, position } = await seedShop('空档')
   // 首页只列选了岗位的员工。
@@ -213,21 +194,4 @@ test('今天：没人约也没人来时，照片墙照样列出员工；都没�
   await page.reload()
   await expect(page.getByTestId('home-next')).toBeVisible()
   await expect(page.getByText('未设置员工岗位')).toHaveCount(0)
-})
-
-test.describe('触屏', () => {
-  test.use({ hasTouch: true, viewport: { width: 390, height: 844 } })
-
-  test('这个月：一天一根的柱子不被撑宽，互相不盖住，点哪天就是哪天', async ({ page }) => {
-    await loginOwner(page, '/reports')
-    expect(await page.evaluate(() => matchMedia('(pointer: coarse)').matches)).toBe(true)
-    const bars = page.getByTestId('month-columns').getByRole('button')
-    await expect(bars.first()).toBeVisible()
-    const boxes = await bars.evaluateAll(all => all.map(el => el.getBoundingClientRect().toJSON() as DOMRect))
-    for (const [i, box] of boxes.entries()) {
-      if (i) expect(box.left).toBeGreaterThanOrEqual(boxes[i - 1]!.right - 0.5)
-    }
-    await bars.first().tap()
-    await expect(page.getByTestId('month-day')).toContainText(/\d+\/1(?!\d)/)
-  })
 })

@@ -7,7 +7,8 @@ import type { Draft, DraftView } from '~/utils/draftList'
 // compact：放在「问 AI」对话里。上面的话已经说明了是谁说的，卡片只画要确认的东西：
 // 一句摘要和「草稿」签，下面一项一行（项目、做的人、价钱），主按钮写这一步要做的事（「确认开单」），旁边「改」「不要」。
 // solid：确认画成实心。只给一屏就看这一张的地方（草稿详情）；待处理里一屏好几张，都用浅的。对话里的一直是实心。
-const props = defineProps<{ draft: Draft | DraftView, compact?: boolean, solid?: boolean }>()
+// inline：在半栏宽的列表里展开，内容和操作上下排，不做实心按钮。
+const props = defineProps<{ draft: Draft | DraftView, compact?: boolean, solid?: boolean, inline?: boolean }>()
 const emit = defineEmits<{ open: [id: string] }>()
 
 const { drafts, load, staffName } = useDrafts()
@@ -87,10 +88,11 @@ const confirmLabel = computed(() => {
 })
 
 // 待处理里一条占一行：内容在左，操作在右。
-const wide = computed(() => !props.compact && !props.solid)
-const filled = computed(() => props.compact || props.solid)
+const wide = computed(() => !props.compact && !props.solid && !props.inline)
+const reviewed = computed(() => props.compact || props.solid)
+const filled = computed(() => reviewed.value && !props.inline)
 // 列表里的卡片没有代码预览，高风险草稿不在这里一点就提交：先打开详情核对金额和数字，在详情里确认。
-const reviewFirst = computed(() => props.draft.high_risk && !filled.value)
+const reviewFirst = computed(() => props.draft.high_risk && !reviewed.value)
 const confirming = computed(() => decision.isBusy(props.draft.id))
 
 async function confirm() {
@@ -196,14 +198,14 @@ async function saveReject() {
       </p>
     </div>
     <p v-if="stale" class="mt-auto text-meta text-default" data-testid="draft-stale">
-      草稿已更新，<ULink to="/inbox" class="underline">在待处理中查看最新内容</ULink>。
+      草稿已更新，<ULink to="/#inbox" class="underline">在待处理中查看最新内容</ULink>。
     </p>
     <footer v-else-if="isPending" class="flex shrink-0 items-center gap-2 pt-1">
-      <UButton v-if="canConfirm && reviewFirst" color="neutral" variant="ghost" data-testid="draft-review" @click="emit('open', props.draft.id)">核对详情</UButton>
-      <UButton v-else-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" :class="compact ? 'flex-1 justify-center' : ''" :variant="filled ? 'solid' : 'ghost'" @click="confirm">{{ confirmLabel }}</UButton>
+      <UButton v-if="canConfirm && reviewFirst" color="neutral" variant="ghost" :class="inline && 'bg-page'" data-testid="draft-review" @click="emit('open', props.draft.id)">核对详情</UButton>
+      <UButton v-else-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" :variant="filled ? 'solid' : 'ghost'" :class="[compact && 'flex-1 justify-center', inline && 'bg-page']" @click="confirm">{{ confirmLabel }}</UButton>
       <span v-else class="flex-1 text-meta text-muted text-pretty">无权确认此草稿。</span>
-      <UButton v-if="!isGroup" color="neutral" variant="ghost" data-testid="draft-modify" @click="modify">修改</UButton>
-      <UButton color="neutral" variant="ghost" data-testid="draft-reject" @click="beginReject">拒绝</UButton>
+      <UButton v-if="!isGroup" color="neutral" variant="ghost" :class="inline && 'bg-page'" data-testid="draft-modify" @click="modify">修改</UButton>
+      <UButton color="neutral" variant="ghost" :class="inline && 'bg-page'" data-testid="draft-reject" @click="beginReject">拒绝</UButton>
     </footer>
 
     <DraftEditModal v-if="formEditable" ref="editModal" @saved="load()" />

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { components } from '../../app/utils/api'
 import type { ColorDay, DayBlock } from '../../app/utils/colorDay'
-import { floorWall } from '../../app/utils/floorWall'
+import { floorWall, withAbsent } from '../../app/utils/floorWall'
 
 type StaffFloor = components['schemas']['StaffFloor']
 type Turn = StaffFloor['queues'][number]['entries'][number]
@@ -75,4 +75,16 @@ describe('floorWall', () => {
     expect(wall([], entries, '甲', { me: '我' })[0]).toMatchObject({ id: '我', cover: '第 2 位' })
     expect(wall([], entries, '我', { me: '我' })[0]).toMatchObject({ id: '我', cover: '轮到你' })
   })
+
+  it('空着的按牌序排，写第几位', () => {
+    const people = wall([block('乙', 'waiting', '18:00', '19:00', '甲客')], [turn('丙', 'serving'), turn('乙', 'waiting'), turn('甲', 'waiting')], null, { idle: ['丁'] })
+    expect(people.filter(row => row.cover === '空闲').map(row => [row.id, row.line])).toEqual([['乙', '第 1 位，18:00 有约'], ['甲', '第 2 位'], ['丁', '暂无预约']])
+  })
+})
+
+it('还没到岗的队列成员按默认顺序补进牌面，已经在牌上的不重复', () => {
+  const floor = { staff: [], queues: [{ id: 'q', name: '牌', next_staff_id: null, entries: [turn('甲', 'waiting')] }] } as StaffFloor
+  const member = (id: string, order: number) => ({ staff: { id, name: id }, sort_order: order })
+  const queues = [{ id: 'q', members: [member('丙', 3), member('甲', 1), member('乙', 2)] }] as unknown as components['schemas']['Queue'][]
+  expect(withAbsent(floor, queues)!.queues[0]!.entries.map(row => [row.staff_id, row.status])).toEqual([['甲', 'waiting'], ['乙', 'off'], ['丙', 'off']])
 })

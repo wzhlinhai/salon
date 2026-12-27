@@ -4,7 +4,8 @@ import type { components } from '~/utils/api'
 type AttendanceDay = components['schemas']['AttendanceDay']
 
 // docked：侧栏左下角的那一行，菜单从这一行原位往上展开；不带时是手机顶条右边的菜单图标。
-const { docked = false } = defineProps<{ docked?: boolean }>()
+// extra：底栏放不下的入口（员工、经营、设置），排在手机菜单最上面。
+const { docked = false, extra = [] } = defineProps<{ docked?: boolean, extra?: NavItem[] }>()
 
 const api = useApi()
 const { me, can } = useMe()
@@ -55,7 +56,7 @@ const roleLine = computed(() => {
   return staff.position?.name || staff.roles.map(role => role.name).join('、') || (me.value?.is_owner ? '老板' : '')
 })
 
-// 手机顶条只有一个菜单图标，姓名、岗位和门店写在菜单顶上；底栏放不下「规则」，它又偶尔才用，也收在这里。
+// 手机顶条只有一个菜单图标，姓名、岗位和门店写在菜单顶上，底栏放不下的入口跟在下面。
 const menuOpen = ref(false)
 const storeName = useState('store-name', () => '')
 
@@ -64,7 +65,7 @@ const menuItems = computed(() => {
   const who = [me.value?.staff.name, roleLine.value, storeName.value].filter(Boolean).join('，')
   const top = docked
     ? []
-    : [[{ label: who, type: 'label' as const }], [{ label: '规则', icon: AREA_ICONS['规则'], to: RULES_PATH }]]
+    : [[{ label: who, type: 'label' as const }], extra.map(item => ({ label: item.label, icon: item.icon, to: item.to }))]
   if (can('attendance.clock')) {
     main.push({ label: clockIn.value ? `打卡（${clockTime(clockIn.value)} 已打）` : '打卡', icon: 'i-lucide-clock-3', onSelect: punch })
     main.push({ label: '我的考勤', icon: 'i-lucide-calendar-check', onSelect: openAttendance })

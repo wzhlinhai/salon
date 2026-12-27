@@ -1,17 +1,22 @@
 import { expect, test, type Page } from '@playwright/test'
 import { checkoutOrder, createCardType, createCustomer, createItem, createRoleUser, getBusinessDate, openOrder, seedCountCard, seedServiceItem, seedShop, seedValueCard } from './fixtures/seed'
-import { abortOnce, choose, deferred, expectTexts, holdOp, loginAs, loginOwner, loginRole, payWith, pickItem, stubPrint, trackRequests } from './fixtures/ui'
+import { abortOnce, choose, deferred, expectTexts, holdOp, loginAs, loginOwner, loginRole, openRow, payWith, pickItem, stubPrint, trackRequests } from './fixtures/ui'
 import { api, cash, customerAction, hire, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 import { addDays } from '../app/utils/datetime'
 
 type Shop = Awaited<ReturnType<typeof seedShop>>
 
-// 「今天结了」默认收成一行，要看结过的单先点开。
+// 单子多时进行中、已结账都只先列几张，要找的可能在后面：先全部展开。
 async function showSettled(page: Page) {
+  await expect(page.getByTestId('settled-orders')).toHaveAttribute('aria-busy', 'false')
   const toggle = page.getByTestId('settled-toggle')
-  await expect(toggle).not.toHaveText('今日已结订单…')
-  if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
-  await expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  if (await toggle.count() && await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+}
+
+// 选中一张单时右边只有收款；已结账和未关联团购券要回到总览才看得到。
+async function backToOverview(page: Page) {
+  const back = page.getByTestId('cashier-back')
+  if (await back.count()) await back.click()
 }
 
 function seed() {
@@ -124,7 +129,7 @@ test('扫码开单、现金结账并按设置打印小票', async ({ page }) => 
   await expect.poll(() => page.evaluate(() => (window as unknown as { __receiptPrinted?: number }).__receiptPrinted ?? 0)).toBe(1)
   await page.getByTestId('receipt-paper').getByRole('button', { name: '关闭', exact: true }).click()
   await showSettled(page)
-  await expect(page.getByTestId('settled-orders').locator('[data-settled-order]', { hasText: customer.name })).toContainText('¥88.00')
+  await expect(page.getByTestId('settled-orders').locator('[data-settled-order]', { hasText: customer.name })).toContainText('¥88')
   await expect(page.getByTestId('last-receipt')).toBeVisible()
   await page.getByRole('button', { name: '补打小票' }).click()
   await expect(page.getByTestId('receipt-header')).toHaveText(header)
@@ -216,6 +221,7 @@ test('团购验券、核销、立即开单、暂不开单后关联与撤销', as
     await scanEnter(page, code)
     await page.getByRole('button', { name: '核销', exact: true }).click()
     await page.getByRole('button', { name: '暂不开单', exact: true }).click()
+    await backToOverview(page)
     return page.getByTestId('unlinked-coupons').locator('div').filter({ hasText: code }).last()
   }
 
@@ -924,6 +930,7 @@ test('同名同项目的团购券：当场关联和事后补关联都只认手�
   const code = `later-${suffix}`
   const laterID = await redeem(code)
   await panel.getByRole('button', { name: '暂不开单' }).click()
+  await backToOverview(page)
   const row = page.getByTestId('unlinked-coupons').locator('div').filter({ hasText: code }).last()
   await row.getByRole('button', { name: '关联挂单' }).click()
   const dialog = page.getByRole('dialog', { name: '关联团购券到挂单' })
@@ -1321,12 +1328,14 @@ test('发型师能开单加项，看不到结账和团购券，也没有 403 或
   await expect(page.getByText('结账', { exact: true })).toHaveCount(0)
   await expect(page.getByTestId('unlinked-coupons')).toBeHidden()
   await expect(page.getByTestId('coupon-panel')).toHaveCount(0)
+  await backToOverview(page)
   await showSettled(page)
   const paidRow = page.locator(`[data-settled-order="${paid.id}"]`)
   await expect(paidRow).toBeVisible()
-  await paidRow.hover()
+  await openRow(paidRow)
   await expect(paidRow.getByRole('button', { name: /^撤单/ })).toHaveCount(0)
 
+  await page.locator(`[data-order-id="${order.id}"]`).click()
   await page.getByRole('button', { name: '加项目' }).click()
   const dialog = page.getByRole('dialog', { name: '加项目' })
   await dialog.getByRole('button', { name: '加项目' }).click()
@@ -1451,7 +1460,7 @@ test('未识别顾客没有挂账；挂账结账后在顾客详情收还款', as
   // 已还了一部分，原单仍应写结账时挂的 88，不拿未还余额替代，也不当成已收款。
   await page.goto('/orders')
   const row = page.locator(`[data-settled-order="${order.id}"]`)
-  await row.hover()
+  await openRow(row)
   await row.getByRole('button', { name: /^收款记录/ }).click()
   const collections = page.getByRole('dialog', { name: '收款记录' })
   await expect(collections).toContainText('结账金额 ¥88.00，结账时挂账 ¥88.00')
@@ -1531,7 +1540,7 @@ test('今日已结的收款记录：现金登记退款要填原因', async ({ pa
   await showSettled(page)
   const row = page.getByTestId('settled-orders').locator(`[data-settled-order="${order.id}"]`)
 
-  await row.hover()
+  await openRow(row)
   await row.getByRole('button', { name: /^收款记录/ }).click()
   const list = page.getByRole('dialog', { name: '收款记录' }).getByTestId('collections')
   await expectTexts(list, '现金', '¥88.00', '已收')
@@ -1576,7 +1585,7 @@ test('今日已结里撤单；开了授权窗口要先输登录密码', async ({
   const dialog = page.getByRole('dialog', { name: /^确认撤销.*的订单？$/ })
 
   const firstRow = settled.locator(`[data-settled-order="${first}"]`)
-  await firstRow.hover()
+  await openRow(firstRow)
   await firstRow.getByRole('button', { name: /^撤单/ }).click()
   await expect(dialog.getByRole('button', { name: '撤单', exact: true })).toBeDisabled()
   await expect(dialog.getByTestId('void-effects')).toContainText('收款作废现金 ¥88')
@@ -1590,7 +1599,7 @@ test('今日已结里撤单；开了授权窗口要先输登录密码', async ({
   await api(s.token, 'change_setting', { key: 'void_window_minutes', value: 5, effective_from: today })
   try {
     const secondRow = settled.locator(`[data-settled-order="${second}"]`)
-    await secondRow.hover()
+    await openRow(secondRow)
     await secondRow.getByRole('button', { name: /^撤单/ }).click()
     await dialog.getByLabel('撤单原因').fill('录错项目')
     await dialog.getByRole('button', { name: '撤单', exact: true }).click()
@@ -1621,7 +1630,7 @@ test('今日已结里改做的人：业绩改记给新员工，单上留改人�
   const row = page.getByTestId('settled-orders').locator(`[data-settled-order="${order.id}"]`)
   const dialog = page.getByRole('dialog', { name: '更换服务人员' })
 
-  await row.hover()
+  await openRow(row)
   await row.getByRole('button', { name: /^更换服务人员/ }).click()
   const select = dialog.getByRole('combobox', { name: `${s.item.name} 岗位1员工` })
   await expect(select).toContainText(s.staff.name)
@@ -1710,11 +1719,11 @@ test('今日已结和收款记录断网时原地重试，挂账和现金分别�
   await page.goto('/cashier')
   await showSettled(page)
   const settled = page.getByTestId('settled-orders')
-  await expect(settled.getByRole('alert')).toContainText('今日已结订单加载失败')
+  await expect(settled.getByRole('alert')).toContainText('单据加载失败')
   await expect(settled.getByTestId('empty-state')).toHaveCount(0)
   await settled.getByRole('button', { name: '重试' }).click()
   const row = settled.locator(`[data-settled-order="${order.id}"]`)
-  await row.hover()
+  await openRow(row)
 
   const writes: string[] = []
   page.on('request', (request) => {
@@ -1765,7 +1774,7 @@ test('今日已结里一次改多行做的人：两次选择合成一次整批�
   const row = page.getByTestId('settled-orders').locator(`[data-settled-order="${order.id}"]`)
   const dialog = page.getByRole('dialog', { name: '更换服务人员' })
 
-  await row.hover()
+  await openRow(row)
   await row.getByRole('button', { name: /^更换服务人员/ }).click()
   const selects = dialog.getByRole('combobox', { name: `${s.item.name} 岗位1员工` })
   await expect(selects).toHaveCount(2)

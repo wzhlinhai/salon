@@ -32,7 +32,7 @@ describe('contextualStarters', () => {
   it('收银、预约、日结、报表页各自给出对应上下文建议', () => {
     expect(contextualStarters({ page: '收银台' }, '/cashier', allowAll)[0]?.label).toBe('本单最优结账方式')
     expect(contextualStarters({ page: '预约看板' }, '/bookings', allowAll)[0]?.label).toBe('今日预约冲突与空档')
-    expect(contextualStarters(undefined, '/closing', allowAll)[0]?.label).toBe('核对今日异常单据')
+    expect(contextualStarters({ page: '日结' }, '/cashier', allowAll)[0]?.label).toBe('核对今日异常单据')
     expect(contextualStarters(undefined, '/reports/business', allowAll)[0]?.label).toBe('本周与上周营收对比')
   })
 

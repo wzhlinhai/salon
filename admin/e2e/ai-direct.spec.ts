@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { expect, test } from '@playwright/test'
 import { aiPanel, minutesAgo, mockAiAction, mockAiConversation, mockAiMessage, openAiConversation } from './fixtures/aiMock'
-import { addDays, choose, deferred, expectTexts, loginOwner, switchUser } from './fixtures/ui'
+import { deferred, loginOwner, switchUser } from './fixtures/ui'
 import { hire, login } from './helpers'
 
 // AI 直接执行低风险操作（工单 #644，ADR-0014）：对话里一行「已执行」和具体更改，当天可撤回一次；设置里每项一个开关。
@@ -185,16 +185,18 @@ test('回复中断也只按实际回执显示已执行，不凭回复文字判�
   await expect(panel.getByTestId('ai-action-undo')).toHaveCount(1)
 })
 
-test('设置里每项直接执行一个开关，默认 AI 直接执行，可改成仅起草', async ({ page }) => {
-  await loginOwner(page, '/settings/ai')
-  const toggle = page.locator('[data-setting=ai_direct_rest_staff]')
-  await expectTexts(toggle, 'AI 直接执行：让员工休息', 'AI 直接执行')
-  await expect(page.locator('[data-setting^=ai_direct_]')).toHaveCount(9)
-
-  await toggle.getByRole('button', { name: '修改', exact: true }).click()
-  await choose(page, page, '选项', '仅起草待确认')
-  const tomorrow = addDays((await page.getByLabel('生效日期').getAttribute('min'))!, 1)
-  await page.getByLabel('生效日期', { exact: true }).fill(tomorrow)
-  await page.getByRole('button', { name: '保存', exact: true }).click()
-  await expect(toggle).toContainText(`${tomorrow} 起改为 仅起草待确认`)
+test('设置里每项直接执行一个开关，默认打开，关掉就只起草', async ({ page }) => {
+  await loginOwner(page)
+  const writes: unknown[] = []
+  await page.route('**/api/ops/change_setting', async (route) => {
+    writes.push(route.request().postDataJSON())
+    await route.fulfill({ json: route.request().postDataJSON() })
+  })
+  await page.goto('/settings/ai')
+  const group = page.locator('[data-ai-subgroup=direct]')
+  await expect(group.locator('[data-setting^=ai_direct_]')).toHaveCount(9)
+  const toggle = group.getByRole('switch', { name: '让员工休息', exact: true })
+  await expect(toggle).toBeChecked()
+  await toggle.click()
+  await expect.poll(() => writes).toEqual([expect.objectContaining({ key: 'ai_direct_rest_staff', value: 'off' })])
 })

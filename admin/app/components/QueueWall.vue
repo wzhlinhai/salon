@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 预约页下方的轮牌：轮到的人大图，其余按牌序排开。轮到谁只认后端的 next_staff_id。跳过、休息、调顺序去轮牌页。
+// 预约页下方的轮牌：轮到的人大图，其余按牌序排开。轮到谁只认后端的 next_staff_id。跳过、休息、调顺序在「今天」点员工照片。
 import type { components } from '~/utils/api'
 
 const props = defineProps<{ floor: components['schemas']['StaffFloor'] | null, statusOf: ReturnType<typeof useStaffFloor>['statusOf'] }>()
@@ -52,7 +52,7 @@ async function assign() {
       <ViewTabs v-if="queues.length > 1" :model-value="queue!.id" :items="queues.map(item => ({ key: item.id, label: item.name }))" label="轮牌队列" @update:model-value="queueId = $event" />
       <div class="ms-auto flex gap-2">
         <UButton v-if="next && can('queue.operate')" size="sm" color="neutral" variant="ghost" :loading="busy" @click="assign">{{ next.name }}接散客</UButton>
-        <UButton :to="`/rotation?queue=${queue!.id}`" size="sm" color="neutral" variant="ghost">打开轮牌</UButton>
+        <UButton v-if="can('queue.operate')" to="/" size="sm" color="neutral" variant="ghost">调整轮牌</UButton>
       </div>
     </header>
     <ol class="queue mt-5" :class="next && 'has-next'" :style="{ '--n': Math.max(5, Math.min(8, turns.length - 1)) }">

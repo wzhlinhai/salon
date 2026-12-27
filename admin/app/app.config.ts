@@ -37,12 +37,12 @@ const bare = 'text-highlighted bg-transparent ring ring-inset ring-transparent p
 const filledField = { variants: { variant: { outline: filled, ghost: `${bare} focus:bg-field` } } }
 // 下拉按钮在弹窗打开时会被脚本聚焦（:focus 但不一定 :focus-visible）：不用 focus-within 变白，只在真正打开菜单或键盘聚焦时变白描线，避免贴在白纸弹窗上隐形。
 const filledSelect = 'text-highlighted bg-field ring ring-inset ring-transparent hover:not-disabled:bg-fill-hover data-[state=open]:bg-fill-hover disabled:text-dimmed'
-// 下拉展开的单子和菜单同一种面：浅灰底，移上去的那项变白。
+// 下拉点开后框本身变成竖向列表，和「更多」（MoreMenu）同一种面：浅灰底，盖在原来的框上，移上去的那项变白。位置和展开动作在 main.css 的 .choice-list。
 const listSlots = {
-  content: 'rounded-card bg-fill ring-0 shadow-lift',
+  content: 'choice-list rounded-card bg-fill ring-0 shadow-lift data-[state=open]:animate-none data-[state=closed]:animate-none',
   item: 'min-h-8 items-center px-3 py-1 text-sm before:rounded-md data-highlighted:not-data-disabled:before:bg-page data-highlighted:not-data-disabled:before:shadow-picked'
 }
-const filledSelectField = { slots: listSlots, variants: { variant: { outline: filledSelect, ghost: `${bare} focus:bg-transparent data-[state=open]:bg-field` } } }
+const filledSelectField = { variants: { variant: { outline: filledSelect, ghost: `${bare} focus:bg-transparent data-[state=open]:bg-field` } } }
 
 export default defineAppConfig({
   ui: {
@@ -275,10 +275,10 @@ export default defineAppConfig({
       slots: { base: 'resize-none' },
       compoundVariants: [focusRing]
     },
-    select: { variants: { size: pickerSizes, ...filledSelectField.variants }, compoundVariants: [focusRing] },
-    selectMenu: { variants: { size: pickerSizes, ...filledSelectField.variants }, compoundVariants: [focusRing] },
+    select: { slots: listSlots, variants: { size: pickerSizes, ...filledSelectField.variants }, compoundVariants: [focusRing] },
+    selectMenu: { slots: listSlots, variants: { size: pickerSizes, ...filledSelectField.variants }, compoundVariants: [focusRing] },
     inputNumber: { variants: { size: numberSizes, ...filledField.variants }, compoundVariants: [focusRing] },
-    inputMenu: { slots: listSlots, variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
+    inputMenu: { slots: { ...listSlots, content: 'rounded-card bg-fill ring-0 shadow-lift' }, variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
     card: {
       slots: {
         root: 'rounded-card'

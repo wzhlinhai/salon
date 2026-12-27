@@ -1,59 +1,80 @@
-// 报表入口：有其中任一权限就能进，里面按每张报表各自的权限列出（发型师有 performance.view，只看得到员工业绩）。
-export const REPORT_PERMISSIONS = ['report.view', 'performance.view']
-
-export type NavArea = '店面' | '顾客' | '生意' | '规则'
-
 export interface NavItem {
   label: string
   icon: string
   to: string
   permission: string | string[]
-  area: NavArea
+  // 并进这一页的旧页面叫什么：全局搜索里输旧名字也能到，to 写旧网址，并过去以后由 movedTo 转到新位置。
+  also?: { label: string, to: string, permission?: string | string[] }[]
 }
 
-// 四个区域：手机底栏按它分。店面是站着用的，生意是店长每天看的，规则是偶尔改一次的；点区域到它的第一页，规则到目录页。
-export const NAV_AREAS: NavArea[] = ['店面', '顾客', '生意', '规则']
-// 手机底栏每格一个图标；规则不在手机底栏上，用在右上角菜单里。
-export const AREA_ICONS: Record<NavArea, string> = { 店面: 'i-lucide-store', 顾客: 'i-lucide-user', 生意: 'i-lucide-chart-column', 规则: 'i-lucide-sliders-horizontal' }
-export const RULES_PATH = '/rules'
-// 电脑上常驻侧栏的几页，其余收进「更多」。
-export const MAIN_NAV = ['/', '/cashier', '/bookings', '/rotation', '/orders', '/customers', '/reports']
+// 员工页谁能进：管人、管考勤、管工资、看业绩的，进去后每列按各自的权限显示。
+export const STAFF_PERMISSIONS = ['staff.manage', 'attendance.manage', 'payroll.manage', 'performance.view']
+export const CASHIER_PERMISSIONS = ['order.create', 'closing.daily', 'aftersales.manage']
 
-// 导航项。permission 为空表示登录即可见。同一区域的排在一起，顶上那条按这个顺序列。
+// 七个入口，按店长一天的工作分：现在店里怎样、接下来谁来、收钱、这位客人、这位员工、这个月生意、怎么定规矩。
+// permission 为空表示登录即可见。
 export const navItems: NavItem[] = [
-  { label: '今天', icon: 'i-lucide-house', to: '/', permission: '', area: '店面' },
-  { label: '收银', icon: 'i-lucide-receipt', to: '/cashier', permission: 'order.create', area: '店面' },
-  { label: '预约', icon: 'i-lucide-calendar', to: '/bookings', permission: 'booking.manage', area: '店面' },
-  { label: '轮牌', icon: 'i-lucide-list-ordered', to: '/rotation', permission: 'queue.view', area: '店面' },
-  { label: '单据', icon: 'i-lucide-scroll-text', to: '/orders', permission: 'order.create', area: '店面' },
-  { label: '顾客', icon: 'i-lucide-user', to: '/customers', permission: 'customer.view', area: '顾客' },
-  { label: '报表', icon: 'i-lucide-chart-column', to: '/reports', permission: REPORT_PERMISSIONS, area: '生意' },
-  { label: '日结', icon: 'i-lucide-calculator', to: '/closing', permission: 'closing.daily', area: '生意' },
-  { label: '售后', icon: 'i-lucide-undo-2', to: '/aftersales', permission: 'aftersales.manage', area: '生意' },
-  { label: '团购对账', icon: 'i-lucide-file-check', to: '/groupbuy-month', permission: 'report.view', area: '生意' },
-  { label: '考勤', icon: 'i-lucide-clock', to: '/attendance', permission: 'attendance.manage', area: '生意' },
-  { label: '工资表', icon: 'i-lucide-wallet', to: '/payroll', permission: 'payroll.manage', area: '生意' },
-  { label: '项目与价格', icon: 'i-lucide-scissors', to: '/items', permission: 'settings.manage', area: '规则' },
-  { label: '卡类型', icon: 'i-lucide-credit-card', to: '/card-types', permission: 'settings.manage', area: '规则' },
-  { label: '团购商品', icon: 'i-lucide-ticket', to: '/groupbuy-deals', permission: 'settings.manage', area: '规则' },
-  { label: '员工', icon: 'i-lucide-users', to: '/staff', permission: 'staff.manage', area: '规则' },
-  { label: '提成规则', icon: 'i-lucide-percent', to: '/commission', permission: 'settings.manage', area: '规则' },
-  { label: '级别与岗位', icon: 'i-lucide-layers', to: '/options', permission: 'staff.manage', area: '规则' },
-  { label: '角色与权限', icon: 'i-lucide-shield', to: '/roles', permission: 'role.manage', area: '规则' },
-  { label: '门店设置', icon: 'i-lucide-settings', to: '/settings', permission: '', area: '规则' },
-  { label: 'AI 记忆', icon: 'i-lucide-brain', to: '/ai-memory', permission: '', area: '规则' },
-  { label: 'AI 运行记录', icon: 'i-lucide-history', to: '/ai-runs', permission: '', area: '规则' }
+  { label: '今天', icon: 'i-lucide-house', to: '/', permission: '', also: [{ label: '待处理', to: '/inbox' }, { label: '轮牌', to: '/rotation', permission: 'queue.view' }] },
+  { label: '预约', icon: 'i-lucide-calendar', to: '/bookings', permission: 'booking.manage' },
+  {
+    label: '收银',
+    icon: 'i-lucide-receipt',
+    to: '/cashier',
+    permission: CASHIER_PERMISSIONS,
+    also: [
+      { label: '日结', to: '/closing', permission: 'closing.daily' },
+      { label: '单据', to: '/orders', permission: 'order.create' },
+      { label: '售后', to: '/aftersales', permission: 'aftersales.manage' }
+    ]
+  },
+  { label: '顾客', icon: 'i-lucide-user', to: '/customers', permission: 'customer.view' },
+  {
+    label: '员工',
+    icon: 'i-lucide-users',
+    to: '/staff',
+    permission: STAFF_PERMISSIONS,
+    also: [{ label: '考勤', to: '/attendance', permission: 'attendance.manage' }, { label: '工资表', to: '/payroll', permission: 'payroll.manage' }]
+  },
+  {
+    label: '经营',
+    icon: 'i-lucide-chart-column',
+    to: '/reports',
+    permission: 'report.view',
+    also: [
+      { label: '营业报表', to: '/reports/business' },
+      { label: '项目报表', to: '/reports/items' },
+      { label: '卡与储值', to: '/reports/card-balances' },
+      { label: '团购对账', to: '/groupbuy-month' }
+    ]
+  },
+  {
+    label: '设置',
+    icon: 'i-lucide-settings',
+    to: '/settings',
+    permission: '',
+    also: [
+      { label: '项目与价格', to: '/settings/items', permission: 'settings.manage' },
+      { label: '卡与储值', to: '/settings/card-types', permission: 'settings.manage' },
+      { label: '团购', to: '/settings/groupbuy-deals', permission: 'settings.manage' },
+      { label: '业绩与提成', to: '/settings/commission', permission: 'settings.manage' },
+      { label: '岗位与级别', to: '/settings/options', permission: 'staff.manage' },
+      { label: '班次', to: '/settings/shifts', permission: 'attendance.manage' },
+      { label: '角色与权限', to: '/settings/roles', permission: 'role.manage' },
+      { label: 'AI 记忆', to: '/settings/ai-memory' }
+    ]
+  }
 ]
+
+// 手机底栏放得下的入口数，正中间是问 AI；其余的进右上角菜单。
+export const PHONE_TABS = 4
 
 export function onNavItem(to: string, path: string) {
   return to === '/' ? path === '/' : path === to || path.startsWith(`${to}/`)
 }
 
-// 这一页归哪个区域；待处理、无权限这类不属于任何区域的是 null。
-export function navAreaOf(path: string): NavArea | null {
-  if (path === RULES_PATH) return '规则'
-  return navItems.find(item => onNavItem(item.to, path))?.area ?? null
+// 只看得到自己业绩的人（发型师）：员工这一项就是自己那一页。
+export function navFor(can: (permission: string | string[]) => boolean, onlySelf: boolean): NavItem[] {
+  return navItems
+    .filter(item => !item.permission || can(item.permission))
+    .map(item => item.to === '/staff' && onlySelf ? { ...item, label: '我的业绩', icon: 'i-lucide-chart-column', also: undefined } : item)
 }
-
-// 待处理（待确认的草稿和 AI 提醒）在侧栏、手机底栏和搜索里用同一个图标。
-export const INBOX_ICON = 'i-lucide-inbox'

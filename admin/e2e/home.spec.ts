@@ -56,7 +56,7 @@ test('店长首页：今天实收去营业报表，稍后到店去预约', async
   await expect(next.getByRole('link', { name: '打开预约' })).toHaveAttribute('href', '/bookings')
   await expect(page.getByText(/已结 [\d.]+ 位/)).toBeVisible()
   await page.getByTestId('home-today').click()
-  await expect(page).toHaveURL(/\/reports\/business(\?|$)/)
+  await expect(page).toHaveURL(/\/reports(\?|$)/)
 })
 
 test('没约直接到店的挂单：选了老顾客写名字，没选的写散客', async ({ page }) => {
@@ -199,7 +199,7 @@ test('发型师首页自己排第一并写出排第几，轮到的人写轮到',
   const tiles = page.getByTestId('home-floor').locator('[data-staff]')
   await expect(tiles.first()).toHaveAttribute('data-staff', me.id)
   await expect(tiles.first()).toContainText('第 2 位')
-  const all = page.getByRole('button', { name: /^展开全部/ })
+  const all = page.getByRole('button', { name: /^展开全部 \d+ 位$/ })
   if (await all.count()) await all.click()
   await expect(page.getByTestId('home-floor').locator(`[data-staff="${first.id}"]`)).toContainText('轮到')
 })

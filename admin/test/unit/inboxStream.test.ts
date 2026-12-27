@@ -65,20 +65,17 @@ describe('reminderSubjectLink & reminderAiPrompt', () => {
 
   it('覆盖全部业务主题深链并遵守权限', () => {
     const cases: Array<[string, string]> = [
-      ['aftersale', '/aftersales'],
-      ['payroll_month', '/payroll'],
+      ['aftersale', '/cashier#aftersales'],
+      ['payroll_month', '/staff'],
       ['appointment', '/bookings'],
       ['order', '/cashier'],
-      ['closing_day', '/closing'],
-      ['ai_alert', '/ai-runs'],
-      ['coupon_redemption', '/cashier'],
-      ['trend_brief', '/reports/trends']
+      ['closing_day', '/cashier?view=close'],
+      ['coupon_redemption', '/cashier']
     ]
     for (const [kind, expectedPath] of cases) {
       expect(reminderSubjectLink(makeReminder({ subject_kind: kind }), allowAll)?.to).toBe(expectedPath)
     }
     expect(reminderSubjectLink(makeReminder({ subject_kind: 'aftersale' }), denyAll)).toBeNull()
-    expect(reminderSubjectLink(makeReminder({ subject_kind: 'ai_alert' }), denyAll)?.to).toBe('/ai-runs')
   })
 
   it('汇总条目继承内部原通知的深链', () => {
@@ -86,7 +83,7 @@ describe('reminderSubjectLink & reminderAiPrompt', () => {
       subject_kind: 'digest',
       notifications: [{ id: 'n1', subject_kind: 'aftersale', body: '有售后单待处理', sent_at: '2026-12-14T06:00:00Z', read_at: null }]
     })
-    expect(reminderSubjectLink(digest, allowAll)?.to).toBe('/aftersales')
+    expect(reminderSubjectLink(digest, allowAll)?.to).toBe('/cashier#aftersales')
   })
 
   it('问 AI 预填带最新正文', () => {
