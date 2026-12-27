@@ -277,6 +277,9 @@ const summary = computed(() => {
   return `${list.length} 项，约 ${hours}，到 ${storeTime(end)}`
 })
 
+// 必填岗位可以先空着开单，结账前要补：开单时就写出来。
+const unstaffed = computed(() => rows.value.some(row => props.items.find(item => item.id === row.item_id)?.positions.some(p => p.required && !row.staff[p.slot])))
+
 // 来自预约时标题下写一句：几点约的谁，开好单这条预约就记为完成。在弹窗里认出来的写在顾客下面那一条，不重复写。
 const appointmentLine = computed(() => {
   const appointment = pendingAppointment.value
@@ -336,6 +339,7 @@ defineExpose({ begin, open })
         </template>
         <template #leading>
           <span class="text-meta text-muted tabular-nums" data-testid="open-order-summary">{{ summary }}</span>
+          <span v-if="unstaffed" class="block text-meta text-muted" data-testid="open-order-unstaffed">必填岗位未选员工，结账前须补上</span>
         </template>
         <UButton :disabled="!picked.length" :loading="saving" @click="save">开单</UButton>
       </ModalActions>

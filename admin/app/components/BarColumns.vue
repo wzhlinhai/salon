@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { chartTicks, tickLabel } from '~/utils/chartScale'
 
-// 一排柱子：灰柱，当前那根墨色，后面两三条细刻度线，数字在右边。移上去或用左右键看某一根，看的是谁由外面写。
+// 一排柱子：淡蓝柱，当前那根墨色，后面两三条细刻度线，数字在右边。移上去或用左右键看某一根，看的是谁由外面写。
 export interface Bar { key: string, label: string, value: number, title: string, current?: boolean, future?: boolean }
 const props = defineProps<{ bars: Bar[], labels?: boolean }>()
 const at = defineModel<string | null>('at', { default: null })
@@ -40,7 +40,7 @@ const spoken = computed(() => (props.bars.find(bar => bar.key === at.value) ?? p
   >
     <span v-for="tick in ticks" :key="tick" class="tick" :style="{ '--at': height(tick) }" aria-hidden="true">{{ tickLabel(tick) }}</span>
     <span v-for="bar in bars" :key="bar.key" class="slot" @pointerenter="at = bar.future ? null : bar.key">
-      <i :class="bar.current ? 'bg-ink' : at === bar.key ? 'bg-ui-field' : 'bg-bar'" :style="{ '--at': height(bar.value) }" :hidden="bar.future" />
+      <i :class="bar.current ? 'bg-ink' : at === bar.key ? 'bg-bar-hover' : 'bg-bar'" :style="{ '--at': height(bar.value) }" :hidden="bar.future" />
       <small v-if="labels" class="text-meta text-dimmed" :class="bar.current && 'text-default'">{{ bar.label }}</small>
     </span>
   </div>
@@ -52,7 +52,6 @@ const spoken = computed(() => (props.bars.find(bar => bar.key === at.value) ?? p
 .slot { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 3px; }
 .slot i { width: 100%; max-width: 64px; flex: none; min-height: 2px; height: calc((100% - var(--foot)) * var(--at)); border-radius: 4px; transition: background-color 0.15s; }
 .slot small { flex: none; height: var(--foot); padding-top: 8px; line-height: 20px; white-space: nowrap; }
-.bg-ui-field { background: var(--ui-border-field); }
 .tick { position: absolute; left: 3px; right: 0; bottom: calc(var(--foot) + (100% - var(--foot)) * var(--at)); height: 0; line-height: 0; text-align: right; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
 .tick::before { content: ""; position: absolute; left: 0; right: 40px; top: 0; border-top: 1px solid var(--color-line); }
 /* 日子多、柱子窄时隔一个写一个。 */

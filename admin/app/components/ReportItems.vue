@@ -13,7 +13,11 @@ const { data, loading, failed, load } = useRangeData<Report>(() => props.range, 
 const TOP = 6
 
 const rows = computed(() => [...(data.value?.rows ?? [])].sort((a, b) => Number(b.paid) - Number(a.paid)))
-const mix = computed(() => moneyByKind(rows.value, kinds.value).map(part => ({ label: MONEY_KIND_LABELS[part.kind], value: part.value, color: `var(--color-${part.kind})` })))
+// 收得最多的一类颜色最深，往后依次变浅。
+const SHADES = ['dye', 'perm', 'care', 'cut', 'goods']
+const mix = computed(() => moneyByKind(rows.value, kinds.value)
+  .toSorted((a, b) => b.value - a.value)
+  .map((part, i) => ({ label: MONEY_KIND_LABELS[part.kind], value: part.value, color: `var(--color-${SHADES[i] ?? 'goods'})` })))
 const ranked = computed(() => rows.value.filter(r => Number(r.paid) > 0).slice(0, TOP).map(r => ({ key: r.item_id, name: r.item_name, value: Number(r.paid), display: yuan(r.paid) })))
 const note = computed(() => {
   const t = data.value?.totals

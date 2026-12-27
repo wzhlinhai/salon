@@ -18,11 +18,12 @@
   /* 主按钮悬停、按下。 */
   --color-ink-soft: #3a3e4a;
 
-  /* 灰底控件：次要按钮、输入框、菜单；悬停深一档。--color-bar 给柱状图。 */
+  /* 灰底控件：次要按钮、输入框、菜单；悬停深一档。柱状图和业绩条用淡蓝 --color-bar，悬停深一档。 */
   --color-fill: #f1f3f7;
   --color-panel: var(--color-fill);
   --color-fill-hover: #e4e8ef;
-  --color-bar: #dde2ea;
+  --color-bar: #c9d7ef;
+  --color-bar-hover: #9fb6de;
   /* 排班和「今天」的色块按状态分：服务中、已约、已结、超时未到、超出预计的那一段。 */
   --color-serving: #c5d5f0;
   --color-booked: #e2eaf8;
@@ -311,16 +312,27 @@ body {
 
 /* 展开、收起一段内容的灰字；只用来切换显示，操作一律用胶囊。 */
 @utility unfold {
-  display: block;
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 6px;
   min-height: 32px;
   font-size: var(--text-sm);
   color: var(--ui-text-muted);
-  &:is(summary) {
-    display: flex;
-    width: fit-content;
-    align-items: center;
-    gap: 4px;
-    cursor: pointer;
+  cursor: pointer;
+  /* 箭头：收着朝下，展开朝上。 */
+  &::after {
+    content: "";
+    flex: none;
+    width: 7px;
+    height: 7px;
+    border: solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  &[aria-expanded="true"]::after,
+  details[open] > &::after {
+    transform: translateY(2px) rotate(225deg);
   }
   &:hover {
     color: var(--ui-text);

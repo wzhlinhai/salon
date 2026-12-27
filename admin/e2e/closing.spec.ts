@@ -62,6 +62,12 @@ test('日结昨天，重新日结后留下两版记录 @closing', async ({ page 
   // 两边都是 0 的方式差额写淡色「—」，不写「对上了」。
   await expect(form.locator(`tr[data-method="${zeroLine!.method}"] td`).nth(3)).toHaveText('—')
   await expect(page.getByTestId('close-brief')).toContainText(`长款 ${yuan(5)}`)
+  // 两项对不上时只写几项和合计，每项差多少看表里。
+  const other = preview.on_site.find(l => l.method !== 'cash')!
+  await form.getByLabel(`${other.label}实点金额`, { exact: true }).fill(plus(other.amount, 2))
+  await expect(page.getByTestId('close-brief')).toContainText(`2 项不一致，合计长款 ${yuan(7)}`)
+  await form.getByLabel(`${other.label}实点金额`, { exact: true }).fill(other.amount)
+  await expect(page.getByTestId('close-brief')).toContainText(`长款 ${yuan(5)}`)
   await page.getByPlaceholder('差异原因，例如：找零短少 5 元').fill('多收了一张五元')
   await confirmClose(page)
   await expect(page.getByText(/^已日结（.+，第 \d+ 版），1 项不一致$/)).toBeVisible()

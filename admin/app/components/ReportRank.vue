@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 排名（DESIGN.md 报表页）：名字、一根按比例的浅灰条、右边的数。people 时名字前面放员工头像。
+// 排名（DESIGN.md 报表页）：名字、一根按比例的淡蓝条、右边的数。people 时名字前面放员工头像。
 // 三列全表共用：右边那列按最长的数定宽，数不折行，细条的起点和终点每行对齐。
 const props = defineProps<{ rows: { key: string, name: string, value: number, display: string }[], people?: boolean }>()
 

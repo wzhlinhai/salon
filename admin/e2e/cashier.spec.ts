@@ -351,6 +351,13 @@ test('进行中列表写谁做到几点，没有看轮牌权限时只写名字',
   const until = new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', hour12: false }).format(new Date(endsAt))
   await expect(row.getByTestId('open-order-serving')).toHaveText(`${s.staff.name} 预计 ${until} 完成`)
 
+  // 过了点还没做完：超时写在最前，窄屏截断也看得到。
+  const overtime = { ...floor, staff: floor.staff.map(entry => ({ ...entry, open_orders: entry.open_orders.map(o => ({ ...o, ends_at: new Date(Date.now() - 12.5 * 60_000).toISOString() })) })) }
+  await page.route('**/api/ops/get_staff_floor', route => route.fulfill({ json: overtime }))
+  await page.reload()
+  await expect(row.getByTestId('open-order-serving')).toHaveText(new RegExp(`^超时 1[23] 分钟，${s.staff.name}$`))
+  await page.unroute('**/api/ops/get_staff_floor')
+
   const cashier = await createRoleUser(s.token, `不看轮牌${s.suffix}`, 'floorless', s.suffix, [
     { permission: 'order.create' }, { permission: 'payment.collect' }, { permission: 'customer.view', scope: 'store' }
   ])
@@ -637,6 +644,37 @@ test('只有一张储值卡时默认按卡计价、卡余额收款；改回不�
   expect(checkoutCalls).toBe(1)
 })
 
+test('储值卡没读到时先不能结账、也不给办卡；重试后按卡计价，确认不使用卡才按原价收', async ({ page }) => {
+  const s = await seed()
+  const { cardType } = await seedValueCard(s.token, { name: `没读到${s.suffix}`, customerId: s.customer.id, staffId: s.staff.id })
+  const order = await openSeedOrder(s)
+  const failCards = () => page.route('**/api/ops/list_customer_cards', route => route.fulfill({ status: 500, contentType: 'application/problem+json', body: JSON.stringify({ status: 500, detail: 'internal error' }) }))
+  await failCards()
+  await loginCashier(page, order.id)
+  const failed = page.getByTestId('cards-error')
+  await expect(failed).toContainText('储值卡加载失败')
+  await expect(failed.getByTestId('cards-skip')).toBeEnabled()
+  await expect(page.getByTestId('checkout')).toHaveCount(0)
+  await expect(page.getByTestId('cashier-sell-card')).toHaveCount(0)
+  await expect(page.getByLabel('计价卡')).toHaveCount(0)
+
+  await page.unroute('**/api/ops/list_customer_cards')
+  await failed.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(page.getByLabel('计价卡')).toContainText(cardType.name)
+  await expect(page.getByTestId('sale-payments').getByRole('radio', { name: '卡余额', exact: true })).toHaveAttribute('aria-checked', 'true')
+  await expect(failed).toHaveCount(0)
+  await expect(page.getByTestId('selected-order')).not.toContainText('加载失败')
+
+  // 一直读不到也收得了钱，但要前台自己点一下。
+  await failCards()
+  await page.goto(`/cashier?order=${order.id}`)
+  await failed.getByTestId('cards-skip').click()
+  await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
+  await expect(page.getByTestId('cashier-sell-card')).toHaveCount(0)
+  await payWith(page)
+  await expect(page.getByTestId('receipt')).toBeVisible()
+})
+
 test('几张储值卡时不替人选卡，提示选一张，收款方式也等前台点', async ({ page }) => {
   const s = await seed()
   await seedValueCard(s.token, { name: `储值${s.suffix}`, customerId: s.customer.id, staffId: s.staff.id })
@@ -759,6 +797,42 @@ test('有打折计价卡时次卡抵满整单：没有卡余额付款，按原�
   expect(res.status()).toBe(200)
   const body = res.request().postDataJSON() as { orders: { payments: { method: string, amount: string }[] }[] }
   expect(body.orders[0]!.payments).toEqual([expect.objectContaining({ method: 'count', amount: '88.00' })])
+})
+
+test('结账没成时原因写在结账按钮上面，换收款方式就收走；Alt 加数字选收款方式', async ({ page }) => {
+  const s = await seed()
+  const order = await openSeedOrder(s)
+  await loginCashier(page, order.id)
+  const pay = page.getByTestId('order-pay')
+  await expect(page.getByTestId('cash-expected')).toHaveText('88.00')
+  const methods = pay.getByRole('radio')
+  await page.keyboard.press('Alt+Digit3')
+  await expect(methods.nth(2)).toHaveAttribute('aria-checked', 'true')
+  await page.keyboard.press('Alt+Digit1')
+  await expect(methods.nth(0)).toHaveAttribute('aria-checked', 'true')
+
+  await page.route('**/api/ops/checkout_orders', route => route.fulfill({ status: 409, contentType: 'application/problem+json', body: JSON.stringify({ status: 409, detail: '这张单刚被改过' }) }))
+  await pay.getByTestId('checkout').click()
+  const failed = pay.getByTestId('checkout-error')
+  await expect(failed).toHaveText('结账失败，这张单刚被改过')
+  await expect(page.getByText('这张单刚被改过')).toHaveCount(1)
+  await page.keyboard.press('Alt+Digit3')
+  await expect(failed).toHaveCount(0)
+})
+
+test('必填岗位没选员工：能开单，结账按钮不能点并写明原因，选上就能结', async ({ page }) => {
+  const s = await seed()
+  const order = await openOrder(s.token, { customerId: s.customer.id, items: [{ item_id: s.item.id, staff: [] }] })
+  await loginCashier(page, order.id)
+  const pay = page.getByTestId('order-pay')
+  await pay.getByRole('radio', { name: '现金', exact: true }).click()
+  await expect(pay.getByTestId('checkout-unstaffed')).toHaveText(`${s.item.name}未选员工，暂不能结账`)
+  await expect(pay.getByTestId('checkout')).toBeDisabled()
+  await page.getByTestId('selected-order').getByRole('combobox', { name: `${s.item.name} 岗位1员工` }).click()
+  await staffOption(page, s.staff.name).click()
+  await expect(pay.getByTestId('checkout-unstaffed')).toHaveCount(0)
+  await pay.getByRole('radio', { name: '现金', exact: true }).click()
+  await expect(pay.getByTestId('checkout')).toBeEnabled()
 })
 
 test('结账进行中不能重复结账或切换挂单', async ({ page }) => {

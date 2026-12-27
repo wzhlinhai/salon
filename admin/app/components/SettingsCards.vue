@@ -281,7 +281,7 @@ async function saveRule() {
         </div>
       </ListView>
     </div>
-    <div class="max-w-180 space-y-11">
+    <div class="space-y-11">
       <SettingBlock section="card-types" block="use" title="用卡与积分" />
       <SettingBlock section="card-types" block="refund" title="退卡" />
     </div>

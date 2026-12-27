@@ -120,7 +120,7 @@ test('前台首页：稍后到店按时间排、超时未到写明，正在做�
     ]
   } }))
   await page.route('**/api/ops/list_customer_overview', route => route.fulfill({ json: {
-    items: [{ customer: { id: 'c-late' }, visit_count: 2, stored_balance: '0.00' }], total: 1
+    items: [{ customer: { id: 'c-late', active_safety_labels: [{ id: 'l', kind: 'allergy', note: '染膏过敏' }] }, visit_count: 2, stored_balance: '0.00' }], total: 1
   } }))
   await page.route('**/api/ops/list_service_history', async (route) => {
     const { customer_id: id } = route.request().postDataJSON() as { customer_id: string }
@@ -145,7 +145,7 @@ test('前台首页：稍后到店按时间排、超时未到写明，正在做�
   await expect(rows).toHaveCount(4)
   await expect(rows.nth(0)).toContainText('林小姐')
   await expect(rows.nth(3)).toContainText('张女士')
-  await expectTexts(rows.filter({ hasText: '林小姐' }), '14:30', '已结 2 单', '阿杰', '超时 30 分钟未到店')
+  await expectTexts(rows.filter({ hasText: '林小姐' }), '14:30', '已结 2 单', '阿杰', '过敏：染膏过敏，超时 30 分钟未到店')
   await expectTexts(rows.filter({ hasText: '午休' }), '占位', '小美')
   await expect(rows.filter({ hasText: '新客' })).toContainText('待确认')
 

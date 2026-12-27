@@ -9,6 +9,8 @@ export interface BoardBlock {
   end: number
   title: string
   line: string
+  // 过敏：写在姓名前面，做完的、取消的不写。
+  allergy?: boolean
   tone: BoardTone
   // 给读屏和悬停：几点到几点、什么状态。
   hint: string

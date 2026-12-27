@@ -44,7 +44,7 @@ const sample = computed<Receipt>(() => ({
 <template>
   <div>
     <SettingsHead title="收银与售后" />
-    <div class="max-w-180 space-y-11">
+    <div class="space-y-11">
       <SettingBlock section="cashier" block="channels" title="收款方式" />
       <SettingBlock section="cashier" block="void" title="撤单" />
       <SettingBlock section="cashier" block="aftersale" title="售后" />

@@ -3,7 +3,7 @@ import type { components } from '~/utils/api'
 import type { Bar } from '~/components/BarColumns.vue'
 import type { ReportRange } from '~/utils/report'
 
-// 营业：这段时间实收多少（整页唯一的大数字）、和上一段比怎样、每天一根柱；右边是钱怎么收进来的。
+// 营业：这段时间实收多少（整页唯一的大数字）、和上一段差多少、每天一根柱，占三分之二宽；右边是钱怎么收进来的。
 // 主图可以换成近 12 个月，下面的明细表跟着换；其余各区仍按页面的时间范围。
 type Report = components['schemas']['BusinessReport']
 type Row = components['schemas']['BusinessReportRow']
@@ -47,12 +47,14 @@ const spanName = computed(() => months.value ? '近 12 个月' : presetOf(props.
 const periodName = (period: string) => months.value ? monthLabel(period) : `${dayLabel(period)} ${weekdayOf(period)}`
 const title = computed(() => `${hovered.value ? periodName(hovered.value.period) : spanName.value}实收`)
 
-const note = computed(() => {
-  if (hovered.value) return `${formatGuest(hovered.value.guest_total)} 位顾客，结账 ${hovered.value.checkout_count} 单`
-  if (months.value || !totals.value) return ''
-  const pct = percentChange(totals.value.service_revenue, before.value?.totals.service_revenue)
-  if (pct === null) return ''
-  return pct ? `${against.value.label}${pct > 0 ? '增加' : '减少'} ${Math.abs(pct)}%` : `与${against.value.label.replace(/^比/, '')}持平`
+// 和上一段差多少钱、差百分之几：上一段没读到就不比，上一段是 0 只写金额。
+const gap = computed(() => {
+  if (months.value || !totals.value || !before.value) return null
+  const now = totals.value.service_revenue
+  const past = before.value.totals.service_revenue
+  const diff = (cents(now) - cents(past)) / 100
+  const pct = percentChange(now, past)
+  return { amount: diff ? `${diff > 0 ? '多' : '少'} ${yuan(Math.abs(diff))}` : '持平', pct: diff && pct ? `${Math.abs(pct)}%` : '' }
 })
 
 const bars = computed<Bar[]>(() => {
@@ -127,7 +129,7 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
     <LoadError v-if="(months ? yearFailed : failed) && !shown" title="营业数据加载失败" :hint="months ? yearFailed : failed" @retry="months ? loadYear() : load()" />
     <ListSkeleton v-else-if="!shown || !totals" :rows="6" />
     <template v-else>
-      <div class="home-two items-start">
+      <div class="home-two items-start min-[60rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]!">
         <HomeWidget :title="title">
           <template #aside>
             <span class="flex gap-4">
@@ -135,8 +137,11 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
             </span>
           </template>
           <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-figure="service_revenue">{{ yuanFixed((hovered ?? totals).service_revenue) }}</p>
-          <p class="min-h-6 text-base text-dimmed tabular-nums">{{ note }}</p>
-          <BarColumns v-if="bars.length > 1" v-model:at="at" :bars="bars" labels class="mt-6 h-65" />
+          <p class="min-h-6 text-base text-muted tabular-nums" data-testid="revenue-gap">
+            <template v-if="hovered">{{ formatGuest(hovered.guest_total) }} 位顾客，结账 {{ hovered.checkout_count }} 单</template>
+            <template v-else-if="gap">{{ against.label }}<b class="ms-1.5 font-semibold text-default">{{ gap.amount }}</b><template v-if="gap.pct">，{{ gap.pct }}</template></template>
+          </p>
+          <BarColumns v-if="bars.length > 1" v-model:at="at" :bars="bars" labels class="mt-6 h-90" />
           <dl class="mt-6 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
             <div v-for="fact in facts" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }}</dd></div>
           </dl>

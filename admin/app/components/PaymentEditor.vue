@@ -63,6 +63,19 @@ function pickSingle(method: string) {
   if (!touched.value) payments.value = defaults(props.expected)
 }
 
+// 收银台快捷键：Alt 加数字选第几种收款方式；有弹窗、菜单开着或正在提交时不动。
+function onKeydown(event: KeyboardEvent) {
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.isComposing) return
+  const method = /^Digit[1-9]$/.test(event.code) ? methods.value[Number(event.code.slice(5)) - 1] : undefined
+  if (!method || !collapsed.value || props.submitting || cents(props.expected) <= 0) return
+  if (document.querySelector('[role="dialog"][data-state="open"], [role="alertdialog"], [role="listbox"]')) return
+  event.preventDefault()
+  pickSingle(method.value)
+}
+
+onMounted(() => props.counter && window.addEventListener('keydown', onKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onKeydown))
+
 function split() {
   splitting.value = true
   if (single.value) return add()

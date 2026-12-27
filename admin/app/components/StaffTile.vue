@@ -16,6 +16,7 @@ const flip = ref(false)
 
 const { load } = useCustomerGlance()
 const glance = ref<CustomerGlance | null>(null)
+const { can } = useMe()
 const guard = useRequestGuard()
 
 function away(event: Event) {
@@ -37,15 +38,20 @@ async function toggle() {
   open.value = true
 }
 
-// 展开时才去取配方和卡余额；人换了就重取。
+// 展开时才去取配方和卡余额；人换了就重取。没读到的写明，不能看着像没有过敏、没有余额。
+const glanceFailed = ref(false)
+const unread = computed(() => glanceFailed.value ? '过敏、卡余额等顾客资料' : glance.value?.missing.join('、') ?? '')
 watch([open, () => props.person.current?.customerId], async ([shown, id]) => {
   const current = guard.next()
+  glanceFailed.value = false
   if (!shown || !id) {
     glance.value = null
     return
   }
   const data = await load(id).catch(() => null)
-  if (current()) glance.value = data
+  if (!current()) return
+  glance.value = data
+  glanceFailed.value = !data && can('customer.view')
 })
 
 function pick(block: DayBlock) {
@@ -109,6 +115,7 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
           <SafetyNote :labels="glance?.customer.active_safety_labels" class="mt-2" />
           <p v-if="glance?.balance" class="mt-2">卡余额<br>{{ yuan(money(glance.balance)) }}</p>
           <p v-if="glance?.counts" class="mt-2">次卡剩 {{ glance.counts }} 次</p>
+          <p v-if="unread" class="mt-2 text-error">{{ unread }}加载失败</p>
         </template>
         <template v-else>
           <p class="text-base leading-snug font-semibold text-default">{{ person.cover }}</p>

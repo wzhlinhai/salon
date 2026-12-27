@@ -49,13 +49,13 @@ export function staffStatus(floor: StaffFloor | null | undefined, staffID: strin
 }
 
 // 正在做的单写成一句「阿杰 预计 15:50 完成」：首页时间线、收银进行中列表共用（设计审查视觉统一：同一种状态全站一个说法）。
-// 给了 now（页面每分钟走一次钟）再写还要多久、超出几分钟；不走钟的页面不写，免得放着不动的数字过时。
+// 给了 now（页面每分钟走一次钟）再写还要多久；过了点改写「超时 12 分钟，阿杰」，超时在最前，行窄截断时也看得到。不走钟的页面不写，免得放着不动的数字过时。
 export function servingText(who: string, endsAt: string, now?: number): string {
   const head = `${who ? `${who} ` : ''}预计 ${storeTime(endsAt)} 完成`
   if (now === undefined) return head
   const left = -Math.floor((now - Date.parse(endsAt)) / 60_000)
   if (left > 0) return `${head}，剩余 ${left} 分钟`
-  return left < 0 ? `${head}，超时 ${-left} 分钟` : head
+  return left < 0 ? [`超时 ${-left} 分钟`, who].filter(Boolean).join('，') : head
 }
 
 // 这张单上谁在做、各做到几点（取在岗状态里的挂单）：一人做几段取最晚的。

@@ -138,7 +138,7 @@ function signedYuan(n: number) {
   return `${n > 0 ? '+' : '−'}${yuan(Math.abs(n))}`
 }
 
-// 大数字下面一句话：几单；对不上的那项说清应有多少、点出来多少、差多少；对上的合成一句。
+// 大数字下面一句话：几单；只有一项对不上时说清应有多少、点出来多少、差多少，几项对不上只写几项和合计差多少（每项差多少在差额那一列）；对上的合成一句。
 const brief = computed(() => {
   const f = figures.value
   if (!f) return []
@@ -152,11 +152,16 @@ const brief = computed(() => {
     const off = onSite.value.filter(l => (difference(l) ?? 0) !== 0)
     const matched = onSite.value.filter(l => difference(l) === 0 && !zeroText(l.amount))
     const blank = onSite.value.filter(l => difference(l) === null)
-    off.forEach((l, i) => {
-      const d = difference(l)!
-      say(`${i ? '；' : ''}${label(l)}应有 ${yuan(l.amount)}，${l.method === 'cash' ? '实点' : '实际到账'} ${yuan(filled(l.method)!)}，`)
-      bold(`${d > 0 ? '长款' : '短款'} ${yuan(Math.abs(d))}`, 'down')
-    })
+    const gap = (d: number) => `${d > 0 ? '长款' : '短款'} ${yuan(Math.abs(d))}`
+    if (off.length === 1) {
+      const l = off[0]!
+      say(`${label(l)}应有 ${yuan(l.amount)}，${l.method === 'cash' ? '实点' : '实际到账'} ${yuan(filled(l.method)!)}，`)
+      bold(gap(difference(l)!), 'down')
+    } else if (off.length) {
+      const sum = off.reduce((total, l) => total + Math.round(difference(l)! * 100), 0) / 100
+      say(`${off.length} 项不一致，合计`)
+      bold(sum ? gap(sum) : '持平', 'down')
+    }
     if (matched.length) say(`${off.length ? '；' : ''}${matched.map(label).join('和')}与系统一致`)
     if (blank.length) say(`${off.length || matched.length ? '；' : ''}${blank.map(label).join('、')}未填写`)
     if (off.length || matched.length || blank.length) say('。')

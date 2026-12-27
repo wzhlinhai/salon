@@ -2,14 +2,15 @@
 import type { components } from '~/utils/api'
 import type { Draft } from '~/utils/draftList'
 import { digestLabel } from '~/composables/useMyReminders'
-import { reminderLatest, reminderUnread, type InboxEntry } from '~/utils/inbox'
+import { reminderLatest, reminderSubjectLink, reminderUnread, type InboxEntry, type SubjectLink } from '~/utils/inbox'
 
 // 今天页的「待处理」（工单 #424）：要你确认的草稿在前，再是没看过的提醒，最后是我起草、等店长确认的；紧急和高风险的提到最前，点一个红点。
-// 一条一行，先列 5 条；点开在原位看全、处理。非高风险草稿、未读提醒在行上就能办。已读和已处理收在最下面。
+// 一条一行，先列 5 条；点开在原位看全、处理。非高风险草稿、未读提醒在行上就能办；紧急的给去办这件事的入口，高风险的先核对详情。已读和已处理收在最下面。
 type Detail = components['schemas']['Detail']
 const SHORT = 5
 
 const api = useApi()
+const { can } = useMe()
 const { pending, staffName } = useDrafts()
 const { groups, loaded, loadError, load } = useInbox()
 const { marking, markRead } = useMyReminders()
@@ -24,6 +25,9 @@ interface Row {
   meta: string
   confirmDraft?: Draft
   readReminderId?: string
+  link?: SubjectLink
+  // 先点开看清楚再办的，按钮上写什么。
+  review?: string
 }
 
 function draftRow(entry: InboxEntry & { kind: 'draft' }, meta: string): Row {
@@ -35,7 +39,8 @@ function draftRow(entry: InboxEntry & { kind: 'draft' }, meta: string): Row {
     tag: draft.high_risk ? '高风险' : undefined,
     urgent: draft.high_risk && draft.can_confirm,
     meta,
-    confirmDraft: draft.can_confirm && !draft.high_risk ? draft : undefined
+    confirmDraft: draft.can_confirm && !draft.high_risk ? draft : undefined,
+    review: draft.can_confirm && draft.high_risk ? '核对详情' : undefined
   }
 }
 
@@ -44,6 +49,7 @@ function reminderRow(entry: InboxEntry & { kind: 'reminder' }): Row {
   const mine = drafts.filter(draft => draft.can_confirm)
   const now = item.tier === 'now' && item.subject_kind !== 'digest'
   const risky = mine.some(draft => draft.high_risk)
+  const link = now && !mine.length ? reminderSubjectLink(item, can) ?? undefined : undefined
   return {
     id: item.id,
     entry,
@@ -53,7 +59,9 @@ function reminderRow(entry: InboxEntry & { kind: 'reminder' }): Row {
     urgent: now || risky,
     meta: `门店 AI，${formatStamp(reminderLatest(item))}`,
     confirmDraft: mine.length === 1 && !risky ? mine[0] : undefined,
-    readReminderId: !mine.length && !item.request && reminderUnread(item) ? item.id : undefined
+    link,
+    review: risky || mine.length > 1 ? '核对详情' : now && !mine.length && !link ? '查看' : undefined,
+    readReminderId: !now && !mine.length && !item.request && reminderUnread(item) ? item.id : undefined
   }
 }
 
@@ -137,10 +145,12 @@ watch(() => pending.value.map(draft => draft.id), (now, before) => {
           <button type="button" class="relative min-w-0 flex-1 py-3 text-start" aria-expanded="false" @click="toggle(row)">
             <i v-if="row.urgent" class="absolute top-5 -left-2.5 size-1.5 rounded-full bg-error" aria-hidden="true" />
             <strong class="line-clamp-2 text-base font-medium text-pretty">{{ row.text }}</strong>
-            <span class="mt-0.5 block text-meta text-dimmed tabular-nums">{{ [row.tag, row.meta].filter(Boolean).join('，') }}</span>
+            <span class="mt-0.5 block text-meta text-muted tabular-nums">{{ [row.tag, row.meta].filter(Boolean).join('，') }}</span>
           </button>
           <UButton v-if="row.confirmDraft" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-confirm" :loading="confirming[row.confirmDraft.id]" @click="confirm(row.confirmDraft, { quietReload: true })">确认</UButton>
-          <UButton v-else-if="row.readReminderId" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-read" :loading="marking[row.readReminderId]" @click="markRead(row.readReminderId)">已读</UButton>
+          <UButton v-else-if="row.readReminderId" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-read" :loading="marking[row.readReminderId]" @click="markRead(row.readReminderId)">标为已读</UButton>
+          <UButton v-else-if="row.link" :to="row.link.to" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-go">{{ row.link.label }}</UButton>
+          <UButton v-else-if="row.review" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-review" @click="toggle(row)">{{ row.review }}</UButton>
         </div>
       </li>
     </ul>
