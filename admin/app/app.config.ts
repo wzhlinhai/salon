@@ -112,11 +112,11 @@ export default defineAppConfig({
         close: 'top-5 end-5 size-7 min-h-0 p-0 justify-center rounded-full text-muted hover:bg-elevated hover:text-default focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-primary'
       },
       variants: {
-        // 进场 220ms 减速落定，出场 150ms 加速离开（main.css 的 --ease-enter、--ease-exit）。
+        // 进场 220ms 减速落定，出场 150ms，一按就动（main.css 的 --ease-enter、--ease-exit）。
         transition: {
           true: {
-            overlay: 'data-[state=open]:animate-[fade-in_220ms_var(--ease-enter)] data-[state=closed]:animate-[fade-out_150ms_var(--ease-exit)] motion-reduce:data-[state=open]:animate-[fade-in_120ms_ease-out] motion-reduce:data-[state=closed]:animate-[fade-out_100ms_ease-in]',
-            content: 'data-[state=open]:animate-[scale-in_220ms_var(--ease-enter)] data-[state=closed]:animate-[scale-out_150ms_var(--ease-exit)] motion-reduce:data-[state=open]:animate-[fade-in_120ms_ease-out] motion-reduce:data-[state=closed]:animate-[fade-out_100ms_ease-in]'
+            overlay: 'data-[state=open]:animate-[fade-in_220ms_var(--ease-enter)] data-[state=closed]:animate-[fade-out_150ms_var(--ease-exit)] motion-reduce:data-[state=open]:animate-[fade-in_120ms_ease-out] motion-reduce:data-[state=closed]:animate-[fade-out_100ms_ease-out]',
+            content: 'data-[state=open]:animate-[scale-in_220ms_var(--ease-enter)] data-[state=closed]:animate-[scale-out_150ms_var(--ease-exit)] motion-reduce:data-[state=open]:animate-[fade-in_120ms_ease-out] motion-reduce:data-[state=closed]:animate-[fade-out_100ms_ease-out]'
           }
         },
         // 后面压一层淡墨，不用 Nuxt UI 默认的乳白雾。
@@ -249,7 +249,7 @@ export default defineAppConfig({
       compoundVariants: [
         ...squares,
         // 按钮全圆；次要按钮（ghost）是灰底胶囊，只有图标的平时没有底。
-        { variant: ['solid', 'ghost'], class: 'rounded-full transition-colors duration-150' },
+        { variant: ['solid', 'ghost'], class: 'rounded-full transition-[color,background-color,scale] duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] motion-safe:not-disabled:not-aria-disabled:active:scale-97' },
         { color: ['primary', 'neutral'], variant: 'ghost', class: 'text-default hover:bg-fill-hover active:bg-fill-hover' },
         { color: ['primary', 'neutral'], variant: 'ghost', square: false, class: 'bg-fill disabled:bg-fill aria-disabled:bg-fill' },
         { color: 'primary', variant: 'solid', class: 'hover:bg-ink-soft active:bg-ink-soft' },

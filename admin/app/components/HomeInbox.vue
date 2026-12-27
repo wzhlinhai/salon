@@ -156,9 +156,9 @@ watch(() => pending.value.map(draft => draft.id), (now, before) => {
     </ul>
 
     <div v-if="loaded" class="mt-1 flex flex-wrap items-center gap-x-5 text-sm text-muted">
-      <button v-if="rows.length > SHORT" type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="all" data-testid="inbox-all" @click="all = !all">{{ all ? '收起' : `展开全部 ${rows.length} 项` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="all && 'rotate-180'" aria-hidden="true" /></button>
-      <button v-if="groups.seen.length" type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="seenOpen" data-testid="inbox-seen-toggle" @click="seenOpen = !seenOpen">已读 {{ groups.seen.length }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="seenOpen && 'rotate-180'" aria-hidden="true" /></button>
-      <button type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="doneOpen" data-testid="inbox-done-toggle" @click="toggleDone">已处理<UIcon name="i-lucide-chevron-down" class="size-4" :class="doneOpen && 'rotate-180'" aria-hidden="true" /></button>
+      <button v-if="rows.length > SHORT" type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="all" data-testid="inbox-all" @click="all = !all">{{ all ? '收起' : `展开全部 ${rows.length} 项` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+      <button v-if="groups.seen.length" type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="seenOpen" data-testid="inbox-seen-toggle" @click="seenOpen = !seenOpen">已读 {{ groups.seen.length }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="seenOpen && 'rotate-180'" aria-hidden="true" /></button>
+      <button type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="doneOpen" data-testid="inbox-done-toggle" @click="toggleDone">已处理<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="doneOpen && 'rotate-180'" aria-hidden="true" /></button>
     </div>
     <ul v-if="seenOpen && groups.seen.length" class="row-list" data-testid="inbox-seen">
       <template v-for="entry in groups.seen" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id">

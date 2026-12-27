@@ -41,7 +41,7 @@ const rows = computed(() => rounds.value.slice(0, all.value ? undefined : SHORT)
   <div>
     <div class="flex flex-wrap gap-x-5">
       <slot />
-      <button v-if="queues.length" type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="open" data-testid="rotation-log-toggle" @click="open = !open">{{ open ? '收起接客记录' : '接客记录' }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="open && 'rotate-180'" aria-hidden="true" /></button>
+      <button v-if="queues.length" type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="open" data-testid="rotation-log-toggle" @click="open = !open">{{ open ? '收起接客记录' : '接客记录' }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="open && 'rotate-180'" aria-hidden="true" /></button>
     </div>
     <div v-if="open && queues.length" class="max-w-180" data-testid="rotation-log">
       <LoadError v-if="failed && !rotation" title="接客记录加载失败" :hint="failed" @retry="load(queueId)" />
@@ -72,7 +72,7 @@ const rows = computed(() => rounds.value.slice(0, all.value ? undefined : SHORT)
             <span v-if="e.kind === 'skip' || e.kind === 'drag'" class="shrink-0 text-meta text-muted">{{ e.actor.name }}操作</span>
           </li>
         </ol>
-        <button v-if="total > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" @click="all = !all">{{ all ? '收起' : `展开全部 ${total} 条` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+        <button v-if="total > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" @click="all = !all">{{ all ? '收起' : `展开全部 ${total} 条` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
       </template>
     </div>
   </div>

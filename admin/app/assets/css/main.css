@@ -113,7 +113,9 @@
   --radius-bubble: 20px;
 
   --ease-enter: cubic-bezier(0.05, 0.7, 0.1, 1);
-  --ease-exit: cubic-bezier(0.3, 0, 0.8, 0.15);
+  --ease-exit: cubic-bezier(0.23, 1, 0.32, 1);
+  /* 原位展开（日历、员工格、「更多」、下拉）共用的时长，曲线用 --ease-enter。 */
+  --expand-time: 0.2s;
 
   /* 面靠底色和线分开；浮层是一圈细线加一层很淡的影（float），弹窗的影再大一些（sheet）；选中项只有一丝影（picked）。 */
   --shadow-line: 0 0 0 1px var(--edge-line);
@@ -329,6 +331,10 @@ body {
     border: solid currentColor;
     border-width: 0 1.5px 1.5px 0;
     transform: translateY(-2px) rotate(45deg);
+    transition: transform 0.15s var(--default-transition-timing-function);
+    @media (prefers-reduced-motion: reduce) {
+      transition: none;
+    }
   }
   &[aria-expanded="true"]::after,
   details[open] > &::after {
@@ -550,7 +556,7 @@ button[role="switch"]::after {
   }
 }
 
-/* 系统设置了「减少动态效果」时，选择性把缩放/滑入动效换成短透明度过渡，取消按压缩放，保留常规配色与状态过渡。 */
+/* 系统设置了「减少动态效果」时，把缩放、滑入换成短的透明度过渡，配色过渡保留；按钮的按压缩放由 app.config.ts 的 motion-safe 限定。 */
 @media (prefers-reduced-motion: reduce) {
   html,
   body {
@@ -563,9 +569,6 @@ button[role="switch"]::after {
   @keyframes scale-out {
     from { opacity: 1; }
     to { opacity: 0; }
-  }
-  button:active {
-    transform: none;
   }
   /* 加载转圈是「还在读」的唯一提示，不是装饰，照样转（转得慢一点）。 */
   .animate-spin {
@@ -621,8 +624,8 @@ button[role="switch"]::after {
 }
 .choice-list[data-side='bottom'] { margin-top: calc(-12px - var(--choice-height)); }
 .choice-list[data-side='top'] { margin-bottom: calc(-12px - var(--choice-height)); }
-.choice-list[data-state='open'][data-side='bottom'] { animation: choice-down 0.2s ease-out; }
-.choice-list[data-state='open'][data-side='top'] { animation: choice-up 0.2s ease-out; }
+.choice-list[data-state='open'][data-side='bottom'] { animation: choice-down var(--expand-time) var(--ease-enter); }
+.choice-list[data-state='open'][data-side='top'] { animation: choice-up var(--expand-time) var(--ease-enter); }
 @keyframes choice-down { from { clip-path: inset(0 0 calc(100% - 40px) 0 round 12px); } to { clip-path: inset(0 round 12px); } }
 @keyframes choice-up { from { clip-path: inset(calc(100% - 40px) 0 0 0 round 12px); } to { clip-path: inset(0 round 12px); } }
 /* 名单长了在里面滚，不画滚动条，还有内容的那一头淡出；滚不动的列表没有滚动时间线，两头都不淡。 */

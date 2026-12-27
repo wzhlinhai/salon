@@ -73,7 +73,7 @@ const emptyTitle = computed(() => status.value === 'voided' ? '暂无撤单' : p
       <div v-else class="mt-1" :class="busy && 'opacity-60'">
         <SettledOrders :orders="shown" :customer-name="customerName" :staff-items="staffItems" :staff-name="staffName" :aftersale-since="addDays(today, -windowDays)" @changed="emit('changed')" @voided="order => emit('voided', order)" @aftersale="order => emit('aftersale', order)" />
         <div v-if="total > SHORT" class="mt-1 flex items-center gap-4">
-          <button type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="settled-toggle" @click="all = !all">{{ all ? '收起' : `展开全部 ${total} 单` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+          <button type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="settled-toggle" @click="all = !all">{{ all ? '收起' : `展开全部 ${total} 单` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
           <UButton v-if="all && total > orders.length" size="sm" color="neutral" variant="ghost" :loading="busy" data-testid="settled-more" @click="load(true)">再看 {{ Math.min(PAGE, total - orders.length) }} 单</UButton>
         </div>
       </div>

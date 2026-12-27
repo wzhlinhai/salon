@@ -57,7 +57,7 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', away))
 </template>
 
 <style scoped>
-.pane { animation: grow 0.18s ease-out; transform-origin: calc(100% - 24px) 24px; }
+.pane { animation: grow var(--expand-time) var(--ease-enter); transform-origin: calc(100% - 24px) 24px; }
 @keyframes grow { from { opacity: 0; transform: scale(0.94); } }
 @media (prefers-reduced-motion: reduce) { .pane { animation: none; } }
 </style>

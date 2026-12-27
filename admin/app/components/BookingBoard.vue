@@ -94,6 +94,8 @@ function attrs(block: BoardBlock) {
 <style scoped>
 .board { --who: 176px; }
 .row { display: grid; grid-template-columns: var(--who) minmax(0, 1fr); align-items: center; height: clamp(50px, calc((100dvh - 335px) / var(--rows)), 100px); }
+/* 人多时滚到才画，鼠标移动不用每次过一遍整张表；留 60px 给贴着右边的时间标签。 */
+.row:not(.axis) { content-visibility: auto; overflow-clip-margin: 60px; }
 .axis { position: sticky; top: 0; z-index: 3; height: 26px; background: var(--color-page); }
 .who { display: flex; min-width: 0; align-items: center; gap: 11px; padding-inline-end: 10px; }
 .face { width: 46px; height: 46px; border-radius: var(--radius-photo); }

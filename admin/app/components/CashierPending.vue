@@ -34,6 +34,6 @@ const others = computed(() => days.value.filter(d => d !== props.day))
         <button type="button" class="flex min-h-11 w-full items-center justify-between rounded-md px-3 text-base hover:bg-row-hover" :data-pending-day="d" @click="emit('go', d)"><span class="tabular-nums">{{ shortDate(d) }}<span class="ms-2 text-dimmed">{{ weekdayOf(d) }}</span></span><UIcon name="i-lucide-chevron-right" class="size-4 text-dimmed" aria-hidden="true" /></button>
       </li>
     </ul>
-    <button v-if="others.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" @click="all = !all">{{ all ? '收起' : `展开全部 ${others.length} 天` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+    <button v-if="others.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" @click="all = !all">{{ all ? '收起' : `展开全部 ${others.length} 天` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
   </HomeWidget>
 </template>

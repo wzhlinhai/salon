@@ -101,7 +101,7 @@ defineExpose({ load })
           <UButton size="sm" color="error" variant="ghost" :loading="revoking" @click="revokeCoupon(row)">撤销核销</UButton>
         </div>
       </div>
-      <button v-if="unlinked.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="unlinked-toggle" @click="all = !all">{{ all ? '收起' : `展开全部 ${unlinked.length} 张` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+      <button v-if="unlinked.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="unlinked-toggle" @click="all = !all">{{ all ? '收起' : `展开全部 ${unlinked.length} 张` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
     </HomeWidget>
     <FormModal
       v-model:open="linkOpen"

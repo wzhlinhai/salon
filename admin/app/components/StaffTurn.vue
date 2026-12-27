@@ -138,7 +138,7 @@ const stepTitle = computed(() => ({ '': '', 'skip': '跳过原因', 'rest': '休
     <template v-if="can('queue.operate')">
       <template v-if="!step">
         <button v-for="item in main" :key="item.key" type="button" class="act" :disabled="busy" :data-act="item.key" @click="item.run">{{ item.label }}</button>
-        <button v-if="rare.length" type="button" class="act fold" :aria-expanded="more" data-act="more" @click="more = !more">{{ more ? '收起' : '更多' }}<UIcon name="i-lucide-chevron-down" class="size-4 shrink-0" :class="more && 'rotate-180'" aria-hidden="true" /></button>
+        <button v-if="rare.length" type="button" class="act fold" :aria-expanded="more" data-act="more" @click="more = !more">{{ more ? '收起' : '更多' }}<UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 transition-transform motion-reduce:transition-none" :class="more && 'rotate-180'" aria-hidden="true" /></button>
         <template v-if="more">
           <button v-for="item in rare" :key="item.key" type="button" class="act" :disabled="busy" :data-act="item.key" @click="item.run">{{ item.label }}</button>
         </template>

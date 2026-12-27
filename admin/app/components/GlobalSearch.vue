@@ -321,6 +321,7 @@ const emptyTitle = computed(() => {
     :groups="groups"
     :input="{ id: searchId }"
     :color-mode="false"
+    :transition="false"
     :search-delay="0"
     :loading="searching && !picking"
     title="搜索"

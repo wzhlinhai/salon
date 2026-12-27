@@ -90,7 +90,7 @@ function dayCells(r: StoredRow): Record<string, string> {
           <span class="shrink-0 text-right" data-col="left">{{ k.left }}</span>
         </li>
       </ul>
-      <button v-if="kinds.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="card-rows-toggle" @click="all = !all">{{ all ? '收起' : `展开全部 ${kinds.length} 种` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+      <button v-if="kinds.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="card-rows-toggle" @click="all = !all">{{ all ? '收起' : `展开全部 ${kinds.length} 种` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
       <ReportTable title="卡项对账" first="卡类型" :columns="cardColumns" :rows="cards.rows.map(r => ({ key: r.card_type.id, label: r.card_type.name, cells: cardCells(r) }))" :totals="cardCells(cards.totals)" testid="card-table" />
     </template>
     <ReportTable v-if="stored" class="mt-0!" title="每日余额" first="日期" :columns="[...dayColumns]" :rows="[...stored.rows].reverse().map(r => ({ key: r.business_date, label: `${r.business_date.slice(5)} ${weekdayOf(r.business_date)}`, cells: dayCells(r) }))" :totals="dayCells(stored.totals)" testid="stored-value-table">
