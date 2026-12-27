@@ -4,6 +4,8 @@ defineProps<{ items: NavItem[], count: number }>()
 
 const route = useRoute()
 const storeName = useState('store-name', () => '')
+// 店名没读到时先写这台电脑上次记下的，侧栏顶上不空着。
+const lastName = localStorage.getItem(STORE_NAME_KEY) ?? ''
 watch(storeName, (name) => {
   if (name) localStorage.setItem(STORE_NAME_KEY, name)
 }, { immediate: true })
@@ -14,7 +16,7 @@ const rowClass = (on: boolean) => [ROW, on ? 'bg-page font-medium text-highlight
 
 <template>
   <aside class="flex w-(--side) shrink-0 flex-col bg-side px-3 pt-6 pb-4">
-    <p class="mb-4 min-h-6 truncate px-3 text-lead font-semibold max-[1150px]:hidden" :title="storeName">{{ storeName }}</p>
+    <p class="mb-4 min-h-6 truncate px-3 text-lead font-semibold max-[1150px]:hidden" :title="storeName || lastName">{{ storeName || lastName }}</p>
     <nav class="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-2" aria-label="主导航" data-testid="side-nav">
       <NuxtLink v-for="item in items" :key="item.to" :to="item.to" :title="item.label" :class="rowClass(onNavItem(item.to, route.path))" :aria-current="onNavItem(item.to, route.path) ? 'page' : undefined">
         <UIcon :name="item.icon" class="size-4.5 shrink-0" aria-hidden="true" /><span data-nav-label class="max-[1150px]:sr-only">{{ item.label }}</span>

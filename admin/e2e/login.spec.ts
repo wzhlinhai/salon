@@ -54,6 +54,25 @@ test('锁定账号的登录页显示后端 429 提示', async ({ page, request }
   await expect(page.getByText('登录失败次数过多，请 15 分钟后再试', { exact: true })).toBeVisible()
 })
 
+test('账号密码没填时写在各自那一格，不发请求；密码可以看明文', async ({ page }) => {
+  let sent = 0
+  await page.route('**/api/auth/login', (route) => {
+    sent++
+    return route.abort()
+  })
+  await page.goto('/login')
+  await page.getByRole('button', { name: '登录', exact: true }).click()
+  await expect(page.getByText('请填写账号', { exact: true })).toBeVisible()
+  await expect(page.getByText('请填写密码', { exact: true })).toBeVisible()
+  await expect(page.getByLabel('账号')).toBeFocused()
+  expect(sent).toBe(0)
+  const password = page.getByLabel('密码', { exact: true })
+  await password.fill('abc')
+  await expect(password).toHaveAttribute('type', 'password')
+  await page.getByRole('button', { name: '显示明文' }).click()
+  await expect(password).toHaveAttribute('type', 'text')
+})
+
 test('登录断网后按钮恢复并可重新登录', async ({ page }) => {
   const employee = await hire('前台')
   await page.route('**/api/auth/login', route => route.abort(), { times: 1 })

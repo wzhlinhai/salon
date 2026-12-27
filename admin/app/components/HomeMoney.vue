@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import type { ShopFigures } from '~/composables/useShopFigures'
 
-// 今天实收：一个大数、近一个月每天的柱子，右上角换成收款方式；最下面一行是本月实收。移到哪天看哪天。
+// 今天实收：一个大数、近一个月每天的柱子，右上角在每日和收款方式之间切换；最下面一行是本月实收。移到哪天看哪天。
 const props = defineProps<{ date: string, totals: components['schemas']['BusinessReportRow'] | null, figures: ShopFigures, now: number, failed: string }>()
 const emit = defineEmits<{ retry: [] }>()
 
@@ -30,7 +30,11 @@ const pays = computed(() => [...(props.totals?.on_site ?? []), ...(props.totals?
 
 <template>
   <HomeWidget :title="shown ? `${shortDate(shown)}实收` : '今天实收'">
-    <template v-if="totals" #aside><button type="button" class="tap-area hover:text-default" @click="methods = !methods">{{ methods ? '每日实收' : '收款方式' }}</button></template>
+    <template v-if="totals" #aside>
+      <span class="flex gap-4" role="group" aria-label="今天实收的看法">
+        <button v-for="[value, label] in ([[false, '每日'], [true, '收款方式']] as const)" :key="label" type="button" class="tap-area hover:text-default" :class="methods === value && 'font-medium text-default'" :aria-pressed="methods === value" @click="methods = value">{{ label }}</button>
+      </span>
+    </template>
     <!-- 没读到和真的收了 0 元分开写：不拿 ¥0.00 顶着。 -->
     <LoadError v-if="!shown && !totals && failed" class="mt-1" whole title="今天实收加载失败" :hint="failed" data-testid="home-money-error" @retry="retry" />
     <FigureSkeleton v-else-if="!shown && !totals" large :rows="0" />

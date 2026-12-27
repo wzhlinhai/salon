@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { errorText } from '~/composables/useApi'
+import { errorText, withStatus } from '~/composables/useApi'
 import { safetyLabelText } from '~/utils/safetyLabels'
 
 describe('errorText', () => {
@@ -13,6 +13,13 @@ describe('errorText', () => {
     expect(errorText({ status: 500, detail: 'internal error' })).toBe('服务器出错，请稍后重试')
     expect(errorText({ status: 403, detail: 'permission denied' })).toBe('没有操作权限')
     expect(errorText({ status: 422, detail: 'validation failed', errors: [{ message: 'expected string' }] })).toBe('填写内容有误，请检查')
+  })
+
+  it('网关回的 502 没有正文也写服务器出错，原有的说明不动', () => {
+    const response = new Response('', { status: 502 })
+    expect(errorText(withStatus({ error: undefined, response }).error)).toBe('服务器出错，请稍后重试')
+    expect(errorText(withStatus({ error: '<html>Bad Gateway</html>', response }).error)).toBe('服务器出错，请稍后重试')
+    expect(errorText(withStatus({ error: { detail: '该时段已有预约' }, response: new Response('', { status: 409 }) }).error)).toBe('该时段已有预约')
   })
 
   it('认不出的错误写操作失败', () => {

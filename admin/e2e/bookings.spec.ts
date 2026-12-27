@@ -473,7 +473,7 @@ test('私约占位可以新增和取消', async ({ page }) => {
   await reload
 
   // 私约占位不算预约数。
-  await expect(page.locator(`[data-staff-column="${staff.id}"]`).getByTestId('booking-column-head')).toContainText(`${staff.name}0 约`)
+  await expect(page.locator(`[data-staff-column="${staff.id}"]`).getByTestId('booking-column-head')).not.toContainText('约')
   const detail = await openEntry(page, staff.id, '占位')
   await expect(detail.locator('[data-appointment-detail]')).toHaveAttribute('data-detail-status', 'confirmed')
   await detail.getByRole('button', { name: '取消占位', exact: true }).click()

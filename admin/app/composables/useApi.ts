@@ -38,6 +38,14 @@ const auth: Middleware = {
   }
 }
 
+// 网关自己回的 502、504 不是 problem details，正文里没有状态码（甚至没有正文）：补上，页面才知道是服务器出错。
+export function withStatus<R extends { error?: unknown, response: Response }>(result: R): R {
+  if (result.response.ok) return result
+  const error = result.error
+  if (error && typeof error === 'object' && 'status' in error) return result
+  return { ...result, error: { ...(error && typeof error === 'object' ? error : {}), status: result.response.status } }
+}
+
 let client: ReturnType<typeof createClient<paths>> | null = null
 
 export function useApi() {
@@ -46,7 +54,7 @@ export function useApi() {
     client.use(auth)
     // 回来的正文损坏时 openapi-fetch 会抛错；一样转成普通错误，页面写「加载失败」给重试，不会一直转圈。
     const post = client.POST
-    client.POST = ((...args: Parameters<typeof post>) => post(...args).catch((error: unknown) => ({ error, response: Response.error() }))) as typeof post
+    client.POST = ((...args: Parameters<typeof post>) => post(...args).then(withStatus).catch((error: unknown) => ({ error, response: Response.error() }))) as typeof post
   }
   return client
 }

@@ -96,6 +96,8 @@
   --text-amount: 2.875rem;
   --text-amount--line-height: 1.2;
   /* 画面主角的大字（月度实收）。 */
+  /* 只有登录页的钟点用。 */
+  --text-clock: clamp(4.5rem, 8vw, 8.5rem);
   --text-poster: 2.875rem;
 
   --font-sans: "MiSans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
@@ -197,6 +199,11 @@ body {
   :focus-visible {
     outline: 2px solid var(--ui-primary);
     outline-offset: 2px;
+  }
+  /* 文字链接没有自己的底，圈离字远一点、带圆角。 */
+  a:focus-visible {
+    border-radius: 4px;
+    outline-offset: 3px;
   }
 }
 

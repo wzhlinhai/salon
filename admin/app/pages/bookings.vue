@@ -93,6 +93,8 @@ const servingText = (span: { ends_at: string }) => [overText(span), '服务中']
 function entryLine(entry: Appointment) {
   if (entry.kind === 'block') return entry.note ?? ''
   const state = entry.status === 'pending' && !lateMinutes(entry) ? '待确认' : toneOf(entry) === 'gone' ? statusLabels[entry.status] : ''
+  // 爽约、取消的只写状态：块窄，项目点开看。
+  if (toneOf(entry) === 'gone') return state
   return [state, entryItems(entry)].filter(Boolean).join('，')
 }
 
@@ -329,7 +331,7 @@ const rows = computed(() => staffColumns.value.map((person): BoardRow => {
     id: person.id,
     name: person.name,
     active: person.active,
-    note: [`${booked} 约`, duty].filter(Boolean).join('，'),
+    note: [booked ? `${booked} 约` : '', duty].filter(Boolean).join('，'),
     urgent: duty === '未到岗' && upcoming,
     blocks: [
       ...mine.map(entry => ({

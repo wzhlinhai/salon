@@ -299,7 +299,7 @@ const moreItems = computed<MoreAction[]>(() => [
           <button v-if="group.category" type="button" class="-mx-3 flex min-h-9 items-center gap-2 rounded-md px-3 text-start hover:bg-row-hover" :aria-expanded="categoryOpen && categoryEditing?.id === group.key" :aria-label="`修改类别 ${group.name}`" @click="editCategory(group.category)">
             <h3 class="text-lead font-semibold">{{ group.name }}</h3>
             <span class="text-sm text-dimmed tabular-nums">{{ group.items.length }} 个{{ group.category.performance_ratio === 100 ? '' : `，业绩按 ${group.category.performance_ratio}% 计` }}{{ group.category.active ? '' : '，类别已停用' }}</span>
-            <UIcon name="i-lucide-chevron-down" class="size-4 text-dimmed transition-transform" :class="categoryOpen && categoryEditing?.id === group.key && 'rotate-180'" aria-hidden="true" />
+            <UIcon name="i-lucide-pencil" class="size-3.5 text-dimmed" aria-hidden="true" />
           </button>
           <h3 v-else class="flex min-h-9 items-center gap-2 text-lead font-semibold">{{ group.name }}<span class="text-sm font-normal text-dimmed">{{ group.items.length }} 个</span></h3>
           <form v-if="categoryOpen && categoryEditing?.id === group.key" class="edit-panel my-2" :aria-label="categoryEditing ? `修改类别 ${categoryEditing.name}` : '新建类别'" @submit.prevent="saveCategory" @keydown.esc.stop.prevent="categoryOpen = false">

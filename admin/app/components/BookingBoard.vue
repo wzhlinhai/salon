@@ -52,10 +52,11 @@ function attrs(block: BoardBlock) {
         <StaffFace :name="row.name" class="face text-base" />
         <div class="min-w-0">
           <strong class="block truncate text-sm font-medium">{{ row.name }}</strong>
-          <span class="block truncate text-meta tabular-nums" :class="row.urgent ? 'text-error' : 'text-dimmed'">{{ row.note }}</span>
+          <span v-if="row.note" class="block truncate text-meta tabular-nums" :class="row.urgent ? 'text-error' : 'text-dimmed'">{{ row.note }}</span>
         </div>
       </div>
       <div class="line" :class="row.active && 'working'">
+        <i v-for="hour in hours.filter(h => h > from && h < to)" :key="hour" class="hour" :style="{ left: pct(hour) }" aria-hidden="true" />
         <template v-if="row.active">
           <button
             v-for="slot in slots"
@@ -76,7 +77,7 @@ function attrs(block: BoardBlock) {
             :is="block.entry ? 'button' : canOrder ? NuxtLink : 'div'"
             v-bind="attrs(block)"
             class="grid-cell entry"
-            :class="[block.tone, block.lane.lanes > 1 && 'thin', block.end - block.start <= STEP && 'slim']"
+            :class="[block.tone, block.lane.lanes > 1 && 'thin', block.end - block.start <= STEP ? 'slim' : block.end - block.start < 60 && 'short']"
             :style="place(block)"
             :title="`${clock(block.start)} 到 ${clock(block.end)}，${block.allergy ? '过敏，' : ''}${block.title}，${block.line}`"
             @click="block.entry && emit('entry', block.entry.id)"
@@ -92,15 +93,19 @@ function attrs(block: BoardBlock) {
 </template>
 
 <style scoped>
-.board { --who: 176px; }
-.row { display: grid; grid-template-columns: var(--who) minmax(0, 1fr); align-items: center; height: clamp(50px, calc((100dvh - 335px) / var(--rows)), 100px); }
+.board { --who: 176px; --row: clamp(50px, calc((100dvh - 335px) / var(--rows)), 100px); --face: 46px; }
+.row { display: grid; grid-template-columns: var(--who) minmax(0, 1fr); align-items: center; height: var(--row); }
 /* 人多时滚到才画，鼠标移动不用每次过一遍整张表；留 60px 给贴着右边的时间标签。 */
 .row:not(.axis) { content-visibility: auto; overflow-clip-margin: 60px; }
 .axis { position: sticky; top: 0; z-index: 3; height: 26px; background: var(--color-page); }
 .who { display: flex; min-width: 0; align-items: center; gap: 11px; padding-inline-end: 10px; }
-.face { width: 46px; height: 46px; border-radius: var(--radius-photo); }
+/* 人多、行矮时头像跟着缩，上下两个不贴在一起。 */
+.face { width: min(var(--face), var(--row) - 10px); height: min(var(--face), var(--row) - 10px); border-radius: var(--radius-photo); }
 .line { position: relative; height: calc(100% - 8px); border-radius: 9px; }
 .working { background: var(--color-working); }
+
+/* 整点一道细线，空行里也看得出是几点。 */
+.hour { position: absolute; inset-block: 0; width: 1px; background: var(--color-line); pointer-events: none; }
 
 .slot { position: absolute; top: 0; bottom: 0; min-height: 0; cursor: pointer; }
 .slot::after { content: attr(data-slot-time); position: absolute; inset-block: 0; inset-inline-start: 0; z-index: 1; display: none; width: max(300%, 48px); place-items: center; border-radius: 9px; background: var(--color-page); box-shadow: 0 0 0 1.5px var(--color-booked-line); font-size: 13px; font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -122,29 +127,32 @@ function attrs(block: BoardBlock) {
 .thin small { display: none; }
 /* 只占一格的块：左右留白会把它撑得比格子宽，盖住下一格。 */
 .entry.slim { padding-inline: 2px; }
+/* 不到一小时的块留白收窄，三个字的名字放得下一行。 */
+.entry.short { padding-inline: 5px; }
 /* 高度放不下两行姓名加一行项目时，姓名一行、写不下的省略。 */
-@container (height < 54px) and (width >= 56px) { .entry strong { -webkit-line-clamp: 1; } }
+@container (height < 62px) and (width >= 56px) { .entry strong { -webkit-line-clamp: 1; } }
 @container (width < 56px) { .entry small { display: none; } .entry strong { font-size: 12px; } }
+@container (36px <= width < 56px) { .entry strong { display: block; text-overflow: clip; white-space: nowrap; } }
 
 .settled { background: var(--color-settled); color: var(--ui-text-muted); }
 .serving { background: var(--color-serving); }
 .late { background: var(--color-late); color: var(--color-tag-red-text); }
 .booked { background: var(--color-booked); }
 .pending { background: var(--color-page); box-shadow: inset 0 0 0 1px var(--color-booked-line); }
-.gone { color: var(--ui-text-dimmed); text-decoration: line-through; }
+.gone { background: var(--color-page); box-shadow: inset 0 0 0 1px var(--color-line); color: var(--ui-text-muted); }
+.gone strong { text-decoration: line-through; }
 .hold { background: repeating-linear-gradient(135deg, var(--color-hatch) 0 5px, var(--color-row-hover) 5px 10px); color: var(--ui-text-muted); }
 
+@media (width < 1400px) { .entry.short { padding-inline: 3px; } }
 @media (width >= 1700px) {
-  .board { --who: 210px; }
-  .face { width: 60px; height: 60px; }
+  .board { --who: 210px; --face: 60px; }
   .entry strong { font-size: 15px; }
   .entry small { font-size: 13px; }
 }
 @media (width <= 1150px) {
-  .board { --who: 150px; overflow-x: auto; }
+  .board { --who: 150px; --face: 38px; overflow-x: auto; }
   .row { min-width: 860px; }
   .who { position: sticky; left: 0; z-index: 3; height: 100%; background: var(--color-page); }
-  .face { width: 38px; height: 38px; }
   .entry { padding-inline: 5px; }
 }
 </style>
