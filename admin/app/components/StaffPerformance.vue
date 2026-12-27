@@ -72,7 +72,7 @@ function how(e: Schema['PerformanceEntry']) {
 
 <template>
   <section data-testid="staff-month">
-    <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }} 月项目业绩</h2>
+    <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月项目业绩</h2>
     <LoadError v-if="loadError && !report" title="业绩加载失败" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="!report" :rows="3" />
     <template v-else>

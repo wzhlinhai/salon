@@ -104,7 +104,7 @@ const actions = (queue: Queue): MoreAction[] => [
     <LoadError v-if="failed && !loaded" title="轮牌队列加载失败" :hint="failed" @retry="load()" />
     <ListSkeleton v-else-if="loading && !loaded" :rows="2" />
     <EmptyState v-else-if="loaded && !queues.length" title="暂无轮牌队列" />
-    <ul v-else>
+    <ul v-else class="max-w-180">
       <li v-for="queue in sorted" :key="queue.id" class="flex items-start gap-4 border-b border-line py-3.5 text-base" :data-queue="queue.name">
         <div class="min-w-0 flex-1" :class="!queue.active && 'text-dimmed'">
           <p class="font-medium">{{ queue.name }}<span v-if="!queue.active" class="ms-2 text-meta font-normal">已停用</span></p>

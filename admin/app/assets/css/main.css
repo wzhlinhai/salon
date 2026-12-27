@@ -631,3 +631,16 @@ button[role="switch"]::after {
 
 /* 设置页里原地展开来改的灰底块：里面的输入框、胶囊和选中项换成白底，才看得出是能点的。 */
 .edit-panel { display: flex; flex-direction: column; gap: 16px; border-radius: var(--radius-sheet); background: var(--color-panel); padding: 16px; --color-field: var(--color-page); --color-fill: var(--color-page); --color-picked: var(--color-page); }
+
+/* 底部输入框上沿：正文往下渐隐，不把一行字切成半截。右边让出滚动条。 */
+.dock-fade::before { content: ""; position: absolute; inset: auto 14px 100% 0; height: 28px; background: linear-gradient(to top, var(--color-page), transparent); pointer-events: none; }
+
+/* 问 AI 停在底部输入框的位置：同宽、同底边，内容多了往上长。 */
+.ai-dock { --w: min(520px, 100vw - var(--side) - 2 * var(--gutter)); right: auto; bottom: calc(var(--dock) - 52px); left: calc(var(--side) + (100vw - var(--side) - var(--w)) / 2); width: var(--w); max-height: min(640px, 72dvh); }
+.ai-dock[data-state="open"] { animation: ai-grow 0.22s var(--ease-enter); }
+.ai-dock[data-state="closed"] { animation: ai-shrink 0.12s var(--ease-exit); }
+@keyframes ai-grow { from { clip-path: inset(calc(100% - 44px) 0 0 round 22px); } to { clip-path: inset(-20px round 20px); } }
+@keyframes ai-shrink { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .ai-dock[data-state="open"], .ai-dock[data-state="closed"] { animation-duration: 1ms; }
+}

@@ -164,7 +164,7 @@ const bookableItems = computed(() => items.value.filter(item => item.active && i
 const { times: itemTimes, load: loadItemTimes } = useItemTimes()
 const itemQuery = ref('')
 const itemMatches = computed(() => searchItems(bookableItems.value, itemQuery.value))
-// 搜的时候列搜到的，已选的跟在后面：约上之前一直看得见选了哪些。
+// 搜的时候列搜到的，已选的跟在后面：提交之前一直看得见选了哪些。
 const shownItems = computed(() => {
   if (!itemQuery.value.trim()) return commonItems(bookableItems.value, itemTimes.value, booking.item_ids)
   const found = itemMatches.value
@@ -560,6 +560,9 @@ const customerPicker = useTemplateRef('customerPicker')
 const newCustomer = ref(false)
 // 找了人却没选定时不让约：搜索框里的名字不会跟着预约存下来。
 const customerBlocked = computed(() => !selectedCustomer.value && !newCustomer.value && customerPicker.value?.query.trim() ? '请选择顾客或新建顾客' : '')
+// 什么都没填的预约没有用：项目和顾客至少要有一样（电话里常常只报得出其中一样）。
+const bookingBlocked = computed(() => customerBlocked.value
+  || (booking.item_ids.length || selectedCustomer.value || booking.customer_name.trim() || booking.customer_phone.trim() ? '' : '请选择项目或顾客'))
 
 function startNewCustomer(query: string) {
   const isPhone = scanIntent(query) === 'phone'
@@ -593,7 +596,7 @@ function openBooking(staffID: string, time: string) {
   })
 }
 
-// 「新建预约」「新建占位」默认从下一个整刻钟往后第一个有人空着的时段，弹窗里都能改。
+// 「新建预约」「新建占位」默认从下一个整刻钟往后第一个有人空着的时段，只排在岗的人（一个都不在岗才不分），弹窗里都能改。
 // 今天已经打烊，或已过午夜（营业日还没切换）时，默认约到下一天开门。
 function nextSlot(length: number) {
   if (!activeStaffItems.value.length) {
@@ -605,12 +608,14 @@ function nextSlot(length: number) {
     day.value = day.value < businessDate.value ? businessDate.value : addDays(day.value, 1)
     minutes = openMinutes.value
   }
-  const freeAt = (start: number) => activeStaffItems.value.filter(person => isFree(person.value, start, start + length))
+  const onDuty = activeStaffItems.value.filter(person => !dutyOf(person.value))
+  const people = onDuty.length ? onDuty : activeStaffItems.value
+  const freeAt = (start: number) => people.filter(person => isFree(person.value, start, start + length))
   let start = minutes
   while (start + length < closeMinutes.value && !freeAt(start).length) start += SLOT_MINUTES
   const free = freeAt(start)
   if (free.length) minutes = start
-  const person = free.find(one => !dutyOf(one.value)) ?? free[0] ?? activeStaffItems.value[0]!
+  const person = free[0] ?? people[0]!
   return { staff: person.value, time: clockText(minutes) }
 }
 
@@ -1011,7 +1016,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       </template>
     </div>
 
-    <FormModal v-model:open="bookingOpen" title="新建预约" :description="formDescription(bookingDay)" submit-label="约上" :loading="bookingSaving" :blocked="customerBlocked" @submit="saveBooking">
+    <FormModal v-model:open="bookingOpen" title="新建预约" :description="formDescription(bookingDay)" submit-label="新建预约" :loading="bookingSaving" :blocked="bookingBlocked" @submit="saveBooking">
       <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="freeStaff(booking, bookingDay)" aria-label="发型师" class="w-full" /></UFormField>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
@@ -1044,7 +1049,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <UFormField label="备注"><UInput v-model="booking.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
     </FormModal>
 
-    <FormModal v-model:open="blockOpen" title="占位" :description="formDescription(blockDay)" submit-label="占住" :loading="blockSaving" @submit="saveBlock">
+    <FormModal v-model:open="blockOpen" title="占位" :description="formDescription(blockDay)" submit-label="占位" :loading="blockSaving" @submit="saveBlock">
       <UFormField v-if="bookingScope === 'store'" label="员工"><USelect v-model="blockForm.staff_id" :items="freeStaff(blockForm, blockDay)" aria-label="员工" class="w-full" /></UFormField>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <UFormField label="开始时间" :error="timeError(blockForm.start_time)"><TimeInput v-model="blockForm.start_time" aria-label="开始时间" class="w-full" /></UFormField>

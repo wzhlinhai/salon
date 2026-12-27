@@ -5,7 +5,7 @@ const EXPANDED_KEY = 'salon-ai-expanded'
 // 正在跟的流；换对话、清空时断掉。只在浏览器里用，不放进 useState。
 const streamSlot: StreamSlot = { abort: null }
 
-// AI 对话面板：底栏「说一声」和草稿卡片的"修改"都往同一个右侧面板里说话，不另开页面。
+// AI 对话面板：底栏「说一声」和草稿卡片的"修改"都往同一个面板里说话（从底部输入框往上长），不另开页面。
 // 会话状态机与调度规则在 utils/aiChat.ts；这里只把状态挂到 useState 并接入真实的 api / 流 / 计时器。
 export function useAiChat() {
   const api = useApi()

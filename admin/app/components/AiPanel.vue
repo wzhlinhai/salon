@@ -3,7 +3,8 @@ import { fieldQuestion } from '~/utils/fillCard'
 import { isImeKey } from '~/utils/ime'
 import { contextualStarters, type QuickStarter } from '~/utils/pageContext'
 
-// 右侧滑出的「问 AI」：人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
+// 「问 AI」：从底部输入框原位往上长，不遮暗、不挡后面的页面，可以边看边问；也可以全屏。
+// 人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
 // 查到的资料、已执行的更改、待确认的草稿分别显示，同一轮可以同时有这三种结果。
 const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, syncing, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
@@ -94,24 +95,37 @@ onMounted(() => {
   if (open.value) nextTick(focusInput)
 })
 
+// 面板不是模态的，关掉时自己把焦点放回打开它的地方；人已经点到别处就不抢。
+let opener: HTMLElement | null = null
+const rememberOpener = () => {
+  opener = document.activeElement instanceof HTMLElement ? document.activeElement : null
+}
+if (open.value) rememberOpener()
+watch(open, value => value && rememberOpener(), { flush: 'sync' })
+
+function returnFocus() {
+  if (document.activeElement === document.body && opener?.isConnected) opener.focus()
+}
+
 function toggleExpanded() {
   setExpanded(!expanded.value)
 }
 
 // 全屏时内容区不铺满，居中一栏，读起来不累。
+const phone = usePhone()
+// 平时停在底部输入框的位置，输入那一行就是面板的最下面一行。
+const docked = computed(() => !expanded.value && !phone.value)
 const column = computed(() => expanded.value ? 'mx-auto w-full max-w-3xl' : '')
 // 全屏又还没说话时，形象、大标题和输入卡一起落在页面正中，常用的事横排在输入卡下面。
 const centered = computed(() => expanded.value && !entries.value.length && !loadingConversation.value)
-// 输入卡和对话之间不画线；非全屏时用带柔暗遮罩的浮起白纸，避免无边直压切开正文。
 const ui = computed(() => ({
-  overlay: expanded.value ? 'bg-scrim' : 'bg-scrim/40',
-  content: `${expanded.value ? 'max-w-none sm:max-w-none' : 'max-w-md sm:inset-y-3 sm:right-3 sm:h-auto sm:rounded-card shadow-lift ring-0'} divide-y-0`,
+  content: `divide-y-0 ${docked.value ? 'ai-dock rounded-bubble shadow-lift' : 'inset-0 h-full max-h-none max-w-none sm:max-w-none'}`,
   wrapper: 'flex-1 min-w-0',
   close: 'static',
   // 顶栏左右和内容区一样留 16：形象和正文首字、关闭按钮的悬停底色和输入卡右边对齐（默认 sm 是 24）。
-  header: 'px-4 sm:px-4',
-  body: 'p-0 sm:p-0 flex flex-col',
-  footer: `ai-chat border-t-0 px-4 pt-0 pb-4 sm:px-4 ${centered.value ? 'flex-1 items-start' : ''}`
+  header: docked.value ? 'px-3 pt-3 sm:px-3' : 'px-4 sm:px-4',
+  body: 'p-0 sm:p-0 flex min-h-0 flex-col',
+  footer: `ai-chat border-t-0 pt-0 ${docked.value ? 'px-2 pb-1.5 sm:px-2 sm:pt-0 sm:pb-1.5' : 'px-4 pb-4 sm:px-4'} ${centered.value ? 'flex-1 items-start' : ''}`
 }))
 
 // 对话里的小操作（复制、修改、撤回）：图标 14px、按钮 24px，比正文字还小一点，颜色再淡一档，不压过对话本身。
@@ -189,11 +203,14 @@ watch(sending, (now, prev) => {
 <template>
   <USlideover
     v-model:open="open"
-    side="right"
-    :content="{ onOpenAutoFocus: (event: Event) => event.preventDefault() }"
+    side="bottom"
+    :modal="false"
+    :overlay="false"
+    :content="{ onOpenAutoFocus: (event: Event) => event.preventDefault(), onInteractOutside: (event: Event) => event.preventDefault() }"
     :ui="ui"
     data-testid="ai-panel"
     @after:enter="focusInput"
+    @after:leave="returnFocus"
   >
     <template #title>
       <span class="flex min-w-0 items-center gap-1"><AiMark class="size-7 shrink-0" /><span class="sr-only">问 AI</span><AiHistory /></span>
@@ -249,7 +266,7 @@ watch(sending, (now, prev) => {
           </div>
           <!-- 侧栏还没说话时，形象和一句招呼落在底部，挨着输入框。 -->
           <div v-else-if="!entries.length" class="flex flex-1 flex-col justify-end gap-3 pb-2">
-            <span class="grid size-16 place-items-center rounded-full bg-fill"><AiMark class="size-11" /></span>
+            <span v-if="!docked" class="grid size-16 place-items-center rounded-full bg-fill"><AiMark class="size-11" /></span>
             <p class="text-base font-semibold text-highlighted">门店 AI 助手</p>
             <p class="text-sm text-muted text-balance">{{ intro }}</p>
             <!-- 正在改一张草稿时不列：这时发的话都算在改那张草稿上。 -->
@@ -369,9 +386,9 @@ watch(sending, (now, prev) => {
           <UIcon :name="starter.icon" class="size-3.5 shrink-0" aria-hidden="true" />
           <span class="text-pretty">{{ starter.hint }}</span>
         </p>
-        <!-- 输入卡：和页面底部那条输入框同一种样子，圆形的发送按钮在右下角。 -->
+        <!-- 平时就是面板的最下面一行，和页面底部那条输入框在同一个位置；全屏时是一张输入卡。圆形的发送按钮在右下角。 -->
         <!-- one-input-exempt: 外面这张纸才是输入框，里面的多行输入不再画底 -->
-        <div class="rounded-sheet bg-default shadow-dock" data-testid="ai-composer">
+        <div :class="docked ? 'flex items-end' : 'rounded-sheet bg-default shadow-dock'" data-testid="ai-composer">
           <UTextarea
             ref="input"
             v-model="text"
@@ -383,11 +400,11 @@ watch(sending, (now, prev) => {
             :placeholder="editing ? '请输入修改要求' : '输入问题或指令，例如「明天下午的空闲员工」'"
             :aria-label="editing ? '请输入修改要求' : '向 AI 发送指令'"
             class="w-full"
-            :ui="{ base: 'px-4 pt-3 pb-1 text-sm' }"
+            :ui="{ base: docked ? 'px-3 py-2.5 text-sm' : 'px-4 pt-3 pb-1 text-sm' }"
             data-testid="ai-input"
             @keydown="onKeydown"
           />
-          <div class="flex justify-end px-2 pb-2">
+          <div class="flex justify-end" :class="docked ? 'shrink-0 p-1' : 'px-2 pb-2'">
             <UButton
               color="neutral"
               variant="solid"

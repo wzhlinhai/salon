@@ -84,7 +84,7 @@ test('班次可以新建、指定和停用', async ({ page }) => {
   await assignShift(page, label, today, today)
   await expect(shiftField(page)).toContainText(label)
   await assignShift(page, label, addDays(today, 1), today)
-  await expect(shiftField(page)).toContainText(`${month} 月 ${day} 日起 ${label}`)
+  await expect(shiftField(page)).toContainText(`${month}月${day}日起 ${label}`)
 
   await page.goto('/settings/shifts')
   await shiftRow(page, shiftName).getByRole('button', { name: '停用', exact: true }).click()

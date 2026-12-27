@@ -286,7 +286,7 @@ async function remove() {
 </script>
 
 <template>
-  <div class="max-w-180">
+  <div>
     <SettingsHead title="AI 记忆">
       <ViewTabs v-if="owner" v-model="scope" :items="tabs" label="记忆范围" testid="memory-scope" />
     </SettingsHead>
@@ -295,7 +295,7 @@ async function remove() {
     <LoadError v-else-if="!loaded" title="AI 记忆加载失败" :hint="loadError" @retry="load()" />
 
     <!-- 先是写给 AI 的规则，再是它自己记下的东西。 -->
-    <div v-else class="space-y-11">
+    <div v-else class="max-w-180 space-y-11">
       <div class="space-y-11">
         <section data-testid="memory-instructions">
           <h3 class="mb-3 flex h-7 items-center text-lead font-semibold">AI 规则</h3>

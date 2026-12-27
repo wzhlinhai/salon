@@ -631,7 +631,7 @@ onBeforeUnmount(() => {
           <div v-for="l in customer.active_safety_labels" :key="l.id" class="flex min-h-8 flex-wrap items-center gap-x-3 text-base">
             <span class="flex items-center gap-2 font-semibold" :class="l.kind === 'allergy' && 'text-error'"><UIcon name="i-lucide-triangle-alert" class="size-5" aria-hidden="true" /><span>{{ safetyLabelNames[l.kind] }}</span></span>
             <span class="whitespace-pre-wrap wrap-anywhere">{{ l.note || '无备注' }}</span>
-            <span class="text-meta text-muted tabular-nums">{{ labelSources[l.source] }}，{{ l.observed_on }}</span>
+            <span class="text-meta text-muted tabular-nums">{{ labelSources[l.source] }}，{{ dayText(l.observed_on) }}</span>
             <UButton v-if="!customer.merged_into && can('customer.safety_label')" size="sm" color="neutral" variant="ghost" :aria-label="`撤销${safetyLabelNames[l.kind]}`" @click="revokeTarget = l">撤销</UButton>
           </div>
         </div>

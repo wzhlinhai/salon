@@ -160,6 +160,21 @@ test('问 AI 各种宽度都在底栏、不压正文，关闭后焦点回来；�
 
   await page.setViewportSize({ width: 1366, height: 900 })
   await expect(fab).toBeVisible()
+
+  // 电脑上从输入框的位置往上长，不挡后面的页面：点导航照常换页，面板还开着；Esc 关掉。
+  const form = (await page.getByTestId('say-form').boundingBox())!
+  await fab.click()
+  const panel = page.getByRole('dialog', { name: '问 AI' })
+  await expect(panel.getByTestId('ai-input')).toBeFocused()
+  await expect.poll(async () => {
+    const box = (await panel.boundingBox())!
+    return [Math.round(box.x - form.x), Math.round(bottomOf(box) - bottomOf(form))]
+  }).toEqual([0, 0])
+  await navLink(page, '顾客').click()
+  await expect(page).toHaveURL('/customers')
+  await expect(panel).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(panel).toHaveCount(0)
 })
 
 test('今天和带页头按钮的页面之间来回切，不出未处理的错误', async ({ page }) => {
