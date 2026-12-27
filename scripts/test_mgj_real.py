@@ -261,6 +261,22 @@ class RealTests(unittest.TestCase):
         self.assertEqual(summary["unsupported"]["employee_joined_date"], 4)
         self.assertEqual(summary["unsupported"]["customer_birthday"], 2)
 
+    def test_level_name_drops_button_text(self):
+        self.assertEqual(real.level_name("1 首席 修改级别 调店 离职 2 添加此工位 3 添加此工位"), "首席")
+        self.assertEqual(real.level_name("1 添加此工位 2 助理 修改级别 调店 离职"), "助理")
+        self.assertEqual(real.level_name("总监"), "总监")
+        self.assertEqual(real.level_name(None), "")
+
+    def test_items_without_positions_get_main_and_helper(self):
+        self.state.DEFAULT_ITEM_EXTRA = {**RealStub.DEFAULT_ITEM_EXTRA, "positions": []}
+        self.run_real()
+        names = {p["id"]: p["name"] for p in self.state.positions}
+        for item in self.state.items:
+            self.assertEqual(
+                [(names[p["position_id"]], p["required"]) for p in item["positions"]],
+                [("设计师", True), ("洗护师", False)],
+            )
+
     def test_second_run_creates_nothing_again(self):
         first = self.run_real()
         before = json.loads(json.dumps(self.state.__dict__, default=str))

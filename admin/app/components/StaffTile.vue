@@ -94,9 +94,11 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
 <template>
   <li ref="root" class="tile relative min-w-0" :class="{ flip }" data-testid="floor-row" :data-staff="person.id" @keydown="onKeydown" @focusout="leave">
     <button type="button" class="block w-full min-w-0 text-start" :class="open && 'relative z-31'" :aria-expanded="open" @click="toggle">
-      <span ref="photo" class="photo relative mb-2.5 block aspect-4/5 overflow-hidden rounded-photo">
-        <StaffFace :name="person.name" class="size-full text-item" :class="[open && 'bg-page', person.off && 'opacity-60']" />
-        <b class="absolute bottom-2 left-2 rounded-md text-base font-semibold whitespace-nowrap tabular-nums max-xl:text-sm max-sm:left-1.5 max-[22rem]:left-1 max-[22rem]:text-meta" :class="person.hot ? 'bg-error px-2 py-0.5 max-sm:px-1.5 max-[22rem]:px-1 text-white' : 'px-1'">{{ person.cover }}</b>
+      <span ref="photo" class="photo relative mb-2.5 block aspect-4/5 overflow-hidden rounded-photo" :class="person.progress !== undefined && 'bg-fill'">
+        <!-- 正在做的：底色按服务进度从下往上涨，和预约表同一种蓝，不看字也知道谁快好了。 -->
+        <i v-if="person.progress !== undefined" class="progress absolute inset-x-0 bottom-0 transition-[height] duration-500 motion-reduce:transition-none" :style="{ height: `${person.progress * 100}%` }" data-testid="tile-progress" aria-hidden="true" />
+        <StaffFace :name="person.name" class="relative size-full text-item" :class="[person.progress !== undefined ? 'bg-transparent! text-ink-soft!' : open && 'bg-page', person.off && 'opacity-60']" />
+        <b class="cover absolute bottom-2 left-2 rounded-md text-base font-semibold whitespace-nowrap tabular-nums max-xl:text-sm max-sm:left-1.5 max-[22rem]:left-1 max-[22rem]:text-meta" :class="person.hot ? 'bg-error px-2 py-0.5 max-sm:px-1.5 max-[22rem]:px-1 text-white' : 'px-1'">{{ person.cover }}</b>
       </span>
       <span class="flex items-baseline gap-2">
         <strong class="min-w-0 truncate text-base font-medium max-xl:text-sm" :title="person.name">{{ person.name }}<template v-if="me">（我）</template></strong>
@@ -141,7 +143,11 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
 </template>
 
 <style scoped>
-.tile { --n: 2; }
+.tile { --n: var(--tile-span, 2); }
+/* 块面大，比预约表的蓝淡一档。 */
+.progress { background: color-mix(in oklab, var(--color-serving) 65%, var(--ui-bg)); }
+.photo { container-type: inline-size; }
+@container (width < 104px) { .cover { bottom: 6px; left: 6px; padding-inline: 5px; font-size: 13px; } }
 .pane {
   top: -8px;
   left: -8px;

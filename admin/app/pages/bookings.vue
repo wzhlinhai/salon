@@ -438,7 +438,7 @@ async function bookFromQuery() {
     toast.add({ title: errorText(res.error), color: 'error' })
     return
   }
-  if (!bookingOpen.value) newBooking()
+  if (!bookingOpen.value) await newBooking()
   if (bookingOpen.value) pickCustomer(res.data)
 }
 
@@ -496,6 +496,7 @@ watch(day, () => {
   void loadDay()
 })
 
+const calendarDay = storeCalendarDay()
 const dayTitle = computed(() => {
   if (!day.value) return ''
   const [year, month, date] = day.value.split('-').map(Number)
@@ -642,8 +643,12 @@ function nextSlot(length: number) {
     day.value = day.value < businessDate.value ? businessDate.value : addDays(day.value, 1)
     minutes = openMinutes.value
   }
-  const onDuty = activeStaffItems.value.filter(person => !dutyOf(person.value))
-  const people = onDuty.length ? onDuty : activeStaffItems.value
+  // 没有岗位又不在轮牌里的（多半是老板、店长）不接客，不替人约给他们，要约可以自己选；和今天页的照片墙同一个口径。
+  const serving = new Set(onWall(floor.value).map(row => row.staff.id))
+  const hands = activeStaffItems.value.filter(person => serving.has(person.value))
+  const crew = hands.length ? hands : activeStaffItems.value
+  const onDuty = crew.filter(person => !dutyOf(person.value))
+  const people = onDuty.length ? onDuty : crew
   const freeAt = (start: number) => people.filter(person => isFree(person.value, start, start + length))
   let start = minutes
   while (start + length < closeMinutes.value && !freeAt(start).length) start += SLOT_MINUTES
@@ -653,12 +658,14 @@ function nextSlot(length: number) {
   return { staff: person.value, time: clockText(minutes) }
 }
 
-function newBooking() {
+async function newBooking() {
+  if (!floor.value) await loadFloor()
   const slot = nextSlot(30)
   if (slot) openBooking(slot.staff, slot.time, true)
 }
 
-function newBlock() {
+async function newBlock() {
+  if (!floor.value) await loadFloor()
   const slot = nextSlot(60)
   if (slot) openBlock(slot.staff, slot.time)
 }
@@ -1000,7 +1007,9 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
     <div class="px-(--gutter) pt-4 pb-16 sm:pt-7">
       <header class="flex flex-wrap items-center gap-x-2 gap-y-3 sm:gap-x-4">
         <h1 class="sr-only">预约</h1>
-        <DayPicker v-if="day" v-model="day" :title="dayTitle" label="营业日" :today="businessDate" data-testid="booking-day-title" @today="goToday" />
+        <!-- 营业日还没读到（或读不到）时先写今天，标题的位置不空着。 -->
+        <p v-if="!day" class="text-title font-semibold whitespace-nowrap tabular-nums" aria-hidden="true">{{ shortDate(calendarDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(calendarDay) }}</span></p>
+        <DayPicker v-else v-model="day" :title="dayTitle" label="营业日" :today="businessDate" data-testid="booking-day-title" @today="goToday" />
         <span class="inline-flex items-center justify-center text-dimmed sm:w-4" role="status" aria-live="polite">
           <template v-if="loading">
             <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
@@ -1017,7 +1026,12 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 
       <LoadError v-if="optionsError" class="mt-8" title="预约页加载失败" :hint="optionsError" @retry="loadOptions()" />
       <LoadError v-else-if="dayError" class="mt-8" title="当日预约加载失败" :hint="dayError" @retry="loadDay()" />
-      <ListSkeleton v-else-if="!businessDate || (phone && !appointments)" class="mt-6" :rows="8" />
+      <ListSkeleton v-else-if="phone && (!businessDate || !appointments)" class="mt-6" :rows="8" />
+      <!-- 照排班表的样子占位：左边头像和名字，右边一条营业时间。 -->
+      <div v-else-if="!businessDate" class="mt-16 space-y-2" role="status" data-testid="list-skeleton">
+        <div v-for="i in 8" :key="i" class="flex h-12 animate-pulse items-center motion-reduce:animate-none" aria-hidden="true"><span class="me-3 size-11.5 rounded-photo bg-fill" /><span class="me-auto h-4 w-16 rounded-md bg-fill" /><span class="h-full w-[calc(100%-176px)] rounded-md bg-working" /></div>
+        <span class="sr-only">加载中</span>
+      </div>
       <EmptyState v-else-if="!staffColumns.length" class="mt-8" title="暂无在职员工" />
       <template v-else>
         <ul v-if="alerts.length" class="mt-5 flex flex-wrap gap-1.5" aria-label="待处理" data-testid="booking-alerts">

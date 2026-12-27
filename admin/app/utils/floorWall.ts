@@ -18,6 +18,8 @@ export interface WallPerson {
   hot: boolean
   // 不在岗、在休息。
   off: boolean
+  // 正在做的这位走到哪了，0 到 1；没在做就没有。照片底色按它从下往上涨。
+  progress?: number
   current: DayBlock | null
   // 同时在做的其他几位，和已经超时还没到的。
   others: DayBlock[]
@@ -91,11 +93,14 @@ export function floorWall({ floor, day, now, me, customerName }: WallInput): Wal
     const endsAt = serving?.endsAt ?? order?.ends_at
     if (endsAt) {
       const left = minutesUntil(endsAt, now)
+      const from = serving ? Date.parse(serving.startsAt) : now
+      const whole = Date.parse(endsAt) - from
+      const progress = whole > 0 ? Math.min(1, Math.max(0, (now - from) / whole)) : 1
       const more = servings.length > 1 ? `，另 ${servings.length - 1} 位` : ''
       const who = (serving?.title || (order && customerName(order.customer_id)) || '服务中') + more
       return left < 0
-        ? { ...base, cover: `超时 ${-left} 分`, line: who, hot: true, rank: place(1) }
-        : { ...base, cover: `剩 ${left} 分`, line: who, rank: place(100 + left) }
+        ? { ...base, progress: 1, cover: `超时 ${-left} 分`, line: who, hot: true, rank: place(1) }
+        : { ...base, progress, cover: `剩 ${left} 分`, line: who, rank: place(100 + left) }
     }
     if (turn) return { ...base, turn: false, cover: mine ? '轮到你' : '轮到', line: later, rank: place(700) }
     const resting = turns.find(entry => entry.turn.status === 'resting')

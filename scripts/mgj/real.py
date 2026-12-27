@@ -57,6 +57,13 @@ def _short(value):
     return _text(value)[:NAME_LIMIT]
 
 
+def level_name(value):
+    """员工页的「级别」是整格文字，连着旁边的按钮：「1 首席 修改级别 调店 离职 2 添加此工位」。只留「修改级别」前面那个词。"""
+    text = _text(value)
+    found = re.search(r"(\S+)\s+修改级别", text)
+    return found.group(1) if found else text
+
+
 def _view(conn, name):
     """读取 ep_* 视图的最新副本，每行一个 dict；视图不存在返回 None。"""
     columns = extract._columns(conn, name)
@@ -117,7 +124,7 @@ def read_archive(conn):
         for row in info_rows:
             number = _text(_pick(row, "编号"))
             if number:
-                levels[number] = _text(_pick(row, "级别"))
+                levels[number] = level_name(_pick(row, "级别"))
     data["levels_by_number"] = levels
 
     active = []
@@ -379,6 +386,31 @@ def _write_accounts(path, accounts):
     os.replace(temp, path)
 
 
+def _import_item_positions(client, data, summary):
+    """存档的项目没有岗位，开单就选不了做的人：还没设岗位的服务补上「主做（必填）、助理」，和历史单里的做法一致。"""
+    duties = Counter(_short(p["duty"]) for p in data["active"] if p["duty"])
+    helpers = {_short(p["duty"]) for p in data["active"] if p["duty"] and ASSISTANT_ROLE in _role_names_for(p)}
+    main = next((name for name, _ in duties.most_common() if name not in helpers), None)
+    helper = next((name for name, _ in duties.most_common() if name in helpers), None)
+    counts = Counter()
+    if main is None:
+        summary["item_positions"] = {"skipped_no_main_position": 1}
+        return
+    ids = {row["name"]: row["id"] for row in client.op("list_positions")["items"]}
+    positions = [{"position_id": ids[main], "required": True, "share_percent": None}]
+    if helper is not None:
+        positions.append({"position_id": ids[helper], "required": False, "share_percent": None})
+    for item in client.op("list_items").get("items") or []:
+        if item.get("kind", "service") != "service" or not item.get("active", True):
+            continue
+        if item.get("positions"):
+            counts["existing"] += 1
+            continue
+        client.op("update_item", item_update_payload(item, positions=positions))
+        counts["assigned"] += 1
+    summary["item_positions"] = dict(counts)
+
+
 def _import_staff(client, data, summary, accounts_path):
     roles = {role["name"]: role["id"] for role in client.op("list_roles").get("roles") or []}
     for name in (ASSISTANT_ROLE, FRONT_ROLE, STYLIST_ROLE):
@@ -584,6 +616,7 @@ def run(db_path, api, account, password, out_dir, accounts_path):
     _import_categories(client, data, summary)
     source_ids = _import_sources(client, data, summary)
     _import_staff(client, data, summary, accounts_path)
+    _import_item_positions(client, data, summary)
     _import_customers(client, data, report, out, source_ids, summary)
     summary["unsupported"] = {
         "employee_joined_date": sum(1 for p in data["active"] if p["joined"]),

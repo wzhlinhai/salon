@@ -29,11 +29,18 @@ async function load() {
 onMounted(load)
 watch(within, () => {
   all.value = false
+  showExpired.value = false
   void load()
 })
 onDataChanged(['cards', 'orders'], load)
 
-const shown = computed(() => all.value ? report.value?.rows ?? [] : report.value?.rows.slice(0, SHORT) ?? [])
+// 还来得及用的在前，早就过期的收成一行：几年前的旧卡不占着最显眼的位置。
+const isExpired = (row: Row) => row.days_left !== null && row.days_left < 0
+const live = computed(() => report.value?.rows.filter(row => !isExpired(row)) ?? [])
+const expired = computed(() => report.value?.rows.filter(isExpired) ?? [])
+const showExpired = ref(false)
+const listed = computed(() => [...(all.value ? live.value : live.value.slice(0, SHORT)), ...(showExpired.value ? expired.value : [])])
+const expiredValue = computed(() => expired.value.reduce((sum, row) => sum + cents(row.remaining_value), 0) / 100)
 const title = computed(() => within.value === 'all' ? '有余额的卡' : '已过期和快到期的卡')
 
 function expiry(row: Row) {
@@ -54,20 +61,22 @@ function left(row: Row) {
       <span class="flex gap-4" role="group" aria-label="到期时间"><button v-for="[key, label] in choices" :key="key" type="button" class="tap-area hover:text-default" :class="within === key && 'text-default'" :aria-pressed="within === key" @click="within = key">{{ label }}</button></span>
     </template>
     <LoadError v-if="failed" title="持卡数据加载失败" :hint="failed" @retry="load()" />
-    <ListSkeleton v-else-if="!report" :rows="5" />
+    <FigureSkeleton v-else-if="!report" />
     <EmptyState v-else-if="!report.rows.length" title="暂无到期的卡" />
     <div v-else :class="busy && 'opacity-60'">
       <p class="mt-1 text-item font-semibold tabular-nums"><span data-figure="cards">{{ report.totals.cards }}</span> 张</p>
       <p class="text-base text-dimmed tabular-nums">剩余价值 {{ yuan(report.totals.remaining_value) }}，不含赠送<template v-if="report.truncated">，仅列最近 {{ report.rows.length }} 张</template></p>
-      <ul class="mt-6 border-t border-line text-base tabular-nums">
-        <li v-for="row in shown" :key="row.card_id" class="border-b border-line">
+      <p v-if="!live.length && within !== 'all'" class="mt-6 text-base">{{ within }} 天内没有要到期的卡</p>
+      <ul v-if="listed.length" class="mt-6 border-t border-line text-base tabular-nums">
+        <li v-for="row in listed" :key="row.card_id" class="border-b border-line">
           <NuxtLink :to="`/customers/${row.customer.id}`" class="-mx-3 flex items-center gap-4 rounded-md px-3 py-2.5 hover:bg-row-hover" data-testid="balance-row" :data-kind="row.card_type.kind">
             <span class="min-w-0 flex-1"><span class="block truncate font-medium">{{ row.customer.name || UNNAMED_CUSTOMER }}</span><span class="block truncate text-meta text-dimmed">{{ left(row) }}</span></span>
-            <span class="shrink-0 text-right"><span class="block" data-col="remaining_value">{{ yuan(row.remaining_value) }}</span><span class="block text-meta" :class="row.days_left !== null && row.days_left <= 7 ? 'text-default' : 'text-dimmed'" data-col="expiry">{{ expiry(row) }}</span></span>
+            <span class="shrink-0 text-right"><span class="block" data-col="remaining_value">{{ yuanFixed(row.remaining_value) }}</span><span class="block text-meta" :class="row.days_left !== null && row.days_left <= 7 ? 'text-default' : 'text-dimmed'" data-col="expiry">{{ expiry(row) }}</span></span>
           </NuxtLink>
         </li>
       </ul>
-      <button v-if="report.rows.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="show-all" @click="all = !all">{{ all ? '收起' : `展开全部 ${report.rows.length} 张` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+      <button v-if="live.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="show-all" @click="all = !all">{{ all ? '收起' : `展开全部 ${live.length} 张` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+      <button v-if="expired.length" type="button" class="unfold mt-2 tabular-nums" :aria-expanded="showExpired" data-testid="show-expired" @click="showExpired = !showExpired">{{ showExpired ? '收起已过期的卡' : `已过期 ${expired.length} 张，剩余价值 ${yuan(expiredValue)}` }}</button>
     </div>
   </HomeWidget>
 </template>

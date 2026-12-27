@@ -3,7 +3,7 @@ import { checkoutOrder, getBusinessDate, openOrder, seedCheckedOutOrder, seedCou
 import { loginAs, loginOwner, loginRole, previousMonth } from './fixtures/ui'
 import { api, apiLogin, openNav, owner } from './helpers'
 import type { components } from '../app/utils/api'
-import { yuan, yuanFixed } from '../app/utils/money'
+import { yuanFixed } from '../app/utils/money'
 
 // 经营页：一页看营业、项目、新客、卡、欠款和团购，每块先说结论，对账表收着。
 async function seedCheckout() {
@@ -180,7 +180,7 @@ test('店长看卡内余额：今天开的卡记在它的卡类型下，合计�
   await expect(cards.getByTestId('card-rows')).toBeVisible()
   const toggle = cards.getByTestId('card-rows-toggle')
   if (await toggle.count()) await toggle.click()
-  await expect(cards.locator(`[data-card-row="${typeName}"] [data-col="left"]`)).toHaveText('¥330')
+  await expect(cards.locator(`[data-card-row="${typeName}"] [data-col="left"]`)).toHaveText('¥330.00')
   const table = await openTable(page, 'card-table')
   const row = table.locator('tbody tr').filter({ hasText: typeName })
   await expect(row.locator('td[data-col="open_count"]')).toHaveText('1')
@@ -247,7 +247,7 @@ test('店长看新客来源和顾客欠款：合计都等于各行之和，欠�
   const all = debts.getByTestId('show-all')
   if (await all.count()) await all.click()
   const row = debts.getByTestId('debt-row').and(page.locator(`[href="/customers/${customerId}"]`))
-  await expect(row.locator('[data-col="outstanding"]')).toHaveText(yuan(owed.net))
+  await expect(row.locator('[data-col="outstanding"]')).toHaveText(yuanFixed(owed.net))
   await expect(row).toContainText('挂账')
   await openTable(page, 'debt-table')
   await expectTotalsAreSums(page, 'debt-table', 3)
@@ -274,13 +274,36 @@ test('店长看快到期的卡：10 天后到期的次卡写剩几次、值多�
 
   await showAll()
   // 购买 5 次 × ¥20 算价值，送的 1 次不算钱但算剩几次。
-  await expect(row.locator('[data-col="remaining_value"]')).toHaveText('¥100')
+  await expect(row.locator('[data-col="remaining_value"]')).toHaveText('¥100.00')
   await expect(row).toContainText(`${itemName}剩 6 次`)
   await expect(row.locator('[data-col="expiry"]')).toContainText(/还有 \d+ 天/)
   await section.getByRole('button', { name: '全部', exact: true }).click()
   await expect(section.getByRole('heading', { name: '有余额的卡' })).toBeVisible()
   await showAll()
   await expect(row).toBeVisible()
+})
+
+test('过期的卡收成一行，点开才列出来，还没到期的排在前面', async ({ page }) => {
+  const { token, suffix, customerId, stylist, itemId } = await seedCheckout()
+  await seedCountCard(token, {
+    name: `到期次卡${suffix}`, customerId, staffId: stylist.id, itemId,
+    paidCount: 5, giftCount: 0, unitPrice: '20.00', amount: '100.00',
+    cardTypeExtra: { validity_kind: 'days_after_open', validity_days: 10 }
+  })
+  await page.route('**/api/ops/get_card_balance_report', async (route) => {
+    const response = await route.fetch()
+    const report = await response.json()
+    const row = report.rows[0]
+    report.rows = [{ ...row, card_id: 'gone', days_left: -400, remaining_value: '80.00' }, { ...row, card_id: 'soon', days_left: 6 }]
+    await route.fulfill({ response, json: report })
+  })
+  await loginRole(page, '店长', '/reports')
+  const section = page.getByTestId('report-expiring')
+  await expect(section.locator('[data-col="expiry"]')).toHaveText(['还有 6 天'])
+  const toggle = section.getByTestId('show-expired')
+  await expect(toggle).toHaveText('已过期 1 张，剩余价值 ¥80')
+  await toggle.click()
+  await expect(section.locator('[data-col="expiry"]')).toHaveText(['还有 6 天', '已过期 400 天'])
 })
 
 test('营业数据读不出来时原地写明，点「重试」重新读，别的块照常', async ({ page }) => {

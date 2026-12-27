@@ -224,14 +224,14 @@ async function submitVoid() {
       <button type="button" class="row w-full px-3 py-2.5 text-start" :class="order.status === 'voided' && 'text-muted'" :aria-expanded="opened === order.id" @click="opened = opened === order.id ? '' : order.id">
         <span class="truncate text-base font-medium" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
         <span class="truncate text-base max-sm:text-meta" :title="itemNames(order)">{{ itemNames(order) }}</span>
-        <span class="sum text-right text-base font-medium tabular-nums" :class="order.status === 'voided' && 'line-through'">{{ yuan(order.net) }}</span>
+        <span class="sum text-right text-base font-medium tabular-nums" :class="order.status === 'voided' && 'line-through'">{{ yuanFixed(order.net) }}</span>
         <span class="text-meta text-dimmed tabular-nums">{{ storeTime(order.opened_at) }} 开单</span>
         <span class="truncate text-meta text-dimmed">{{ order.status === 'voided' ? '已撤单' : staffNames(order) }}</span>
       </button>
       <div v-if="opened === order.id" class="px-3 pb-3 text-sm" data-testid="settled-detail">
         <p v-for="item in activeItems(order)" :key="item.id" class="flex items-baseline gap-4 py-1.5 tabular-nums">
           <span class="min-w-0 flex-1 truncate">{{ item.item_name }}<span class="ms-3 text-dimmed">{{ [...new Set(sortedPositions(item).filter(p => p.staff_id).map(p => staffName(p.staff_id)))].join('、') }}</span></span>
-          <span>{{ yuan(item.price) }}</span>
+          <span>{{ yuanFixed(item.price) }}</span>
         </p>
         <p v-if="order.payments.length" class="py-1.5 text-muted tabular-nums">{{ paymentText(order) }}</p>
         <p v-if="order.void" class="py-1.5 text-muted">撤单原因：{{ order.void.reason }}</p>

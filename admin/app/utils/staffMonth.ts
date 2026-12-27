@@ -25,12 +25,12 @@ export interface StaffMonthSources {
   shifts?: Schema['StaffShiftEntry'][]
 }
 
-// 一个人的全部职位，写明哪个是岗位、级别、角色：「岗位 大工，级别 总监，角色 发型师、店长」。角色和岗位同名的（都叫「助理」）不重复写。
+// 一个人的全部职位，写明哪个是岗位、级别、角色：「岗位 大工，级别 总监，角色 发型师、店长」。级别和岗位同名的不重复写。角色和岗位同名的（都叫「助理」）不重复写。
 export function staffJobs(s: Schema['Staff']): string[] {
   const roles = s.roles.map(role => role.name).filter(name => name !== s.position?.name)
   return [
     s.position ? `岗位 ${s.position.name}` : '',
-    s.level ? `级别 ${s.level.name}` : '',
+    s.level && s.level.name !== s.position?.name ? `级别 ${s.level.name}` : '',
     roles.length ? `角色 ${roles.join('、')}` : ''
   ].filter(Boolean)
 }

@@ -320,8 +320,9 @@ python3 -m mgj payroll-recon --db <archive.sqlite> --months 2025-10..2026-09 \
 | 项目、卡类型 | 原有 extract + seed | `create_item`、`create_card_type` |
 | 项目分类 | `ep_service_item_set_get_service_item_class_list`（只取项目类，旧副本不取） | `create_item_category`，再给还没分类的项目 `update_item` |
 | 顾客来源 | `ep_api_shair_customer_source`（停用的跳过） | `create_customer_source` |
-| 级别、岗位 | `ep_employee_employee_info` 级别、在职员工的职务 | `create_level`、`create_position` |
+| 级别、岗位 | `ep_employee_employee_info` 级别（格子里连着的按钮文字去掉，只留「修改级别」前的词）、在职员工的职务 | `create_level`、`create_position` |
 | 在职员工 | `archive_employees` | `create_staff`，再 `set_staff_login`（账号 `emp<工号>`，随机密码） |
+| 项目岗位 | 存档没有；没设岗位的服务一律补「人数最多的主做职务（必填）、人数最多的助理职务」 | `update_item` |
 | 离职员工 | `archive_departed_employees`（工号 `D<员工id>`） | `create_staff`（无角色）后 `deactivate_staff` |
 | 顾客、储值卡、次卡 | 原有 extract + load | 导入预览与 `commit_import`；再按存档来源名 `update_customer_profile` 填来源 |
 

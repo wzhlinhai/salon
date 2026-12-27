@@ -33,7 +33,7 @@ const pays = computed(() => [...(props.totals?.on_site ?? []), ...(props.totals?
     <template v-if="totals" #aside><button type="button" class="tap-area hover:text-default" @click="methods = !methods">{{ methods ? '每日实收' : '收款方式' }}</button></template>
     <!-- 没读到和真的收了 0 元分开写：不拿 ¥0.00 顶着。 -->
     <LoadError v-if="!shown && !totals && failed" class="mt-1" title="今天实收加载失败" :hint="failed" data-testid="home-money-error" @retry="retry" />
-    <ListSkeleton v-else-if="!shown && !totals" :rows="1" />
+    <FigureSkeleton v-else-if="!shown && !totals" large :rows="0" />
     <template v-else>
       <NuxtLink to="/reports" class="mt-1 block w-fit text-amount font-semibold tracking-tight tabular-nums" data-testid="home-today">{{ yuanFixed(shown ? revenue(shown) : totals?.service_revenue) }}</NuxtLink>
       <p class="text-base text-dimmed tabular-nums">

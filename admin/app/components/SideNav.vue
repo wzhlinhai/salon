@@ -4,6 +4,9 @@ defineProps<{ items: NavItem[], count: number }>()
 
 const route = useRoute()
 const storeName = useState('store-name', () => '')
+watch(storeName, (name) => {
+  if (name) localStorage.setItem(STORE_NAME_KEY, name)
+}, { immediate: true })
 
 const ROW = 'relative flex h-9 shrink-0 items-center gap-3 rounded-md px-3 text-sm whitespace-nowrap max-[1150px]:h-10 max-[1150px]:justify-center max-[1150px]:px-0 pointer-coarse:h-11'
 const rowClass = (on: boolean) => [ROW, on ? 'bg-page font-medium text-highlighted shadow-picked' : 'text-toned hover:bg-fill-hover hover:text-default']

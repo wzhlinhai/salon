@@ -23,7 +23,7 @@ onMounted(load)
 watch(() => props.refreshKey, load)
 
 const total = computed(() => (figures.value?.on_site ?? []).reduce((sum, l) => sum + cents(l.amount), 0) / 100)
-const methods = computed(() => (figures.value?.on_site ?? []).filter(l => !zeroText(l.amount)).map(l => ({ key: l.method, name: paymentLabel(l.method), value: Number(l.amount), display: yuan(l.amount) })).sort((a, b) => b.value - a.value))
+const methods = computed(() => (figures.value?.on_site ?? []).filter(l => !zeroText(l.amount)).map(l => ({ key: l.method, name: paymentLabel(l.method), value: Number(l.amount), display: yuanFixed(l.amount) })).sort((a, b) => b.value - a.value))
 const others = computed(() => (figures.value?.non_site ?? []).filter(l => !zeroText(l.amount)))
 const note = computed(() => {
   const f = figures.value
@@ -36,7 +36,7 @@ const note = computed(() => {
 <template>
   <HomeWidget title="今日收款" data-testid="cashier-money">
     <LoadError v-if="failed && !figures" title="今日收款加载失败" :hint="failed" @retry="load()" />
-    <ListSkeleton v-else-if="!figures" :rows="4" />
+    <FigureSkeleton v-else-if="!figures" large :rows="3" />
     <template v-else>
       <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-figure="on_site">{{ yuanFixed(total) }}</p>
       <p class="text-base text-dimmed tabular-nums">{{ note }}</p>

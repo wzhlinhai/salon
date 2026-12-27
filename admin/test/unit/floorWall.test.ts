@@ -70,6 +70,14 @@ describe('floorWall', () => {
     expect(of('歇')).toMatchObject({ cover: '休息', line: '15:20 回来', off: true })
   })
 
+  it('正在做的写做到几成：按开始和预计结束算，超时满格，空着的没有', () => {
+    const people = wall([
+      block('半', 'serving', '14:00', '16:00', '甲'),
+      block('超', 'serving', '13:00', '14:50', '乙')
+    ], [], null, { idle: ['闲'] })
+    expect(people.map(row => [row.id, row.progress])).toEqual([['超', 1], ['半', 0.5], ['闲', undefined]])
+  })
+
   it('轮到的人手上有事时，照片写眼前的事，另外标出轮到', () => {
     const late = wall([block('甲', 'late', '14:40', '15:30', '丁')], [turn('甲', 'waiting'), turn('乙', 'waiting')], '甲')
     expect(late.find(row => row.id === '甲')).toMatchObject({ cover: '顾客未到', line: '迟到 20 分，丁', turn: true, hot: true })

@@ -18,7 +18,7 @@ const SHADES = ['dye', 'perm', 'care', 'cut', 'goods']
 const mix = computed(() => moneyByKind(rows.value, kinds.value)
   .toSorted((a, b) => b.value - a.value)
   .map((part, i) => ({ label: MONEY_KIND_LABELS[part.kind], value: part.value, color: `var(--color-${SHADES[i] ?? 'goods'})` })))
-const ranked = computed(() => rows.value.filter(r => Number(r.paid) > 0).slice(0, TOP).map(r => ({ key: r.item_id, name: r.item_name, value: Number(r.paid), display: yuan(r.paid) })))
+const ranked = computed(() => rows.value.filter(r => Number(r.paid) > 0).slice(0, TOP).map(r => ({ key: r.item_id, name: r.item_name, value: Number(r.paid), display: yuanFixed(r.paid) })))
 const note = computed(() => {
   const t = data.value?.totals
   if (!t) return ''
@@ -42,7 +42,7 @@ function cells(r: Omit<Row, 'item_id' | 'item_kind' | 'item_name'>): Record<stri
 <template>
   <HomeWidget id="items" title="项目收入" large data-testid="report-items" :aria-busy="loading">
     <LoadError v-if="failed && !data" title="项目数据加载失败" :hint="failed" @retry="load()" />
-    <ListSkeleton v-else-if="!data" :rows="5" />
+    <FigureSkeleton v-else-if="!data" :rows="6" />
     <EmptyState v-else-if="!rows.length" title="所选期间暂无项目收入" />
     <template v-else>
       <p class="mt-1 text-item font-semibold tabular-nums" data-figure="paid">{{ yuan(data.totals.paid) }}</p>

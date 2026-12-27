@@ -22,6 +22,8 @@ async function submit() {
   })
 }
 
+// 这台电脑上次登录的店；头一回登录还不知道是哪家。
+const storeName = localStorage.getItem(STORE_NAME_KEY) || '登录'
 // 一句问候：按钟点换。
 const greeting = (() => {
   const hour = Math.floor(storeClock(new Date()).minutes / 60)
@@ -38,7 +40,7 @@ const greeting = (() => {
     <LoginBlocks class="size-full max-h-dvh lg:sticky lg:top-0" />
     <div class="flex px-6 py-10 sm:px-10">
       <div class="m-auto w-full max-w-80">
-        <h1 class="text-amount">本店</h1>
+        <h1 class="text-amount text-balance">{{ storeName }}</h1>
         <p class="mt-1 mb-8 text-base text-muted" data-testid="login-greeting">{{ greeting }}</p>
         <form class="space-y-4" @submit.prevent="submit">
           <UFormField label="账号"><UInput v-model="form.account" class="w-full" aria-label="账号" autocomplete="username" autofocus /></UFormField>

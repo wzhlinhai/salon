@@ -769,7 +769,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                     <UButton v-if="canReprice" size="sm" color="neutral" variant="ghost" @click="repriceBegin(item)">改价</UButton>
                     <UButton v-if="canOrderEdit" size="sm" color="error" variant="ghost" :loading="actionSaving" @click="removeItem(item)">移除</UButton>
                   </span>
-                  <span class="min-w-14 text-right font-medium tabular-nums">{{ yuan(item.price) }}</span>
+                  <span class="min-w-14 text-right font-medium tabular-nums">{{ yuanFixed(item.price) }}</span>
                 </span>
               </div>
             </div>

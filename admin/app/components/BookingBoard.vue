@@ -110,7 +110,7 @@ function attrs(block: BoardBlock) {
 .now { position: absolute; top: -4px; bottom: -4px; width: 1px; background: var(--color-now); pointer-events: none; }
 .over { position: absolute; border-radius: 0 9px 9px 0; background: var(--color-over); pointer-events: none; }
 
-.entry { position: absolute; z-index: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; margin-inline-start: 1px; padding: 4px 8px; overflow: hidden; border-radius: 9px; line-height: 1.3; text-align: start; container-type: inline-size; transition: filter 0.15s; }
+.entry { position: absolute; z-index: 1; display: flex; flex-direction: column; justify-content: center; min-height: 0; margin-inline-start: 1px; padding: 4px 8px; overflow: hidden; border-radius: 9px; line-height: 1.3; text-align: start; container-type: size; transition: filter 0.15s; }
 .entry:hover, .entry:focus-visible { z-index: 2; filter: brightness(0.95); }
 .entry strong { display: -webkit-box; overflow: hidden; font-size: 14px; font-weight: 500; overflow-wrap: anywhere; word-break: keep-all; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
 .entry small { overflow: hidden; font-size: 12px; text-overflow: ellipsis; white-space: nowrap; }
@@ -122,6 +122,8 @@ function attrs(block: BoardBlock) {
 .thin small { display: none; }
 /* 只占一格的块：左右留白会把它撑得比格子宽，盖住下一格。 */
 .entry.slim { padding-inline: 2px; }
+/* 高度放不下两行姓名加一行项目时，姓名一行、写不下的省略。 */
+@container (height < 54px) and (width >= 56px) { .entry strong { -webkit-line-clamp: 1; } }
 @container (width < 56px) { .entry small { display: none; } .entry strong { font-size: 12px; } }
 
 .settled { background: var(--color-settled); color: var(--ui-text-muted); }
