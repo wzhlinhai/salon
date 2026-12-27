@@ -43,7 +43,8 @@ function attrs(block: BoardBlock) {
           :class="[hour === from ? '' : hour === to ? '-translate-x-full' : '-translate-x-1/2', now !== null && Math.abs(hour - now) < 24 && 'invisible']"
           :style="{ left: pct(hour) }"
         >{{ Math.floor(hour / 60) % 24 }}</span>
-        <b v-if="now !== null" class="absolute -translate-x-1/2 font-semibold text-default" :style="{ left: pct(now) }" data-testid="booking-now">{{ clock(now) }}</b>
+        <!-- 快打烊时停在右边沿里面，不把表撑出横向滚动。 -->
+        <b v-if="now !== null" class="absolute -translate-x-1/2 font-semibold text-default" :style="{ left: `min(${pct(now)}, 100% - 20px)` }" data-testid="booking-now">{{ clock(now) }}</b>
       </div>
     </div>
 

@@ -623,6 +623,12 @@ test('1024 宽的屏幕上，6 位员工的预约表一屏放得下', async ({ p
   await expect(page.locator('[data-staff-column]')).toHaveCount(6)
   const grid = page.locator('[data-booking-grid]')
   expect(await grid.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+  // 快打烊时「现在」的钟点贴着右边，也不能把表撑宽。
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
+  await page.clock.setFixedTime(new Date(`${today}T21:58:00+08:00`))
+  await page.reload()
+  await expect(page.getByTestId('booking-now')).toHaveText('21:58')
+  expect(await grid.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
 })
 
 test.describe('触屏', () => {
