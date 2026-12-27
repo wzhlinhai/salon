@@ -549,6 +549,49 @@ test('代约窗口改了搜索词，上一次搜到的顾客跟着清掉', async
   await expect(booking.locator('[data-customer-results]')).toHaveCount(0)
 })
 
+test('代约窗口搜到同名顾客：写上次到店，上下键挑、回车选中', async ({ page }) => {
+  const { token, suffix, staff, customer, today, tomorrow, hours } = await seedTomorrow()
+  const name = `同名${suffix}`
+  const phones = [uniquePhone(), uniquePhone()]
+  for (const phone of phones) await createCustomer(token, name, { phone })
+  await openBookingsDay(page, tomorrow, today)
+  await openSlot(page, staff.id, clockAt(hours, 60))
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
+  const input = booking.getByLabel('搜索顾客')
+  const rows = booking.locator('[data-customer-results] button')
+  await input.fill(customer.name)
+  await expect(rows).toHaveCount(1)
+  await expect(rows).not.toContainText('未到过店')
+  await input.fill(name)
+  await expect(rows).toHaveCount(2)
+  await expect(rows.first()).toContainText('未到过店')
+  await expect(rows.last()).toContainText('未到过店')
+  await input.press('ArrowDown')
+  await input.press('ArrowDown')
+  await expect(input).toHaveAttribute('aria-activedescendant', await rows.last().getAttribute('id') ?? '')
+  const picked = (await rows.last().textContent())!.match(/\d{11}/)![0]
+  await input.press('Enter')
+  await expect(booking.locator('[data-customer-results]')).toHaveCount(0)
+  await expect(booking).toContainText(picked)
+})
+
+test('新建预约默认约给做服务的人，不替人挑没有岗位的老板', async ({ page }) => {
+  const { staff } = await seed()
+  // 只留这一位有岗位，其余的都不接客。
+  await page.route('**/api/ops/get_staff_floor', async (route) => {
+    const response = await route.fetch()
+    const floor = await response.json()
+    for (const person of floor.staff) {
+      person.position_id = person.staff.id === staff.id ? 'p' : null
+    }
+    await route.fulfill({ response, json: { ...floor, queues: [] } })
+  })
+  await loginOwner(page, '/bookings')
+  await page.getByRole('button', { name: '新建预约', exact: true }).click()
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
+  await expect(booking.getByRole('combobox', { name: '发型师', exact: true })).toContainText(staff.name)
+})
+
 test('新建预约先找老顾客：没找到时不能提交，点「新顾客」把搜的名字带过去', async ({ page }) => {
   const { suffix } = await seed()
   const name = `没来过${suffix}`

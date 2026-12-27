@@ -74,7 +74,7 @@ function how(e: Schema['PerformanceEntry']) {
   <section data-testid="staff-month">
     <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月项目业绩</h2>
     <LoadError v-if="loadError && !report" title="业绩加载失败" :hint="loadError" @retry="load()" />
-    <ListSkeleton v-else-if="!report" :rows="3" />
+    <FigureSkeleton v-else-if="!report" :large="lead" :rows="0" />
     <template v-else>
       <p class="font-semibold tracking-tight tabular-nums" :class="lead ? 'mt-1 text-amount' : 'text-item'" data-testid="staff-performance">{{ yuanFixed(report.item_performance) }}</p>
       <dl class="mt-3 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">

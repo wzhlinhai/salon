@@ -63,6 +63,7 @@ const click = (row: DayBlock, event: MouseEvent) => emit('pick', row, event.curr
 <template>
   <HomeWidget title="稍后到店" to="/bookings" link-label="打开预约" data-testid="home-next">
     <LoadError v-if="failed" class="mt-3" title="今日预约加载失败" :hint="failed" @retry="load()" />
+    <ListSkeleton v-else-if="!loaded" :rows="3" class="mt-2" />
     <EmptyState v-else-if="loaded && !rows.length" class="mt-3" title="今日暂无待到店预约" />
     <LoadError v-if="loaded && !failed && unread" class="mt-3" title="顾客资料加载失败" hint="过敏等安全提醒未显示" data-testid="next-unread" @retry="load()" />
     <ul v-if="loaded && !failed && rows.length" class="-mx-3 mt-2 tabular-nums">

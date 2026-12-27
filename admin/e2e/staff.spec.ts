@@ -164,3 +164,27 @@ test('员工名册默认只列在职，停用的收在「已停用」里，点�
   await page.goto('/staff')
   await expect(staffRow(page, gone.name)).toBeVisible()
 })
+
+test('有业绩但工资都是零：写未设置提成，大数字换成项目业绩；月初还没业绩时照常写工资', async ({ page }) => {
+  let performance = '1200.00'
+  await page.route('**/api/ops/get_payroll', async (route) => {
+    const response = await route.fetch()
+    const payroll = await response.json()
+    await route.fulfill({ response, json: { ...payroll, locked: false, lines: [], totals: { ...payroll.totals, total: '0.00' } } })
+  })
+  await page.route('**/api/ops/get_staff_report', async (route) => {
+    const response = await route.fetch()
+    const report = await response.json()
+    await route.fulfill({ response, json: { ...report, totals: { ...report.totals, item_performance: performance } } })
+  })
+  await loginOwner(page, '/staff')
+  await expect(page.getByTestId('pay-unset')).toContainText('未设置底薪和提成')
+  await expect(page.getByTestId('pay-unset').getByRole('link', { name: '设置提成', exact: true })).toBeVisible()
+  await expect(page.getByRole('main')).toContainText('¥1,200.00')
+  await expect(page.getByTestId('staff-row').locator('td[data-col="total"]')).toHaveCount(0)
+
+  performance = '0.00'
+  await page.reload()
+  await expect(page.getByTestId('staff-row').first()).toBeVisible()
+  await expect(page.getByTestId('pay-unset')).toHaveCount(0)
+})

@@ -23,7 +23,7 @@ const flows = computed(() => {
     { key: 'in', name: '充入', value: add(t.added_principal, t.added_bonus, t.upgrade_principal, t.upgrade_bonus) },
     { key: 'out', name: '消费', value: add(t.consumed_principal, t.consumed_bonus) },
     { key: 'refund', name: '退卡', value: add(t.refunded_principal, t.refunded_bonus) }
-  ].filter(row => row.key !== 'refund' || row.value > 0).map(row => ({ ...row, display: yuan(row.value) }))
+  ].filter(row => row.key !== 'refund' || row.value > 0).map(row => ({ ...row, display: yuanFixed(row.value) }))
 })
 
 // 这段时间没有进出、期末也空了的卡不列。
@@ -39,7 +39,7 @@ const kinds = computed(() => (cards.value?.rows ?? [])
       id: r.card_type.id,
       name: r.card_type.name,
       moves: [r.open_count ? `开 ${r.open_count} 张` : '', sold ? `收 ${yuan(sold)}` : '', used ? `用 ${yuan(used)}` : '', r.count_used ? `扣 ${r.count_used} 次` : '', r.refund_count ? `退 ${r.refund_count} 张` : ''].filter(Boolean).join('，') || '无变动',
-      left: [Number(r.ending_balance) ? yuan(r.ending_balance) : '', r.ending_counts ? `${r.ending_counts} 次` : ''].filter(Boolean).join('，') || '—'
+      left: [Number(r.ending_balance) ? yuanFixed(r.ending_balance) : '', r.ending_counts ? `${r.ending_counts} 次` : ''].filter(Boolean).join('，') || '—'
     }
   }))
 
@@ -76,7 +76,7 @@ function dayCells(r: StoredRow): Record<string, string> {
 <template>
   <HomeWidget id="cards" title="卡内余额" large data-testid="report-cards" :aria-busy="loading">
     <LoadError v-if="failed && !stored" title="储值数据加载失败" :hint="failed" @retry="load()" />
-    <ListSkeleton v-else-if="!stored" :rows="5" />
+    <FigureSkeleton v-else-if="!stored" />
     <template v-else>
       <p class="mt-1 text-item font-semibold tabular-nums" data-figure="closing">{{ yuan(closing) }}</p>
       <p class="text-base text-dimmed tabular-nums">本金 {{ yuan(stored.totals.closing_principal) }}<template v-if="!zeroText(stored.totals.closing_bonus)">，赠送 {{ yuan(stored.totals.closing_bonus) }}</template></p>

@@ -698,7 +698,7 @@ defineExpose({
               </span>
             </span>
             <span class="shrink-0 text-right text-sm sm:flex sm:items-center sm:gap-4">
-              <span class="block font-medium tabular-nums">{{ yuan(order.receivable) }}</span>
+              <span class="block font-medium tabular-nums">{{ yuanFixed(order.receivable) }}</span>
               <span class="block text-meta">{{ order.id === selectedOrderID ? '当前单' : '继续此单' }}</span>
             </span>
             <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted" aria-hidden="true" />
@@ -763,7 +763,7 @@ defineExpose({
               <span v-if="clashText(order)" data-testid="clash" class="block truncate text-default" :title="clashText(order)">{{ clashText(order) }}</span>
             </span>
             <span class="when text-right tabular-nums">{{ clockTime(order.opened_at) }} 开单</span>
-            <span class="sum text-right text-base font-medium text-default tabular-nums">{{ yuan(order.receivable) }}</span>
+            <span class="sum text-right text-base font-medium text-default tabular-nums">{{ yuanFixed(order.receivable) }}</span>
           </button>
         </div>
       </div>

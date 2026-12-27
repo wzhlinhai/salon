@@ -18,6 +18,7 @@ const props = defineProps<{
 }>()
 
 const api = useApi()
+const { can } = useMe()
 const positionNames = ref(new Map<string, string>())
 onMounted(async () => {
   const { data } = await api.POST('/api/ops/list_positions', { body: {} })
@@ -108,7 +109,9 @@ function remove(row: OrderItemRow) {
           <div class="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-2 py-2 sm:grid-cols-[8rem_minmax(0,1fr)_auto_auto]" data-testid="order-item-row" :data-item="itemOf(row.item_id)?.name">
             <span class="truncate font-medium">{{ itemOf(row.item_id)?.name }}</span>
             <div class="order-last col-span-3 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 sm:order-none sm:col-span-1">
-              <span v-if="!positionsOf(row.item_id).length" class="text-meta text-dimmed">无需指定</span>
+              <span v-if="!positionsOf(row.item_id).length && itemOf(row.item_id)?.kind === 'goods'" class="text-meta text-dimmed">无需指定</span>
+              <!-- 服务没设岗位是漏配，不是不用选人：照实说，管设置的人能另开一页去补，单子不丢。 -->
+              <span v-else-if="!positionsOf(row.item_id).length" class="flex items-center gap-2 text-meta" data-testid="no-position">未设置岗位，业绩不计入员工<UButton v-if="can('settings.manage')" to="/settings/items" target="_blank" size="xs" color="neutral" variant="ghost">去设置</UButton></span>
               <span v-for="position in positionsOf(row.item_id)" :key="position.slot" class="flex max-w-full min-w-0 items-center gap-2">
                 <span class="max-w-32 min-w-0 truncate whitespace-nowrap text-meta text-muted" :title="positionLabel(position)">{{ positionLabel(position) }}</span>
                 <USelect
@@ -131,7 +134,7 @@ function remove(row: OrderItemRow) {
                 </USelect>
               </span>
             </div>
-            <span class="tabular-nums">{{ yuan(itemOf(row.item_id)?.price ?? 0) }}</span>
+            <span class="tabular-nums">{{ yuanFixed(itemOf(row.item_id)?.price ?? 0) }}</span>
             <UButton size="sm" variant="ghost" color="neutral" icon="i-lucide-x" :aria-label="`移除${itemOf(row.item_id)?.name ?? ''}`" @click="remove(row)" />
           </div>
         </template>

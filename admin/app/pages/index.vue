@@ -100,6 +100,8 @@ const people = computed(() => {
 // 人多的店先放两排，其余展开。
 const WALL = 16
 const everyone = ref(false)
+// 9 到 12 位：宽屏排成一整排，窄一些对半分两排，不让第二排只剩两三个。
+const oneRow = computed(() => shownPeople.value.length > 8 && shownPeople.value.length <= 12)
 const shownPeople = computed(() => everyone.value ? people.value : people.value.slice(0, WALL))
 
 // 手上这单会撞上后面的预约：写在这位员工的照片上，和收银同一句。
@@ -238,7 +240,7 @@ onMounted(loadQueues)
         <EmptyState v-else-if="noStylist" title="未设置员工岗位">
           <UButton v-if="can('staff.manage')" to="/staff" color="neutral" variant="ghost">设置岗位</UButton>
         </EmptyState>
-        <ul v-else class="wall">
+        <ul v-else class="wall" :class="oneRow && 'crew'" :style="{ '--all': shownPeople.length, '--half': Math.ceil(shownPeople.length / 2) }">
           <StaffTile v-for="person in shownPeople" :key="person.id" :person="person" :me="person.id === mine" :clash="clashes[person.id]" :queues="queues" :orders="orders" @pick="openBlock" @turned="refresh" />
         </ul>
         <!-- 展开员工和接客记录并在一行；没有轮牌时只剩前一个。 -->
@@ -279,6 +281,8 @@ onMounted(loadQueues)
 .wall { --gap: 18px; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 28px var(--gap); }
 @media (width >= 1700px) { .wall { --gap: 26px; } }
 @media (width <= 1150px) { .wall { --gap: 10px; } }
+@media (width > 1150px) and (width < 1400px) { .crew { grid-template-columns: repeat(var(--half), minmax(0, 1fr)); } }
+@media (width >= 1400px) { .crew { --gap: 14px; --tile-span: 3; grid-template-columns: repeat(var(--all), minmax(0, 1fr)); } }
 @media (width < 60rem) { .wall { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (width < 40rem) { .wall { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (width > 1150px) { .rows { row-gap: 72px; } }

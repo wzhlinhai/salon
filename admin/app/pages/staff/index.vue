@@ -93,11 +93,15 @@ const showIdle = ref(false)
 const phone = usePhone()
 const unassigned = computed(() => sources.value.report?.rows.find(r => !r.staff && !zeroText(r.item_performance)))
 
+// 有业绩而每个人的工资仍是零，就是底薪和提成都没设：不写成 ¥0.00，改看业绩，另说一句还没设。月初还没业绩时照常写工资。
+const payUnset = computed(() => !!payroll.value && !zeroText(sources.value.report?.totals.item_performance ?? '0') && !payroll.value.locked && zeroText(payroll.value.totals.total) && payroll.value.lines.every(line => zeroText(line.total)))
+
 const has = computed(() => ({
-  shift: !!sources.value.shifts,
+  // 全店都没排班、没打过卡时整列都是空的，不占地方。
+  shift: rows.value.some(r => r.shift),
   performance: !!sources.value.report,
-  attendance: !!sources.value.attendance,
-  pay: !!payroll.value
+  attendance: rows.value.some(r => r.attendance?.attendance_days || attendanceOdds(r.attendance)),
+  pay: !!payroll.value && !payUnset.value
 }))
 const top = computed(() => Math.max(0, ...rows.value.map(r => Number(r.performance ?? 0))))
 const share = (r: StaffMonthRow) => top.value ? Math.max(0, Number(r.performance ?? 0)) / top.value * 100 : 0
@@ -107,11 +111,25 @@ const missing = computed(() => rows.value.filter(r => r.attendance?.missing_coun
 const monthName = computed(() => `${Number(month.value.slice(5))}月`)
 const link = (id: string) => ({ path: `/staff/${id}`, query: isCurrent.value ? {} : { month: month.value } })
 
-// 大数字：管工资的看工资合计，只看业绩的看业绩合计。
+// 大数字：管工资的看工资合计，只看业绩的、或工资还没设的看业绩合计。
 const headline = computed(() => {
-  if (payroll.value) return { title: `${monthName.value}工资`, amount: payroll.value.totals.total }
+  if (payroll.value && !payUnset.value) return { title: `${monthName.value}工资`, amount: payroll.value.totals.total }
   if (sources.value.report) return { title: `${monthName.value}项目业绩`, amount: sources.value.report.totals.item_performance }
   return null
+})
+// 右边几个数：没有考勤要核对时，说清这些业绩是怎么来的。
+const facts = computed(() => {
+  const t = sources.value.report?.totals
+  // 两个人同做一单时各记各的业绩，人均按每人名下的数算，不能拿全店合计去除。
+  const earned = rows.value.filter(r => Number(r.performance ?? 0) > 0)
+  if (!t || !earned.length) return []
+  const average = earned.reduce((sum, r) => sum + cents(r.performance ?? '0'), 0) / 100 / earned.length
+  return [
+    ...(headline.value?.amount === t.item_performance ? [] : [{ label: '项目业绩', value: yuanFixed(t.item_performance) }]),
+    { label: '人均业绩', value: yuanFixed(average) },
+    { label: '服务顾客', value: `${formatGuest(t.guest_total)} 位` },
+    { label: '指定', value: `${formatGuest(t.guest_designated)} 位` }
+  ]
 })
 
 // 当月才过一部分，和上个月整月比没有意义，所以只有过完的月份才写。
@@ -167,7 +185,8 @@ function onReread(fresh: Schema['Payroll']) {
         <section v-if="headline" :data-testid="payroll ? 'payroll-brief' : undefined">
           <h2 class="text-lead font-semibold">{{ headline.title }}</h2>
           <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums">{{ yuanFixed(headline.amount) }}</p>
-          <p class="text-base text-dimmed tabular-nums">{{ [`${payroll?.lines.length ?? rows.length} 人`, against, lockText].filter(Boolean).join('，') }}</p>
+          <p class="text-base text-dimmed tabular-nums">{{ [`${payroll?.lines.length || rows.length} 人`, against, lockText].filter(Boolean).join('，') }}</p>
+          <p v-if="payUnset" class="mt-3 flex items-center gap-3 text-base" data-testid="pay-unset">未设置底薪和提成，工资暂不计算<UButton v-if="can('settings.manage')" to="/settings/commission" size="sm" color="neutral" variant="ghost">设置提成</UButton></p>
         </section>
         <section v-if="odd.length" data-testid="attendance-odd">
           <h2 class="text-lead font-semibold">考勤待核对 {{ odd.length }} 人</h2>
@@ -181,6 +200,9 @@ function onReread(fresh: Schema['Payroll']) {
             </li>
           </ul>
         </section>
+        <dl v-else-if="facts.length" class="tabular-nums" data-testid="staff-facts">
+          <div v-for="fact in facts" :key="fact.label" class="flex min-h-11 items-center justify-between border-b border-line text-base last:border-0"><dt class="text-muted">{{ fact.label }}</dt><dd class="font-medium">{{ fact.value }}</dd></div>
+        </dl>
       </div>
 
       <EmptyState v-if="!rows.length" title="暂无员工" />

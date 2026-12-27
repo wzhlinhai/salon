@@ -225,6 +225,31 @@ test('一组没填的时长一次填上，填过的不动', async ({ page }) => 
   }
 })
 
+test('没设岗位的服务一次设好由谁做，没勾的不动', async ({ page }) => {
+  const { token, suffix, first, second } = await seed()
+  const names = ['甲', '乙', '丙'].map(name => `无岗${name}${suffix}`)
+  for (const name of names) await createItem(token, { name, kind: 'service', price: '100.00' })
+  await loginOwner(page, '/settings/items')
+  await page.getByTestId('items-no-position').getByRole('button', { name: '设置岗位', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '设置项目岗位', exact: true })
+  const submit = dialog.getByRole('button', { name: '保存', exact: true })
+  await expect(submit).toBeDisabled()
+  await choose(page, dialog, '岗位1', first.name)
+  await dialog.getByRole('button', { name: '添加岗位', exact: true }).click()
+  await choose(page, dialog, '岗位2', second.name)
+  // 默认全勾：先全部取消，只留自己造的两个，别的用例的项目不动。
+  await dialog.getByRole('checkbox', { name: /^未设置岗位的项目/ }).click()
+  await expect(submit).toBeDisabled()
+  for (const name of names.slice(0, 2)) await dialog.getByRole('checkbox', { name, exact: true }).click()
+  await submit.click()
+  await expect(dialog).not.toBeVisible()
+  const { items } = await api<{ items: { name: string, price: string, positions: { position_id: string, required: boolean }[] }[] }>(token, 'list_items', {})
+  const saved = names.map(name => items.find(item => item.name === name)!)
+  const crew = [[first.id, true], [second.id, false]]
+  expect(saved.map(item => item.positions.map(row => [row.position_id, row.required]))).toEqual([crew, crew, []])
+  expect(saved.map(item => Number(item.price))).toEqual([100, 100, 100])
+})
+
 test('点类别名原地改业绩比例，停用后收到最下面，还能启用回来', async ({ page }) => {
   const { token, suffix, category } = await seed()
   await createItem(token, { name: `类别项目${suffix}`, category_id: category.id })

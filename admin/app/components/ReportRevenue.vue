@@ -85,7 +85,7 @@ const methods = computed(() => {
   return [...t.on_site, ...t.non_site]
     .filter(m => Number(m.amount) > 0)
     .sort((a, b) => Number(b.amount) - Number(a.amount))
-    .map(m => ({ key: m.method, name: m.label, value: Number(m.amount), display: yuan(m.amount) }))
+    .map(m => ({ key: m.method, name: m.label, value: Number(m.amount), display: yuanFixed(m.amount) }))
 })
 const extras = computed(() => {
   const t = hovered.value ?? totals.value
@@ -127,7 +127,10 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
 <template>
   <section data-testid="report-revenue" :aria-busy="loading">
     <LoadError v-if="(months ? yearFailed : failed) && !shown" title="营业数据加载失败" :hint="months ? yearFailed : failed" @retry="months ? loadYear() : load()" />
-    <ListSkeleton v-else-if="!shown || !totals" :rows="6" />
+    <div v-else-if="!shown || !totals" class="home-two items-start min-[60rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]!">
+      <HomeWidget :title="title"><FigureSkeleton large chart :rows="0" /></HomeWidget>
+      <HomeWidget title="收款方式"><FigureSkeleton :rows="4" /></HomeWidget>
+    </div>
     <template v-else>
       <div class="home-two items-start min-[60rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]!">
         <HomeWidget :title="title">
@@ -142,15 +145,13 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
             <template v-else-if="gap">{{ against.label }}<b class="ms-1.5 font-semibold text-default">{{ gap.amount }}</b><template v-if="gap.pct">，{{ gap.pct }}</template></template>
           </p>
           <BarColumns v-if="bars.length > 1" v-model:at="at" :bars="bars" labels class="mt-6 h-90" />
-          <dl class="mt-6 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
-            <div v-for="fact in facts" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }}</dd></div>
-          </dl>
         </HomeWidget>
         <HomeWidget title="收款方式">
           <EmptyState v-if="!methods.length" title="暂无收款" />
           <ReportRank v-else :rows="methods" />
-          <dl v-if="extras.length" class="mt-2">
-            <div v-for="row in extras" :key="row.label" class="flex min-h-11 items-center justify-between border-t border-line text-base"><dt class="text-muted">{{ row.label }}</dt><dd class="tabular-nums">{{ yuan(row.value) }}</dd></div>
+          <dl class="mt-4">
+            <div v-for="fact in facts" :key="fact.label" class="flex min-h-11 items-center justify-between border-t border-line text-base"><dt class="text-muted">{{ fact.label }}</dt><dd class="font-medium tabular-nums">{{ fact.value }}</dd></div>
+            <div v-for="row in extras" :key="row.label" class="flex min-h-11 items-center justify-between border-t border-line text-base"><dt class="text-muted">{{ row.label }}</dt><dd class="tabular-nums">{{ yuanFixed(row.value) }}</dd></div>
           </dl>
         </HomeWidget>
       </div>

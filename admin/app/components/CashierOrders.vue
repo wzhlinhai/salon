@@ -20,6 +20,9 @@ const ready = ref(false)
 const failed = ref('')
 const all = ref(false)
 const status = ref<Status>('all')
+// 今天还没有结账时往回找最近有单的一天（最多一周）：早上来查昨天的单、退款不用先翻日期。
+const LOOK_BACK = 7
+const listedDay = ref(props.day)
 const action = useGuardedAction()
 const { busy } = action
 const staffItems = computed(() => [...staffRoster.map.value].map(([value, s]) => ({ label: s.name, value })))
@@ -27,10 +30,19 @@ const staffItems = computed(() => [...staffRoster.map.value].map(([value, s]) =>
 async function load(more = false) {
   failed.value = ''
   await action.run(async (current) => {
-    const [list] = await Promise.all([
-      api.POST('/api/ops/list_orders', { body: { business_date: props.day, status: status.value, limit: more ? PAGE : Math.min(MAX, Math.max(PAGE, orders.value.length)), offset: more ? orders.value.length : 0, include_actions: true } }),
-      staffRoster.load()
-    ])
+    const read = (day: string) => api.POST('/api/ops/list_orders', { body: { business_date: day, status: status.value, limit: more ? PAGE : Math.min(MAX, Math.max(PAGE, orders.value.length)), offset: more ? orders.value.length : 0, include_actions: true } })
+    let day = more ? listedDay.value : props.day
+    const [first] = await Promise.all([read(day), staffRoster.load()])
+    let list = first
+    for (let back = 1; !more && props.day === props.today && status.value === 'all' && back <= LOOK_BACK && list.data?.total === 0; back++) {
+      if (!current()) return
+      const earlier = await read(addDays(props.today, -back))
+      if (!earlier.data) break
+      if (earlier.data.total) {
+        list = earlier
+        day = addDays(props.today, -back)
+      }
+    }
     if (!current()) return
     if (!list.data) {
       failed.value = errorText(list.error)
@@ -42,6 +54,7 @@ async function load(more = false) {
     const known = new Set(more ? orders.value.map(o => o.id) : [])
     orders.value = [...(more ? orders.value : []), ...list.data.items.filter(o => !known.has(o.id))]
     total.value = list.data.total
+    listedDay.value = day
     ready.value = true
   })
 }
@@ -70,7 +83,8 @@ const emptyTitle = computed(() => status.value === 'voided' ? '暂无撤单' : p
       <LoadError v-if="failed && !ready" title="单据加载失败" :hint="failed" @retry="load()" />
       <ListSkeleton v-else-if="!ready" :rows="4" />
       <EmptyState v-else-if="!orders.length" :title="emptyTitle" />
-      <div v-else class="mt-1" :class="busy && 'opacity-60'">
+      <p v-if="ready && orders.length && listedDay !== day" class="mt-1 text-base text-muted" data-testid="settled-earlier">今日未结账，以下是 {{ dayLabel(listedDay) }}</p>
+      <div v-if="ready && orders.length" class="mt-1" :class="busy && 'opacity-60'">
         <SettledOrders :orders="shown" :customer-name="customerName" :staff-items="staffItems" :staff-name="staffName" :aftersale-since="addDays(today, -windowDays)" @changed="emit('changed')" @voided="order => emit('voided', order)" @aftersale="order => emit('aftersale', order)" />
         <div v-if="total > SHORT" class="mt-1 flex items-center gap-4">
           <button type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="settled-toggle" @click="all = !all">{{ all ? '收起' : `展开全部 ${total} 单` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>

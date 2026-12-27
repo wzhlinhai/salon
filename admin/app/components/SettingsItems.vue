@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import type { MoreAction } from '~/components/MoreMenu.vue'
+import type { PositionRow } from '~/components/PositionRows.vue'
 import { settingIntegerError } from '~/utils/settingsPages'
 
 // 项目与价格：按类别排，每类一块；点类别名改它的名字和业绩比例，点项目改这个项目。
@@ -57,6 +58,9 @@ const missing = computed(() => [
   { count: services.value.filter(i => !i.duration_minutes).length, text: '未填时长，按 30 分钟计' },
   { count: services.value.filter(i => unsure.value.has(i.id)).length, text: '未设置颜色' }
 ].filter(part => part.count).map(part => `${part.count} 个${part.text}`).join('；'))
+// 没设岗位的服务，开单时选不了做的人，业绩没处记：单独提醒，一次设完。
+const positionsModal = useTemplateRef('positionsModal')
+const noPosition = computed(() => services.value.filter(i => !i.positions.length))
 
 onMounted(() => {
   load()
@@ -76,7 +80,7 @@ const active = ref(true)
 const categoryId = ref('none')
 const aliases = ref<string[]>([])
 let nextRowKey = 1
-const positionRows = ref<{ _key: number, position_id: string, required: boolean, share_percent: string }[]>([])
+const positionRows = ref<PositionRow[]>([])
 const memberRows = ref<{ _key: number, target_id: string, price: string }[]>([])
 const memberOptions = computed(() => cardTypes.value.filter(t => t.active || editing.value?.member_prices.some(p => p.card_type_id === t.id)).map(t => ({ label: t.name + (t.active ? '' : '（停用）'), value: t.id })))
 const levelRows = ref<{ _key: number, target_id: string, price: string }[]>([])
@@ -85,10 +89,6 @@ const categoryOptions = computed(() => [
   { label: '无分类', value: 'none' },
   ...categories.value.filter(c => c.active || c.id === categoryId.value).map(c => ({ label: c.name + (c.active ? '' : '（停用）'), value: c.id }))
 ])
-
-function positionOptions(index: number) {
-  return positions.value.filter(p => p.active || editing.value?.positions[index]?.position_id === p.id).map(p => ({ label: p.name + (p.active ? '' : '（停用）'), value: p.id }))
-}
 
 function openEditor(item: Item | null) {
   editor.begin(() => {
@@ -108,19 +108,8 @@ function openEditor(item: Item | null) {
   })
 }
 
-function addPositionRow() {
-  positionRows.value.push({ _key: nextRowKey++, position_id: positions.value.find(p => p.active)?.id ?? '', required: false, share_percent: '' })
-}
-
 function addPriceRow(rows: { _key: number, target_id: string, price: string }[], list: { id: string, active: boolean }[]) {
   rows.push({ _key: nextRowKey++, target_id: list.find(x => x.active)?.id ?? '', price: '0.00' })
-}
-
-function move(index: number, offset: number) {
-  const rows = positionRows.value
-  const target = index + offset
-  if (target < 0 || target >= rows.length) return
-  ;[rows[index], rows[target]] = [rows[target]!, rows[index]!]
 }
 
 async function save() {
@@ -131,7 +120,7 @@ async function save() {
     // 手工费本店不用（美管加里也没有），界面不显示；编辑时原样带回已有的值，新建为无。
     labor_fee_amount: editing.value?.labor_fee_amount ?? null,
     labor_fee_percent: editing.value?.labor_fee_percent ?? null,
-    positions: positionRows.value.map(p => ({ position_id: p.position_id, required: p.required, share_percent: p.share_percent === '' ? null : Number(p.share_percent) })),
+    positions: positionInputs(positionRows.value),
     member_prices: memberRows.value.map(m => ({ card_type_id: m.target_id, price: m.price })),
     level_prices: levelRows.value.map(l => ({ level_id: l.target_id, price: l.price })),
     aliases: [...aliases.value]
@@ -256,6 +245,10 @@ const moreItems = computed<MoreAction[]>(() => [
       <span>{{ missing }}</span>
       <UButton size="sm" color="neutral" variant="ghost" @click="basics?.start()">批量填写</UButton>
     </div>
+    <div v-if="noPosition.length" class="mb-6 flex flex-wrap items-center gap-3 text-sm" role="status" data-testid="items-no-position">
+      <span>{{ noPosition.length }} 个项目未设置岗位，开单时不能选择服务人员</span>
+      <UButton size="sm" color="neutral" variant="ghost" @click="positionsModal?.start()">设置岗位</UButton>
+    </div>
     <form v-if="categoryOpen && !categoryEditing" class="edit-panel my-2" aria-label="新建类别" @submit.prevent="saveCategory" @keydown.esc.stop.prevent="categoryOpen = false">
       <div class="flex flex-wrap items-start gap-4">
         <UFormField label="类别名称" class="w-64"><UInput v-model="categoryDraft.name" :maxlength="40" class="w-full" aria-label="类别名称" /></UFormField>
@@ -297,7 +290,7 @@ const moreItems = computed<MoreAction[]>(() => [
                 </td>
                 <td class="whitespace-nowrap" :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `约 ${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '' }}</td>
                 <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `${times.get(item.id)} 次` : '' }}</td>
-                <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ yuan(item.price) }}</td>
+                <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ yuanFixed(item.price) }}</td>
               </tr>
             </tbody>
           </table>
@@ -319,7 +312,7 @@ const moreItems = computed<MoreAction[]>(() => [
                   </td>
                   <td class="whitespace-nowrap" :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `约 ${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '' }}</td>
                   <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `${times.get(item.id)} 次` : '' }}</td>
-                  <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ yuan(item.price) }}</td>
+                  <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ yuanFixed(item.price) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -327,6 +320,7 @@ const moreItems = computed<MoreAction[]>(() => [
         </section>
       </div>
     </ListView>
+    <ItemPositionsModal ref="positionsModal" :items="noPosition" :positions="positions" @saved="load()" />
     <ItemBasicsModal ref="basics" :groups="serviceGroups" @saved="load()" />
     <FormModal v-model:open="open" :title="editing ? '编辑项目' : '新建项目'" :ui="{ content: 'sm:max-w-[600px]' }" submit-label="保存" :loading="saving" @submit="save">
       <UFormField label="项目名称"><UInput v-model="name" aria-label="项目名称" :maxlength="40" class="w-full" /></UFormField>
@@ -343,17 +337,7 @@ const moreItems = computed<MoreAction[]>(() => [
         <USwitch v-model="bookable" label="可预约" />
         <USwitch v-model="discountable" label="可打折" />
       </div>
-      <FieldGroup label="项目岗位">
-        <div v-for="(row, index) in positionRows" :key="row._key" class="flex flex-wrap items-center gap-2" data-testid="position-row">
-          <USelect v-model="row.position_id" :aria-label="`岗位${index + 1}`" :items="positionOptions(index)" placeholder="选择岗位" class="min-w-36 flex-1" />
-          <UCheckbox v-model="row.required" label="必填" />
-          <UInput v-model="row.share_percent" type="number" min="0" max="100" placeholder="比例 %" class="w-24" :aria-label="`岗位${index + 1}比例`" />
-          <UButton :disabled="index === 0" icon="i-lucide-arrow-up" color="neutral" variant="ghost" aria-label="上移" @click="move(index, -1)" />
-          <UButton :disabled="index === positionRows.length - 1" icon="i-lucide-arrow-down" color="neutral" variant="ghost" aria-label="下移" @click="move(index, 1)" />
-          <UButton color="error" variant="ghost" icon="i-lucide-x" aria-label="移除岗位" @click="positionRows.splice(index, 1)" />
-        </div>
-        <UButton color="neutral" class="self-start text-muted hover:text-default" variant="ghost" @click="addPositionRow">添加岗位</UButton>
-      </FieldGroup>
+      <FieldGroup label="项目岗位"><PositionRows v-model="positionRows" :positions="positions" /></FieldGroup>
       <PriceRowsField label="级别价" :rows="levelRows" :options="levelOptions" row-testid="level-row" select-prefix="级别" select-placeholder="选择级别" price-prefix="级别价" remove-label="移除级别价" add-label="添加级别价" @add="addPriceRow(levelRows, levels)" @remove="levelRows.splice($event, 1)" />
       <PriceRowsField label="会员价" :rows="memberRows" :options="memberOptions" row-testid="member-row" select-prefix="卡类型" select-placeholder="选择卡类型" price-prefix="会员价" remove-label="移除会员价" add-label="添加会员价" @add="addPriceRow(memberRows, cardTypes)" @remove="memberRows.splice($event, 1)" />
       <USwitch v-if="editing" v-model="active" label="启用项目" />

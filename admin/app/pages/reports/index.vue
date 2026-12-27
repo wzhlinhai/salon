@@ -37,12 +37,17 @@ function choose(value: ReportRange) {
   <div ref="root">
     <PageActions><ReportRangePicker v-if="range" :model-value="range" :today="today" @update:model-value="choose" /></PageActions>
     <LoadError v-if="error && !range" title="经营数据加载失败" :hint="error" @retry="start()" />
-    <ListSkeleton v-else-if="!range" :rows="8" />
+    <div v-else-if="!range" class="home-two items-start pt-2 min-[60rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]!">
+      <HomeWidget title="本月实收"><FigureSkeleton large chart :rows="0" /></HomeWidget>
+      <HomeWidget title="收款方式"><FigureSkeleton :rows="4" /></HomeWidget>
+    </div>
     <div v-else class="space-y-20 pt-2">
       <ReportRevenue v-model:months="months" :range="range" :today="today" />
-      <div class="home-two items-start"><ReportItems :range="range" /><ReportSources :range="range" /></div>
-      <div class="home-two items-start"><ReportCards :range="range" /><ReportExpiring v-if="can('customer.view')" /></div>
-      <div class="home-two items-start"><ReportDebts :today="today" /><ReportGroupbuy :until="range.to" :today="today" /></div>
+      <!-- 两栏各自往下排：一边短了下一块就接上来，不留半屏空白。 -->
+      <div class="home-two items-start">
+        <div class="min-w-0 space-y-20"><ReportItems :range="range" /><ReportCards :range="range" /></div>
+        <div class="min-w-0 space-y-20"><ReportSources :range="range" /><ReportExpiring v-if="can('customer.view')" /><ReportGroupbuy :until="range.to" :today="today" /><ReportDebts :today="today" /></div>
+      </div>
     </div>
   </div>
 </template>

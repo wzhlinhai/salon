@@ -40,6 +40,8 @@ const status = computed(() => {
   if (p.locked) return '已锁定'
   return p.auto_lock_date ? `${dayLabel(p.auto_lock_date)}自动锁定` : '未锁定'
 })
+// 底薪没设、本月也没有提成：大字不写成真的零。
+const unset = computed(() => !locked.value && !salary.value && (!line.value || zeroText(line.value.total)) && !adjustments.items.value.length)
 const parts = computed(() => {
   const l = line.value
   if (!l) return []
@@ -154,10 +156,11 @@ const remove = () => removal.post(
       <UButton v-if="payroll && !locked" size="sm" color="neutral" variant="ghost" @click="addExtra">添加加减项</UButton>
     </header>
     <LoadError v-if="loadError && !payroll" title="工资加载失败" :hint="loadError" @retry="load()" />
-    <ListSkeleton v-else-if="!payroll" :rows="4" />
+    <FigureSkeleton v-else-if="!payroll" large />
     <template v-else>
-      <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-testid="pay-total">{{ yuanFixed(line?.total ?? 0) }}</p>
-      <p class="text-base text-dimmed">{{ status }}</p>
+      <p v-if="unset" class="mt-1 text-item font-semibold text-dimmed" data-testid="pay-total">尚无工资</p>
+      <p v-else class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-testid="pay-total">{{ yuanFixed(line?.total ?? 0) }}</p>
+      <p class="text-base text-dimmed">{{ unset ? '底薪未设置，本月没有提成' : status }}</p>
       <dl class="mt-5 text-base tabular-nums">
         <div class="pay-row" data-col="base_pay">
           <dt>{{ line?.mode === 'guarantee' ? '保底' : '底薪' }}</dt>

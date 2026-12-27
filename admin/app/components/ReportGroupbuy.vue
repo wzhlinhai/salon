@@ -70,7 +70,7 @@ const save = () => form.post(
       <span class="flex gap-4" role="group" aria-label="平台"><button v-for="[key, label] in choices" :key="key" type="button" class="tap-area hover:text-default" :class="platform === key && 'text-default'" :aria-pressed="platform === key" @click="platform = key">{{ label }}</button></span>
     </template>
     <LoadError v-if="failed" title="团购对账加载失败" :hint="failed" @retry="load()" />
-    <ListSkeleton v-else-if="!data" :rows="5" />
+    <FigureSkeleton v-else-if="!data" />
     <div v-else class="tabular-nums" :class="busy && 'opacity-60'">
       <div class="mt-1 flex items-start justify-between gap-4">
         <p class="text-item font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount">{{ data.settlement ? yuan(data.settlement.amount) : '未录入结算' }}</p>
