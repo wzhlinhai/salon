@@ -63,37 +63,30 @@ export async function login(page: Page, account: string, password: string) {
   await page.getByTestId('home-greeting').waitFor()
 }
 
-// 侧栏里点一页；收在「更多」里的先展开。
+// 侧栏里点一页。
 export async function openNav(page: Page, label: string) {
-  const link = await navLink(page, label)
+  const link = navLink(page, label)
   await link.click()
   await expect(link).toHaveAttribute('aria-current', 'page')
 }
 
-export async function navLink(page: Page, label: string): Promise<Locator> {
-  const nav = page.getByTestId('side-nav')
-  const link = nav.getByRole('link', { name: label, exact: true })
-  if (!await link.count()) await nav.getByRole('button', { name: '更多', exact: true }).click()
-  return link
+export function navLink(page: Page, label: string): Locator {
+  return page.getByTestId('side-nav').locator('a').filter({ has: page.locator('[data-nav-label]').getByText(label, { exact: true }) })
 }
 
-// 看得到的导航项：侧栏展开后按顺序列出，最后的「门店规则」换成规则目录里的几页。
+// 看得到的入口，按顺序。
 export async function navLabels(page: Page): Promise<string[]> {
-  const nav = page.getByTestId('side-nav')
-  const rules = await navLink(page, '门店规则')
-  const labels = (await nav.locator('[data-nav-label]').allTextContents()).map(s => s.trim()).filter(s => s !== '门店规则')
-  await rules.click()
-  const names = page.getByTestId('rules-list').locator('[data-nav-label]')
-  await names.first().waitFor()
-  return [...labels, ...(await names.allTextContents()).map(s => s.trim())]
+  const labels = page.getByTestId('side-nav').locator('[data-nav-label]')
+  await labels.first().waitFor()
+  return (await labels.allTextContents()).map(s => s.trim())
 }
 
-// 看一天的页（预约、单据、日结）：等页面定下日子，点大日期打一个新的。
-export const shownDay = (page: Page) => page.locator('h2[data-day]')
+// 看一天的页（预约、收银）：等页面定下日子，点日期打一个新的。
+export const shownDay = (page: Page) => page.locator('h2[data-day], [data-testid="cashier-day"]')
 
 export async function showDay(page: Page, day: string) {
   await page.getByTestId('day-picker').click()
-  const box = page.getByRole('textbox', { name: /^(营业日|日结日期)$/ })
+  const box = page.getByRole('textbox', { name: '营业日', exact: true })
   await box.fill(day)
   await box.press('Enter')
   await expect(shownDay(page)).toHaveAttribute('data-day', day)

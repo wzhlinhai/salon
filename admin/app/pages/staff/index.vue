@@ -1,153 +1,276 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import type { MoreAction } from '~/components/MoreMenu.vue'
 
-// 员工名册：和首页「员工业绩」同一种排法，头像、姓名、长条、金额，按岗位分组。
-// 点一行进员工详情 /staff/<id>，改档案、角色、登录账号、停用都在详情页。
-definePageMeta({ permission: 'staff.manage', title: '员工' })
+// 员工：一个月一页。上面是这个月要发多少工资、谁的考勤要核对；下面每人一行，班次、业绩、出勤、工资都在这一行里。
+// 每一列只在有对应权限时出现。改档案、底薪、补卡都在点进去的员工详情。
+definePageMeta({ permission: STAFF_PERMISSIONS, title: '员工' })
 
-type Staff = components['schemas']['Staff']
+type Schema = components['schemas']
 const api = useApi()
-const { can } = useMe()
+const { me, can, grant } = useMe()
 
-const staff = ref<Staff[]>([])
-const positions = ref<components['schemas']['Position'][]>([])
-const performance = ref<Map<string, string> | null>(null)
-const shifts = ref(new Map<string, components['schemas']['Shift'] | null>())
+// 只看得到自己业绩的人没有名册可看，直接去自己那一页。
+if (!can(['staff.manage', 'attendance.manage', 'payroll.manage']) && grant('performance.view')?.scope === 'self' && me.value) {
+  await navigateTo(`/staff/${me.value.staff.id}`, { replace: true })
+}
+
+const { businessDate: today, load: loadToday, error: todayError } = useStoreToday()
+const { month, current: currentMonth } = useMonthQuery(today)
+const isCurrent = computed(() => month.value === currentMonth.value)
+
+const sources = shallowRef<StaffMonthSources>({})
+const months = ref<Schema['PayrollMonth'][]>([])
+const previous = shallowRef<Schema['Payroll']>()
+const loading = ref(true)
+const loadError = ref('')
+const loadedMonth = ref('')
+// 最近一次开始读的是哪个月：换月时和它比，切走又切回来也会重读，不会让迟到的旧月份占住页面。
+let asked = ''
 const editors = useTemplateRef('editors')
+const lockBox = useTemplateRef('lockBox')
+const guard = useRequestGuard()
 
-// 名册还没读到过时原地给一块「重试」，别只弹提示留一片空白；已经有名册时（刷新失败）弹提示就够（usePageLoad）。
-const { loading, error: loadError, load } = usePageLoad({
-  refreshOn: ['staff'],
-  fetch: () => [
-    api.POST('/api/ops/list_staff', { body: {} }),
-    api.POST('/api/ops/list_positions', { body: {} })
-  ],
-  apply: ([s, p]) => {
-    staff.value = s.data!.staff
-    positions.value = p.data!.items
-  },
-  hasData: () => staff.value.length > 0
-})
-
-// 本月业绩和今天的班次是补充信息：没权限或取不到就不写，不挡名册。
-const storeToday = useStoreToday()
-
-async function loadFacts() {
-  const today = (await storeToday.load())?.business_date
-  if (!today) return
-  await Promise.all([
-    can('performance.view') && api.POST('/api/ops/get_staff_report', { body: { from: monthStart(today), to: today } }).then((r) => {
-      if (r.data) performance.value = new Map(r.data.rows.filter(row => row.staff).map(row => [row.staff!.id, row.item_performance]))
-    }),
-    can('attendance.manage') && api.POST('/api/ops/list_staff_shifts', { body: { date: today } }).then((r) => {
-      if (r.data) shifts.value = new Map(r.data.entries.map(e => [e.staff.id, e.current?.shift ?? null]))
-    })
-  ])
-}
-
-onMounted(() => {
-  load()
-  loadFacts()
-})
-
-// 视图页签：在职（默认）、已停用。
-const filterKey = useQueryChoice('status', ['active', 'inactive'], 'active')
-const search = ref('')
-const filterTabs = computed(() => [
-  { key: 'active' as const, label: '在职', count: loading.value && !staff.value.length ? undefined : staff.value.filter(s => s.active).length },
-  { key: 'inactive' as const, label: '已停用', count: loading.value && !staff.value.length ? undefined : staff.value.filter(s => !s.active).length }
-])
-
-const shown = computed(() => {
-  const term = search.value.trim()
-  return staff.value.filter(s => s.active === (filterKey.value === 'active') && (!term || s.name.includes(term) || s.number.includes(term) || s.aliases.some(a => a.includes(term))))
-})
-
-// 按岗位分组，岗位按设置里的顺序，没设岗位的放最后。
-const groups = computed(() => {
-  const order = new Map(positions.value.map((p, index) => [p.id, index]))
-  const map = new Map<string, { key: string, title: string, rank: number, rows: Staff[] }>()
-  for (const s of shown.value) {
-    const key = s.position?.id ?? 'none'
-    if (!map.has(key)) map.set(key, { key, title: s.position?.name ?? '未设岗位', rank: order.get(key) ?? Number.MAX_SAFE_INTEGER, rows: [] })
-    map.get(key)!.rows.push(s)
+async function load() {
+  const current = guard.next()
+  loading.value = true
+  loadError.value = ''
+  try {
+    if (!(await loadToday())) {
+      if (current()) onFailed(todayError.value)
+      return
+    }
+    if (!current()) return
+    const target = month.value
+    asked = target
+    const [staff, report, attendance, shifts, monthList, payroll] = await Promise.all([
+      can('staff.manage') ? api.POST('/api/ops/list_staff', { body: {} }) : null,
+      can('performance.view') ? api.POST('/api/ops/get_staff_report', { body: monthRange(target, today.value) }) : null,
+      can('attendance.manage') ? api.POST('/api/ops/list_attendance_summary', { body: { month: target } }) : null,
+      can('attendance.manage') && isCurrent.value ? api.POST('/api/ops/list_staff_shifts', { body: { date: today.value } }) : null,
+      can('payroll.manage') ? api.POST('/api/ops/list_payroll_months', { body: {} }) : null,
+      can('payroll.manage') ? api.POST('/api/ops/get_payroll', { body: { month: target } }) : null
+    ])
+    if (!current()) return
+    // 任何一份读不到都不拿半张表充数：工资和考勤对不上会误导人。
+    const failed = [staff, report, attendance, shifts, monthList, payroll].find(r => r?.error)
+    if (failed) return onFailed(errorText(failed.error))
+    sources.value = {
+      staff: staff?.data?.staff,
+      report: report?.data,
+      attendance: attendance?.data?.entries,
+      shifts: shifts?.data?.entries,
+      payroll: payroll?.data
+    }
+    months.value = monthList?.data?.entries ?? []
+    loadedMonth.value = target
+    void loadPrevious(target, current)
+  } finally {
+    if (current()) loading.value = false
   }
-  return [...map.values()].sort((a, b) => a.rank - b.rank)
-})
-
-function rowMeta(s: Staff) {
-  return [
-    s.level?.name,
-    s.roles.map(r => r.name).join('、'),
-    s.number ? `编号 ${s.number}` : '',
-    s.login_account ? '' : '未开通账号',
-    s.self_bookable ? '小程序可约' : ''
-  ].filter(Boolean).join('，')
 }
 
-// 长条按本月业绩最高的那位算比例。
-const top = computed(() => Math.max(0, ...shown.value.map(s => Number(performance.value?.get(s.id) ?? 0))))
-const share = (s: Staff) => top.value ? Math.max(0, Number(performance.value?.get(s.id) ?? 0)) / top.value * 100 : 0
+// 上个月的工资表，只为写一句「较 11 月」。
+async function loadPrevious(target: string, current: () => boolean) {
+  previous.value = undefined
+  const before = addMonths(target, -1)
+  if (!months.value.some(m => m.month === before)) return
+  const { data } = await api.POST('/api/ops/get_payroll', { body: { month: before } })
+  if (current()) previous.value = data
+}
 
-function shiftText(s: Staff) {
-  if (!s.active || !shifts.value.has(s.id)) return ''
-  const shift = shifts.value.get(s.id)
-  return shift ? shift.name : '未排班'
+onMounted(load)
+watch(month, (value) => {
+  if (value && asked && value !== asked) void load()
+})
+onDataChanged(['staff', 'attendance', 'payroll', 'orders'], load)
+
+const ready = computed(() => !!loadedMonth.value && loadedMonth.value === month.value)
+const payroll = computed(() => sources.value.payroll)
+const rows = computed(() => staffMonthRows(sources.value))
+const idle = computed(() => (sources.value.staff ?? []).filter(s => !s.active && !rows.value.some(r => r.id === s.id)))
+const showIdle = ref(false)
+const phone = usePhone()
+const unassigned = computed(() => sources.value.report?.rows.find(r => !r.staff && !zeroText(r.item_performance)))
+
+const has = computed(() => ({
+  shift: !!sources.value.shifts,
+  performance: !!sources.value.report,
+  attendance: !!sources.value.attendance,
+  pay: !!payroll.value
+}))
+const top = computed(() => Math.max(0, ...rows.value.map(r => Number(r.performance ?? 0))))
+const share = (r: StaffMonthRow) => top.value ? Math.max(0, Number(r.performance ?? 0)) / top.value * 100 : 0
+
+const odd = computed(() => rows.value.filter(r => attendanceOdds(r.attendance)))
+const missing = computed(() => rows.value.filter(r => r.attendance?.missing_count).map(r => `${r.name}缺卡 ${r.attendance!.missing_count} 次`))
+const monthName = computed(() => `${Number(month.value.slice(5))} 月`)
+const link = (id: string) => ({ path: `/staff/${id}`, query: isCurrent.value ? {} : { month: month.value } })
+
+// 大数字：管工资的看工资合计，只看业绩的看业绩合计。
+const headline = computed(() => {
+  if (payroll.value) return { title: `${monthName.value}工资`, amount: payroll.value.totals.total }
+  if (sources.value.report) return { title: `${monthName.value}项目业绩`, amount: sources.value.report.totals.item_performance }
+  return null
+})
+
+// 当月才过一部分，和上个月整月比没有意义，所以只有过完的月份才写。
+const against = computed(() => {
+  const now = payroll.value
+  const before = previous.value
+  if (!now || !before?.lines.length || isCurrent.value) return ''
+  const diff = (cents(now.totals.total) - cents(before.totals.total)) / 100
+  const name = `${Number(before.month.slice(5))} 月`
+  return diff ? `较 ${name}${diff > 0 ? '增加' : '减少'} ${yuan(Math.abs(diff))}` : `与 ${name}持平`
+})
+
+const status = computed(() => months.value.find(m => m.month === month.value))
+const lockText = computed(() => {
+  const p = payroll.value
+  if (!p) return ''
+  if (p.locked) {
+    const at = p.locked_at ? formatStamp(p.locked_at) : ''
+    return p.auto_locked ? `${at} 自动锁定` : `${p.locked_by?.name ?? ''} ${at} 锁定`
+  }
+  if (status.value?.has_open_backfill) return '补录单未结账，结清后才能锁定工资'
+  return p.auto_lock_date ? `${dayLabel(p.auto_lock_date)}自动锁定` : '未锁定'
+})
+const canLock = computed(() => ready.value && !loading.value && !!status.value?.lockable && !status.value.locked && !payroll.value?.locked)
+const moreItems = computed<MoreAction[]>(() => canLock.value ? [{ label: '提前锁定工资', run: () => lockBox.value?.ask() }] : [])
+
+// 读失败就撤下整页旧数，不能照着旧工资去锁月。
+function onFailed(message: string) {
+  loadError.value = message
+  loadedMonth.value = ''
+}
+
+function onReread(fresh: Schema['Payroll']) {
+  sources.value = { ...sources.value, payroll: fresh }
+  if (fresh.locked) void load()
 }
 </script>
 
 <template>
-  <div class="space-y-6">
+  <div>
     <PageActions>
-      <PrimaryAction>
+      <MonthPicker v-if="month" v-model="month" label="月份" :min="months.at(-1)?.month" :max="currentMonth" />
+      <MoreMenu v-if="moreItems.length" :items="moreItems" label="更多" />
+      <PrimaryAction v-if="can('staff.manage')">
         <UButton @click="editors?.openProfile(null)">新建员工</UButton>
       </PrimaryAction>
     </PageActions>
 
-    <div class="flex flex-wrap items-center gap-x-3 gap-y-3">
-      <ViewTabs v-model="filterKey" :items="filterTabs" label="筛选员工" />
-      <UInput v-model="search" icon="i-lucide-search" placeholder="姓名或编号" aria-label="搜索姓名或编号" class="ms-auto w-56 max-sm:ms-0 max-sm:w-full" :ui="{ base: 'rounded-full' }" />
-    </div>
+    <LoadError v-if="loadError && !ready" title="员工加载失败" :hint="loadError" @retry="load()" />
+    <ListSkeleton v-else-if="!ready" :rows="8" />
+    <div v-else :aria-busy="loading">
+      <div v-if="headline || odd.length" class="home-two items-start pt-2" data-testid="staff-overview">
+        <section v-if="headline" :data-testid="payroll ? 'payroll-brief' : undefined">
+          <h2 class="text-lead font-semibold">{{ headline.title }}</h2>
+          <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums">{{ yuanFixed(headline.amount) }}</p>
+          <p class="text-base text-dimmed tabular-nums">{{ [`${payroll?.lines.length ?? rows.length} 人`, against, lockText].filter(Boolean).join('，') }}</p>
+        </section>
+        <section v-if="odd.length" data-testid="attendance-odd">
+          <h2 class="text-lead font-semibold">考勤待核对 {{ odd.length }} 人</h2>
+          <ul class="mt-1">
+            <li v-for="r in odd.slice(0, 4)" :key="r.id" class="border-b border-line last:border-0">
+              <NuxtLink :to="link(r.id)" class="-mx-3 flex min-h-12 items-center gap-3 rounded-md px-3 text-base hover:bg-row-hover">
+                <StaffFace :name="r.name" class="size-7.5 rounded-full text-meta" />
+                <span class="font-medium">{{ r.name }}</span>
+                <span class="ms-auto text-muted tabular-nums">{{ attendanceOdds(r.attendance) }}</span>
+              </NuxtLink>
+            </li>
+          </ul>
+        </section>
+      </div>
 
-    <div data-testid="staff-list" :aria-busy="loading">
-      <ListView :loading="loading" :error="loadError" :empty="!staff.length" error-title="员工名册加载失败" empty-title="暂无员工" @retry="load()">
-        <EmptyState v-if="!shown.length" :title="search.trim() ? '未找到员工' : filterKey === 'active' ? '暂无在职员工' : '暂无停用的员工'" />
-        <div v-else class="staff">
-          <div class="line head" aria-hidden="true">
-            <span>员工</span><span>今日班次</span><span class="bar" /><span class="text-right">{{ performance && filterKey === 'active' ? '本月业绩' : '' }}</span>
-          </div>
-          <section v-for="group in groups" :key="group.key" :data-position="group.title">
-            <h2 class="pt-5 pb-1 text-meta text-dimmed">{{ group.title }} {{ group.rows.length }} 人</h2>
-            <NuxtLink v-for="s in group.rows" :key="s.id" :to="`/staff/${s.id}`" data-testid="staff-row" class="line person">
-              <span class="flex min-w-0 items-center gap-3.5">
-                <StaffFace :name="s.name" class="size-13 rounded-photo text-lead" />
-                <span class="min-w-0">
-                  <span class="block truncate font-medium" data-staff-name>{{ s.name }}</span>
-                  <span class="block truncate text-meta text-dimmed">{{ rowMeta(s) || '未设级别和角色' }}</span>
+      <EmptyState v-if="!rows.length" title="暂无员工" />
+      <div v-else class="mt-12 tabular-nums" data-testid="staff-list">
+        <table v-if="!phone" class="roster middle">
+          <thead>
+            <tr>
+              <th scope="col">员工</th>
+              <th v-if="has.shift" scope="col">今日班次</th>
+              <th v-if="has.attendance" scope="col">出勤</th>
+              <th v-if="has.performance" scope="col" class="bar"><span class="sr-only">业绩占比</span></th>
+              <th v-if="has.performance" scope="col" class="text-right">项目业绩</th>
+              <th v-if="has.pay" scope="col" class="text-right">工资</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="r in rows" :key="r.id" class="person" data-testid="staff-row" @click="navigateTo(link(r.id))">
+              <td>
+                <span class="flex min-w-0 items-center gap-3.5">
+                  <StaffFace :name="r.name" class="size-13 rounded-photo text-lead" />
+                  <span class="min-w-0">
+                    <NuxtLink :to="link(r.id)" class="block truncate font-medium" data-staff-name @click.stop>{{ r.name }}</NuxtLink>
+                    <span v-if="r.jobs.length || !r.active" class="block text-meta text-dimmed" data-testid="staff-jobs">{{ [...(r.active ? [] : ['已停用']), ...r.jobs].join('，') }}</span>
+                  </span>
                 </span>
-              </span>
-              <span :class="shiftText(s) === '未排班' && 'text-dimmed'">{{ s.active ? shiftText(s) : '已停用' }}</span>
-              <span class="bar" aria-hidden="true"><i v-if="share(s) > 0" class="block h-2.5 min-w-1 rounded-tick bg-bar" :style="{ width: `${share(s)}%` }" /></span>
-              <span class="text-right font-semibold tabular-nums" :class="zeroText(performance?.get(s.id) ?? 0) && 'text-dimmed'" data-testid="staff-performance">{{ performance && s.active ? yuan(performance.get(s.id) ?? 0) : '' }}</span>
-            </NuxtLink>
-          </section>
+              </td>
+              <td v-if="has.shift" :class="!r.shift && 'text-dimmed'">{{ r.shift || (r.active ? '未排班' : '') }}</td>
+              <td v-if="has.attendance" data-col="attendance">
+                <span :class="!r.attendance?.attendance_days && 'text-dimmed'">{{ r.attendance?.attendance_days ? `${r.attendance.attendance_days} 天` : '—' }}</span>
+                <p v-if="attendanceOdds(r.attendance)" class="text-default!">{{ attendanceOdds(r.attendance) }}</p>
+              </td>
+              <td v-if="has.performance" class="bar" aria-hidden="true"><i v-if="share(r) > 0" class="block h-2.5 min-w-1 rounded-tick bg-bar" :style="{ width: `${share(r)}%` }" /></td>
+              <td v-if="has.performance" class="text-right whitespace-nowrap" :class="dimZero(r.performance)" data-testid="staff-performance">{{ yuanCell(r.performance ?? 0) }}</td>
+              <td v-if="has.pay" class="text-right font-semibold whitespace-nowrap" :class="dimZero(r.pay)" data-col="total">{{ yuanCell(r.pay ?? 0) }}</td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr v-if="unassigned">
+              <td class="text-muted">未分配到员工</td>
+              <td v-if="has.shift" />
+              <td v-if="has.attendance" />
+              <td class="bar" />
+              <td class="text-right">{{ yuanCell(unassigned.item_performance) }}</td>
+              <td v-if="has.pay" />
+            </tr>
+            <tr v-if="has.performance || has.pay" class="font-semibold" data-testid="payroll-totals">
+              <td>合计</td>
+              <td v-if="has.shift" />
+              <td v-if="has.attendance" />
+              <td v-if="has.performance" class="bar" />
+              <td v-if="has.performance" class="text-right whitespace-nowrap" data-col="performance">{{ yuanCell(sources.report?.totals.item_performance) }}</td>
+              <td v-if="has.pay" class="text-right whitespace-nowrap" data-col="total">{{ yuanCell(payroll?.totals.total) }}</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <!-- 手机：左边认人，右边看工资和业绩。 -->
+        <div v-else>
+          <NuxtLink v-for="r in rows" :key="r.id" :to="link(r.id)" class="flex items-center gap-3 border-b border-line py-3" data-testid="staff-row">
+            <StaffFace :name="r.name" class="size-13 rounded-photo text-lead" />
+            <span class="min-w-0 flex-1">
+              <span class="block truncate text-base font-medium" data-staff-name>{{ r.name }}</span>
+              <span class="block truncate text-meta text-dimmed">{{ [r.active ? '' : '已停用', ...r.jobs, attendanceOdds(r.attendance)].filter(Boolean).join('，') }}</span>
+            </span>
+            <span class="shrink-0 text-right">
+              <span v-if="has.pay" class="block text-base font-semibold" :class="dimZero(r.pay)" data-col="total">{{ yuanCell(r.pay ?? 0) }}</span>
+              <span v-if="has.performance" class="block text-meta text-dimmed" data-testid="staff-performance">业绩 {{ yuan(r.performance ?? 0) }}</span>
+            </span>
+          </NuxtLink>
         </div>
-      </ListView>
+
+        <div v-if="idle.length" class="mt-6" data-testid="staff-idle">
+          <button type="button" class="unfold" :aria-expanded="showIdle" @click="showIdle = !showIdle">{{ showIdle ? '收起已停用员工' : `已停用 ${idle.length} 人` }}</button>
+          <ul v-if="showIdle" class="row-list -mx-3 [--row-inset:12px]">
+            <li v-for="s in idle" :key="s.id">
+              <NuxtLink :to="link(s.id)" class="flex min-h-12 items-center gap-3 px-3 text-base hover:bg-row-hover" data-testid="staff-row"><span data-staff-name>{{ s.name }}</span><span class="text-meta text-dimmed">{{ staffJobs(s).join('，') }}</span></NuxtLink>
+            </li>
+          </ul>
+        </div>
+      </div>
     </div>
 
-    <StaffEditors ref="editors" @changed="load" />
+    <StaffEditors v-if="can('staff.manage')" ref="editors" @changed="load" />
+    <PayrollLock ref="lockBox" :payroll="payroll" :lockable="canLock" :missing="missing" @reread="onReread" @locked="load" @failed="onFailed" />
   </div>
 </template>
 
 <style scoped>
-.staff { margin: 0 -12px; }
-.staff h2 { padding-inline: 12px; }
-.line { display: grid; grid-template-columns: minmax(0, 1.2fr) 110px minmax(0, 1fr) 110px; align-items: center; gap: 20px; padding: 10px 12px; font-size: 15px; }
-.head { padding-block: 0; font-size: 13px; color: var(--ui-text-dimmed); }
-.person { border-bottom: 1px solid var(--color-line); }
-.person:hover { background: var(--color-row-hover); }
+.bar { width: 32%; }
 @media (width < 1000px) {
-  .line { grid-template-columns: minmax(0, 1fr) auto 84px; gap: 12px; }
   .bar { display: none; }
 }
 </style>

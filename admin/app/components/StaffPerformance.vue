@@ -1,0 +1,99 @@
+<script setup lang="ts">
+import type { components } from '~/utils/api'
+
+// 一个人一个月做了什么：业绩、客数，下面是一笔一笔的记录。lead 为真时业绩就是这一屏的大数字（看不到工资的人）。
+type Schema = components['schemas']
+const props = defineProps<{ month: string, today: string, staffId: string, lead?: boolean }>()
+const api = useApi()
+const report = ref<Schema['StaffReportRow'] | null>(null)
+const loadError = ref('')
+const action = useGuardedAction()
+const PAGE = 50
+const SHORT = 8
+
+const range = computed(() => monthRange(props.month, props.today))
+const records = useCursorList<Schema['PerformanceEntry']>(async (before) => {
+  const { data, error } = await api.POST('/api/ops/list_performance', { body: { date_from: range.value.from, date_to: range.value.to, staff_id: props.staffId, limit: PAGE, before_id: before } })
+  return { data: data?.entries, error }
+}, { pageSize: PAGE })
+const all = ref(false)
+const shown = computed(() => all.value ? records.items.value : records.items.value.slice(0, SHORT))
+
+async function load() {
+  loadError.value = ''
+  void records.reload()
+  await action.run(async (current) => {
+    const { data, error } = await api.POST('/api/ops/get_staff_report', { body: { ...range.value, staff_id: props.staffId } })
+    if (!current()) return
+    if (data) report.value = data.rows.find(row => row.staff?.id === props.staffId) ?? data.totals
+    else loadError.value = errorText(error)
+  })
+}
+
+onMounted(load)
+watch(() => [props.month, props.staffId], () => {
+  report.value = null
+  all.value = false
+  void load()
+})
+onDataChanged(['orders'], load)
+
+const facts = computed(() => {
+  const r = report.value
+  if (!r) return []
+  return [
+    { label: '服务顾客', value: `${formatGuest(r.guest_total)} 位` },
+    { label: '指定', value: `${formatGuest(r.guest_designated)} 位` },
+    { label: '服务项次', value: r.service_item_lines ? `${r.service_item_lines} 次` : '' },
+    { label: '其中卡金', value: zeroText(r.card_performance) ? '' : yuan(r.card_performance) },
+    { label: '耗卡业绩', value: zeroText(r.consume_performance) ? '' : yuan(r.consume_performance) },
+    { label: '销售业绩', value: zeroText(r.sale_performance) ? '' : yuan(r.sale_performance) },
+    { label: '预计提成', value: props.lead ? yuan(r.commission_total) : '' }
+  ].filter(fact => fact.value)
+})
+
+// 一个人身兼几职时，同样的项目这次做的是大工还是助理，提成不一样，所以每笔写明岗位。
+const positions = ref(new Map<string, string>())
+
+onMounted(async () => {
+  const { data } = await api.POST('/api/ops/list_positions', { body: {} })
+  if (data) positions.value = new Map(data.items.map(p => [p.id, p.name]))
+})
+
+const PURCHASE = { first: '首购', repeat: '复购' } as const
+const dayText = (date: string) => date === props.today ? '今天' : monthDay(date)
+
+function how(e: Schema['PerformanceEntry']) {
+  if (e.kind === 'sale') return performanceMethodNames[e.method]
+  const job = e.position_id && positions.value.get(e.position_id)
+  return `${job ? `${job}，` : ''}${performanceMethodNames[e.method]} ${yuan(e.paid_amount)} × ${e.ratio}%${e.category_ratio !== 100 ? ` × 类别 ${e.category_ratio}%` : ''}`
+}
+</script>
+
+<template>
+  <section data-testid="staff-month">
+    <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }} 月项目业绩</h2>
+    <LoadError v-if="loadError && !report" title="业绩加载失败" :hint="loadError" @retry="load()" />
+    <ListSkeleton v-else-if="!report" :rows="3" />
+    <template v-else>
+      <p class="font-semibold tracking-tight tabular-nums" :class="lead ? 'mt-1 text-amount' : 'text-item'" data-testid="staff-performance">{{ yuanFixed(report.item_performance) }}</p>
+      <dl class="mt-3 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
+        <div v-for="fact in facts" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }}</dd></div>
+      </dl>
+    </template>
+
+    <div class="mt-6" data-testid="staff-recent">
+      <ListSkeleton v-if="records.loading.value && !records.items.value.length" :rows="4" />
+      <EmptyState v-else-if="!records.items.value.length" title="本月暂无业绩" />
+      <ul v-else>
+        <li v-for="e in shown" :key="e.id" class="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 border-b border-line py-2.5 text-base">
+          <span class="text-meta text-dimmed tabular-nums">{{ dayText(e.business_date) }}</span>
+          <span class="min-w-0"><span class="block truncate font-medium">{{ e.item_name ?? commissionSourceNames[e.kind] }}<span v-if="e.purchase" class="tag ms-2 bg-tag-gray">{{ PURCHASE[e.purchase] }}</span><span v-if="e.reversal" class="tag ms-2 bg-tag-gray">冲回</span></span><span class="block truncate text-meta text-dimmed tabular-nums">{{ how(e) }}</span></span>
+          <span class="tabular-nums" :class="e.reversal && 'text-dimmed'">{{ e.reversal ? '−' : '' }}{{ yuanFixed(e.amount) }}</span>
+        </li>
+      </ul>
+      <button v-if="!all && records.items.value.length > SHORT" type="button" class="unfold mt-2" @click="all = true">展开全部</button>
+      <UButton v-else-if="all && records.hasMore.value" :loading="records.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="records.loadMore">加载更多</UButton>
+    </div>
+  </section>
+</template>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
-import { matchSettings } from '~/utils/settingsPages'
+import { matchSettings, placeOf, sectionLabel } from '~/utils/settingsPages'
 
 type Overview = components['schemas']['CustomerOverview']
 type Staff = components['schemas']['Staff']
@@ -171,7 +171,10 @@ function customerAction(verb: string, icon: string, to: (row: Overview) => Param
   }
 }
 
-const visiblePages = computed(() => [{ label: '待处理', icon: INBOX_ICON, to: '/inbox' }, ...navItems.filter(item => !item.permission || can(item.permission))])
+// 并进大页里的旧页面（日结、工资表、项目与价格……）输原来的名字也能到。
+const visiblePages = computed(() => navItems
+  .filter(item => !item.permission || can(item.permission))
+  .flatMap(item => [item, ...(item.also ?? []).filter(old => !old.permission || can(old.permission)).map(old => ({ ...old, icon: item.icon }))]))
 
 type Group = { id: string, label?: string, ignoreFilter?: boolean, items: SearchItem[] }
 
@@ -248,17 +251,16 @@ function searchGroups(): Group[] {
   }
   const settingHits = matchSettings(storeSettings.settings.value, said.value).slice(0, 5)
   if (settingHits.length) {
-    const groupLabel = (key: string) => storeSettings.groups.value.find(g => g.key === key)?.label ?? ''
     list.push({
       id: 'settings',
       label: '设置',
       ignoreFilter: true,
       items: settingHits.map(s => ({
         label: s.label,
-        description: groupLabel(s.group) || undefined,
+        description: sectionLabel(placeOf(s).section) || undefined,
         icon: 'i-lucide-settings',
         ui: { itemLeadingIcon: 'text-muted' },
-        onSelect: () => go({ path: `/settings/${s.group}`, query: { item: s.key } })
+        onSelect: () => go({ path: `/settings/${placeOf(s).section}`, query: { item: s.key } })
       }))
     })
   }

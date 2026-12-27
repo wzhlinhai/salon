@@ -1,18 +1,23 @@
 <script setup lang="ts">
+import type { components } from '~/utils/api'
 import type { Draft } from '~/utils/draftList'
 import { digestLabel } from '~/composables/useMyReminders'
-import { reminderLatest, reminderUnread } from '~/utils/inbox'
+import { reminderLatest, reminderUnread, type InboxEntry } from '~/utils/inbox'
 
-// 首页的「待处理」（工单 #424）：要你确认的草稿在前，再是没看过的提醒，最后是我起草、等店长确认的；
-// 一条一行、细线分开，最多 5 条，点开到待处理页。非高风险草稿可以就地确认，未读提醒可以标已读。
-// 高风险和紧急的在前面点一个红点。
-const { groups } = useInbox()
-const { staffName } = useDrafts()
+// 今天页的「待处理」（工单 #424）：要你确认的草稿在前，再是没看过的提醒，最后是我起草、等店长确认的；紧急和高风险的提到最前，点一个红点。
+// 一条一行，先列 5 条；点开在原位看全、处理。非高风险草稿、未读提醒在行上就能办。已读和已处理收在最下面。
+type Detail = components['schemas']['Detail']
+const SHORT = 5
+
+const api = useApi()
+const { pending, staffName } = useDrafts()
+const { groups, loaded, loadError, load } = useInbox()
 const { marking, markRead } = useMyReminders()
 const { busy: confirming, confirm } = useDraftDecision()
 
 interface Row {
   id: string
+  entry: InboxEntry
   text: string
   tag?: string
   urgent?: boolean
@@ -21,71 +26,139 @@ interface Row {
   readReminderId?: string
 }
 
+function draftRow(entry: InboxEntry & { kind: 'draft' }, meta: string): Row {
+  const { draft } = entry
+  return {
+    id: draft.id,
+    entry,
+    text: draft.summary,
+    tag: draft.high_risk ? '高风险' : undefined,
+    urgent: draft.high_risk && draft.can_confirm,
+    meta,
+    confirmDraft: draft.can_confirm && !draft.high_risk ? draft : undefined
+  }
+}
+
+function reminderRow(entry: InboxEntry & { kind: 'reminder' }): Row {
+  const { reminder: item, drafts } = entry
+  const mine = drafts.filter(draft => draft.can_confirm)
+  const now = item.tier === 'now' && item.subject_kind !== 'digest'
+  const risky = mine.some(draft => draft.high_risk)
+  return {
+    id: item.id,
+    entry,
+    // 带着一张草稿的，要办的就是那张草稿。
+    text: mine.length === 1 ? mine[0]!.summary : (item.replies.at(-1) ?? item).body,
+    tag: item.subject_kind === 'digest' ? digestLabel(item) : risky ? '高风险' : now ? '紧急' : undefined,
+    urgent: now || risky,
+    meta: `门店 AI，${formatStamp(reminderLatest(item))}`,
+    confirmDraft: mine.length === 1 && !risky ? mine[0] : undefined,
+    readReminderId: !mine.length && !item.request && reminderUnread(item) ? item.id : undefined
+  }
+}
+
 const rows = computed<Row[]>(() => {
-  const out: Row[] = []
-  for (const entry of groups.value.confirm) {
-    if (entry.kind === 'draft') {
-      const who = staffName(entry.draft.initiator)
-      out.push({
-        id: entry.draft.id,
-        text: entry.draft.summary,
-        tag: entry.draft.high_risk ? '高风险' : undefined,
-        urgent: entry.draft.high_risk,
-        meta: `${who ? `${who}交办` : '门店 AI 起草'}，${formatStamp(entry.draft.created_at)}`,
-        confirmDraft: entry.draft.can_confirm && !entry.draft.high_risk ? entry.draft : undefined
-      })
-    } else {
-      for (const draft of entry.drafts.filter(d => d.can_confirm)) {
-        out.push({
-          id: draft.id,
-          text: draft.summary,
-          tag: draft.high_risk ? '高风险' : undefined,
-          urgent: draft.high_risk,
-          meta: `门店 AI 提醒后起草，${formatStamp(draft.created_at)}`,
-          confirmDraft: !draft.high_risk ? draft : undefined
-        })
-      }
-    }
-  }
-  for (const entry of groups.value.reminders) {
-    if (entry.kind !== 'reminder') continue
-    const item = entry.reminder
-    const latest = item.replies.at(-1) ?? item
-    const tag = item.subject_kind === 'digest'
-      ? digestLabel(item)
-      : item.tier === 'now' ? '紧急' : undefined
-    out.push({
-      id: item.id,
-      text: latest.body,
-      tag,
-      urgent: item.tier === 'now' && item.subject_kind !== 'digest',
-      meta: `门店 AI，${formatStamp(reminderLatest(item))}`,
-      readReminderId: reminderUnread(item) ? item.id : undefined
-    })
-  }
-  for (const draft of groups.value.mine) {
-    out.push({ id: draft.id, text: draft.summary, meta: `待店长确认，${formatStamp(draft.created_at)}` })
-  }
-  return out
+  const g = groups.value
+  const out = [...g.confirm, ...g.reminders].map((entry) => {
+    if (entry.kind === 'reminder') return reminderRow(entry)
+    const who = staffName(entry.draft.initiator)
+    return draftRow(entry, `${who ? `${who}交办` : '门店 AI 起草'}，${formatStamp(entry.draft.created_at)}`)
+  })
+  out.push(...g.mine.map(draft => draftRow({ kind: 'draft', draft }, `待店长确认，${formatStamp(draft.created_at)}`)))
+  return [...out.filter(row => row.urgent), ...out.filter(row => !row.urgent)]
 })
-// 紧急的排最前，其余保持原顺序。
-const shown = computed(() => [...rows.value.filter(row => row.urgent), ...rows.value.filter(row => !row.urgent)].slice(0, 5))
+const all = ref(false)
+const shown = computed(() => all.value ? rows.value : rows.value.slice(0, SHORT))
+
+// —— 点开的那条 ——
+// 草稿要看代码算的改前改后，点开才取详情；高风险的只在看到这些数字后才能确认。
+const opened = ref('')
+const details = ref<Record<string, Detail>>({})
+const detailAction = useGuardedAction()
+
+async function loadDetail(id: string) {
+  await detailAction.post(() => api.POST('/api/ops/get_draft', { body: { id } }), (data) => {
+    details.value = { ...details.value, [id]: data }
+  })
+}
+
+function toggle(row: Row) {
+  if (opened.value === row.id) {
+    opened.value = ''
+    return
+  }
+  opened.value = row.id
+  if (row.entry.kind === 'draft') void loadDetail(row.entry.draft.id)
+}
+
+// 点开着的草稿在别处被改过，重取：看到的就是要确认的。
+watch(pending, (drafts) => {
+  for (const draft of drafts) {
+    const seen = details.value[draft.id]
+    if (seen && seen.version !== draft.version) void loadDetail(draft.id)
+  }
+})
+
+// —— 已读、已处理 ——
+const seenOpen = ref(false)
+const doneOpen = ref(false)
+// 已处理的草稿越积越多，展开才取、按页往前翻（工单 #251）。
+const done = useCursorList<Draft>(async (beforeId) => {
+  const { data, error } = await api.POST('/api/ops/list_drafts', { body: { status: 'decided', before_id: beforeId } })
+  return { data: data?.drafts, error }
+})
+
+function toggleDone() {
+  doneOpen.value = !doneOpen.value
+  if (doneOpen.value) void done.reload()
+}
+
+// 展开着的时候有草稿刚离开待确认，重取第一页；只是新起草的不重取，免得丢掉已翻过的页。
+watch(() => pending.value.map(draft => draft.id), (now, before) => {
+  const current = new Set(now)
+  if (doneOpen.value && before.some(id => !current.has(id))) void done.reload()
+})
 </script>
 
 <template>
-  <HomeWidget title="待处理" :to="rows.length ? '/inbox' : undefined" :link-label="groups.count > shown.length ? `全部 ${groups.count} 项` : '全部'" data-testid="home-inbox">
-    <EmptyState v-if="!rows.length" class="mt-3" title="暂无待处理" />
-    <ul v-else class="mt-1">
-      <li v-for="row in shown" :key="row.id" class="flex items-start gap-4 border-b border-line py-3.5 last:border-0">
-        <NuxtLink to="/inbox" class="group relative min-w-0 flex-1">
-          <i v-if="row.urgent" class="absolute top-2 -left-3.5 size-1.5 rounded-full bg-error" aria-hidden="true" />
-          <strong class="line-clamp-2 text-base font-medium text-pretty underline-offset-4 group-hover:underline">{{ row.text }}</strong>
-          <span class="mt-0.5 block text-meta text-dimmed tabular-nums">{{ [row.tag, row.meta].filter(Boolean).join('，') }}</span>
-        </NuxtLink>
-        <UButton v-if="row.confirmDraft" size="sm" color="neutral" variant="ghost" class="shrink-0" data-testid="home-inbox-confirm" :loading="confirming[row.confirmDraft.id]" @click="confirm(row.confirmDraft, { quietReload: true })">确认</UButton>
-        <UButton v-else-if="row.readReminderId" size="sm" color="neutral" variant="ghost" class="shrink-0" data-testid="home-inbox-read" :loading="marking[row.readReminderId]" @click="markRead(row.readReminderId)">已读</UButton>
-        <UButton v-else to="/inbox" size="sm" color="neutral" variant="ghost" class="shrink-0">查看</UButton>
+  <HomeWidget id="inbox" title="待处理" data-testid="home-inbox">
+    <template v-if="groups.count" #aside>{{ groups.count }} 项</template>
+    <LoadError v-if="!loaded && loadError" class="mt-3" title="待处理加载失败" :hint="loadError" @retry="load()" />
+    <ListSkeleton v-else-if="!loaded" :rows="3" />
+    <EmptyState v-else-if="!rows.length" class="mt-3" title="暂无待处理" data-testid="inbox-empty" />
+    <ul v-else class="row-list mt-1 [--row-inset:12px]" data-testid="inbox-rows">
+      <li v-for="row in shown" :key="row.id" class="-mx-3 rounded-md" :class="opened === row.id ? 'bg-row-hover' : 'hover:bg-row-hover'" :data-inbox="row.id">
+        <div v-if="opened === row.id" class="px-3 py-3" data-testid="inbox-detail">
+          <button type="button" class="tap-area float-right ms-4 flex items-center gap-1 text-meta text-muted hover:text-default" aria-expanded="true" @click="toggle(row)">收起<UIcon name="i-lucide-chevron-up" class="size-4" aria-hidden="true" /></button>
+          <DraftCard v-if="row.entry.kind === 'draft'" :key="details[row.entry.draft.id]?.version" :draft="details[row.entry.draft.id] ?? row.entry.draft" :solid="!!details[row.entry.draft.id]" inline @open="toggle(row)" />
+          <InboxReminder v-else :reminder="row.entry.reminder" :drafts="row.entry.drafts" :details="details" inline @open="loadDetail" />
+        </div>
+        <div v-else class="flex items-start gap-4 px-3">
+          <button type="button" class="relative min-w-0 flex-1 py-3 text-start" aria-expanded="false" @click="toggle(row)">
+            <i v-if="row.urgent" class="absolute top-5 -left-2.5 size-1.5 rounded-full bg-error" aria-hidden="true" />
+            <strong class="line-clamp-2 text-base font-medium text-pretty">{{ row.text }}</strong>
+            <span class="mt-0.5 block text-meta text-dimmed tabular-nums">{{ [row.tag, row.meta].filter(Boolean).join('，') }}</span>
+          </button>
+          <UButton v-if="row.confirmDraft" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-confirm" :loading="confirming[row.confirmDraft.id]" @click="confirm(row.confirmDraft, { quietReload: true })">确认</UButton>
+          <UButton v-else-if="row.readReminderId" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-read" :loading="marking[row.readReminderId]" @click="markRead(row.readReminderId)">已读</UButton>
+        </div>
       </li>
     </ul>
+
+    <div v-if="loaded" class="mt-1 flex flex-wrap items-center gap-x-5 text-sm text-muted">
+      <button v-if="rows.length > SHORT" type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="all" data-testid="inbox-all" @click="all = !all">{{ all ? '收起' : `展开全部 ${rows.length} 项` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+      <button v-if="groups.seen.length" type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="seenOpen" data-testid="inbox-seen-toggle" @click="seenOpen = !seenOpen">已读 {{ groups.seen.length }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="seenOpen && 'rotate-180'" aria-hidden="true" /></button>
+      <button type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="doneOpen" data-testid="inbox-done-toggle" @click="toggleDone">已处理<UIcon name="i-lucide-chevron-down" class="size-4" :class="doneOpen && 'rotate-180'" aria-hidden="true" /></button>
+    </div>
+    <ul v-if="seenOpen && groups.seen.length" class="row-list" data-testid="inbox-seen">
+      <template v-for="entry in groups.seen" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id">
+        <li v-if="entry.kind === 'reminder'" class="py-3"><InboxReminder :reminder="entry.reminder" :drafts="entry.drafts" :details="details" @open="loadDetail" /></li>
+      </template>
+    </ul>
+    <div v-if="doneOpen" data-testid="inbox-done">
+      <div v-if="done.items.value.length" class="row-list"><DraftCard v-for="draft in done.items.value" :key="draft.id" class="py-3" :draft="draft" inline /></div>
+      <EmptyState v-else-if="!done.loading.value" title="暂无已处理草稿" />
+      <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
+    </div>
   </HomeWidget>
 </template>

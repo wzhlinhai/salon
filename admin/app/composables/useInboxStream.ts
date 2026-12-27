@@ -67,7 +67,7 @@ export function useInboxStream() {
       urgentNotice.value = {
         id: target.id,
         body: latest.body,
-        to: link?.to ?? '/inbox',
+        to: link?.to ?? '/#inbox',
         actionLabel: link?.label ?? '查看'
       }
     }

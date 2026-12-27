@@ -4,7 +4,7 @@ import { loginOwner, loginRole } from './fixtures/ui'
 // #559：老板在设置里远程登录商家后台。e2e 环境的登录页是假商家后台（BROWSER_FAKE_MERCHANT=on scripts/dev.sh up 时起），
 // 页面上短信验证码输入框在浏览器视口的 (100,150) 处、300x40；视口 1280 宽（见 backend/cmd/browser/server.js）。
 test('老板远程登录美团商家后台：输验证码连上，断开后清空', async ({ page }) => {
-  await loginOwner(page, '/settings/platforms')
+  await loginOwner(page, '/settings/groupbuy-deals')
   const section = page.getByTestId('platform-connections')
   const row = section.locator('[data-platform=meituan]')
   await expect(row.getByTestId('platform-status')).toBeVisible()
@@ -48,9 +48,9 @@ test('老板远程登录美团商家后台：输验证码连上，断开后清�
 test('店长默认看不到商家后台连接', async ({ page }) => {
   await loginRole(page, '店长', '/settings/store')
   await expect(page.getByTestId('settings-section-store')).toBeVisible()
-  await expect(page.getByTestId('settings-section-platforms')).toHaveCount(0)
-  // 直接打开网址也进不去，回到门店分页。
-  await page.goto('/settings/platforms')
-  await expect(page).toHaveURL('/settings')
+  await expect(page.getByTestId('settings-section-groupbuy-deals')).toHaveCount(0)
+  // 直接打开网址也进不去。
+  await page.goto('/settings/groupbuy-deals')
+  await expect(page).toHaveURL('/forbidden')
   await expect(page.getByTestId('platform-connections')).toHaveCount(0)
 })

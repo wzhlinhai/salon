@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { aiPanel, mockAiChat, mockAiMessage, mockNoReminders, sayToAi, sse, type ChatBody } from './fixtures/aiMock'
 import { createCustomer, createItem, createPosition, ownerToken, seedValueCard } from './fixtures/seed'
-import { deferred, loginOwner, loginRole, switchUser } from './fixtures/ui'
+import { deferred, loginOwner, loginRole, openInbox, switchUser } from './fixtures/ui'
 import { api, cash, hire, uniquePhone, uniqueSuffix } from './helpers'
 
 interface Draft { id: string, status: string, summary: string, version: number }
@@ -37,12 +37,9 @@ test('待处理：草稿卡写清发起人、原话和 AI 理解的结果，确�
   const { token, name, draft } = await draftCategory('加一个烫染护理的分类')
   await loginOwner(page)
   const before = await pendingCount(token)
-  const nav = page.getByTestId('inbox-nav')
-  await expect(nav.getByTestId('inbox-count')).toHaveText(`${before} 件待处理`)
+  await expect(page.getByTestId('inbox-count')).toHaveText(`${before} 件待处理`)
 
-  await nav.click()
-  await expect(page).toHaveURL(/\/inbox$/)
-  const row = page.getByTestId('inbox-confirm').locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]`)
+  const row = await openInbox(page, draft.id)
   await expect(row.getByTestId('draft-initiator')).toHaveText('王老板')
   await expect(row.getByTestId('draft-utterance')).toHaveText('“加一个烫染护理的分类”')
   await expect(row.getByTestId('draft-summary')).toHaveText(`新建项目分类「${name}」`)
@@ -50,14 +47,14 @@ test('待处理：草稿卡写清发起人、原话和 AI 理解的结果，确�
   await row.getByTestId('draft-confirm').click()
   await expect(page.getByText('已确认').filter({ visible: true }).first()).toBeVisible()
   await expect(row).toHaveCount(0)
-  if (before > 1) await expect(nav.getByTestId('inbox-count')).toHaveText(`${before - 1} 件待处理`)
-  else await expect(nav.getByTestId('inbox-count')).toHaveCount(0)
+  if (before > 1) await expect(page.getByTestId('inbox-count')).toHaveText(`${before - 1} 件待处理`)
+  else await expect(page.getByTestId('inbox-count')).toHaveCount(0)
 
   const { items: categories } = await api<{ items: { name: string }[] }>(token, 'list_item_categories', {})
   expect(categories.map(c => c.name)).toContain(name)
 
   const done = page.getByTestId('inbox-done')
-  await done.locator('summary').click()
+  await page.getByTestId('inbox-done-toggle').click()
   await expect(done.locator(`[data-draft-id="${draft.id}"]`).getByText('已确认')).toBeVisible()
 })
 
@@ -75,14 +72,11 @@ test('高风险草稿：卡片标出高风险，详情以代码算的标题和�
     summary: '给顾客充值'
   })
 
-  await loginOwner(page, '/inbox')
-  const row = page.getByTestId('inbox-confirm').locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]`)
-  await expect(row.getByTestId('draft-high-risk')).toHaveText('高风险')
-  // 列表里不能直接确认高风险草稿，先核对详情。
-  await expect(row.getByTestId('draft-confirm')).toHaveCount(0)
-  await row.getByTestId('draft-review').click()
-
-  const detail = page.getByTestId('draft-detail').getByTestId('draft-card')
+  await loginOwner(page, '/')
+  // 行上不能直接确认高风险草稿，点开核对过数字才能。
+  await expect(page.locator(`[data-inbox="${draft.id}"]`)).toContainText('高风险')
+  await expect(page.locator(`[data-inbox="${draft.id}"]`).getByTestId('home-inbox-confirm')).toHaveCount(0)
+  const detail = (await openInbox(page, draft.id)).getByTestId('draft-card')
   await expect(detail.getByTestId('draft-summary')).toContainText('充值本金 ¥50.00')
   await expect(detail.getByTestId('draft-ai-summary')).toHaveText('AI 摘要：给顾客充值')
   await expect(detail.getByTestId('draft-preview-row').filter({ hasText: '本金' }).first()).toContainText('¥100.00 → ¥150.00')
@@ -104,8 +98,8 @@ test('草稿组：按步列出要办的事，不能改；整组确认后每步�
     summary: `新建类别「${category}」并在里面建项目「${item}」`,
     utterance: '加个类别，再在里面建个项目'
   })
-  await loginOwner(page, '/inbox')
-  const row = card(page, draft.id)
+  await loginOwner(page, '/')
+  const row = (await openInbox(page, draft.id)).getByTestId('draft-card')
   const steps = row.getByTestId('draft-step')
   await expect(steps).toHaveCount(2)
   // 操作说明只取第一句，后面带上要建的名字；确认前没有打勾。
@@ -116,13 +110,10 @@ test('草稿组：按步列出要办的事，不能改；整组确认后每步�
   await expect(row.getByTestId('draft-modify')).toHaveCount(0)
   await expect(row.getByTestId('draft-confirm')).toHaveText('整组确认')
 
-  // 在详情里确认：详情是打开时取的那一份，确认后照样每步打勾。
-  await row.getByTestId('draft-summary').click()
-  const detail = page.getByTestId('draft-detail')
-  await detail.getByTestId('draft-confirm').click()
-  await expect(detail.getByLabel('已执行')).toHaveCount(2)
-  await page.keyboard.press('Escape')
-  await page.getByTestId('inbox-done').locator('summary').click()
+  // 确认后收进「已处理」，每步打勾。
+  await row.getByTestId('draft-confirm').click()
+  await expect(row).toHaveCount(0)
+  await page.getByTestId('inbox-done-toggle').click()
   await expect(card(page, draft.id).getByLabel('已执行')).toHaveCount(2)
 
   const { items: categories } = await api<{ items: { id: string, name: string }[] }>(token, 'list_item_categories', {})
@@ -132,26 +123,26 @@ test('草稿组：按步列出要办的事，不能改；整组确认后每步�
   expect(items.find(i => i.name === item)?.category?.id).toBe(made?.id)
 })
 
-test('旧地址 /drafts、/reminders 跳到待处理', async ({ page }) => {
+test('旧地址 /inbox、/drafts、/reminders 跳到今天的待处理', async ({ page }) => {
   await loginOwner(page)
-  for (const old of ['/drafts', '/reminders']) {
+  for (const old of ['/inbox', '/drafts', '/reminders']) {
     await page.goto(old)
-    await expect(page).toHaveURL(/\/inbox$/)
-    await expect(page.getByRole('heading', { level: 1, name: '待处理' })).toBeVisible()
+    await expect(page).toHaveURL(/\/#inbox$/)
+    await expect(page.getByRole('heading', { name: '待处理' })).toBeVisible()
   }
 })
 
 test('拒绝草稿必须写原因，拒绝后不执行并显示原因', async ({ page }) => {
   const { token, name, draft } = await draftCategory()
-  await loginOwner(page, '/inbox')
-  const row = card(page, draft.id)
+  await loginOwner(page, '/')
+  const row = (await openInbox(page, draft.id)).getByTestId('draft-card')
   await row.getByTestId('draft-reject').click()
   await expect(page.getByTestId('reject-submit')).toBeDisabled()
   await page.getByTestId('reject-reason').fill('分类重复了')
   await page.getByTestId('reject-submit').click()
   await expect(row).toHaveCount(0)
 
-  await page.getByTestId('inbox-done').locator('summary').click()
+  await page.getByTestId('inbox-done-toggle').click()
   await expect(card(page, draft.id)).toContainText('已拒绝')
   await expect(card(page, draft.id)).toContainText('拒绝原因：分类重复了')
   const { items: categories } = await api<{ items: { name: string }[] }>(token, 'list_item_categories', {})
@@ -217,7 +208,8 @@ test('修改：在面板里说怎么改，发给 AI 的话带上草稿编号；�
     if (calls === 2) return { reply: 'AI 响应超时，请重试', failed: true }
     return { reply: '改好了。' }
   })
-  await loginOwner(page, '/inbox')
+  await loginOwner(page, '/')
+  await openInbox(page, draft.id)
   await card(page, draft.id).getByTestId('draft-modify').click()
   const panel = aiPanel(page)
   await expect(panel.getByTestId('ai-editing')).toContainText(draft.summary)
@@ -249,7 +241,8 @@ test('修改新建顾客草稿：直接弹表单改，卡片标题跟着改，�
     utterance: `新建顾客${before}`,
     summary: `新建顾客：${before}，女`
   })
-  await loginOwner(page, '/inbox')
+  await loginOwner(page, '/')
+  await openInbox(page, draft.id)
   await card(page, draft.id).getByTestId('draft-modify').click()
   await expect(aiPanel(page)).toHaveCount(0)
   const modal = page.getByRole('dialog', { name: '修改新建顾客草稿' })
@@ -289,7 +282,8 @@ test('修改开单草稿：表单带出顾客、项目和各岗位的人，只�
     utterance: `${customerName}做${itemName}`,
     summary: `开单：${customerName}，${itemName}`
   })
-  await loginOwner(page, '/inbox')
+  await loginOwner(page, '/')
+  await openInbox(page, draft.id)
   await card(page, draft.id).getByTestId('draft-modify').click()
   const modal = page.getByRole('dialog', { name: '修改开单草稿' })
   await expect(modal.getByTestId('draft-edit-customer')).toHaveText(customerName)
@@ -298,7 +292,8 @@ test('修改开单草稿：表单带出顾客、项目和各岗位的人，只�
   await modal.getByRole('checkbox', { name: '顾客指定' }).click()
   await modal.getByTestId('draft-edit-save').click()
   await expect(modal).toHaveCount(0)
-  await expect(card(page, draft.id).getByTestId('draft-summary')).toHaveText(`开单：${customerName}，${itemName}，指定`)
+  // 点开后标题是代码按参数算的，改过的摘要写在下面。
+  await expect(card(page, draft.id).getByTestId('draft-ai-summary')).toHaveText(`AI 摘要：开单：${customerName}，${itemName}，指定`)
   const { drafts } = await api<{ drafts: (Draft & { params: object })[] }>(token, 'list_drafts', {})
   expect(drafts.find(d => d.id === draft.id)!.params).toEqual({ customer_id: customer.id, gender: 'female', designated: true, items })
 })

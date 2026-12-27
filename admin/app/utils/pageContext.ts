@@ -57,7 +57,7 @@ export function contextualStarters(
     if (list.length) return list
   }
 
-  const isCashier = ctx?.page === '收银台' || routePath === '/cashier'
+  const isCashier = ctx?.page === '收银台' || (routePath === '/cashier' && ctx?.page !== '日结')
   if (isCashier) {
     const list = pickAllowed([
       can('order.create') && { label: '本单最优结账方式', icon: 'i-lucide-wallet', ask: '查询当前订单的最优结账方式和可用卡券' },
@@ -77,7 +77,7 @@ export function contextualStarters(
     if (list.length) return list
   }
 
-  const isClosing = ctx?.page === '日结' || routePath === '/closing'
+  const isClosing = ctx?.page === '日结'
   if (isClosing) {
     const list = pickAllowed([
       can('closing.daily') && { label: '核对今日异常单据', icon: 'i-lucide-calculator', ask: '核对今日异常单据、未结订单和未关联团购券' },

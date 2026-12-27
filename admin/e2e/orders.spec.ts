@@ -1,10 +1,10 @@
 import { expect, test } from '@playwright/test'
 import { checkoutOrder, getBusinessDate, openOrder, seedShop } from './fixtures/seed'
-import { expectTexts, loginAs, loginOwner, loginRole } from './fixtures/ui'
-import { api, apiLogin, cash, hire, navLabels, showDay, shownDay } from './helpers'
+import { expectTexts, loginAs, loginOwner, loginRole, openRow } from './fixtures/ui'
+import { api, apiLogin, cash, hire, showDay, shownDay } from './helpers'
 import { addDays } from '../app/utils/datetime'
 
-// 单据页（设计审查 P1-12）：按营业日查已结和已撤的单；能不能换人、撤单直接听后端 actions。
+// 收银页按天看已结和已撤的单（旧网址 /orders 转过来）；能不能换人、撤单直接听后端 actions。
 
 async function seed() {
   const { token, staff, item, customer } = await seedShop('单据', { price: '66.00' })
@@ -22,17 +22,18 @@ async function seed() {
 test('前台：当天的单能换人、不能撤单，昨天的单只能看', async ({ page }) => {
   const seeded = await seed()
   await loginRole(page, '前台')
-  expect(await navLabels(page)).toContain('单据')
   await page.goto('/orders')
   const todayRow = page.locator(`[data-settled-order="${seeded.todayOrder}"]`)
   await expect(todayRow).toContainText(seeded.customer)
+  await openRow(todayRow)
   await expect(todayRow.getByRole('button', { name: /^更换服务人员/ })).toHaveCount(1)
   await expect(todayRow.getByRole('button', { name: /^撤单/ })).toHaveCount(0)
 
   await showDay(page, seeded.yesterday)
   const yesterdayRow = page.locator(`[data-settled-order="${seeded.yesterdayOrder}"]`)
   await expect(yesterdayRow).toContainText(seeded.customer)
-  await expect(todayRow).toHaveCount(0)
+  await expect(todayRow).toBeHidden()
+  await openRow(yesterdayRow)
   await expect(yesterdayRow.getByRole('button', { name: /^更换服务人员/ })).toHaveCount(0)
   await expect(yesterdayRow.getByRole('button', { name: /^撤单/ })).toHaveCount(0)
   await expect(yesterdayRow.getByRole('button', { name: /^收款记录/ })).toHaveCount(1)
@@ -40,7 +41,7 @@ test('前台：当天的单能换人、不能撤单，昨天的单只能看', as
   // 在日期框里一个字一个字地打：打到一半不跳回今天。
   const earlier = addDays(seeded.yesterday, -1)
   await page.getByTestId('day-picker').click()
-  const box = page.getByLabel('营业日')
+  const box = page.getByRole('textbox', { name: '营业日', exact: true })
   await box.click()
   await box.press('ControlOrMeta+a')
   await box.pressSequentially(earlier)
@@ -48,7 +49,7 @@ test('前台：当天的单能换人、不能撤单，昨天的单只能看', as
   await expect(box).toHaveCount(0)
   await expect(shownDay(page)).toHaveAttribute('data-day', earlier)
   await expect(page).toHaveURL(new RegExp(`date=${earlier}`))
-  await expect(page.getByTestId('orders-day')).toContainText(`${Number(earlier.slice(5, 7))}月${Number(earlier.slice(8))}日`)
+  await expect(page.getByTestId('cashier-day')).toContainText(`${Number(earlier.slice(5, 7))}月${Number(earlier.slice(8))}日`)
 })
 
 test('店长：昨天的单能换人、能撤单，撤了在「已撤」里', async ({ page }) => {
@@ -58,8 +59,8 @@ test('店长：昨天的单能换人、能撤单，撤了在「已撤」里', as
   await api(await apiLogin(manager.account, manager.password), 'open_void_window', { password: manager.password }).catch(() => {})
   await loginAs(page, manager, `/orders?date=${seeded.yesterday}`)
   const row = page.locator(`[data-settled-order="${seeded.yesterdayOrder}"]`)
+  await openRow(row)
   await expect(row.getByRole('button', { name: /^更换服务人员/ })).toHaveCount(1)
-  await row.hover()
   await row.getByRole('button', { name: /^撤单/ }).click()
   const dialog = page.getByRole('dialog', { name: /^确认撤销.*的订单？$/ })
   await dialog.getByLabel('撤单原因').fill('补录重复了')
@@ -67,13 +68,10 @@ test('店长：昨天的单能换人、能撤单，撤了在「已撤」里', as
   await expect(dialog).toHaveCount(0)
   await expectTexts(row, '已撤单', '撤单原因：补录重复了')
 
-  await page.getByRole('button', { name: '已撤', exact: true }).click()
-  await expect(page).toHaveURL(/status=voided/)
+  await page.getByRole('button', { name: '已撤单', exact: true }).click()
   await expect(row).toContainText('已撤单')
   // 只看已撤时，列出来的每一张都是撤掉的。
   await expect(page.locator('[data-settled-order]').filter({ hasNotText: '已撤单' })).toHaveCount(0)
-  await page.getByRole('button', { name: '已结', exact: true }).click()
-  await expect(row).toHaveCount(0)
 })
 
 test('单据列表只按后端 actions 决定能否撤单和换人', async ({ page }) => {
@@ -90,43 +88,41 @@ test('单据列表只按后端 actions 决定能否撤单和换人', async ({ pa
   await loginOwner(page, `/orders?date=${seeded.yesterday}`)
   const row = page.locator(`[data-settled-order="${seeded.yesterdayOrder}"]`)
   await expect(row).toContainText(seeded.customer)
+  await openRow(row)
   await expect(row.getByRole('button', { name: /^撤单/ })).toHaveCount(0)
   // 后端说能换人，界面就显示；换人的冲回和改记都记在今天。
   await expect(row.getByRole('button', { name: /^更换服务人员/ })).toHaveCount(1)
 
   await showDay(page, seeded.today)
   const todayRow = page.locator(`[data-settled-order="${seeded.todayOrder}"]`)
+  await openRow(todayRow)
   await expect(todayRow.getByRole('button', { name: /^更换服务人员/ })).toHaveCount(1)
   await expect(todayRow.getByRole('button', { name: /^撤单/ })).toHaveCount(1)
 })
 
-test('一天超过 50 张单可以翻页；收银页的「今日已结」能点进单据页', async ({ page }) => {
-  await seed()
+test('一天超过 50 张单一批一批往下取', async ({ page }) => {
+  const seeded = await seed()
   const asked: { offset?: number, limit?: number }[] = []
-  // 测试库里一天凑不出 50 张，把总数改大，看翻页按什么去取。
+  // 测试库里一天凑不出 50 张，把总数改大、借同一张单充数，看按什么去取。
   await page.route('**/api/ops/list_orders', async (route) => {
     const asking = route.request().postDataJSON()
-    asked.push(asking)
-    // 后面几页真去取是空的，借第一页的单充数。
+    // 登录后先经过首页，首页也读单，不算。
+    if (asking.business_date === seeded.yesterday) asked.push(asking)
     const response = await route.fetch({ postData: JSON.stringify({ ...asking, offset: 0 }) })
     const body = await response.json()
-    await route.fulfill({ response, json: { ...body, total: 120 } })
+    const items = Array.from({ length: Math.min(50, 120 - asking.offset) }, (_, i) => ({ ...body.items[0], id: `${asking.offset + i}` }))
+    await route.fulfill({ response, json: { ...body, items, total: 120 } })
   })
-  await loginOwner(page, '/orders')
-  const pager = page.getByTestId('orders-pager')
-  await expect(pager).toContainText('第 1 – 50 张，共 120 张')
-  await expect(pager.getByRole('button', { name: '上一页' })).toBeDisabled()
-  await pager.getByRole('button', { name: '下一页' }).click()
-  await expect(pager).toContainText('第 51 – 100 张，共 120 张')
-  await expect.poll(() => asked.at(-1)).toMatchObject({ offset: 50, limit: 50 })
-  await pager.getByRole('button', { name: '下一页' }).click()
-  await expect(pager).toContainText('第 101 – 120 张，共 120 张')
-  await expect(pager.getByRole('button', { name: '下一页' })).toBeDisabled()
-
-  await page.goto('/cashier')
-  await page.getByTestId('settled-toggle').click()
-  await page.getByTestId('settled-orders').getByRole('link', { name: '全部单据' }).click()
-  await expect(page).toHaveURL(/\/orders/)
-  // 单据页一打开又会读单，用例到这里就结束了：拦截还在借第一页的回包时浏览器已经关了，读回包就报错（曾让这条时好时坏）。先撤掉拦截再收尾。
+  await loginOwner(page, `/cashier?date=${seeded.yesterday}`)
+  const rows = page.locator('[data-settled-order]')
+  await expect(rows).toHaveCount(8)
+  await page.getByRole('button', { name: '展开全部 120 单' }).click()
+  await expect(rows).toHaveCount(50)
+  await page.getByRole('button', { name: '再看 50 单' }).click()
+  await expect(rows).toHaveCount(100)
+  await page.getByRole('button', { name: '再看 20 单' }).click()
+  await expect(rows).toHaveCount(120)
+  await expect(page.getByTestId('settled-more')).toHaveCount(0)
+  expect(asked.map(a => a.offset)).toEqual([0, 50, 100])
   await page.unrouteAll({ behavior: 'ignoreErrors' })
 })

@@ -1,10 +1,9 @@
 <script setup lang="ts">
-// 看一个月的页（考勤、工资表、团购对账、业绩工资）标题行的月份：写成「2026年12月」，点开在原位展开月历（DatePane）。
-// note 跟在月份后面（工资表的「（已锁定）」）。
-const props = defineProps<{ label: string, min?: string, max?: string, note?: string }>()
+// 看一个月的地方（员工、员工详情、团购对账）的月份：写成「2026年12月」，点开在原位展开月历（DatePane）。
+defineProps<{ label: string, min?: string, max?: string }>()
 const model = defineModel<string>({ required: true })
 
-const text = computed(() => `${monthLabel(model.value)}${props.note ?? ''}`)
+const text = computed(() => monthLabel(model.value))
 </script>
 
 <template>

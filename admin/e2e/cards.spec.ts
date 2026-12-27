@@ -212,7 +212,7 @@ test('退卡成功后即使弹窗已关闭也刷新卡状态', async ({ page }) 
 
 test('卡类型有效期、两名业绩归属人开卡、充值及流水', async ({ page }) => {
   const { suffix, customer, staff, second } = await seed()
-  await loginOwner(page, '/card-types')
+  await loginOwner(page, '/settings/card-types')
   await page.getByRole('button', { name: '新建卡类型', exact: true }).click()
   const typeDialog = page.getByRole('dialog', { name: '新建卡类型', exact: true })
   const name = `储值${suffix}`
@@ -357,7 +357,7 @@ test('次卡和套餐：两个项目、开卡、调整赠送次数及记录', as
   for (const name of ['剪发', '烫发']) projects.push(await createItem(token, { name: `${name}${suffix}`, price: '30.00' }))
   await loginOwner(page)
   for (const kind of ['次卡', '套餐']) {
-    await page.goto('/card-types')
+    await page.goto('/settings/card-types')
     await page.getByRole('button', { name: '新建卡类型', exact: true }).click()
     const modal = page.getByRole('dialog', { name: '新建卡类型', exact: true })
     await modal.getByLabel('卡类型名称', { exact: true }).fill(`${kind}${suffix}`)
@@ -476,7 +476,7 @@ test('升级规则累计充值、自动升级、补差价升级及转余额流�
   for (const name of ['基础', '银卡', '金卡']) types.push(await createCardType(token, { name: `${name}${suffix}` }))
   const card = await openCard(token, { customer_id: customer.id, card_type_id: types[0]!.id, principal: '100.00', bonus: '10.00', sales_staff_ids: [staff.id] })
   const second = await openCard(token, { customer_id: customer.id, card_type_id: types[0]!.id, principal: '50.00', sales_staff_ids: [staff.id] })
-  await loginOwner(page, '/card-types')
+  await loginOwner(page, '/settings/card-types')
   await page.getByRole('button', { name: '新建升级规则', exact: true }).click()
   const rule = page.getByRole('dialog', { name: '新建升级规则', exact: true })
   await choose(page, rule, '原卡类型', types[0]!.name)
@@ -485,7 +485,7 @@ test('升级规则累计充值、自动升级、补差价升级及转余额流�
   await rule.getByLabel('门槛', { exact: true }).fill('150.00')
   await rule.getByRole('button', { name: '保存', exact: true }).click()
   await expect(rule).not.toBeVisible()
-  await expect(page.getByTestId('upgrade-rule').filter({ hasText: types[0]!.name })).toContainText('累计充值本金 ≥ 150.00')
+  await expect(page.getByTestId('upgrade-rule').filter({ hasText: types[0]!.name })).toContainText('累计充值满 ¥150')
   await page.goto(`/customers/${customer.id}`)
   const shown = cardEl(page, card.id)
   await expect(await submitRecharge(page, shown, { principal: '50.00', staff: staff.name })).not.toBeVisible()
@@ -566,7 +566,7 @@ test('充值积分、积分流水和调整积分', async ({ page }) => {
 
 test('卡类型折扣率创建、清空及次卡隐藏', async ({ page }) => {
   const { suffix } = await seed()
-  await loginOwner(page, '/card-types')
+  await loginOwner(page, '/settings/card-types')
   await page.getByRole('button', { name: '新建卡类型', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建卡类型', exact: true, includeHidden: true })
   const name = `折扣卡${suffix}`

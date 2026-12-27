@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 已结、已撤单的明细行：收银页「今日已结」和单据页共用。撤单、改做的人、收款记录都在行里；
+// 已结、已撤的单一行一张，点开在原位看项目、怎么付的，收款记录、更换服务人员、撤单、售后都在里面；
 // 能不能改直接读后端在单据列表里算好的 actions，改完通知页面重读。
 type Order = components['schemas']['Order']
 type OrderItem = components['schemas']['OrderItem']
@@ -10,13 +10,27 @@ const props = defineProps<{
   customerName: (id: string) => string
   staffItems: { label: string, value: string }[]
   staffName: (id: string | null | undefined) => string
+  // 售后期限内最早的营业日；不给就不出现「售后」。
+  aftersaleSince?: string
 }>()
-const emit = defineEmits<{ voided: [order: Order], changed: [] }>()
+const emit = defineEmits<{ voided: [order: Order], changed: [], aftersale: [order: Order] }>()
 const api = useApi()
 const toast = useToast()
 const { can } = useMe()
 // 撤单授权窗口没开时 void_order 的拒绝原因，见 backend/internal/orders/void.go。
 const NEEDS_PASSWORD = '请先输入登录密码开启撤单授权窗口'
+
+const opened = ref('')
+
+function staffNames(order: Order) {
+  return [...new Set(activeItems(order).flatMap(i => i.positions.map(p => p.staff_id)).filter((id): id is string => !!id))].map(id => props.staffName(id)).join('、')
+}
+
+function paymentText(order: Order) {
+  return order.payments.map(p => `${paymentLabel(p.method)} ${yuan(p.amount)}`).join('，')
+}
+
+const canAftersale = (order: Order) => can('aftersales.manage') && order.status === 'paid' && !!props.aftersaleSince && order.business_date >= props.aftersaleSince
 
 function itemNames(order: Order) {
   return order.items.filter(i => !i.removed_at).map(i => i.item_name).join('、') || '无项目'
@@ -205,32 +219,32 @@ async function submitVoid() {
 </script>
 
 <template>
-  <div class="row-list [--row-inset:8px]">
-    <div
-      v-for="order in orders"
-      :key="order.id"
-      :data-settled-order="order.id"
-      class="group/row -mx-2 rounded-md px-2 py-3 hover:bg-(--color-row-hover)"
-      :class="order.status === 'voided' && 'text-muted'"
-    >
-      <div class="flex flex-wrap items-center gap-x-6 gap-y-1">
-        <span class="w-40 truncate text-base font-medium max-sm:flex-1" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
-        <span class="min-w-0 flex-1 truncate text-sm text-muted max-sm:order-3 max-sm:basis-full" :title="itemNames(order)">{{ itemNames(order) }}</span>
-        <!-- 电脑上悬停才出来，手机上单独占一行。 -->
-        <div class="flex flex-wrap gap-2 opacity-0 group-hover/row:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100 max-sm:order-4 max-sm:basis-full">
-          <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
-          <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
+  <ul class="row-list [--row-inset:12px]">
+    <li v-for="order in orders" :key="order.id" :data-settled-order="order.id" class="-mx-3 rounded-md" :class="opened === order.id ? 'bg-row-hover' : 'hover:bg-row-hover'">
+      <button type="button" class="row w-full px-3 py-2.5 text-start" :class="order.status === 'voided' && 'text-muted'" :aria-expanded="opened === order.id" @click="opened = opened === order.id ? '' : order.id">
+        <span class="truncate text-base font-medium" :title="customerName(order.customer_id)">{{ customerName(order.customer_id) }}</span>
+        <span class="truncate text-base max-sm:text-meta" :title="itemNames(order)">{{ itemNames(order) }}</span>
+        <span class="sum text-right text-base font-medium tabular-nums" :class="order.status === 'voided' && 'line-through'">{{ yuan(order.net) }}</span>
+        <span class="text-meta text-dimmed tabular-nums">{{ storeTime(order.opened_at) }} 开单</span>
+        <span class="truncate text-meta text-dimmed">{{ order.status === 'voided' ? '已撤单' : staffNames(order) }}</span>
+      </button>
+      <div v-if="opened === order.id" class="px-3 pb-3 text-sm" data-testid="settled-detail">
+        <p v-for="item in activeItems(order)" :key="item.id" class="flex items-baseline gap-4 py-1.5 tabular-nums">
+          <span class="min-w-0 flex-1 truncate">{{ item.item_name }}<span class="ms-3 text-dimmed">{{ [...new Set(sortedPositions(item).filter(p => p.staff_id).map(p => staffName(p.staff_id)))].join('、') }}</span></span>
+          <span>{{ yuan(item.price) }}</span>
+        </p>
+        <p v-if="order.payments.length" class="py-1.5 text-muted tabular-nums">{{ paymentText(order) }}</p>
+        <p v-if="order.void" class="py-1.5 text-muted">撤单原因：{{ order.void.reason }}</p>
+        <p v-for="change in order.staff_changes" :key="change.id" class="py-1.5 text-muted">改人：{{ changeText(order, change) }}</p>
+        <div class="mt-2 flex flex-wrap gap-2">
+          <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
+          <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
+          <UButton v-if="canAftersale(order)" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`售后 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="emit('aftersale', order)">售后</UButton>
           <UButton v-if="order.status === 'paid' && order.actions?.void" size="sm" color="error" variant="ghost" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
         </div>
-        <span v-if="order.status === 'voided'" class="text-meta">已撤单</span>
-        <span class="w-24 text-right text-base font-medium tabular-nums" :class="order.status === 'voided' && 'line-through'">{{ yuanFixed(order.net) }}</span>
       </div>
-      <p v-if="order.void" class="mt-1 text-meta text-muted">撤单原因：{{ order.void.reason }}</p>
-      <p v-for="change in order.staff_changes" :key="change.id" class="mt-1 truncate text-meta text-muted" :title="changeText(order, change)">
-        改人：{{ changeText(order, change) }}
-      </p>
-    </div>
-  </div>
+    </li>
+  </ul>
   <CashierCollections
     v-model:open="collectionsOpen"
     :order-id="collectionsOrder?.id ?? null"
@@ -298,3 +312,8 @@ async function submitVoid() {
     </template>
   </FormModal>
 </template>
+
+<style scoped>
+.row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) 5.5rem; gap: 2px 20px; align-items: baseline; }
+.sum { grid-row: 1 / span 2; grid-column: 3; align-self: center; }
+</style>

@@ -23,7 +23,7 @@ const pays = computed(() => [...(props.totals?.on_site ?? []), ...(props.totals?
 <template>
   <HomeWidget :title="shown ? `${shortDate(shown)}实收` : '今天实收'" class="flex flex-col">
     <template #aside><button type="button" class="tap-area hover:text-default" @click="methods = !methods">{{ methods ? '每日实收' : '收款方式' }}</button></template>
-    <NuxtLink to="/reports/business" class="mt-1 w-fit text-amount font-semibold tracking-tight tabular-nums" data-testid="home-today">{{ yuanFixed(shown ? revenue(shown) : totals?.service_revenue) }}</NuxtLink>
+    <NuxtLink to="/reports" class="mt-1 w-fit text-amount font-semibold tracking-tight tabular-nums" data-testid="home-today">{{ yuanFixed(shown ? revenue(shown) : totals?.service_revenue) }}</NuxtLink>
     <p class="text-base text-dimmed tabular-nums">
       <template v-if="shown">{{ weekdayOf(shown) }}全天，{{ formatGuest(byDay.get(shown)?.guest_total ?? 0) }} 位</template>
       <template v-else>{{ guests ? `已结 ${formatGuest(guests)} 位` : '暂无结账' }}<template v-if="figures.days.value.length">，上{{ weekdayOf(lastWeek) }}全天 {{ yuan(revenue(lastWeek)) }}</template></template>

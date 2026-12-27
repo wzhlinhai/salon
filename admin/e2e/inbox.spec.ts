@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { mockNoReminders } from './fixtures/aiMock'
 import { ownerToken } from './fixtures/seed'
-import { expectTexts, loginOwner, loginRole } from './fixtures/ui'
+import { expectTexts, loginOwner, loginRole, openInbox } from './fixtures/ui'
 import { api, hire, login, uniqueSuffix } from './helpers'
 
 const NOW_ID = '0195b000-0000-7000-8000-000000000001'
@@ -69,31 +69,27 @@ test('待处理：底栏写要处理的件数，首页列出，「知道了」�
   })
   await loginRole(page, '发型师')
 
-  const nav = page.getByTestId('inbox-nav')
-  await expect(nav.getByTestId('inbox-count')).toHaveText('1 件待处理')
+  await expect(page.getByTestId('inbox-count')).toHaveText('1 件待处理')
   const home = page.getByTestId('home-inbox')
   // 有后续时首页写最新的那句。
   await expectTexts(home, '还差 5 分钟到撤销时限。', '紧急')
   await expect(home).not.toContainText('昨天有一张券关联晚了')
 
-  await home.getByRole('link', { name: /还差 5 分钟/ }).click()
-  await expect(page).toHaveURL(/\/inbox$/)
-  await expect(page.getByRole('heading', { level: 1, name: '待处理' })).toBeVisible()
-  const item = page.getByTestId('inbox-reminders').locator(`[data-reminder="${NOW_ID}"]`)
+  const item = await openInbox(page, NOW_ID)
   await expectTexts(item, '未读', '还差 5 分钟到撤销时限。')
   // 发型师没有收银权限，不给「去收银关联」。
   await expect(item.getByRole('link', { name: '关联订单' })).toHaveCount(0)
   // 看过的收在折叠的「已看过」里，没有「知道了」。
   const seen = page.getByTestId('inbox-seen')
-  await expect(seen.locator(`[data-reminder="${READ_ID}"]`)).toBeHidden()
-  await seen.locator('summary').click()
+  await expect(seen).toHaveCount(0)
+  await page.getByTestId('inbox-seen-toggle').click()
   await expect(seen.locator(`[data-reminder="${READ_ID}"]`)).toContainText('昨天有一张券关联晚了')
   await expect(seen.locator(`[data-reminder="${READ_ID}"]`).getByRole('button', { name: '标为已读' })).toHaveCount(0)
 
   await item.getByRole('button', { name: '标为已读' }).click()
-  await expect(page.getByTestId('inbox-reminders')).toHaveCount(0)
+  await expect(page.locator(`[data-inbox="${NOW_ID}"]`)).toHaveCount(0)
   await expect(seen.locator(`[data-reminder="${NOW_ID}"]`)).not.toContainText('未读')
-  await expect(nav.getByTestId('inbox-count')).toHaveCount(0)
+  await expect(page.getByTestId('inbox-count')).toHaveCount(0)
   expect(sent).toEqual([NOW_ID])
 
   await page.goto('/')
@@ -105,23 +101,22 @@ test('待处理：提醒没存上时退回没看过并提示；能收银的人�
     await route.fulfill({ status: 500, contentType: 'application/json', body: JSON.stringify({ detail: '已读没存上' }) })
     return false
   })
-  await loginRole(page, '店长', '/inbox')
-  const item = page.locator(`[data-reminder="${NOW_ID}"]`)
+  await loginRole(page, '店长', '/')
+  const item = await openInbox(page, NOW_ID)
   await expect(item.getByRole('link', { name: '关联订单' })).toHaveAttribute('href', '/cashier')
   await item.getByRole('button', { name: '标为已读' }).click()
   await expect(page.getByText('已读没存上', { exact: true })).toBeVisible()
   await expect(item).toContainText('未读')
-  await expect(page.getByTestId('inbox-nav').getByTestId('inbox-count')).toHaveText('1 件待处理')
+  await expect(page.getByTestId('inbox-count')).toHaveText('1 件待处理')
 })
 
-test('待处理：没有草稿也没有提醒时，首页和待处理页都写暂无', async ({ page }) => {
+test('待处理：没有草稿也没有提醒时，待处理写暂无', async ({ page }) => {
   await withoutDrafts(page)
   await mockNoReminders(page)
   await loginRole(page, '发型师')
   await expect(page.getByTestId('home-inbox')).toContainText('暂无待处理')
-  await expect(page.getByTestId('inbox-nav').getByTestId('inbox-count')).toHaveCount(0)
-  await page.goto('/inbox')
-  await expect(page.getByText('暂无待处理事项')).toBeVisible()
+  await expect(page.getByTestId('inbox-count')).toHaveCount(0)
+  await expect(page.getByTestId('inbox-rows')).toHaveCount(0)
 })
 
 test('待处理：提醒父条看过、后续没看过，这件事仍算没看过', async ({ page }) => {
@@ -132,12 +127,11 @@ test('待处理：提醒父条看过、后续没看过，这件事仍算没看�
     body.items[0]!.read_at = body.items[0]!.sent_at
   })
   await loginRole(page, '发型师')
-  await expect(page.getByTestId('inbox-nav').getByTestId('inbox-count')).toHaveText('1 件待处理')
-  await page.goto('/inbox')
-  const item = page.locator(`[data-reminder="${NOW_ID}"]`)
+  await expect(page.getByTestId('inbox-count')).toHaveText('1 件待处理')
+  const item = await openInbox(page, NOW_ID)
   await expect(item).toContainText('未读')
   await item.getByRole('button', { name: '标为已读' }).click()
-  await expect(item).not.toContainText('未读')
+  await expect(item).toHaveCount(0)
 })
 
 for (const missing of ['order.create', 'groupbuy.redeem']) {
@@ -149,8 +143,8 @@ for (const missing of ['order.create', 'groupbuy.redeem']) {
       me.permissions = me.permissions.filter((p: { permission: string }) => p.permission !== missing)
       await route.fulfill({ response, json: me })
     })
-    await loginRole(page, '店长', '/inbox')
-    const item = page.locator(`[data-reminder="${NOW_ID}"]`)
+    await loginRole(page, '店长', '/')
+    const item = await openInbox(page, NOW_ID)
     await expect(item.getByRole('button', { name: '标为已读' })).toBeVisible()
     await expect(item.getByRole('link', { name: '关联订单' })).toHaveCount(0)
   })
@@ -181,8 +175,8 @@ test('待处理：当日汇总是一条，带上的原通知折叠在下面，�
   await expectTexts(home, '当日汇总', '昨日日结现金差 -18.00')
   await expect(home).not.toContainText('紧急')
 
-  await page.goto('/inbox')
-  const item = page.locator(`[data-reminder="${DIGEST_ID}"]`)
+  const item = await openInbox(page, DIGEST_ID)
+  await page.getByTestId('inbox-seen-toggle').click()
   await expect(item).toContainText('当日汇总')
   await expect(page.locator(`[data-reminder="${WEEKLY_ID}"]`)).toContainText('本周汇总')
   // 没带通知的汇总不出折叠。
@@ -196,8 +190,8 @@ test('待处理：当日汇总是一条，带上的原通知折叠在下面，�
   await expect(item.getByRole('link', { name: '关联订单' })).toHaveAttribute('href', '/cashier')
 
   await item.getByRole('button', { name: '标为已读' }).click()
-  await expect(item).not.toContainText('未读')
-  await expect(page.getByTestId('inbox-nav').getByTestId('inbox-count')).toHaveCount(0)
+  await expect(item).toHaveCount(0)
+  await expect(page.getByTestId('inbox-count')).toHaveCount(0)
   expect(sent).toEqual([DIGEST_ID])
 })
 
@@ -216,7 +210,7 @@ async function realDraft() {
   return { token, name, draft }
 }
 
-test('待处理：提醒带出的草稿和提醒合成一条放在「要你确认」，草稿不重复出现，确认后提醒回到「提醒」', async ({ page }) => {
+test('待处理：提醒带出的草稿和提醒合成一条，草稿不重复出现，确认后只剩提醒', async ({ page }) => {
   await withReminders(page, async () => false)
   const { draft } = await realDraft()
   // 只给这一张草稿，并标上它关联的提醒；确认后照后端真实状态返回。
@@ -229,23 +223,22 @@ test('待处理：提醒带出的草稿和提醒合成一条放在「要你确�
   await loginOwner(page)
 
   // 合成的一条只按草稿算：一张能确认的草稿 = 1，这条提醒不另算。
-  const count = page.getByTestId('inbox-nav').getByTestId('inbox-count')
+  const count = page.getByTestId('inbox-count')
   await expect(count).toHaveText('1 件待处理')
-  await page.goto('/inbox')
-  const merged = page.getByTestId('inbox-confirm').locator(`[data-reminder="${NOW_ID}"]`)
+  await expect(page.getByTestId('inbox-rows').locator('li')).toHaveCount(1)
+  const merged = await openInbox(page, NOW_ID)
   await expect(merged).toContainText('还差 5 分钟到撤销时限。')
   const card = merged.locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]`)
   await expect(card).toBeVisible()
   await expect(page.locator(`[data-testid="draft-card"][data-draft-id="${draft.id}"]:visible`)).toHaveCount(1)
-  await expect(page.getByTestId('inbox-reminders')).toHaveCount(0)
 
   await card.getByTestId('draft-confirm').click()
-  await expect(page.getByTestId('inbox-confirm')).toHaveCount(0)
-  await expect(page.getByTestId('inbox-reminders').locator(`[data-reminder="${NOW_ID}"]`)).toContainText('未读')
+  await expect(card).toHaveCount(0)
+  await expect(merged).toContainText('未读')
   await expect(count).toHaveText('1 件待处理')
 })
 
-test('待处理：等店长确认的草稿不计数；挂在提醒下的写成一行，没挂的列在「我起草的」', async ({ page }) => {
+test('待处理：等店长确认的草稿不计数；挂在提醒下的写成一行，没挂的单列一条', async ({ page }) => {
   await withReminders(page, async () => false)
   const stylist = await hire('发型师')
   const attached = await realDraft()
@@ -260,16 +253,14 @@ test('待处理：等店长确认的草稿不计数；挂在提醒下的写成�
   })
   await login(page, stylist.account, stylist.password)
 
-  await expect(page.getByTestId('inbox-nav').getByTestId('inbox-count')).toHaveText('1 件待处理')
+  await expect(page.getByTestId('inbox-count')).toHaveText('1 件待处理')
   await expect(page.getByTestId('home-inbox')).toContainText('待店长确认')
-  await page.goto('/inbox')
-  await expect(page.getByTestId('inbox-confirm')).toHaveCount(0)
-  const reminder = page.getByTestId('inbox-reminders').locator(`[data-reminder="${NOW_ID}"]`)
+  await expect(page.getByTestId('home-inbox-confirm')).toHaveCount(0)
+  await expect(page.getByTestId('inbox-rows').locator('li')).toHaveCount(2)
+  await expect(page.locator(`[data-inbox="${loose.draft.id}"]`)).toContainText('待店长确认')
+  const reminder = await openInbox(page, NOW_ID)
   await expect(reminder.getByTestId('reminder-waiting-drafts')).toContainText(attached.name)
   await expect(reminder.getByTestId('reminder-waiting-drafts')).toContainText('待店长确认')
-  const mine = page.getByTestId('inbox-mine')
-  await expect(mine.locator(`[data-draft-id="${loose.draft.id}"]`)).toBeVisible()
-  await expect(mine.locator(`[data-draft-id="${attached.draft.id}"]`)).toHaveCount(0)
 })
 
 test('待处理：门店 AI 交办给本人的事在提醒里处理，选项和「办好了」带说明提交，处理完收起入口', async ({ page }) => {
@@ -289,22 +280,22 @@ test('待处理：门店 AI 交办给本人的事在提醒里处理，选项和�
     await route.fulfill({ json: { id: body.id, status: 'answered' } })
   })
 
-  await loginOwner(page, '/inbox')
-  // 父条看过了、交办还没处理：仍在「提醒」里，和没看过的一起计数。
-  const reminderGroup = page.getByTestId('inbox-reminders')
-  await expect(reminderGroup.getByTestId('reminder-request')).toHaveCount(2)
+  await loginOwner(page, '/')
+  // 父条看过了、交办还没处理：仍在列表里，和没看过的一起计数。
+  await expect(page.getByTestId('inbox-rows').locator('li')).toHaveCount(2)
   await expect(page.getByTestId('inbox-count')).toContainText('2')
 
-  const review = reminderGroup.locator(`[data-reminder="${READ_ID}"]`).getByTestId('reminder-request')
+  const review = (await openInbox(page, READ_ID)).getByTestId('reminder-request')
   await expect(review).toContainText('待审批')
   await review.getByLabel('说明').fill('  顾客同意改约周六  ')
   await review.getByRole('button', { name: '同意', exact: true }).click()
   await expect(page.locator(`[data-reminder="${READ_ID}"]`).getByTestId('reminder-request')).toHaveCount(0)
   // 处理完、又看过了，收进「已看过」，计数只剩没看过的那件。
+  await page.getByTestId('inbox-seen-toggle').click()
   await expect(page.getByTestId('inbox-seen')).toContainText('昨天有一张券关联晚了。')
   await expect(page.getByTestId('inbox-count')).toContainText('1')
 
-  const inform = reminderGroup.locator(`[data-reminder="${NOW_ID}"]`).getByTestId('reminder-request')
+  const inform = (await openInbox(page, NOW_ID)).getByTestId('reminder-request')
   await inform.getByRole('button', { name: '标记完成' }).click()
   await expect(page.getByTestId('reminder-request')).toHaveCount(0)
   expect(sent).toEqual([
@@ -324,8 +315,8 @@ test('待处理：交办在别处已经处理过，提示原因并收起入口',
     await route.fulfill({ status: 409, contentType: 'application/problem+json', json: { detail: '这条交办已经处理过了' } })
   })
 
-  await loginOwner(page, '/inbox')
-  await page.getByTestId('reminder-request').getByRole('button', { name: '不同意' }).click()
+  await loginOwner(page, '/')
+  await (await openInbox(page, READ_ID)).getByTestId('reminder-request').getByRole('button', { name: '不同意' }).click()
   await expect(page.getByText('这条交办已经处理过了', { exact: true })).toBeVisible()
   await expect(page.getByTestId('reminder-request')).toHaveCount(0)
 })

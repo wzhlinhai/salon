@@ -20,6 +20,7 @@
 
   /* 灰底控件：次要按钮、输入框、菜单；悬停深一档。--color-bar 给柱状图。 */
   --color-fill: #f1f3f7;
+  --color-panel: var(--color-fill);
   --color-fill-hover: #e4e8ef;
   --color-bar: #dde2ea;
   /* 排班和「今天」的色块按状态分：服务中、已约、已结、超时未到、超出预计的那一段。 */
@@ -585,3 +586,41 @@ button[role="switch"]::after {
   .roster :is(th, td):first-child { padding-inline-start: 12px; }
   .roster :is(th, td):last-child { padding-inline-end: 12px; }
 }
+
+/* 下拉的列表（app.config.ts 的 select、selectMenu）：盖在原来的框上，四边各宽出 4px，字和框里的字对齐；长名字能把列表撑宽。
+   组件库把列表放在框外 8px，这里连框高一起退回来；下方放不下时它换到上面，就从底边对齐往上长。 */
+@property --choice-top { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@property --choice-bottom { syntax: '<length>'; inherits: false; initial-value: 0px; }
+.choice-list {
+  --choice-height: var(--reka-select-trigger-height, var(--reka-combobox-trigger-height));
+  --choice-width: var(--reka-select-trigger-width, var(--reka-combobox-trigger-width));
+  width: max-content;
+  min-width: calc(var(--choice-width) + 8px);
+  max-width: max(calc(var(--choice-width) + 8px), 20rem);
+  max-height: 17rem;
+  margin-inline: -4px;
+}
+.choice-list[data-side='bottom'] { margin-top: calc(-12px - var(--choice-height)); }
+.choice-list[data-side='top'] { margin-bottom: calc(-12px - var(--choice-height)); }
+.choice-list[data-state='open'][data-side='bottom'] { animation: choice-down 0.2s ease-out; }
+.choice-list[data-state='open'][data-side='top'] { animation: choice-up 0.2s ease-out; }
+@keyframes choice-down { from { clip-path: inset(0 0 calc(100% - 40px) 0 round 12px); } to { clip-path: inset(0 round 12px); } }
+@keyframes choice-up { from { clip-path: inset(calc(100% - 40px) 0 0 0 round 12px); } to { clip-path: inset(0 round 12px); } }
+/* 名单长了在里面滚，不画滚动条，还有内容的那一头淡出；滚不动的列表没有滚动时间线，两头都不淡。 */
+.choice-list [data-slot='viewport'] {
+  scrollbar-width: none;
+  mask-image: linear-gradient(transparent, #000 var(--choice-top), #000 calc(100% - var(--choice-bottom)), transparent);
+  animation: choice-fade linear both;
+  animation-timeline: scroll(self);
+}
+@keyframes choice-fade {
+  0% { --choice-top: 0px; --choice-bottom: 28px; }
+  8%, 92% { --choice-top: 28px; --choice-bottom: 28px; }
+  100% { --choice-top: 28px; --choice-bottom: 0px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .choice-list[data-state='open'] { animation: none !important; }
+}
+
+/* 设置页里原地展开来改的灰底块：里面的输入框、胶囊和选中项换成白底，才看得出是能点的。 */
+.edit-panel { display: flex; flex-direction: column; gap: 16px; border-radius: var(--radius-sheet); background: var(--color-panel); padding: 16px; --color-field: var(--color-page); --color-fill: var(--color-page); --color-picked: var(--color-page); }

@@ -173,14 +173,14 @@ onBeforeUnmount(() => {
 
 <template>
   <section data-setting="platform_connections" data-testid="platform-connections">
-    <h2 class="mb-2 text-section font-semibold">商家后台</h2>
-    <p class="-mt-1 mb-2 text-meta text-muted text-pretty">AI 仅可查看，不回复、不核销、不改价。登录信息加密保存。</p>
+    <h3 class="text-lead font-semibold">商家后台</h3>
+    <p class="mb-1 text-meta text-dimmed text-pretty">AI 只读取数据，不回复、不核销、不改价</p>
     <LoadError v-if="error" title="商家后台连接加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="!state" :rows="2" />
     <template v-else>
       <p v-if="!state.enabled" class="mb-2 text-sm text-muted" data-testid="platform-disabled">{{ state.disabled_reason || '连接商家后台暂不可用' }}</p>
-      <div class="row-list">
-        <div v-for="c in state.platforms" :key="c.platform" class="flex flex-wrap items-center gap-x-6 gap-y-1 py-3.5 text-base" :data-platform="c.platform">
+      <div>
+        <div v-for="c in state.platforms" :key="c.platform" class="border-b border-line flex flex-wrap items-center gap-x-6 gap-y-1 py-3.5 text-base" :data-platform="c.platform">
           <div class="min-w-0 flex-1">
             <p class="flex items-center gap-2 font-medium">
               {{ c.label }}

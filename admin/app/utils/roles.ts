@@ -55,7 +55,7 @@ export function roleSentence(grants: Grant[], groups: PermGroup[]): string {
   if (part.length) bits.push(`${part.join('、')}部分允许`)
   if (!bits.length) return '暂无权限。'
   const label = (name: string) => groups.flatMap(g => g.defs).find(d => d.name === name)?.label.replace(/（.*）/, '') ?? name
-  const limits = grants.filter(g => limitText(g)).map(g => `${label(g.permission)}限${limitText(g)}`)
+  const limits = grants.filter(g => limitText(g)).map(g => `${label(g.permission)}限${limitText(g).replace(/^(?=\d)/, ' ')}`)
   const tail = limits.length ? `；${limits.slice(0, 3).join('，')}${limits.length > 3 ? ' 等' : ''}` : ''
   return `${bits.join('；')}${tail}。`
 }

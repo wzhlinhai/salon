@@ -321,7 +321,7 @@ watch(sending, (now, prev) => {
               />
             </div>
           </div>
-          <!-- AI 分几步办的事：计划清单，做完的打勾、正在做的加深；回答存库后收起，回看去 AI 运行记录。 -->
+          <!-- AI 分几步办的事：计划清单，做完的打勾、正在做的加深；回答存库后收起。 -->
           <ul v-if="sending && streaming?.plan.length" class="space-y-1 text-sm" data-testid="ai-plan">
             <li v-for="(item, i) in streaming.plan" :key="i" class="flex items-start gap-2" :data-status="item.status">
               <UIcon :name="item.status === 'done' ? 'i-lucide-circle-check' : item.status === 'in_progress' ? 'i-lucide-circle-dot' : 'i-lucide-circle'" class="mt-0.5 size-4 shrink-0" :class="item.status === 'pending' ? 'text-dimmed' : 'text-muted'" aria-hidden="true" />

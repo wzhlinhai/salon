@@ -32,7 +32,25 @@ export interface WallInput {
   customerName: (id: string) => string
 }
 
+// 在等的人里排第几。
+function spot({ queue, turn }: { queue: StaffFloor['queues'][number], turn: StaffFloor['queues'][number]['entries'][number] }) {
+  return queue.entries.filter(entry => entry.status === 'waiting').indexOf(turn) + 1
+}
+
 const minutesUntil = (at: string, now: number) => Math.ceil((Date.parse(at) - now) / 60_000)
+
+// 牌面里只有今天上过牌的人；队列里还没到岗的成员按默认顺序补在后面，记作未到岗。
+export function withAbsent(floor: StaffFloor | null, queues: components['schemas']['Queue'][]): StaffFloor | null {
+  if (!floor) return null
+  return { ...floor, queues: floor.queues.map((queue) => {
+    const listed = new Set(queue.entries.map(turn => turn.staff_id))
+    const absent = (queues.find(row => row.id === queue.id)?.members ?? [])
+      .filter(member => !listed.has(member.staff.id))
+      .toSorted((a, b) => a.sort_order - b.sort_order)
+      .map(member => ({ staff_id: member.staff.id, status: 'off' as const, rest_until: null }))
+    return { ...queue, entries: [...queue.entries, ...absent] }
+  }) }
+}
 
 // 上墙的人：设了岗位的，和没设岗位但排进了轮牌的。
 export function onWall(floor: StaffFloor | null) {
@@ -85,9 +103,10 @@ export function floorWall({ floor, day, now, me, customerName }: WallInput): Wal
     const waiting = turns.find(entry => entry.turn.status === 'waiting')
     if (turns.length && !waiting) return { ...base, cover: '未到岗', line: later, hot: !!upcoming, off: true, rank: place(upcoming ? 2 : 950) }
     if (mine && waiting) {
-      const queue = waiting.queue.entries.filter(entry => entry.status === 'waiting')
-      return { ...base, cover: `第 ${queue.indexOf(waiting.turn) + 1} 位`, line: later, rank: -1 }
+      return { ...base, cover: `第 ${spot(waiting)} 位`, line: later, rank: -1 }
     }
-    return { ...base, cover: '空闲', line: later, rank: place(800) }
+    // 空着的按牌序排，写排第几。
+    if (waiting) return { ...base, cover: '空闲', line: `第 ${spot(waiting)} 位${upcoming ? `，${later}` : ''}`, rank: place(800 + spot(waiting) / 100) }
+    return { ...base, cover: '空闲', line: later, rank: place(890) }
   }).sort((a, b) => a.rank - b.rank)
 }

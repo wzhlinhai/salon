@@ -1,7 +1,7 @@
 import { expect, test, type Locator } from '@playwright/test'
-import { createCustomer, ownerToken } from './fixtures/seed'
+import { createCustomer, createStaff, ownerToken } from './fixtures/seed'
 import { holdOp, loginOwner } from './fixtures/ui'
-import { api, uniquePhone, uniqueSuffix } from './helpers'
+import { api, showMonth, uniquePhone, uniqueSuffix } from './helpers'
 
 async function addAlias(dialog: Locator, alias: string) {
   const input = dialog.getByLabel('别名', { exact: true })
@@ -75,18 +75,19 @@ test('同一顾客关窗重开：只写提交的别名，不关闭新表单', as
   expect((await api(token, 'get_customer', { id: customer.id })).aliases).toEqual([saved])
 })
 
-test('切换业绩区间后，不能用旧表的员工行打开新期间的明细', async ({ page }) => {
+test('员工详情换月后，不留着上个月的业绩；读坏了可以重试', async ({ page }) => {
+  const token = await ownerToken()
+  const suffix = uniqueSuffix()
+  const staff = await createStaff(token, `换月${suffix}`, suffix)
   await loginOwner(page)
-
-  function summary(amount: string) {
+  const summary = (amount: string) => {
     const row = {
-      staff: { id: 'test-stylist', name: '小许' }, item_performance: amount, cash_performance: amount, card_performance: '0',
+      staff: { id: staff.id, name: staff.name }, item_performance: amount, cash_performance: amount, card_performance: '0',
       consume_performance: '0', labor_performance: '0', sale_performance: '0', commission_total: '0', service_item_lines: 1,
       guest_total: '1', guest_designated: '0', guest_not_designated: '1', guest_male: '0', guest_female: '1'
     }
     return { rows: [row], totals: { ...row, staff: null } }
   }
-
   await page.route('**/api/ops/get_staff_report', route => route.fulfill({ json: summary('300') }))
   await page.route('**/api/ops/list_performance', (route) => {
     const day = route.request().postDataJSON().date_from
@@ -96,68 +97,29 @@ test('切换业绩区间后，不能用旧表的员工行打开新期间的明�
       paid_amount: amount, ratio: 100, category_ratio: 100, reversal: false
     }] } })
   })
-  await page.route('**/api/ops/list_commissions', route => route.fulfill({ json: { entries: [] } }))
-  await page.goto('/reports/staff?from=2025-03-01&to=2025-03-31')
-  const row = page.getByTestId('staff-table').locator('tr[data-staff=小许]')
-  const detail = page.getByTestId('staff-detail')
-  await expect(row).toContainText('¥300')
-  await row.click()
-  await expect(detail).toContainText('项目 ¥300')
+  await page.goto(`/staff/${staff.id}?month=2025-03`)
+  const total = page.getByTestId('staff-month').getByTestId('staff-performance')
+  const records = page.getByTestId('staff-recent')
+  await expect(total).toHaveText('¥300.00')
+  await expect(records).toContainText('¥300.00')
   const held = await holdOp(page, 'get_staff_report', { times: 1, reply: { status: 200, json: summary('120') } })
-  // 侧滑开着时盖住右上角的区间按钮，但键盘仍走得到。
-  await page.getByTestId('range-earlier').press('Enter')
+  await showMonth(page, '2025-02')
   await held.ready
-  await expect(row).toHaveCount(0)
-  await expect(detail).toHaveCount(0)
+  await expect(total).toHaveCount(0)
   held.release()
-  await expect(row).toContainText('¥120')
-  await row.click()
-  await expect(detail).toContainText('项目 ¥120')
-  await expect(detail.getByTestId('staff-performance-list')).toContainText('2025-02-01')
-  await expect(detail.getByTestId('staff-performance-list')).toContainText('¥120.00')
+  await expect(total).toHaveText('¥120.00')
+  await expect(records).toContainText('¥120.00')
 
-  // 换回原来区间时，即使服务返回 200 但正文损坏，也不能恢复上期的表格。
+  // 换回原来的月份时，即使服务返回 200 但正文损坏，也不能恢复上期的数。
   await page.route('**/api/ops/get_staff_report', route => route.fulfill({
     status: 200, contentType: 'application/json', body: '{'
   }), { times: 1 })
-  await page.getByTestId('range-later').press('Enter')
-  const error = page.getByTestId('load-error')
-  await expect(error).toContainText('报表加载失败')
-  await expect(row).toHaveCount(0)
+  await showMonth(page, '2025-03')
+  const error = page.getByTestId('staff-month').getByTestId('load-error')
+  await expect(error).toContainText('业绩加载失败')
+  await expect(total).toHaveCount(0)
   await error.getByRole('button', { name: '重试', exact: true }).click()
-  await expect(row).toContainText('¥300')
-})
-
-test('交错添加关键词和公众号，迟到的旧名单不删新行，提交后输入的下一项还在', async ({ page }) => {
-  const suffix = uniqueSuffix()
-  const word = `卷发${suffix}`
-  const account = `美业${suffix}`
-  await loginOwner(page, '/settings/trends')
-  const keywords = page.locator('[data-setting=trend_keywords]')
-  const accounts = page.locator('[data-setting=trend_accounts]')
-  const input = keywords.getByRole('textbox', { name: '新关键词' })
-  const send = keywords.getByRole('button', { name: '添加', exact: true })
-  await input.fill(word)
-  const adding = await holdOp(page, 'add_trend_keywords', { times: 1 })
-  const old = await holdOp(page, 'list_trend_accounts', { times: 1 })
-  await send.click()
-  await adding.ready
-  await input.fill('下一条关键词')
-  adding.release()
-  await old.ready
-  await accounts.getByRole('textbox', { name: '新公众号' }).fill(account)
-  await accounts.getByRole('button', { name: '添加', exact: true }).click()
-  const added = accounts.getByTestId('trend-list-row').filter({ hasText: account })
-  await expect(added).toBeVisible()
-  old.release()
-  // 第一条添加必须等刷新返回才解除 saving；等它恢复可点再检查两张名单。
-  await expect(send).toBeEnabled()
-  await expect(input).toHaveValue('下一条关键词')
-  await expect(added).toBeVisible()
-  await keywords.getByRole('button', { name: `删除 ${word}`, exact: true }).click()
-  await expect(keywords.getByText(word, { exact: true })).toHaveCount(0)
-  await accounts.getByRole('button', { name: `删除 ${account}`, exact: true }).click()
-  await expect(added).toHaveCount(0)
+  await expect(total).toHaveText('¥300.00')
 })
 
 for (const reopen of [false, true]) {
@@ -173,7 +135,7 @@ for (const reopen of [false, true]) {
     } }))
     await page.route('**/api/ops/type_platform_login', route => route.fulfill({ json: {} }))
     const held = await holdOp(page, 'type_platform_login', { times: 1, reply: { status: 200, json: {} } })
-    await page.goto('/settings/platforms')
+    await page.goto('/settings/groupbuy-deals')
     const open = page.getByRole('button', { name: '连接美团', exact: true })
     const dialog = page.getByRole('dialog', { name: '连接美团', exact: true })
     const input = dialog.getByLabel('输入到登录页')

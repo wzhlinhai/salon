@@ -119,7 +119,7 @@ usePageContext(() => ({
         <div class="ms-auto flex flex-wrap items-center gap-2">
           <UButton v-if="block.appointmentId && block.state !== 'done' && block.state !== 'serving'" color="neutral" variant="ghost" :to="{ path: '/bookings', query: { appointment: block.appointmentId } }">改约、取消</UButton>
           <UButton v-if="block.customerId && can('customer.view') && glance?.customer" color="neutral" variant="ghost" :to="`/customers/${block.customerId}`">顾客档案</UButton>
-          <UButton v-if="block.state === 'done' && can('order.create')" color="neutral" variant="ghost" to="/orders">查看单据</UButton>
+          <UButton v-if="block.state === 'done' && can('order.create')" color="neutral" variant="ghost" to="/cashier">查看单据</UButton>
           <UButton v-if="canArrive" :to="{ path: '/cashier', query: { open: 'appointment', appointment: block.appointmentId } }" data-testid="stage-arrive">到店开单</UButton>
         </div>
       </header>

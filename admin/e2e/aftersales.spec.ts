@@ -1,9 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
 import { checkoutOrder, createCustomer, openOrder, seedShop, seedValueCard } from './fixtures/seed'
-import { expectTexts, loginAs, loginOwner } from './fixtures/ui'
+import { expectTexts, loginAs, loginOwner, openRow } from './fixtures/ui'
 import { cash, hire, owner } from './helpers'
 
-// 售后页：看板三列，办售后从原单开始，批准、拒绝在详情侧滑里做。
 type Order = { id: string, net: string, business_date: string, opened_at: string }
 
 async function seed(payments: (order: Order, card: { id: string }) => object[]) {
@@ -14,12 +13,16 @@ async function seed(payments: (order: Order, card: { id: string }) => object[]) 
   return { token, customer, item, card, type, order, staff }
 }
 
-function lane(page: Page, status: string) {
-  return page.getByTestId(`aftersale-lane-${status}`)
-}
+// 售后在收银页：从已结账的单上发起，右边「售后待审批」里就地批准、拒绝。
+const cardOf = (page: Page, customer: string) => page.getByTestId('aftersale-card').filter({ hasText: customer })
 
-function cardOf(page: Page, status: string, customer: string) {
-  return lane(page, status).getByTestId('aftersale-card').filter({ hasText: customer })
+async function startAftersale(page: Page, orderId: string) {
+  await expect(page.getByTestId('settled-orders')).toHaveAttribute('aria-busy', 'false')
+  const toggle = page.getByTestId('settled-toggle')
+  if (await toggle.count() && await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click()
+  const row = page.locator(`[data-settled-order="${orderId}"]`)
+  await openRow(row)
+  await row.getByRole('button', { name: /^售后 .+ ¥/ }).click()
 }
 
 for (const role of ['老板', '店长']) {
@@ -40,11 +43,11 @@ for (const role of ['老板', '店长']) {
       rows.push({ order: other, name, staff: worker })
     }
     const user = role === '老板' ? owner : await hire('店长')
-    if (role === '店长') await page.setViewportSize({ width: 390, height: 844 })
     await loginAs(page, user, '/aftersales')
-    await page.getByTestId('aftersale-new').click()
+    await startAftersale(page, order.id)
     const dialog = page.getByRole('dialog', { name: '新建售后单' })
     const strip = dialog.getByTestId('aftersale-order-strip')
+    await strip.getByRole('button', { name: '更换原单' }).click()
     for (const row of rows) {
       await dialog.getByRole('combobox', { name: '原单' }).click()
       const receipt = `单号 ${row.order.id.slice(0, 8)}`
@@ -69,14 +72,12 @@ for (const role of ['老板', '店长']) {
   })
 }
 
-test('部分退款：从原单办起，批准后挪到已批准', async ({ page }) => {
-  const { customer, item } = await seed(order => cash(order.net))
+test('部分退款：从原单办起，批准后挪到已处理', async ({ page }) => {
+  const { customer, item, order } = await seed(order => cash(order.net))
   await loginOwner(page, '/aftersales')
-  await page.getByTestId('aftersale-new').click()
+  await startAftersale(page, order.id)
   const dialog = page.getByRole('dialog', { name: '新建售后单' })
-  await dialog.getByRole('combobox', { name: '原单' }).click()
-  await page.getByRole('option', { name: new RegExp(`${customer.name}，${item.name}`) }).click()
-  // 挑好的原单收成一条灰底条，下拉不再出现。
+  // 原单收成一条灰底条，不出下拉。
   await expect(dialog.getByTestId('aftersale-order-strip')).toContainText(customer.name)
   await expect(dialog.getByRole('combobox', { name: '原单' })).toHaveCount(0)
   await expect(dialog.getByTestId('refund-status')).toHaveText('')
@@ -89,20 +90,19 @@ test('部分退款：从原单办起，批准后挪到已批准', async ({ page 
   await dialog.getByTestId('aftersale-submit').click()
   await expect(dialog).toHaveCount(0)
 
-  // 提交后直接滑出详情，卡片在待审批列。
-  const card = cardOf(page, 'pending', customer.name)
-  await expectTexts(card, '部分退款', '退 ¥30')
-  const detail = page.getByTestId('aftersale-detail')
-  await expect(detail).toHaveAttribute('data-status', 'pending')
-  await expect(detail.getByTestId('detail-refund-line')).toHaveText([/现金\s*¥30/])
-  await expect(detail.getByTestId('detail-lead')).toContainText('待审批')
-  await expect(detail).toContainText(item.name)
-  await page.getByTestId('aftersale-approve').click()
-  await expect(detail).toHaveAttribute('data-status', 'approved')
-  await expect(detail.getByTestId('detail-lead')).toContainText('已批准，已退款')
-  await expect(cardOf(page, 'approved', customer.name)).toHaveCount(1)
-  await expect(cardOf(page, 'pending', customer.name)).toHaveCount(0)
-  await expect(detail.getByTestId('aftersale-event')).toHaveCount(2)
+  // 提交后在待审批里就地展开。
+  const card = cardOf(page, customer.name)
+  await expect(card).toHaveAttribute('data-status', 'pending')
+  await expect(card).toContainText('退 ¥30')
+  await expect(card.getByTestId('detail-refund-line')).toHaveText([/现金\s*¥30/])
+  await expect(card.getByTestId('aftersale-detail')).toContainText(item.name)
+  await card.getByTestId('aftersale-approve').click()
+  await expect(card).toHaveCount(0)
+  await page.getByTestId('aftersales-done').click()
+  await expect(card).toHaveAttribute('data-status', 'approved')
+  await openRow(card)
+  await expect(card.getByTestId('aftersale-detail')).toContainText('原单业绩')
+  await expect(card.getByTestId('aftersale-event')).toHaveCount(2)
 })
 
 test('全额退款先按原单填好卡本金和现金；拒绝写原因', async ({ page }) => {
@@ -129,31 +129,28 @@ test('全额退款先按原单填好卡本金和现金；拒绝写原因', async
   await dialog.getByTestId('aftersale-submit').click()
   await expect(dialog).toHaveCount(0)
 
-  const detail = page.getByTestId('aftersale-detail')
-  await expect(detail.getByTestId('detail-refund-line')).toHaveText([/退回卡本金\s*¥50/, /现金\s*¥38/])
-  await expect(detail.getByTestId('detail-refund-total')).toHaveText('¥88')
-  await page.getByTestId('aftersale-reject').click()
-  const confirm = page.getByRole('dialog', { name: `拒绝${customer.name}的售后单？` })
-  await confirm.getByTestId('reject-note').fill('已经重做过，不退')
-  await confirm.getByTestId('reject-confirm').click()
-  await expect(confirm).toHaveCount(0)
-  await expect(detail).toHaveAttribute('data-status', 'rejected')
-  await expect(detail).toContainText('已经重做过，不退')
-  await expect(cardOf(page, 'rejected', customer.name)).toHaveCount(1)
+  const card = cardOf(page, customer.name)
+  await expect(card.getByTestId('detail-refund-line')).toHaveText([/退回卡本金\s*¥50/, /现金\s*¥38/])
+  await expect(card).toContainText('退 ¥88')
+  await card.getByTestId('aftersale-reject').click()
+  await card.getByTestId('reject-note').fill('已经重做过，不退')
+  await card.getByTestId('reject-confirm').click()
+  await expect(card).toHaveCount(0)
+  await page.getByTestId('aftersales-done').click()
+  await openRow(card)
+  await expect(card).toHaveAttribute('data-status', 'rejected')
+  await expect(card).toContainText('已经重做过，不退')
 })
 
-test('弹窗关掉再开仍能挑原单；修补单不填退款，批准后写批准了修补', async ({ page }) => {
-  const { customer, item } = await seed(order => cash(order.net))
-  await loginOwner(page, '/aftersales')
+test('弹窗关掉再开仍带着原单；修补单不填退款，批准后进已处理', async ({ page }) => {
+  const { customer, order } = await seed(order => cash(order.net))
+  await loginOwner(page, '/cashier')
   const dialog = page.getByRole('dialog', { name: '新建售后单' })
-  await page.getByTestId('aftersale-new').click()
-  await expect(dialog.getByRole('combobox', { name: '原单' })).toBeVisible()
+  await startAftersale(page, order.id)
+  await expect(dialog.getByTestId('aftersale-order-strip')).toContainText(customer.name)
   await dialog.getByRole('button', { name: '取消' }).click()
   await expect(dialog).toHaveCount(0)
-  // 第二次打开，营业日没变也要重新读那天的单。
-  await page.getByTestId('aftersale-new').click()
-  await dialog.getByRole('combobox', { name: '原单' }).click()
-  await page.getByRole('option', { name: new RegExp(`${customer.name}，${item.name}`) }).click()
+  await startAftersale(page, order.id)
   await expect(dialog.getByTestId('aftersale-order-strip')).toContainText(customer.name)
   await expect(dialog.getByTestId('refund-line')).toHaveCount(0)
   await expect(dialog.getByTestId('aftersale-submit')).toBeDisabled()
@@ -161,11 +158,12 @@ test('弹窗关掉再开仍能挑原单；修补单不填退款，批准后写�
   await dialog.getByTestId('aftersale-submit').click()
   await expect(dialog).toHaveCount(0)
 
-  const detail = page.getByTestId('aftersale-detail')
-  await expect(detail.getByTestId('detail-lead')).toContainText('待审批')
-  await expect(detail.getByTestId('deduct-performance')).toHaveCount(0)
-  await page.getByTestId('aftersale-approve').click()
-  await expect(detail).toHaveAttribute('data-status', 'approved')
-  await expect(detail.getByTestId('detail-lead')).toContainText('已批准修补')
-  await expect(cardOf(page, 'approved', customer.name)).toContainText('修补')
+  const card = cardOf(page, customer.name)
+  await expect(card).toContainText('修补')
+  await expect(card.getByTestId('aftersale-detail')).toBeVisible()
+  await expect(card.getByTestId('deduct-performance')).toHaveCount(0)
+  await card.getByTestId('aftersale-approve').click()
+  await expect(card).toHaveCount(0)
+  await page.getByTestId('aftersales-done').click()
+  await expect(card).toHaveAttribute('data-status', 'approved')
 })

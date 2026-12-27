@@ -3,6 +3,9 @@ import { expect } from '@playwright/test'
 import { hire, login, owner } from '../helpers'
 
 export async function loginAs(page: Page, user: { account: string, password: string }, path?: string) {
+  // 收银页进行中的单先列 8 张；用例并行时单子很多，看到「展开全部」就展开，要找的那张才在。
+  // 这时页面可能正好切走，按钮不在了就算了，不能一直等。
+  await page.addLocatorHandler(page.locator('[data-testid="open-orders-toggle"][aria-expanded="false"]'), toggle => toggle.dispatchEvent('click', undefined, { timeout: 1000 }).catch(() => {}), { noWaitAfter: true })
   await login(page, user.account, user.password)
   if (path) await page.goto(path)
 }
@@ -185,4 +188,31 @@ export function recordOp(page: Page, operation: string) {
     if (r.url().endsWith(`/api/ops/${operation}`)) bodies.push(r.postDataJSON())
   })
   return bodies
+}
+
+// 收银页已结账的单、待审批的售后：点一行在原位展开，明细和操作都在里面。
+export async function openRow(row: Locator) {
+  const head = row.locator('button[aria-expanded]').first()
+  if (await head.getAttribute('aria-expanded') !== 'true') await head.click()
+}
+
+// 今天页的待处理先列 5 条：全部展开，点开这一条（提醒带着草稿的，按提醒的 id 找）。
+export async function openInbox(page: Page, id: string) {
+  await expect(page.getByTestId('inbox-rows')).toBeVisible()
+  const all = page.getByTestId('inbox-all')
+  if (await all.count() && await all.getAttribute('aria-expanded') !== 'true') await all.click()
+  const row = page.locator(`[data-inbox="${id}"]`)
+  await row.locator('button[aria-expanded="false"]').click()
+  await expect(row.getByTestId('inbox-detail')).toBeVisible()
+  return row
+}
+
+// 今天页照片墙上的一位员工：先放两排，人多时展开全部再找。
+export async function findTile(page: Page, staffId: string) {
+  const tile = page.locator(`[data-testid="floor-row"][data-staff="${staffId}"]`)
+  const folded = page.locator('[data-testid="wall-toggle"][aria-expanded="false"]')
+  await expect(tile.or(folded).first()).toBeVisible()
+  if (!await tile.count()) await folded.click()
+  await expect(tile).toBeVisible()
+  return tile
 }

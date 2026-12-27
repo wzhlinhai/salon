@@ -10,7 +10,7 @@ test('新建和编辑团购商品，平台创建后不可修改', async ({ page 
   const item = await createItem(token, { name: `团购项目${suffix}`, price: '298.00', positionId: position.id, required: false })
   const name = `团购券${suffix}`
   const renamed = `${name}改名`
-  await loginOwner(page, '/groupbuy-deals')
+  await loginOwner(page, '/settings/groupbuy-deals')
   await page.getByRole('button', { name: '新建团购商品', exact: true }).click()
   const createDialog = page.getByRole('dialog', { name: '新建团购商品', exact: true })
   await choose(page, createDialog, '平台', '抖音')

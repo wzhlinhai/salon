@@ -26,7 +26,7 @@ test('Ctrl K 搜索页面和顾客并导航', async ({ page }) => {
   const input = dialog.getByPlaceholder('搜索顾客、员工、设置、页面，或向 AI 发送指令')
   await input.fill('团购对账')
   await dialog.getByRole('option', { name: '团购对账', exact: true }).click()
-  await expect(page).toHaveURL('/groupbuy-month')
+  await expect(page).toHaveURL('/reports#groupbuy')
 
   await page.keyboard.press('Control+k')
   await expect(dialog).toBeVisible()

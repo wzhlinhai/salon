@@ -32,24 +32,13 @@ watch(toasts, (list) => {
   }
 }, { flush: 'sync' })
 
-const visibleNav = computed(() => navItems.filter(item => !item.permission || can(item.permission)))
-
-// 手机底栏的区域：区里有看得到的页才出现；点了到这个区的第一页，规则到目录页。
-const areas = computed(() => NAV_AREAS.flatMap((area) => {
-  const first = visibleNav.value.find(item => item.area === area)
-  return first ? [{ area, to: area === '规则' ? RULES_PATH : first.to }] : []
-}))
-const area = computed(() => navAreaOf(route.path))
-// 同一区域的几页横着列一条：手机上在顶条，电脑上只有规则下面的页列（别的页侧栏里都有）。
-// 只有一页时不列；规则目录的正文就是这份单子，也不列。
-const siblings = computed(() => {
-  if (!phone.value && area.value !== '规则') return []
-  const items = visibleNav.value.filter(item => item.area === area.value)
-  return items.length > 1 && route.path !== RULES_PATH ? items : []
-})
+// 只看得到自己业绩的人，员工这一项就是自己那一页。
+const { grant } = useMe()
+const onlySelf = computed(() => !can(['staff.manage', 'attendance.manage', 'payroll.manage']) && grant('performance.view')?.scope === 'self')
+const visibleNav = computed(() => navFor(can, onlySelf.value))
 
 // 页面骨架（DESIGN.md）：今天有自己的画面，其余页面正文顶上统一一个大标题；宽度各页一样铺满页边距，换页时标题和右上按钮不跳。
-// 铺满的画面（meta.canvas：今天、这个月）不要页边距和标题，自己占满输入框上面的整块。
+// 铺满的画面（meta.canvas：今天）不要页边距和标题，自己占满输入框上面的整块。
 const showPageHeader = computed(() => !route.meta.canvas && !route.meta.bare)
 const pageFrame = computed(() => {
   if (route.meta.canvas) return 'h-full'
@@ -59,41 +48,29 @@ const pageFrame = computed(() => {
 })
 const pageDescription = computed(() => String(route.meta.description || ''))
 
-// 二级页（各张报表、顾客档案、员工详情）在标题上面放上一级的链接，点了回入口。
+// 二级页（顾客档案、员工详情）在标题上面放上一级的链接，点了回入口。
 const parentCrumb = computed(() => {
-  if (route.path.startsWith('/reports/')) return { to: '/reports', label: '报表' }
   if (route.path.startsWith('/customers/')) return { to: '/customers', label: '顾客' }
-  if (route.path.startsWith('/staff/')) return { to: '/staff', label: '员工' }
+  if (route.path.startsWith('/staff/') && !onlySelf.value) return { to: '/staff', label: '员工' }
   return null
 })
 
-// 手机（DESIGN.md「手机」）：底栏五格，规则收进右上角菜单；二级页和规则下面的页，顶条换成返回键加标题。
+// 手机（DESIGN.md「手机」）：底栏放前四个入口，正中间是问 AI，其余收进右上角菜单；二级页的顶条换成返回键加标题。
 const phone = usePhone()
 const detail = usePhoneDetail()
-const phoneAreas = computed(() => areas.value.filter(entry => entry.area !== '规则'))
+const tabs = computed(() => visibleNav.value.slice(0, PHONE_TABS))
 const phoneBack = computed(() => {
   if (!phone.value) return null
-  const item = visibleNav.value.find(entry => entry.to !== '/' && route.path.startsWith(`${entry.to}/`) && entry.to !== '/settings')
-  if (item) return { to: item.to, label: item.label }
-  return area.value === '规则' && route.path !== RULES_PATH ? { to: RULES_PATH, label: '规则' } : null
+  if (onlySelf.value && route.path.startsWith('/staff/')) return null
+  const item = visibleNav.value.find(entry => entry.to !== '/' && route.path.startsWith(`${entry.to}/`))
+  return item ? { to: item.to, label: item.label } : null
 })
-// 正文顶上本来有大标题的页，标题挪进顶条，正文里只留给读屏；顾客、员工详情自己有大名字，顶条只写回哪里。
-const titleInBar = computed(() => phone.value && showPageHeader.value && (!!phoneBack.value || !siblings.value.length))
+// 正文顶上本来有大标题的页，标题挪进顶条，正文里只留给读屏。
+const titleInBar = computed(() => phone.value && showPageHeader.value)
 // 底栏五格是等宽的，只有当前这格是浅灰底、加粗。
 const TAB = 'relative flex min-w-0 flex-1 flex-col items-center justify-center gap-1 text-xs'
 const tabClass = (current: boolean) => [TAB, 'm-1 rounded-card', current ? 'bg-picked font-semibold text-picked-text' : 'text-muted']
 
-// 这条窄了能横着滚：换页后把当前这项滚进来。
-const pageNav = useTemplateRef<HTMLElement>('pageNav')
-
-function revealActiveNav() {
-  nextTick(() => {
-    pageNav.value?.querySelector('[aria-current]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-  })
-}
-
-onMounted(revealActiveNav)
-watch(() => route.path, revealActiveNav)
 // 窗口标题和个人菜单里的门店名；设置页改名后同一份状态跟着变。
 const storeName = useState('store-name', () => '')
 useHead({
@@ -236,24 +213,12 @@ onBeforeUnmount(() => {
             </NuxtLink>
             <!-- 正文里的 h1 只留给读屏，这里是给眼睛看的同一个标题。 -->
             <span v-if="titleInBar" class="min-w-0 flex-1 truncate text-lead font-semibold" aria-hidden="true" data-testid="phone-title">{{ pageTitle }}</span>
-            <nav v-else-if="siblings.length && !phoneBack" ref="pageNav" class="strip -ms-2 flex min-w-0 flex-1 items-center overflow-x-auto" :aria-label="area ? `${area}里的页面` : '页面'" data-testid="page-nav">
-              <NuxtLink
-                v-for="item in siblings"
-                :key="item.to"
-                :to="item.to"
-                class="flex min-h-11 shrink-0 items-center px-2 text-sm whitespace-nowrap"
-                :class="onNavItem(item.to, route.path) ? 'font-semibold text-highlighted' : 'text-muted'"
-                :aria-current="onNavItem(item.to, route.path) ? 'page' : undefined"
-              >
-                <span data-nav-label>{{ item.label }}</span>
-              </NuxtLink>
-            </nav>
             <div v-else class="flex-1" />
           </template>
           <button type="button" class="grid size-11 shrink-0 place-items-center rounded-md hover:bg-hover" aria-label="搜索" title="搜索（Ctrl K）" data-testid="search-button" @click="openSearch">
             <UIcon name="i-lucide-search" class="size-5" aria-hidden="true" />
           </button>
-          <PersonalMenu />
+          <PersonalMenu :extra="visibleNav.slice(PHONE_TABS)" />
         </div>
 
         <!-- 紧急提醒自己占一行，不压住下面的画面。 -->
@@ -269,18 +234,6 @@ onBeforeUnmount(() => {
 
         <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" data-testid="page-scroll">
           <main id="main" tabindex="-1" class="outline-none" :class="pageFrame">
-            <nav v-if="!phone && siblings.length" ref="pageNav" class="strip mb-5 flex items-center gap-5 overflow-x-auto" aria-label="规则里的页面" data-testid="page-nav">
-              <NuxtLink
-                v-for="item in siblings"
-                :key="item.to"
-                :to="item.to"
-                class="flex min-h-7 shrink-0 items-center text-meta whitespace-nowrap"
-                :class="onNavItem(item.to, route.path) ? 'font-medium text-highlighted' : 'text-muted hover:text-default'"
-                :aria-current="onNavItem(item.to, route.path) ? 'page' : undefined"
-              >
-                <span data-nav-label>{{ item.label }}</span>
-              </NuxtLink>
-            </nav>
             <p v-if="parentCrumb && !phoneBack && !route.meta.canvas" class="mb-2 text-meta text-muted">
               <NuxtLink :to="parentCrumb.to" class="tap-area inline-flex items-center gap-1 hover:text-default" data-testid="parent-crumb"><UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />{{ parentCrumb.label }}</NuxtLink>
             </p>
@@ -314,26 +267,20 @@ onBeforeUnmount(() => {
         <!-- 手机上每页的主按钮都在这一条（<PrimaryAction>），收银的「待收」和「结账」也在这里；空着就不占地方。 -->
         <div id="phone-action" class="phone-action flex shrink-0 flex-wrap items-center gap-x-3 bg-page px-4 py-2 empty:hidden sm:hidden" data-testid="phone-action" />
 
-        <nav v-if="phone" v-show="!detail" class="z-40 flex h-16 shrink-0 border-t border-default bg-page" aria-label="区域" data-testid="phone-nav">
-          <template v-for="(entry, index) in phoneAreas" :key="entry.area">
-            <!-- 问 AI 在正中；区域少的人（看不到顾客、生意）它跟着往前。 -->
-            <button v-if="index === Math.ceil(phoneAreas.length / 2)" type="button" :class="[tabClass(false), aiOpen && aiReady && 'invisible']" aria-label="问 AI" data-testid="ai-fab" @click="openAi">
+        <nav v-if="phone" v-show="!detail" class="z-40 flex h-16 shrink-0 border-t border-default bg-page" aria-label="主导航" data-testid="phone-nav">
+          <template v-for="(item, index) in tabs" :key="item.to">
+            <!-- 问 AI 在正中；入口少的人它跟着往前。 -->
+            <button v-if="index === Math.ceil(tabs.length / 2)" type="button" :class="[tabClass(false), aiOpen && aiReady && 'invisible']" aria-label="问 AI" data-testid="ai-fab" @click="openAi">
               <AiMark class="size-6" />问 AI
             </button>
-            <NuxtLink :to="entry.to" :class="tabClass(entry.area === area)" :aria-current="entry.area === area ? 'true' : undefined">
-              <UIcon :name="AREA_ICONS[entry.area]" class="size-6" aria-hidden="true" />{{ entry.area }}
+            <NuxtLink :to="item.to" :class="tabClass(onNavItem(item.to, route.path))" :aria-current="onNavItem(item.to, route.path) ? 'page' : undefined">
+              <span class="relative">
+                <UIcon :name="item.icon" class="block size-6" aria-hidden="true" />
+                <span v-if="item.to === '/' && inboxGroups.count" data-testid="inbox-count" class="absolute -top-1 left-4 grid h-4 min-w-4 place-items-center rounded-tick bg-inverted px-1 text-xs leading-none font-semibold text-inverted tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件待处理</span></span>
+              </span>
+              {{ item.label }}
             </NuxtLink>
           </template>
-          <button v-if="phoneAreas.length < 2" type="button" :class="[tabClass(false), aiOpen && aiReady && 'invisible']" aria-label="问 AI" data-testid="ai-fab" @click="openAi">
-            <AiMark class="size-6" />问 AI
-          </button>
-          <NuxtLink to="/inbox" data-testid="inbox-nav" :class="tabClass(route.path === '/inbox')" :aria-current="route.path === '/inbox' ? 'page' : undefined">
-            <span class="relative">
-              <UIcon :name="INBOX_ICON" class="block size-6" aria-hidden="true" />
-              <span v-if="inboxGroups.count" data-testid="inbox-count" class="absolute -top-1 left-4 grid h-4 min-w-4 place-items-center rounded-tick bg-inverted px-1 text-xs leading-none font-semibold text-inverted tabular-nums">{{ inboxGroups.count }}<span class="sr-only"> 件待处理</span></span>
-            </span>
-            待处理
-          </NuxtLink>
         </nav>
 
         <!-- 客人画面从侧栏右边盖到这一条上沿，所以高度用同一个 --dock。 -->
@@ -380,28 +327,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 同一区域的几页能横着滚，但不露滚动条：右边还有页时末尾淡出，滚到头就不淡；一屏放得下时时间线不动，也不淡。
-   停靠时让开淡出的那一段，当前这项不会落在里面。 */
-@property --strip-fade {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
-.strip {
-  scrollbar-width: none;
-  scroll-padding-inline-end: 24px;
-  mask-image: linear-gradient(to left, transparent, black var(--strip-fade));
-  animation: strip-fade linear;
-  animation-timeline: scroll(self inline);
-}
-@keyframes strip-fade {
-  0%, 80% { --strip-fade: 24px; }
-  100% { --strip-fade: 0px; }
-}
-.strip::-webkit-scrollbar {
-  display: none;
-}
-
 /* 手机主按钮：够高，铺满一条；一条里有两个时平分。 */
 .phone-action > :deep(:is(a, button)) {
   flex: 1;

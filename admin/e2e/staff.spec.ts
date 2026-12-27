@@ -1,22 +1,17 @@
 import { expect, test, type Page } from '@playwright/test'
 import { createStaff, ownerToken } from './fixtures/seed'
 import { abortOnce, deferred, holdOp, loginOwner, releaseStale } from './fixtures/ui'
-import { api, uniqueSuffix } from './helpers'
+import { api, menuAction, uniqueSuffix } from './helpers'
 
-// 员工名册的一行：姓名，下面一句话；按姓名精确找。
+// 员工名册的一行，按姓名精确找。
 function staffRow(page: Page, name: string) {
   return page.getByTestId('staff-row').filter({ has: page.getByText(name, { exact: true }) })
 }
 
-// 员工详情页上的操作：修改档案是按钮，其余在「更多」里。
-async function profileAction(page: Page, action: string) {
-  if (action === '修改档案') {
-    await page.getByRole('button', { name: '修改档案', exact: true }).click()
-    return
-  }
-  await page.getByRole('main').getByRole('button', { name: '更多', exact: true }).click()
-  await page.getByRole('menuitem', { name: action, exact: true }).click()
-}
+// 员工详情：档案在页头的按钮里改，角色和登录账号在「资料」那一行里改。
+const EDIT_BUTTONS = { 档案: '修改档案', 角色: '修改角色', 账号: '修改登录账号' } as const
+
+const openEditor = (page: Page, kind: keyof typeof EDIT_BUTTONS) => page.getByRole('button', { name: EDIT_BUTTONS[kind], exact: true }).click()
 
 test('员工页迟到的旧列表不覆盖第二次保存', async ({ page }) => {
   await loginOwner(page, '/staff')
@@ -42,7 +37,7 @@ test('员工页迟到的旧列表不覆盖第二次保存', async ({ page }) => 
   await expect(page.getByText(second, { exact: true })).toBeVisible()
 })
 
-for (const kind of ['档案', '角色', '账号']) {
+for (const kind of ['档案', '角色', '账号'] as const) {
   test(`员工${kind}旧保存只刷新详情，不关闭重新打开的窗口`, async ({ page }) => {
     const token = await ownerToken()
     const suffix = uniqueSuffix()
@@ -61,8 +56,7 @@ for (const kind of ['档案', '角色', '账号']) {
       await blocked.promise
       await route.fulfill({ response })
     })
-    const action = kind === '档案' ? '修改档案' : kind === '角色' ? '设置角色' : '登录账号'
-    await profileAction(page, action)
+    await openEditor(page, kind)
     const title = kind === '档案' ? '修改档案' : `${kind === '角色' ? '设置角色' : '登录账号'}：${a.name}`
     const dialog = page.getByRole('dialog', { name: title, exact: true })
     if (kind === '档案') await dialog.getByLabel('姓名', { exact: true }).fill(`${a.name}改`)
@@ -75,7 +69,7 @@ for (const kind of ['档案', '角色', '账号']) {
     await dialog.getByRole('button', { name: '关闭', exact: true }).click()
     await expect(dialog).toHaveCount(0)
     // 重新打开同一个窗口：迟到的旧保存只刷新详情，不关它、不报成功。
-    await profileAction(page, action)
+    await openEditor(page, kind)
     await expect(dialog).toBeVisible()
     if (kind === '档案') await dialog.getByLabel('编号', { exact: true }).fill(`新开${suffix}`)
     blocked.resolve()
@@ -108,7 +102,7 @@ test('员工名册第一次没读出来时原地给重试，点了就出来', as
   await abortOnce(page, 'list_staff')
   await page.goto('/staff')
   const failed = page.getByTestId('load-error')
-  await expect(failed).toContainText('员工名册加载失败')
+  await expect(failed).toContainText('员工加载失败')
   await failed.getByRole('button', { name: '重试', exact: true }).click()
   await expect(failed).toHaveCount(0)
   await expect(page.getByTestId('staff-row').first()).toBeVisible()
@@ -119,56 +113,54 @@ test('员工档案可以设置顾客在小程序预约', async ({ page }) => {
   const suffix = uniqueSuffix()
   const created = await createStaff(token, `可约员工${suffix}`, suffix)
   await loginOwner(page, '/staff')
-  const row = staffRow(page, created.name)
-  // 不可约时那句话里不写，可约才写「小程序可约」。
-  await expect(row).toBeVisible()
-  await expect(row).not.toContainText('小程序可约')
-  // 点一行进员工详情。
-  await row.click()
+  // 点一行进员工详情，标题上面的返回回到名册。
+  await staffRow(page, created.name).click()
   await expect(page).toHaveURL(`/staff/${created.id}`)
-  // 标题上面有返回，点了回员工列表。
-  await page.getByTestId('parent-crumb').click()
-  await expect(page).toHaveURL('/staff')
-  await row.click()
-  await expect(page).toHaveURL(`/staff/${created.id}`)
-  await profileAction(page, '修改档案')
+  const field = page.locator('[data-field="小程序预约"]')
+  await expect(field).toHaveText('不开放')
+  await openEditor(page, '档案')
   const dialog = page.getByRole('dialog', { name: '修改档案', exact: true })
   const checkbox = dialog.getByRole('switch', { name: '顾客可在小程序预约', exact: true })
   await expect(checkbox).not.toBeChecked()
   await checkbox.check()
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).toHaveCount(0)
-  await expect(page.locator('[data-field="预约"]')).toHaveText('开放小程序预约')
+  await expect(field).toHaveText('开放')
   await page.getByTestId('parent-crumb').click()
-  await expect(staffRow(page, created.name)).toContainText('小程序可约')
+  await expect(page).toHaveURL('/staff')
 })
 
-test('员工名册默认只列在职，停用的在「已停用」里，可以搜索和恢复', async ({ page }) => {
+test('一个人身兼几个岗位和角色，名册和详情都写全', async ({ page }) => {
+  const token = await ownerToken()
+  const suffix = uniqueSuffix()
+  const { roles } = await api<{ roles: { id: string, name: string }[] }>(token, 'list_role_options', {})
+  const ids = ['店长', '发型师'].map(name => roles.find(r => r.name === name)!.id)
+  const created = await createStaff(token, `兼职员工${suffix}`, suffix, ids)
+  await loginOwner(page, '/staff')
+  const row = staffRow(page, created.name)
+  for (const job of ['店长', '发型师']) await expect(row.getByTestId('staff-jobs')).toContainText(job)
+  await row.click()
+  for (const job of ['店长', '发型师']) await expect(page.locator('[data-field="角色"]')).toContainText(job)
+})
+
+test('员工名册默认只列在职，停用的收在「已停用」里，点进去可以恢复', async ({ page }) => {
   const token = await ownerToken()
   const suffix = uniqueSuffix()
   const kept = await createStaff(token, `在职员工${suffix}`, `在${suffix}`)
   const gone = await createStaff(token, `停用员工${suffix}`, `停${suffix}`)
   await api(token, 'deactivate_staff', { staff_id: gone.id })
   await loginOwner(page, '/staff')
-
-  await expect(page.locator('[data-filter=active]')).toHaveAttribute('aria-pressed', 'true')
   await expect(staffRow(page, kept.name)).toBeVisible()
-  await expect(staffRow(page, kept.name)).toContainText('未开通账号')
   await expect(staffRow(page, gone.name)).toHaveCount(0)
+  await page.getByRole('button', { name: /^已停用 \d+ 人$/ }).click()
+  await page.getByTestId('staff-idle').getByRole('link', { name: gone.name }).click()
 
-  await page.getByLabel('搜索姓名或编号').fill(`停${suffix}`)
-  await expect(page.getByText('未找到员工', { exact: true })).toBeVisible()
-  await page.locator('[data-filter=inactive]').click()
-  await expect(page.locator('[data-filter=inactive]')).toHaveAttribute('aria-pressed', 'true')
-  await expect(staffRow(page, gone.name).getByText('已停用', { exact: true })).toBeVisible()
-  await expect(page.getByTestId('staff-row')).toHaveCount(1)
-
-  await staffRow(page, gone.name).click()
-  await profileAction(page, '恢复')
+  const title = page.getByRole('heading', { level: 1 })
+  await expect(title).toContainText('已停用')
+  await expect(page.locator('[data-field="登录账号"]')).toHaveText('未开通账号')
+  await menuAction(page, page.getByRole('main').getByRole('button', { name: '更多', exact: true }), '恢复')
   await expect(page.getByText('已恢复', { exact: true })).toBeVisible()
-  await expect(page.getByRole('heading', { level: 1 }).getByText('已停用', { exact: true })).toHaveCount(0)
-  await page.getByTestId('parent-crumb').click()
-  await expect(page.locator('[data-filter=active]')).toHaveAttribute('aria-pressed', 'true')
-  await page.getByLabel('搜索姓名或编号').fill(`停${suffix}`)
+  await expect(title).not.toContainText('已停用')
+  await page.goto('/staff')
   await expect(staffRow(page, gone.name)).toBeVisible()
 })

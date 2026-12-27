@@ -1,7 +1,15 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { createCardType, createItem, createPosition, ownerToken } from './fixtures/seed'
 import { abortOnce, choose, expectTexts, holdOp, loginOwner, loginRole, releaseStale } from './fixtures/ui'
-import { api, navLabels, uniqueSuffix } from './helpers'
+import { api, uniqueSuffix } from './helpers'
+
+// 一类里只先列几个：按名字搜出来再点。
+async function findItem(page: Page, name: string) {
+  await page.getByLabel('搜索项目', { exact: true }).fill(name)
+  const row = page.locator(`[data-item="${name}"]`)
+  await expect(row).toBeVisible()
+  return row
+}
 
 async function seed() {
   const token = await ownerToken()
@@ -16,7 +24,7 @@ async function seed() {
 
 test('项目完整新建、编辑和停用', async ({ page }) => {
   const { token, suffix, level, first, second, cardType, category } = await seed()
-  await loginOwner(page, '/items')
+  await loginOwner(page, '/settings/items')
   await page.getByRole('button', { name: '新建项目', exact: true }).click()
   const createDialog = page.getByRole('dialog', { name: '新建项目', exact: true })
   const editDialog = page.getByRole('dialog', { name: '编辑项目', exact: true })
@@ -68,7 +76,7 @@ test('项目完整新建、编辑和停用', async ({ page }) => {
   // 停用的项目收在「已停用」里，展开才看得到。
   await expect(card).toHaveCount(0)
   const inactive = page.getByTestId('inactive-items')
-  await inactive.getByRole('button', { name: /^已停用 \d+ 个/ }).click()
+  await inactive.getByRole('button', { name: /^已停用/ }).click()
   await expect(inactive.locator(`[data-item="${name}"]`)).toContainText('停用')
   const result = await api<{ items: { name: string, duration_minutes: number, bookable: boolean, category: { id: string, name: string } | null, positions: { position_id: string, required: boolean }[], level_prices: { level_id: string, price: string }[], member_prices: { card_type_id: string, price: string }[] }[] }>(token, 'list_items', {})
   const item = result.items.find(i => i.name === name)!
@@ -83,8 +91,9 @@ test('项目完整新建、编辑和停用', async ({ page }) => {
 
 test('发型师没有项目入口，直接访问无权限', async ({ page }) => {
   await loginRole(page, '发型师')
-  expect(await navLabels(page)).not.toContain('项目与价格')
-  await page.goto('/items')
+  await page.goto('/settings')
+  await expect(page.getByTestId('settings-section-items')).toHaveCount(0)
+  await page.goto('/settings/items')
   await expect(page).toHaveURL('/forbidden')
 })
 
@@ -92,8 +101,8 @@ test('项目旧保存响应不关闭后来打开的窗口', async ({ page }) => 
   const { token, suffix } = await seed()
   const name = `旧项目${suffix}`
   await createItem(token, { name })
-  await loginOwner(page, '/items')
-  await page.locator(`[data-item="${name}"]`).click()
+  await loginOwner(page, '/settings/items')
+  await (await findItem(page, name)).click()
   const gate = await holdOp(page, 'update_item')
   const editDialog = page.getByRole('dialog', { name: '编辑项目', exact: true })
   const createDialog = page.getByRole('dialog', { name: '新建项目', exact: true })
@@ -108,12 +117,12 @@ test('项目旧保存响应不关闭后来打开的窗口', async ({ page }) => 
   await expect(createDialog.getByRole('textbox', { name: '项目名称', exact: true })).toHaveValue(`下一项目${suffix}`)
   await createDialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(createDialog).not.toBeVisible()
-  await expect(page.locator(`[data-item="下一项目${suffix}"]`)).toBeVisible()
+  await findItem(page, `下一项目${suffix}`)
 })
 
 test('项目保存断网后结束保存状态并能重试', async ({ page }) => {
   const { suffix } = await seed()
-  await loginOwner(page, '/items')
+  await loginOwner(page, '/settings/items')
   await page.getByRole('button', { name: '新建项目', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建项目', exact: true })
   const name = `断网重试${suffix}`
@@ -125,12 +134,12 @@ test('项目保存断网后结束保存状态并能重试', async ({ page }) => 
   await expect(save).toBeEnabled()
   await save.click()
   await expect(dialog).not.toBeVisible()
-  await expect(page.locator(`[data-item="${name}"]`)).toBeVisible()
+  await findItem(page, name)
 })
 
 test('项目岗位比例留存并显示规则错误', async ({ page }) => {
   const { token, suffix, first, second } = await seed()
-  await loginOwner(page, '/items')
+  await loginOwner(page, '/settings/items')
   await page.getByRole('button', { name: '新建项目', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建项目', exact: true })
   const name = `岗位比例${suffix}`
@@ -147,7 +156,7 @@ test('项目岗位比例留存并显示规则错误', async ({ page }) => {
   await dialog.getByLabel('岗位2比例', { exact: true }).fill('30')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  await page.locator(`[data-item="${name}"]`).click()
+  await (await findItem(page, name)).click()
   const edit = page.getByRole('dialog', { name: '编辑项目', exact: true })
   await expect(edit.getByLabel('岗位1比例', { exact: true })).toHaveValue('70')
   await expect(edit.getByLabel('岗位2比例', { exact: true })).toHaveValue('30')
@@ -162,7 +171,7 @@ test('项目岗位比例留存并显示规则错误', async ({ page }) => {
 test('项目读不出来时原地给重试，不写「还没有项目」', async ({ page }) => {
   await loginOwner(page)
   await abortOnce(page, 'list_items')
-  await page.goto('/items')
+  await page.goto('/settings/items')
   const error = page.getByTestId('load-error')
   await expect(error).toContainText('项目加载失败')
   await expect(page.getByText('暂无项目', { exact: true })).toHaveCount(0)
@@ -177,7 +186,7 @@ test('批量补项目的颜色和时长，看不出颜色的要选一次', async
   const make = (name: string) => api<{ id: string }>(token, 'create_item', { name, price: '100.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null, positions: [], level_prices: [], category_id: category.id })
   const dye = await make(`染发${suffix}`)
   const wax = await make(`打蜡${suffix}`)
-  await loginOwner(page, '/items')
+  await loginOwner(page, '/settings/items')
   const row = page.locator(`[data-item="打蜡${suffix}"]`)
   await expect(row).toContainText('未填时长')
   await page.getByTestId('items-missing').getByRole('button', { name: '批量填写' }).click()
@@ -203,7 +212,7 @@ test('一组没填的时长一次填上，填过的不动', async ({ page }) => 
   for (const [name, minutes] of [['修护A', 0], ['修护B', 0], ['修护C', 45]] as const) {
     await api(token, 'create_item', { name: `${name}${suffix}`, price: '100.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null, positions: [], level_prices: [], category_id: category.id, duration_minutes: minutes })
   }
-  await loginOwner(page, '/items')
+  await loginOwner(page, '/settings/items')
   await page.getByTestId('items-missing').getByRole('button', { name: '批量填写' }).click()
   const dialog = page.getByRole('dialog', { name: '颜色和时长', exact: true })
   const group = dialog.locator(`[data-basics-group="${category.name}"]`)
@@ -214,4 +223,46 @@ test('一组没填的时长一次填上，填过的不动', async ({ page }) => 
   for (const [name, minutes] of [['修护A', 60], ['修护B', 60], ['修护C', 45]] as const) {
     await expect(page.locator(`[data-item="${name}${suffix}"]`)).toContainText(`约 ${minutes} 分钟`)
   }
+})
+
+test('点类别名原地改业绩比例，停用后收到最下面，还能启用回来', async ({ page }) => {
+  const { token, suffix, category } = await seed()
+  await createItem(token, { name: `类别项目${suffix}`, category_id: category.id })
+  await loginOwner(page, '/settings/items')
+  const group = page.locator(`[data-category="${category.name}"]`)
+  await expect(group).toContainText('业绩按 90% 计')
+  const panel = page.getByRole('form', { name: `修改类别 ${category.name}`, exact: true })
+  await group.getByRole('button', { name: `修改类别 ${category.name}`, exact: true }).click()
+  await panel.getByLabel('业绩比例', { exact: true }).fill('80')
+  await panel.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(panel).toHaveCount(0)
+  await expect(group).toContainText('业绩按 80% 计')
+
+  const empty = await api<{ name: string }>(token, 'create_item_category', { name: `空类别${suffix}`, performance_ratio: 100 })
+  await page.reload()
+  await page.getByRole('button', { name: `修改类别 ${empty.name}`, exact: true }).click()
+  const second = page.getByRole('form', { name: `修改类别 ${empty.name}`, exact: true })
+  await second.getByRole('switch', { name: '启用类别' }).click()
+  await second.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(page.locator(`[data-category="${empty.name}"]`)).toHaveCount(0)
+  await page.getByTestId('inactive-items').getByRole('button', { name: /^已停用/ }).click()
+  await page.getByRole('button', { name: `启用类别 ${empty.name}`, exact: true }).click()
+  await expect(page.locator(`[data-category="${empty.name}"]`)).toBeVisible()
+})
+
+test('新建类别断网后恢复并可重试', async ({ page }) => {
+  await loginOwner(page, '/settings/items')
+  await page.getByRole('button', { name: '更多', exact: true }).click()
+  await page.getByRole('menuitem', { name: '新建类别', exact: true }).click()
+  const panel = page.getByRole('form', { name: '新建类别', exact: true })
+  const name = `重试类别${uniqueSuffix()}`
+  await panel.getByLabel('类别名称', { exact: true }).fill(name)
+  await abortOnce(page, 'create_item_category')
+  const save = panel.getByRole('button', { name: '保存', exact: true })
+  await save.click()
+  await expect(page.getByText('网络连接失败，请重试', { exact: true })).toBeVisible()
+  await expect(save).toBeEnabled()
+  await save.click()
+  await expect(panel).toHaveCount(0)
+  await expect(page.locator(`[data-category="${name}"]`)).toBeVisible()
 })

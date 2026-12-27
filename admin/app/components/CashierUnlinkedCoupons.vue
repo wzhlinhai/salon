@@ -15,6 +15,8 @@ const toast = useToast()
 const { can } = useMe()
 const canGroupbuy = computed(() => can('groupbuy.redeem'))
 const unlinked = ref<Redemption[]>([])
+const SHORT = 3
+const all = ref(false)
 const loadAction = useGuardedAction()
 const revokeAction = useGuardedAction()
 const { busy: revoking } = revokeAction
@@ -90,16 +92,17 @@ defineExpose({ load })
   <!-- 没有未关联的券就整块不出现（DESIGN.md 取舍：不写「没有」的区块），平时收银台少一块。
        单根加 v-show：原来区块 v-if 和弹窗并列成两个根，区块从无到有时 Vue 偶发 nextSibling 空引用；弹窗本来就传送到 body。 -->
   <section v-show="canGroupbuy && unlinked.length" data-testid="unlinked-coupons">
-    <h2 class="sec">未关联团购券<span class="ms-1 font-normal text-dimmed">{{ unlinked.length }}</span><span class="ms-auto text-meta font-normal text-dimmed">近 90 天</span></h2>
-    <div class="row-list">
-      <div v-for="row in unlinked" :key="row.id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5 text-sm">
-        <span class="tag bg-tag-gray">{{ platformLabel(row.platform) }}</span>
-        <span class="font-medium tabular-nums">{{ row.coupon_code }}</span>
-        <span class="text-meta text-muted">{{ row.redeemed_at ? storeDateTime(row.redeemed_at) : '' }}</span>
-        <UButton size="sm" color="neutral" variant="ghost" class="ms-auto" @click="linkBegin(row)">关联挂单</UButton>
-        <UButton size="sm" color="error" variant="ghost" :loading="revoking" @click="revokeCoupon(row)">撤销核销</UButton>
+    <HomeWidget title="未关联团购券">
+      <template #aside>近 90 天 {{ unlinked.length }} 张</template>
+      <div class="row-list mt-1">
+        <div v-for="row in all ? unlinked : unlinked.slice(0, SHORT)" :key="row.id" class="flex items-center gap-2 py-2">
+          <span class="min-w-0 flex-1"><span class="block truncate text-base tabular-nums">{{ row.coupon_code }}</span><span class="block text-meta text-dimmed">{{ platformLabel(row.platform) }}{{ row.redeemed_at ? `，${storeDateTime(row.redeemed_at)}` : '' }}</span></span>
+          <UButton size="sm" color="neutral" variant="ghost" @click="linkBegin(row)">关联挂单</UButton>
+          <UButton size="sm" color="error" variant="ghost" :loading="revoking" @click="revokeCoupon(row)">撤销核销</UButton>
+        </div>
       </div>
-    </div>
+      <button v-if="unlinked.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="unlinked-toggle" @click="all = !all">{{ all ? '收起' : `展开全部 ${unlinked.length} 张` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+    </HomeWidget>
     <FormModal
       v-model:open="linkOpen"
       title="关联团购券到挂单"

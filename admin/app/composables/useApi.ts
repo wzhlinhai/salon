@@ -44,6 +44,9 @@ export function useApi() {
   if (!client) {
     client = createClient<paths>({ baseUrl: useRuntimeConfig().public.apiBase as string })
     client.use(auth)
+    // 回来的正文损坏时 openapi-fetch 会抛错；一样转成普通错误，页面写「加载失败」给重试，不会一直转圈。
+    const post = client.POST
+    client.POST = ((...args: Parameters<typeof post>) => post(...args).catch((error: unknown) => ({ error, response: Response.error() }))) as typeof post
   }
   return client
 }

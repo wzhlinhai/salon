@@ -1,10 +1,11 @@
-import { expect, test, type Locator } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { checkoutOrder, getBusinessDate, openOrder, seedCheckedOutOrder, seedCountCard, seedValueCard } from './fixtures/seed'
-import { loginOwner, loginRole, previousMonth } from './fixtures/ui'
-import { api, apiLogin, login, openNav, owner } from './helpers'
+import { loginAs, loginOwner, loginRole, previousMonth } from './fixtures/ui'
+import { api, apiLogin, openNav, owner } from './helpers'
 import type { components } from '../app/utils/api'
-import { yuan } from '../app/utils/money'
+import { yuan, yuanFixed } from '../app/utils/money'
 
+// 经营页：一页看营业、项目、新客、卡、欠款和团购，每块先说结论，对账表收着。
 async function seedCheckout() {
   const { token, suffix, staff: stylist, customer, item, order } = await seedCheckedOutOrder('报表', {
     price: '66.00', gender: 'male', method: 'wechat'
@@ -20,81 +21,81 @@ function amount(text: string) {
   return Math.round(Number(text.replace('−', '-').replace(/[¥,\s]/g, '')) * 100)
 }
 
+// 展开一张对账表。
+async function openTable(page: Page, testid: string) {
+  await page.getByTestId(`${testid}-toggle`).click()
+  const table = page.getByTestId(testid)
+  await expect(table).toBeVisible()
+  return table
+}
+
+const totalCell = (page: Page, testid: string, col: string) => page.getByTestId(`${testid}-totals`).locator(`td[data-col="${col}"]`)
+
 // 合计行逐列核对：每个带 data-col 的格等于表身同列之和。minCols 是这张表至少该有的列数，防止列没渲染出来时空过。
-// skip 跳过不该相加的列（客数四位小数只显示一位，逐行相加有舍入差）。
-async function expectTotalsAreSums(table: Locator, totalsId: string, minCols: number, skip: (col: string) => boolean = () => false) {
-  const totals = table.getByTestId(totalsId)
-  const cols = await totals.locator('td[data-col]').evaluateAll(cells => cells.map(c => c.getAttribute('data-col')!))
+// skip 跳过不该相加的列（客数四位小数只显示一位，逐行相加有舍入差；占比和比率）。
+async function expectTotalsAreSums(page: Page, testid: string, minCols: number, skip: string[] = []) {
+  const table = page.getByTestId(testid)
+  const cols = await page.getByTestId(`${testid}-totals`).locator('td[data-col]').evaluateAll(cells => cells.map(c => c.getAttribute('data-col')!))
   expect(cols.length).toBeGreaterThanOrEqual(minCols)
-  for (const col of cols) {
-    if (skip(col)) continue
+  for (const col of cols.filter(c => !skip.includes(c))) {
     const cells = await table.locator(`tbody td[data-col="${col}"]`).allTextContents()
-    const sum = cells.reduce((s, t) => s + amount(t), 0)
-    expect(amount(await totals.locator(`td[data-col="${col}"]`).textContent() ?? ''), col).toBe(sum)
+    expect(amount(await totalCell(page, testid, col).textContent() ?? ''), col).toBe(cells.reduce((s, t) => s + amount(t), 0))
   }
 }
 
-// 顶上一段话（ReportBrief）里的数就是合计行同一列的数：结论和明细说的是同一件事。
-async function expectBriefIsTotal(table: Locator, totalsId: string, col: string) {
-  const total = await table.getByTestId(totalsId).locator(`td[data-col="${col}"]`).textContent()
-  const figure = table.page().getByTestId('report-brief').locator(`[data-figure="${col}"]`)
-  expect(amount(await figure.textContent() ?? ''), col).toBe(amount(total ?? ''))
+// 每块的大数字就是合计行同一列的数（大数字整数不带小数）：结论和明细说的是同一件事。
+async function expectFigureIsTotal(page: Page, section: string, figure: string, testid: string, col = figure) {
+  const shown = await page.getByTestId(section).locator(`[data-figure="${figure}"]`).textContent()
+  expect(amount(shown ?? ''), figure).toBe(amount(await totalCell(page, testid, col).textContent() ?? ''))
 }
 
-test('店长从报表入口进营业报表：合计等于各行之和，切按月、超范围有说明', async ({ page }) => {
+test('店长看营业：合计等于各行之和，能翻月、按月看，超范围有说明', async ({ page }) => {
   const { today } = await seedCheckout()
+  const month = today.slice(0, 7)
   const manager = await loginRole(page, '店长')
-  await openNav(page, '报表')
+  await openNav(page, '经营')
   await expect(page).toHaveURL('/reports')
-  // 报表首页的大字是本月实收：刚结的账让它不是零；下面一段话说来了几位，不再重复实收。
-  await expect(page.getByTestId('month-total')).toHaveText(/^¥[1-9]/)
-  await expect(page.getByTestId('report-brief')).toContainText(/客数 [1-9]/)
-  await expect(page.getByTestId('month-columns')).toBeVisible()
-  await page.getByTestId('report-list').getByRole('link', { name: /营业报表/ }).click()
-  await expect(page).toHaveURL(/\/reports\/business\?g=day/)
+  // 默认本月：刚结的账让实收不是零。
+  const trigger = page.getByTestId('range-trigger')
+  await expect(trigger).toHaveText('本月')
+  await expect(page.getByTestId('report-revenue').locator('[data-figure="service_revenue"]')).toHaveText(/^¥[1-9]/)
 
-  // 默认本月：一天一行。别的用例同一天也在收款、退款，所以不猜金额，拿接口的数核对今天这行和合计行。
-  const table = page.getByTestId('business-table')
-  const todayRow = table.locator(`tbody tr[data-period="${today}"]`)
-  await expect(todayRow).toBeVisible()
-  await expect(page.getByTestId('range-trigger')).toContainText('本月')
-  await page.getByTestId('range-trigger').click()
-  await expect(page.getByRole('group', { name: '快捷范围' }).getByRole('button', { name: '本月' })).toHaveAttribute('aria-pressed', 'true')
-  await page.keyboard.press('Escape')
+  // 一天一行。别的用例同一天也在收款、退款，所以不猜金额，拿接口的数核对今天这行和合计行。
+  const table = await openTable(page, 'business-table')
+  const token = await apiLogin(manager.account, manager.password)
+  const report = await api<{ rows: { period: string, on_site: { method: string, amount: string }[] }[], totals: { service_revenue: string } }>(token, 'get_business_report', { granularity: 'day', from: `${month}-01`, to: today })
+  const wechat = report.rows.find(r => r.period === today)!.on_site.find(m => m.method === 'wechat')!.amount
+  expect(amount(await table.locator(`tr[data-row="${today}"] td[data-col="wechat"]`).textContent() ?? '')).toBe(amount(wechat))
+  await expectTotalsAreSums(page, 'business-table', 5, ['guest_total'])
+  await expect(totalCell(page, 'business-table', 'wechat')).toBeVisible()
+  expect(amount(await totalCell(page, 'business-table', 'service_revenue').textContent() ?? '')).toBe(amount(report.totals.service_revenue))
+  await expectFigureIsTotal(page, 'report-revenue', 'service_revenue', 'business-table')
+
   // ‹ 翻到上个整月，› 翻回本月；本月再往后没有数，› 不能点。
   await expect(page.getByTestId('range-later')).toBeDisabled()
-  const lastMonth = previousMonth(today.slice(0, 7))
   await page.getByTestId('range-earlier').click()
-  await expect(page).toHaveURL(new RegExp(`from=${lastMonth}-01`))
-  await expect(page.getByTestId('range-later')).toBeEnabled()
+  await expect(page).toHaveURL(new RegExp(`from=${previousMonth(month)}-01`))
   await page.getByTestId('range-later').click()
-  await expect(page.getByTestId('range-trigger')).toContainText('本月')
+  await expect(trigger).toHaveText('本月')
   await expect(page.getByTestId('range-later')).toBeDisabled()
-  const token = await apiLogin(manager.account, manager.password)
-  const report = await api<{ rows: { period: string, on_site: { method: string, amount: string }[] }[], totals: { service_revenue: string } }>(token, 'get_business_report', { granularity: 'day', from: `${today.slice(0, 7)}-01`, to: today })
-  const wechat = report.rows.find(r => r.period === today)!.on_site.find(m => m.method === 'wechat')!.amount
-  expect(amount(await todayRow.locator('td[data-col="wechat"]').textContent() ?? '')).toBe(amount(wechat))
-  await expectTotalsAreSums(table, 'business-totals', 5, col => col === 'guest_total')
-  // 合计行也要有微信这一列，免得列被藏掉后求和检查不到它。
-  await expect(table.getByTestId('business-totals').locator('td[data-col="wechat"]')).toBeVisible()
-  const service = await table.getByTestId('business-totals').locator('td[data-col="service_revenue"]').textContent()
-  expect(amount(service ?? '')).toBe(amount(report.totals.service_revenue))
-  await expectBriefIsTotal(table, 'business-totals', 'service_revenue')
 
-  // 按月：一月一行，月份写 YYYY-MM。
-  await page.getByRole('group', { name: '按日或按月' }).getByRole('button', { name: '按月', exact: true }).click()
-  await expect(page).toHaveURL(/g=month/)
-  await expect(table.locator(`tbody tr[data-period="${today.slice(0, 7)}"]`)).toBeVisible()
-  await expectTotalsAreSums(table, 'business-totals', 5, col => col === 'guest_total')
+  // 近 12 个月：一月一行。
+  const revenue = page.getByTestId('report-revenue')
+  await revenue.getByRole('button', { name: '近 12 个月', exact: true }).click()
+  await expect(table.locator(`tr[data-row="${month}"]`)).toBeVisible()
+  await expect(table.locator('tbody tr')).toHaveCount(12)
+  await expectTotalsAreSums(page, 'business-table', 5, ['guest_total'])
 
-  // 按日超过 92 天：不查，旁边写为什么。
-  await page.getByRole('group', { name: '按日或按月' }).getByRole('button', { name: '按日', exact: true }).click()
-  await page.getByTestId('range-trigger').click()
-  await page.getByLabel('开始').fill('2020-01-01')
-  await expect(page.getByTestId('range-problem')).toHaveText('按日最多查询 92 天，更长区间请按月查询')
+  // 超过 92 天：不查，旁边写为什么。
+  await trigger.click()
+  await page.getByLabel('开始日期').fill('2020-01-01')
+  await expect(page.getByTestId('range-problem')).toHaveText('最多查询 92 天')
+  await expect(page.getByRole('button', { name: '查看这段', exact: true })).toBeDisabled()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('range-popover')).toHaveCount(0)
 })
 
-test('营业报表：只退卡的日子和月份显示负数，跨期抵消也不藏收款列', async ({ page }) => {
+test('营业：只退卡的日子显示负数，跨期抵消也不藏收款列', async ({ page }) => {
   await loginOwner(page)
   // 二月底现金开卡，三月先空一天再退卡。退卡只冲减收款方式，不算售后退款。
   const row = (period: string, amount = '0.00', sales = '0.00'): components['schemas']['BusinessReportRow'] => ({
@@ -113,274 +114,183 @@ test('营业报表：只退卡的日子和月份显示负数，跨期抵消也�
     return route.fulfill({ json: { granularity, rows, totals: row('total', '0.00', '100.00') } })
   })
 
-  await page.goto('/reports/business?g=day&from=2025-02-28&to=2025-03-02')
-  const table = page.getByTestId('business-table')
-  const cashCell = (period: string) => table.locator(`tr[data-period="${period}"] td[data-col="cash"]`)
-  await expect(table.locator('tr[data-period="2025-03-01"]')).toContainText('无营业')
+  await page.goto('/reports?from=2025-02-28&to=2025-03-02')
+  const table = await openTable(page, 'business-table')
+  const cashCell = (period: string) => table.locator(`tr[data-row="${period}"] td[data-col="cash"]`)
   await expect(cashCell('2025-02-28')).toHaveText('¥100.00')
+  await expect(cashCell('2025-03-01')).toHaveText('—')
   await expect(cashCell('2025-03-02')).toHaveText('−¥100.00')
-  await expect(table.getByTestId('business-totals').locator('td[data-col="cash"]')).toHaveText('—')
-
-  await page.getByRole('button', { name: '按月', exact: true }).click()
-  await expect(cashCell('2025-02')).toHaveText('¥100.00')
-  await expect(cashCell('2025-03')).toHaveText('−¥100.00')
-  await expectTotalsAreSums(table, 'business-totals', 5)
+  await expect(totalCell(page, 'business-table', 'cash')).toHaveText('—')
 })
 
-test('店长看员工业绩：每人一行、合计等于各行之和，点一个人看每笔业绩，撤单的冲回记负数', async ({ page }) => {
+test('店长在员工页看一个人的业绩：和接口一致，撤单的冲回记负数', async ({ page }) => {
   const { token: ownerToken, today, stylist, itemName, orderId } = await seedCheckout()
   // 撤掉这一单：业绩写一笔冲回，明细里要显示成负数。
   // 撤单授权窗口默认不开（不用授权）；收银用例会临时开 5 分钟，那时得先输密码开窗口，没开就忽略。
   await api(ownerToken, 'open_void_window', { password: owner.password }).catch(() => undefined)
   await api(ownerToken, 'void_order', { order_id: orderId, reason: '报表用例撤单' })
-  const manager = await loginRole(page, '店长', '/reports')
-  await page.getByTestId('report-list').getByRole('link', { name: /员工业绩/ }).click()
-  await expect(page).toHaveURL(/\/reports\/staff\?from=/)
-  // 员工业绩只按营业日查，没有按日 / 按月切换。
-  await expect(page.getByRole('group', { name: '按日或按月' })).toHaveCount(0)
-
-  const table = page.getByTestId('staff-table')
-  const row = table.locator(`tbody tr[data-staff="${stylist.name}"]`)
-  await expect(row).toBeVisible()
+  const manager = await loginRole(page, '店长', `/staff/${stylist.id}`)
   const token = await apiLogin(manager.account, manager.password)
-  const report = await api<{ rows: { staff: { id: string } | null, item_performance: string }[] }>(token, 'get_staff_report', { from: `${today.slice(0, 7)}-01`, to: today, staff_id: stylist.id })
+  const report = await api<{ rows: { item_performance: string }[] }>(token, 'get_staff_report', { from: `${today.slice(0, 7)}-01`, to: today, staff_id: stylist.id })
   expect(report.rows).toHaveLength(1)
-  expect(amount(await row.locator('td[data-col="item_performance"]').textContent() ?? '')).toBe(amount(report.rows[0]!.item_performance))
-  await expectTotalsAreSums(table, 'staff-totals', 7, col => col.startsWith('guest_'))
-  await expectBriefIsTotal(table, 'staff-totals', 'item_performance')
-
-  await row.getByRole('button', { name: stylist.name }).click()
-  const detail = page.getByTestId('staff-detail')
-  const list = detail.getByTestId('staff-performance-list')
-  await expect(list).toContainText(itemName)
-  const reversal = list.locator('li').filter({ hasText: '冲回' })
+  const month = page.getByTestId('staff-month')
+  await expect(month.getByTestId('staff-performance')).toHaveText(yuanFixed(report.rows[0]!.item_performance))
+  const records = page.getByTestId('staff-recent').locator('li').filter({ hasText: itemName })
+  await expect(records).toHaveCount(2)
+  const reversal = records.filter({ hasText: '冲回' })
   await expect(reversal).toHaveCount(1)
   await expect(reversal).toContainText(/−¥\d/)
-  await detail.getByRole('group', { name: '明细类别' }).getByRole('button', { name: '提成', exact: true }).click()
-  await expect(detail.getByText(/提成合计/)).toBeVisible()
-
-  // 超过 92 天：不查，旁边写为什么（不提示切按月）。
-  await page.keyboard.press('Escape')
-  await expect(detail).toHaveCount(0)
-  await page.getByTestId('range-trigger').click()
-  await page.getByLabel('开始').fill('2020-01-01')
-  await expect(page.getByTestId('range-problem')).toHaveText('最多查询 92 天')
 })
 
-test('发型师从报表入口只看得到员工业绩，表里只有自己，标题上面的「报表」点回入口，营业报表进不去', async ({ page }) => {
+test('发型师只看得到自己的业绩，经营页和别人的都进不去', async ({ page }) => {
   const { stylist, itemName } = await seedCheckout()
-  await login(page, stylist.account, stylist.password)
-  await openNav(page, '报表')
-  await expect(page).toHaveURL('/reports')
-  const list = page.getByTestId('report-list')
-  await expect(list.getByRole('link')).toHaveText([/员工业绩/])
-  await list.getByRole('link', { name: /员工业绩/ }).click()
-
-  const rows = page.getByTestId('staff-table').locator('tbody tr')
-  await expect(rows).toHaveCount(1)
-  await expect(rows.first()).toHaveAttribute('data-staff', stylist.name)
-  await expect(page.getByText('仅显示本人业绩')).toBeVisible()
-  await rows.first().getByRole('button', { name: stylist.name }).click()
-  await expect(page.getByTestId('staff-performance-list')).toContainText(itemName)
-  await page.keyboard.press('Escape')
-  await page.getByTestId('parent-crumb').click()
-  await expect(page).toHaveURL('/reports')
-
-  await page.goto('/reports/business')
+  await loginAs(page, stylist)
+  await page.goto('/staff')
+  await expect(page).toHaveURL(`/staff/${stylist.id}`)
+  await expect(page.getByTestId('staff-recent')).toContainText(itemName)
+  await page.goto('/reports')
   await expect(page).toHaveURL('/forbidden')
+  // 旧报表网址都并进了经营页，一样进不去。
+  for (const path of ['/reports/business', '/reports/items', '/reports/cards', '/reports/debts']) {
+    await page.goto(path)
+    await expect(page).toHaveURL('/forbidden')
+  }
 })
 
-test('店长看项目报表：今天做的项目在表里，合计等于各行之和，只看服务时合计是服务各行相加，只看卖品时它不在', async ({ page }) => {
-  const { itemName } = await seedCheckout()
+test('店长看项目收入：今天做的项目在表里，合计等于各行之和', async ({ page }) => {
+  const { itemName, itemId } = await seedCheckout()
   await loginRole(page, '店长', '/reports')
-  await page.getByTestId('report-list').getByRole('link', { name: /项目报表/ }).click()
-  await expect(page).toHaveURL(/\/reports\/items\?from=/)
-
-  const table = page.getByTestId('item-table')
-  const row = table.locator(`tbody tr[data-item="${itemName}"]`)
+  const table = await openTable(page, 'item-table')
+  const row = table.locator(`tr[data-row="${itemId}"]`)
+  await expect(row).toContainText(itemName)
   await expect(row.locator('td[data-col="times"]')).toHaveText('1')
   await expect(row.locator('td[data-col="paid"]')).toHaveText('¥66.00')
-  await expectTotalsAreSums(table, 'item-totals', 8)
-  await expectBriefIsTotal(table, 'item-totals', 'paid')
-
-  // 只看服务：合计改成服务各行在前端相加，这个服务项目还在。
-  const kinds = page.getByRole('group', { name: '项目类型' })
-  await kinds.getByRole('button', { name: '服务', exact: true }).click()
-  await expect(row.locator('td[data-col="paid"]')).toHaveText('¥66.00')
-  await expect(table.locator('tbody tr', { has: page.getByText('卖品', { exact: true }) })).toHaveCount(0)
-  await expectTotalsAreSums(table, 'item-totals', 8)
-  await expectBriefIsTotal(table, 'item-totals', 'paid')
-
-  // 只看卖品：服务项目不在。
-  await kinds.getByRole('button', { name: '卖品', exact: true }).click()
-  await expect(row).toHaveCount(0)
+  await expectTotalsAreSums(page, 'item-table', 3)
+  await expectFigureIsTotal(page, 'report-items', 'paid', 'item-table')
 })
 
-test('店长看卡项报表：今天开的卡记在它的卡类型下，合计等于各行之和', async ({ page }) => {
+test('店长看卡内余额：今天开的卡记在它的卡类型下，合计等于各行之和', async ({ page }) => {
   const { token, suffix, customerId, stylist } = await seedCheckout()
   const typeName = `报表卡${suffix}`
   await seedValueCard(token, { name: typeName, customerId, staffId: stylist.id, principal: '300.00', bonus: '30.00' })
-  await loginRole(page, '店长', '/reports/cards')
+  await loginRole(page, '店长', '/reports')
 
-  // 每种卡一行一根条，右边写还剩多少；逐列明细折叠着，对账时展开。
-  await expect(page.getByTestId('card-rows').locator(`[data-card-row="${typeName}"]`)).toContainText('剩 ¥330')
-  await page.getByTestId('card-details').locator('summary').click()
-  const table = page.getByTestId('card-table')
-  const row = table.locator(`tbody tr[data-card-type="${typeName}"]`)
+  // 按余额从多到少先列 3 种，展开才全。
+  const cards = page.getByTestId('report-cards')
+  await expect(cards.getByTestId('card-rows')).toBeVisible()
+  const toggle = cards.getByTestId('card-rows-toggle')
+  if (await toggle.count()) await toggle.click()
+  await expect(cards.locator(`[data-card-row="${typeName}"] [data-col="left"]`)).toHaveText('¥330')
+  const table = await openTable(page, 'card-table')
+  const row = table.locator('tbody tr').filter({ hasText: typeName })
   await expect(row.locator('td[data-col="open_count"]')).toHaveText('1')
   await expect(row.locator('td[data-col="open_principal"]')).toHaveText('¥300.00')
   await expect(row.locator('td[data-col="open_bonus"]')).toHaveText('¥30.00')
   await expect(row.locator('td[data-col="ending_balance"]')).toHaveText('¥330.00')
-  await expectTotalsAreSums(table, 'card-totals', 14)
-  await expectBriefIsTotal(table, 'card-totals', 'ending_balance')
-
-  // 报表首页的一段话也说办卡充值，不只说实收（工单 #540）。
-  await page.goto('/reports')
-  await expect(page.locator('[data-figure="sales_revenue"]')).not.toHaveText('¥0')
+  await expectTotalsAreSums(page, 'card-table', 4)
 })
 
-test('店长看新客来源：今天第一次结账的顾客算新客；新客来源和欠款对账的合计都等于各行之和', async ({ page }) => {
-  const { token, customerId, itemId, stylist } = await seedCheckout()
-  // 再结一单挂账，欠款对账就一定有没还清的欠款。
-  const owed = await openOrder(token, { customerId, gender: 'male', itemId, staffId: stylist.id })
-  await checkoutOrder(token, owed.id, [{ method: 'debt', amount: owed.net }])
-  await loginRole(page, '店长', '/reports/sources')
-  const table = page.getByTestId('source-table')
-  // 用例造的顾客都没填来源。
-  await expect(table.locator('tbody tr[data-source="未填来源"] td[data-col="new_customers"]')).not.toHaveText('0')
-  await expectTotalsAreSums(table, 'source-totals', 3)
-  await expectBriefIsTotal(table, 'source-totals', 'new_customers')
-
-  await page.goto('/reports/debts')
-  // 这笔挂账在「还没还的」里，点进去是那位顾客。
-  const owedRow = page.getByTestId('debt-row').and(page.locator(`[href="/customers/${customerId}"]`))
-  await expect(owedRow.locator('[data-col="outstanding"]')).toHaveText(yuan(owed.net))
-  await expect(owedRow).toContainText('结账挂账')
-  await page.getByTestId('debt-details').locator('summary').click()
-  const debts = page.getByTestId('debt-table')
-  await expect(debts).toBeVisible()
-  await expectTotalsAreSums(debts, 'debt-totals', 3)
-  await expectBriefIsTotal(debts, 'debt-totals', 'outstanding')
-})
-
-// 储值余额表里的数换成分：零是长横，负数前面是减号（U+2212）。
-function signedAmount(text: string) {
-  const t = text.trim()
-  return t.startsWith('−') ? -amount(t.slice(1)) : amount(t)
-}
-
-test('店长看储值余额：今天开的储值卡算进充入，每天期末等于期初加进出，本金和赠送分开看加起来等于合起来', async ({ page }) => {
+test('店长看每日余额：每天期末等于期初加进出，本金和赠送分开看加起来等于合起来', async ({ page }) => {
   const { token, suffix, customerId, stylist, today } = await seedCheckout()
   await seedValueCard(token, { name: `储值报表卡${suffix}`, customerId, staffId: stylist.id, principal: '300.00', bonus: '30.00' })
-  await loginRole(page, '店长', '/reports/stored-value')
-  const table = page.getByTestId('stored-value-table')
-  const todayRow = table.locator(`tbody tr[data-day="${today}"]`)
-  expect(signedAmount(await todayRow.locator('td[data-col="added"]').textContent() ?? '')).toBeGreaterThanOrEqual(33000)
+  await loginRole(page, '店长', '/reports')
+  const table = await openTable(page, 'stored-value-table')
+  const col = async (row: ReturnType<Page['locator']>, key: string) => {
+    const cell = row.locator(`td[data-col="${key}"]`)
+    return await cell.count() ? amount(await cell.textContent() ?? '') : 0
+  }
+  const todayRow = table.locator(`tr[data-row="${today}"]`)
+  expect(await col(todayRow, 'added')).toBeGreaterThanOrEqual(33000)
 
-  // 有进出的每一天：期末 = 期初 + 充入 + 升级补差 − 耗卡 − 退卡 + 调整。
+  // 每一天：期末 = 期初 + 充入 + 升级补差 − 耗卡 − 退卡 + 调整。
   const rows = table.locator('tbody tr')
-  for (let i = 0; i < await rows.count(); i++) {
-    const row = rows.nth(i)
-    if (await row.locator('td[data-col="added"]').count() === 0) continue
-    const col = async (key: string) => {
-      const cell = row.locator(`td[data-col="${key}"]`)
-      return await cell.count() ? signedAmount(await cell.textContent() ?? '') : 0
-    }
-    const expected = await col('opening') + await col('added') + await col('upgrade') - await col('consumed') - await col('refunded') + await col('adjusted')
-    expect(await col('closing'), await row.getAttribute('data-day') ?? '').toBe(expected)
+  for (const row of await rows.all()) {
+    const expected = await col(row, 'opening') + await col(row, 'added') + await col(row, 'upgrade') - await col(row, 'consumed') - await col(row, 'refunded') + await col(row, 'adjusted')
+    expect(await col(row, 'closing'), await row.getAttribute('data-row') ?? '').toBe(expected)
   }
 
-  // 合计行：充入、耗卡是各天之和，期初是最早那天的期初，期末是今天的期末，也是顶上一句话里的数。
-  const totals = table.getByTestId('stored-value-totals')
-  const total = async (key: string) => signedAmount(await totals.locator(`td[data-col="${key}"]`).textContent() ?? '')
+  // 合计行：充入、耗卡是各天之和，期初是最早那天的，期末是今天的，也是这一块的大数字。
+  const totals = page.getByTestId('stored-value-table-totals')
   for (const key of ['added', 'consumed']) {
     const cells = await table.locator(`tbody td[data-col="${key}"]`).allTextContents()
-    expect(await total(key), key).toBe(cells.reduce((s, t) => s + signedAmount(t), 0))
+    expect(await col(totals, key), key).toBe(cells.reduce((s, t) => s + amount(t), 0))
   }
-  expect(await total('opening')).toBe(signedAmount(await rows.last().locator('td[data-col="opening"]').textContent() ?? ''))
-  expect(await total('closing')).toBe(signedAmount(await todayRow.locator('td[data-col="closing"]').textContent() ?? ''))
-  expect(amount(await page.getByTestId('report-brief').locator('[data-figure="closing"]').textContent() ?? '')).toBe(await total('closing'))
+  expect(await col(totals, 'opening')).toBe(await col(rows.last(), 'opening'))
+  const all = await col(totals, 'closing')
+  expect(all).toBe(await col(todayRow, 'closing'))
+  await expectFigureIsTotal(page, 'report-cards', 'closing', 'stored-value-table')
 
-  const all = await total('closing')
   await page.getByTestId('stored-value-part-principal').click()
-  await expect(page.getByTestId('stored-value-heading')).toContainText('仅本金')
-  const principal = await total('closing')
+  await expect(page.getByTestId('stored-value-part-principal')).toHaveAttribute('aria-pressed', 'true')
+  const principal = await col(totals, 'closing')
   await page.getByTestId('stored-value-part-bonus').click()
-  await expect(page.getByTestId('stored-value-heading')).toContainText('仅赠送')
-  const bonus = await total('closing')
+  await expect(page.getByTestId('stored-value-part-bonus')).toHaveAttribute('aria-pressed', 'true')
+  const bonus = await col(totals, 'closing')
   expect(bonus).toBeGreaterThanOrEqual(3000)
   expect(principal + bonus).toBe(all)
 })
 
-test('店长看卡结余和到期：10 天后到期的次卡在 30 天内到期里、写深色，剩几次、值多少；只看储值卡时它不在', async ({ page }) => {
+test('店长看新客来源和顾客欠款：合计都等于各行之和，欠款点进去是那位顾客', async ({ page }) => {
+  const { token, customerId, itemId, stylist } = await seedCheckout()
+  // 再结一单挂账，就一定有没还清的欠款。
+  const owed = await openOrder(token, { customerId, gender: 'male', itemId, staffId: stylist.id })
+  await checkoutOrder(token, owed.id, [{ method: 'debt', amount: owed.net }])
+  await loginRole(page, '店长', '/reports')
+  const sources = await openTable(page, 'source-table')
+  // 用例造的顾客都没填来源。
+  await expect(sources.locator('tbody tr').filter({ hasText: '未填来源' }).locator('td[data-col="new"]')).not.toHaveText('—')
+  await expectTotalsAreSums(page, 'source-table', 3, ['share', 'rate'])
+  await expectFigureIsTotal(page, 'report-sources', 'new_customers', 'source-table', 'new')
+
+  const debts = page.getByTestId('report-debts')
+  await expect(debts.getByTestId('debt-list')).toBeVisible()
+  const all = debts.getByTestId('show-all')
+  if (await all.count()) await all.click()
+  const row = debts.getByTestId('debt-row').and(page.locator(`[href="/customers/${customerId}"]`))
+  await expect(row.locator('[data-col="outstanding"]')).toHaveText(yuan(owed.net))
+  await expect(row).toContainText('挂账')
+  await openTable(page, 'debt-table')
+  await expectTotalsAreSums(page, 'debt-table', 3)
+  await expectFigureIsTotal(page, 'report-debts', 'outstanding', 'debt-table')
+})
+
+test('店长看快到期的卡：10 天后到期的次卡写剩几次、值多少', async ({ page }) => {
   const { token, suffix, customerId, stylist, itemId, itemName } = await seedCheckout()
   await seedCountCard(token, {
     name: `到期次卡${suffix}`, customerId, staffId: stylist.id, itemId,
     paidCount: 5, giftCount: 1, unitPrice: '20.00', amount: '100.00',
     cardTypeExtra: { validity_kind: 'days_after_open', validity_days: 10 }
   })
-  await loginRole(page, '店长', '/reports/card-balances')
-  await page.getByTestId('balance-within-30').click()
-  await page.getByTestId('balance-kind-count').click()
+  await loginRole(page, '店长', '/reports')
+  const section = page.getByTestId('report-expiring')
+  const row = section.getByTestId('balance-row').and(page.locator(`[href="/customers/${customerId}"]`))
 
-  const row = page.getByTestId('balance-row').and(page.locator(`[href="/customers/${customerId}"]`))
+  async function showAll() {
+    await expect(section.getByTestId('balance-row').first()).toBeVisible()
+    const all = section.getByTestId('show-all')
+    if (await all.count() && await all.getAttribute('aria-expanded') !== 'true') await all.click()
+  }
+
+  await showAll()
   // 购买 5 次 × ¥20 算价值，送的 1 次不算钱但算剩几次。
   await expect(row.locator('[data-col="remaining_value"]')).toHaveText('¥100')
-  await expect(row).toContainText(`${itemName} 剩 6 次（送 1）`)
+  await expect(row).toContainText(`${itemName}剩 6 次`)
   await expect(row.locator('[data-col="expiry"]')).toContainText(/还有 \d+ 天/)
-  await expect(row.locator('[data-col="expiry"]')).toHaveClass(/text-default/)
-  await expect(page.getByTestId('report-brief')).toContainText('30 天内到期')
-
-  await page.getByTestId('balance-kind-stored_value').click()
-  await expect(page.locator('[data-testid="balance-row"][data-kind="count"]')).toHaveCount(0)
-  await expect(row).toHaveCount(0)
+  await section.getByRole('button', { name: '全部', exact: true }).click()
+  await expect(section.getByRole('heading', { name: '有余额的卡' })).toBeVisible()
+  await showAll()
+  await expect(row).toBeVisible()
 })
 
-test('店长看业绩工资：本月结过账的发型师一行，项目业绩记在他名下，合计等于各行之和', async ({ page }) => {
-  const { stylist } = await seedCheckout()
-  await loginRole(page, '店长', '/reports/wages')
-  const table = page.getByTestId('wages-table')
-  const row = table.locator(`tbody tr[data-staff="${stylist.name}"]`)
-  await expect(row.locator('td[data-col="item"]')).toHaveText('¥66.00')
-  await expect(row.locator('td[data-col="performance"]')).toHaveText('¥66.00')
-  await expectTotalsAreSums(table, 'wages-totals', 2, col => col === 'ratio')
-})
-
-test('店长看使用指标：今天现场结的单算进开单到结账用时，整段单数等于每天之和，各块合计等于各行之和', async ({ page }) => {
-  const { today } = await seedCheckout()
-  await loginRole(page, '店长', '/reports')
-  await page.getByTestId('report-list').getByRole('link', { name: /使用指标/ }).click()
-  await expect(page).toHaveURL(/\/reports\/usage/)
-  const checkout = page.getByTestId('usage-checkout')
-  await expect(checkout.locator(`tbody tr[data-day="${today}"] td[data-col="orders"]`)).not.toHaveText('0')
-  await expectTotalsAreSums(checkout, 'usage-checkout-total', 1)
-  await expect(page.getByTestId('report-brief')).toContainText('开单到结账用时中位数')
-  // 草稿和模型用量取决于这套库里 AI 跑过没有；有表时合计照样要等于各行之和。
-  const drafts = page.getByTestId('usage-drafts')
-  if (await drafts.count()) {
-    await expectTotalsAreSums(drafts, 'usage-drafts-total', 6)
-    await expectBriefIsTotal(drafts, 'usage-drafts-total', 'total')
-  }
-  const model = page.getByTestId('usage-model')
-  if (await model.count()) await expectTotalsAreSums(model, 'usage-model-total', 5)
-})
-
-test('发型师打不开只给店长看的报表', async ({ page }) => {
-  await loginRole(page, '发型师')
-  for (const path of ['/reports/items', '/reports/cards', '/reports/sources', '/reports/debts', '/reports/stored-value', '/reports/card-balances', '/reports/wages', '/reports/usage']) {
-    await page.goto(path)
-    await expect(page).toHaveURL('/forbidden')
-  }
-})
-
-test('报表读不出来时原地一块红框写哪里没读出来，点「重试」重新读', async ({ page }) => {
+test('营业数据读不出来时原地写明，点「重试」重新读，别的块照常', async ({ page }) => {
   let fail = true
   await page.route('**/api/ops/get_business_report', route => fail ? route.abort() : route.continue())
-  await loginOwner(page, '/reports/business')
+  await loginOwner(page, '/reports')
   const error = page.getByTestId('load-error')
-  await expect(error).toContainText('报表加载失败')
+  await expect(error).toContainText('营业数据加载失败')
+  await expect(page.getByTestId('report-items').locator('[data-figure="paid"]')).toBeVisible()
   fail = false
   await error.getByRole('button', { name: '重试', exact: true }).click()
   await expect(error).toHaveCount(0)
-  await expect(page.getByTestId('report-brief')).toBeVisible()
+  await expect(page.getByTestId('report-revenue').locator('[data-figure="service_revenue"]')).toBeVisible()
 })
