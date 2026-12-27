@@ -237,7 +237,7 @@ const bookedCount = computed(() => {
 
 const visibleEntries = (staffID: string) => entries.value.filter(entry => entry.staff.id === staffID && (showCancelled.value || entry.status !== 'cancelled'))
 const visibleWalkIns = (staffID: string) => walkInsByStaff.value.get(staffID) ?? []
-const walkInTitle = (walk: Walkin) => walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : '散客'
+const walkInTitle = (walk: Walkin) => walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : UNIDENTIFIED_CUSTOMER
 const walkInKey = (walk: Walkin) => `walk-${walk.order_id}-${walk.starts_at}`
 
 // 到店占用和预约块一样画成「服务中」；点开去收银这张单。
@@ -294,12 +294,19 @@ const agenda = computed(() => {
   return agendaRows(items, agendaStaff.value?.active ? { from, to: closeMinutes.value } : null)
 })
 
-// 块在网格上从第几分钟画到第几分钟（夹在营业时间里）。
+// 从这天零点起第几分钟到第几分钟；过了零点的接着往后数。
 function entrySpan(entry: Pick<Appointment, 'starts_at' | 'ends_at'>) {
-  const start = Math.max(openMinutes.value, clockMinutes(storeTime(entry.starts_at)))
-  const end = Math.max(start + 1, Math.min(closeMinutes.value, clockMinutes(storeTime(entry.ends_at))))
-  return { start, end }
+  const minutes = (iso: string) => {
+    const at = storeClock(iso)
+    return at.minutes + (at.day > day.value ? 24 * 60 : 0)
+  }
+  const start = minutes(entry.starts_at)
+  return { start, end: Math.max(start + 1, minutes(entry.ends_at)) }
 }
+
+// 在排班表上画在哪，和悬停时写的真实钟点。
+const drawn = (entry: Pick<Appointment, 'starts_at' | 'ends_at'>) => boardSpan(entrySpan(entry), openMinutes.value, closeMinutes.value)
+const timeText = (entry: Pick<Appointment, 'starts_at' | 'ends_at'>) => `${storeTime(entry.starts_at)} 到 ${storeTime(entry.ends_at)}`
 
 // —— 排班表 ——
 // 今天各人在不在岗；没有轮牌权限时读不到，就只写约了几位。
@@ -320,8 +327,8 @@ const rows = computed(() => staffColumns.value.map((person): BoardRow => {
   const walks = visibleWalkIns(person.id)
   // 同一段时间有两个块（到店的单压住后面的约、看已取消的）就上下分开画，名字都露出来。
   const lanes = laneLayout([
-    ...mine.map(entry => ({ key: entry.id, ...entrySpan(entry) })),
-    ...walks.map(walk => ({ key: walkInKey(walk), ...entrySpan(walk) }))
+    ...mine.map(entry => ({ key: entry.id, ...drawn(entry) })),
+    ...walks.map(walk => ({ key: walkInKey(walk), ...drawn(walk) }))
   ])
   const lane = (key: string) => lanes.get(key) ?? { lane: 0, lanes: 1 }
   const duty = person.active ? dutyOf(person.id) : '离职'
@@ -335,10 +342,10 @@ const rows = computed(() => staffColumns.value.map((person): BoardRow => {
     urgent: duty === '未到岗' && upcoming,
     blocks: [
       ...mine.map(entry => ({
-        key: entry.id, ...entrySpan(entry), title: entryTitle(entry), line: entryLine(entry), allergy: isAllergic(entry.customer, toneOf(entry)), tone: toneOf(entry), hint: stateText(entry), lane: lane(entry.id), over: serving(entry) && !!overText(entry), entry
+        key: entry.id, ...drawn(entry), time: timeText(entry), title: entryTitle(entry), line: entryLine(entry), allergy: isAllergic(entry.customer, toneOf(entry)), tone: toneOf(entry), hint: stateText(entry), lane: lane(entry.id), over: serving(entry) && !!overText(entry), entry
       })),
       ...walks.map(walk => ({
-        key: walkInKey(walk), ...entrySpan(walk), title: walkInTitle(walk), line: walkInItems.value[walk.order_id] ?? '直接到店', allergy: isAllergic(walk.customer, 'serving'), tone: 'serving' as const, hint: `到店，${servingText(walk)}`, lane: lane(walkInKey(walk)), over: !!overText(walk), orderId: walk.order_id
+        key: walkInKey(walk), ...drawn(walk), time: timeText(walk), title: walkInTitle(walk), line: walkInItems.value[walk.order_id] ?? '直接到店', allergy: isAllergic(walk.customer, 'serving'), tone: 'serving' as const, hint: `到店，${servingText(walk)}`, lane: lane(walkInKey(walk)), over: !!overText(walk), orderId: walk.order_id
       }))
     ]
   }

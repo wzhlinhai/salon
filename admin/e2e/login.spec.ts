@@ -90,6 +90,23 @@ test('登录断网后按钮恢复并可重新登录', async ({ page }) => {
   expect(pageErrors).toEqual([])
 })
 
+test('刷新时身份没读到，留在原页写明原因，重试后接着用', async ({ page }) => {
+  await loginOwner(page, '/customers')
+  let fail = true
+  await page.route('**/api/ops/get_me', route => fail ? route.fulfill({ status: 502, body: '' }) : route.continue())
+  await page.reload()
+  const error = page.getByTestId('load-error').filter({ hasText: '页面加载失败' })
+  await expect(error).toContainText('服务器出错，请稍后重试')
+  await expect(page).toHaveURL(/\/customers$/)
+  await error.getByRole('button', { name: '重试' }).click()
+  await expect(error).toBeVisible()
+  fail = false
+  await error.getByRole('button', { name: '重试' }).click()
+  await expect(error).toHaveCount(0)
+  await expect(page.getByRole('heading', { name: '顾客', exact: true })).toBeVisible()
+  await expect(page.getByTestId('personal-menu')).toBeVisible()
+})
+
 test('换账号后迟到的 get_me 不覆盖当前身份', async ({ page }) => {
   const employee = await hire('前台')
   const tokenB = await apiLogin(employee.account, employee.password)

@@ -10,6 +10,9 @@ const toDate = (v?: string) => {
   return iso && isDay(iso) ? parseDate(iso) : undefined
 }
 
+// 「今天」按门店时区标，组件自己标的那天跟着电脑时区走，电脑时区不对会差一天。
+const today = storeCalendarDay(new Date())
+
 function pick(d: unknown) {
   if (d instanceof CalendarDate) emit('pick', props.month ? d.toString().slice(0, 7) : d.toString())
 }
@@ -25,5 +28,7 @@ function pick(d: unknown) {
     initial-focus
     class="p-2"
     @update:model-value="pick"
-  />
+  >
+    <template #day="{ day }"><span :class="day.toString() === today ? 'font-semibold' : 'font-normal'" :data-store-today="day.toString() === today || undefined">{{ day.day }}</span></template>
+  </UCalendar>
 </template>

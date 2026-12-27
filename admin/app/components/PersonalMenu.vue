@@ -16,7 +16,8 @@ const { open: attendanceOpen, loading: attendanceLoading } = attendance
 const attendanceMonth = ref('')
 const attendanceDays = ref<AttendanceDay[]>([])
 const passwordOpen = ref(false)
-const helpOpen = ref(false)
+const helpOpen = useHelpOpen()
+defineShortcuts({ '?': openHelp })
 
 function currentMonth() {
   return storeMonth()

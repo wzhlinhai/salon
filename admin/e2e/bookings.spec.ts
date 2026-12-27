@@ -609,6 +609,21 @@ test('新建预约先找老顾客：没找到时不能提交，点「新顾客�
   await expect(booking.getByLabel('搜索顾客')).toBeVisible()
 })
 
+test.describe('电脑时区不是中国', () => {
+  test.use({ timezoneId: 'America/Los_Angeles' })
+  test('月历标的今天还是门店的今天，星期对得上', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-25T08:00:00+08:00'))
+    await loginOwner(page, '/bookings')
+    await page.getByTestId('day-picker').click()
+    await page.getByRole('textbox', { name: '营业日' }).fill('2026-12-01')
+    const today = page.locator('[data-store-today]')
+    await expect(today).toHaveText('25')
+    // 2026-12-25 是周五：这一列的表头得是「五」。
+    const column = await today.evaluate(el => el.closest('td')!.cellIndex)
+    await expect(page.locator('.pane thead th').nth(column)).toHaveText('五')
+  })
+})
+
 test('1024 宽的屏幕上，6 位员工的预约表一屏放得下', async ({ page }) => {
   // 库里有几位员工看别的用例跑没跑过，名单固定成 6 位；预约清单也清空，免得有约的人又加一列。
   await page.route('**/api/ops/list_staff_options', async (route) => {
@@ -913,6 +928,25 @@ test('到店开的单在做的人那一列画成占用，点开去收银', async
   await walk.click()
   await expect(page).toHaveURL(/\/cashier$/)
   await expect(page.getByTestId('selected-order')).toContainText(item.name)
+})
+
+test('打烊后开的单贴着表的右边画，看得见也点得到', async ({ page }) => {
+  const { token, staff } = await seed()
+  const { businessDate: today, hours } = await settings(token)
+  const starts = Date.parse(`${today}T22:50:00+08:00`)
+  const late = {
+    ...mockWalkIn(today, hours, { staff, start: 0, end: 60, customerName: '夜场客人' }),
+    starts_at: new Date(starts).toISOString(),
+    ends_at: new Date(starts + 90 * 60_000).toISOString()
+  }
+  await mockListAppointments(page, [], [late])
+  await loginOwner(page, '/bookings')
+  const walk = page.locator(`[data-staff-column="${staff.id}"] [data-walkin="order-1"]`)
+  await expect(walk).toHaveAttribute('title', /22:50 到 00:20/)
+  const [box, grid] = await Promise.all([walk.boundingBox(), page.locator('[data-booking-grid]').boundingBox()])
+  expect(box!.width).toBeGreaterThan(20)
+  expect(box!.x + box!.width).toBeLessThanOrEqual(grid!.x + grid!.width + 0.5)
+  await walk.click({ trial: true })
 })
 
 // 设计审查 P1-7：时间重叠的块上下分开画，两个名字都完整露出来；不和别的重叠的块仍占整行。

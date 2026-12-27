@@ -1133,7 +1133,7 @@ test('扫码框改了字，还没核销的旧券结果和找到的顾客跟着�
   await scan.fill(customer.name)
   await expect(panel).toHaveCount(0)
   await scan.press('Enter')
-  await expect(page.getByTestId('scan-kind')).toHaveText('识别为姓名')
+  await expect(page.getByTestId('scan-kind')).toHaveCount(0)
   await expect(page.getByTestId('customer-matches').getByRole('button')).toHaveCount(2)
   await expect(page.getByTestId('picked-customer')).toHaveCount(0)
   await expect(panel).toHaveCount(0)

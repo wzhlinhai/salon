@@ -306,6 +306,29 @@ test('过期的卡收成一行，点开才列出来，还没到期的排在前�
   await expect(section.locator('[data-col="expiry"]')).toHaveText(['还有 6 天', '已过期 400 天'])
 })
 
+test('只剩已过期的卡时大字直接写明，下面不再重复张数和金额', async ({ page }) => {
+  const { token, suffix, customerId, stylist, itemId } = await seedCheckout()
+  await seedCountCard(token, {
+    name: `到期次卡${suffix}`, customerId, staffId: stylist.id, itemId,
+    paidCount: 5, giftCount: 0, unitPrice: '20.00', amount: '100.00',
+    cardTypeExtra: { validity_kind: 'days_after_open', validity_days: 10 }
+  })
+  await page.route('**/api/ops/get_card_balance_report', async (route) => {
+    const response = await route.fetch()
+    const report = await response.json()
+    report.rows = [{ ...report.rows[0], card_id: 'gone', days_left: -400, remaining_value: '80.00' }]
+    report.totals = { ...report.totals, cards: 1, remaining_value: '80.00' }
+    report.truncated = false
+    await route.fulfill({ response, json: report })
+  })
+  await loginRole(page, '店长', '/reports')
+  const section = page.getByTestId('report-expiring')
+  await expect(section).toContainText('1 张已过期')
+  await expect(section).toContainText('30 天内没有新到期的')
+  await section.getByRole('button', { name: '查看已过期的卡' }).click()
+  await expect(section.locator('[data-col="expiry"]')).toHaveText(['已过期 400 天'])
+})
+
 test('营业数据读不出来时原地写明，点「重试」重新读，别的块照常', async ({ page }) => {
   let fail = true
   await page.route('**/api/ops/get_business_report', route => fail ? route.abort() : route.continue())

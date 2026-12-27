@@ -188,7 +188,7 @@ onMounted(async () => {
   await Promise.all([load(), loadSegments(), loadOptions()])
 })
 
-const displayName = (c: Overview['customer']) => c.name || '未填写姓名'
+const displayName = (c: Overview['customer']) => c.name || UNNAMED_CUSTOMER
 
 function lastVisitText(row: Overview) {
   const days = row.days_since_last_visit

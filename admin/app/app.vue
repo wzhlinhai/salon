@@ -2,7 +2,7 @@
 import { zh_cn } from '@nuxt/ui/locale'
 
 const route = useRoute()
-const { me, can } = useMe()
+const { me, failed: meFailed, can } = useMe()
 // 用路由器的实时路由判断，不用 useRoute()：后者要等新页面加载完才变，登录后跳首页那一下，
 // 登录这边的 <NuxtPage> 会先把首页挂一遍、外壳里再挂一遍，首页的请求就各发两次。
 const router = useRouter()
@@ -148,6 +148,12 @@ function say() {
   ask(text)
 }
 
+// 重走一遍当前网址：中间件会再读一次身份，并照常检查权限。
+function retryMe() {
+  const { path, query, hash } = router.currentRoute.value
+  void router.replace({ path, query, hash, force: true })
+}
+
 defineShortcuts({ '/': () => sayBox.value?.focus() })
 
 watch(aiOpen, (open) => {
@@ -262,7 +268,9 @@ onBeforeUnmount(() => {
                 <div id="title-actions" class="flex items-center gap-2 empty:hidden" :class="titleInBar && 'ms-auto'" />
               </div>
             </header>
-            <NuxtPage />
+            <!-- 登录还有效、身份没读到（断网、服务器出错）：留在原来的网址，重试就接着走。 -->
+            <LoadError v-if="meFailed && !me" title="页面加载失败" :hint="meFailed" @retry="retryMe" />
+            <NuxtPage v-else />
           </main>
         </div>
 

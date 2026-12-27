@@ -1,4 +1,5 @@
 import type { components } from './api'
+import { UNIDENTIFIED_CUSTOMER } from './customerRoster'
 import { laneLayout } from './lanes'
 import { minutesLate, probablyNotComing, storeClock } from './storeClock'
 
@@ -172,7 +173,7 @@ export function colorDay(input: ColorDayInput): ColorDay {
     add({
       key: `walk-${walk.order_id}-${walk.staff.id}-${walk.starts_at}`,
       staffId: walk.staff.id,
-      title: walk.customer ? walk.customer.name || input.unnamed : '散客',
+      title: walk.customer ? walk.customer.name || input.unnamed : UNIDENTIFIED_CUSTOMER,
       parts: orderItems(walk.order_id, walk.staff.id) ?? [],
       state: 'serving',
       startsAt: walk.starts_at,

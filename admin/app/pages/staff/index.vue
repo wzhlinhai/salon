@@ -207,7 +207,7 @@ function onReread(fresh: Schema['Payroll']) {
 
       <EmptyState v-if="!rows.length" title="暂无员工" />
       <div v-else class="mt-12 tabular-nums" data-testid="staff-list">
-        <table v-if="!phone" class="roster middle" :class="!has.shift && !has.attendance && !has.pay && 'lean'">
+        <table v-if="!phone" class="roster middle" :class="has.performance && !has.shift && !has.attendance && !has.pay && 'lean'">
           <thead>
             <tr>
               <th scope="col">员工</th>
@@ -292,8 +292,10 @@ function onReread(fresh: Schema['Payroll']) {
 
 <style scoped>
 .bar { width: 32%; }
-/* 只剩业绩一列时，姓名收窄，条形紧跟在名字后面并占满中间。 */
-.lean th:first-child { width: 240px; }
+/* 只剩业绩一列时，姓名和金额定宽，条形占满中间：不定宽的话空着的条形列会被压窄。 */
+.lean { table-layout: fixed; }
+.lean th:first-child { width: 252px; }
+.lean th:last-child { width: 160px; }
 .lean .bar { width: auto; }
 @media (width < 1000px) {
   .bar { display: none; }

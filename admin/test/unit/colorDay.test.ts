@@ -105,7 +105,7 @@ describe('colorDay', () => {
     ] as Order['items']
     const walk = (staff: typeof lin) => ({ order_id: 'o9', staff, starts_at: at('14:00'), ends_at: at('15:00'), customer: null, conflicts: [] }) as Walkin
     const day = build({ walkIns: [walk(lin), walk(zhou)], open: [order({ id: 'o9', status: 'open', items })] })
-    expect(day.columns.map(column => column.blocks.map(block => [block.title, block.items, block.kind]))).toEqual([[['散客', ['剪发'], 'cut']], [['散客', ['全头染发'], 'dye']]])
+    expect(day.columns.map(column => column.blocks.map(block => [block.title, block.items, block.kind]))).toEqual([[['未识别顾客', ['剪发'], 'cut']], [['未识别顾客', ['全头染发'], 'dye']]])
   })
 
   it('已结的散客从开单起按项目时长画，不超过现在；撤了的、补录的不画', () => {

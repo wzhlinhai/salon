@@ -70,10 +70,10 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
 
 <template>
   <div class="w-full">
-    <div class="grid gap-x-16 px-(--gutter) pt-4 pb-16 sm:pt-7 md:grid-cols-[168px_minmax(0,1fr)]">
+    <div class="grid gap-x-8 px-(--gutter) pt-4 pb-16 sm:pt-7 md:grid-cols-[168px_minmax(0,1fr)]">
       <aside class="self-start md:sticky md:top-7">
-        <h1 class="flex min-h-9 items-center text-title font-semibold">设置</h1>
-        <UInput v-model="term" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" class="mt-4 w-full" :ui="{ base: 'rounded-full' }" data-testid="settings-search" />
+        <h1 class="sr-only m-0!">设置</h1>
+        <UInput v-model="term" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" class="mt-0.5 w-full" :ui="{ base: 'rounded-full' }" data-testid="settings-search" />
         <nav aria-label="设置目录" class="mt-5 space-y-5" data-testid="settings-sections">
           <div v-for="g in groups" :key="g.label">
             <p class="text-meta text-dimmed">{{ g.label }}</p>
@@ -91,29 +91,31 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
         </nav>
       </aside>
 
-      <div class="min-w-0" :class="narrow && 'max-w-192'">
-        <LoadError v-if="loadError && !settings.length" title="设置加载失败" :hint="loadError" @retry="load()" />
-        <section v-else-if="searching" data-testid="settings-results">
-          <SettingsHead :title="hits.length ? `找到 ${hits.length} 项` : '搜索结果'" />
-          <EmptyState v-if="!hits.length" :title="`未找到与「${term.trim()}」相关的设置`" />
-          <SettingRow v-for="s in hits" :key="s.key" :setting="s" :place="sectionLabel(placeOf(s).section)" :open="opened === s.key" @toggle="opened = opened === s.key ? '' : s.key" />
-        </section>
-        <template v-else>
-          <SettingsStore v-if="section === 'store'" />
-          <SettingsBooking v-else-if="section === 'booking'" />
-          <SettingsRotation v-else-if="section === 'rotation'" />
-          <SettingsCashier v-else-if="section === 'cashier'" />
-          <SettingsItems v-else-if="section === 'items'" />
-          <SettingsCards v-else-if="section === 'card-types'" />
-          <SettingsDeals v-else-if="section === 'groupbuy-deals'" />
-          <SettingsStaffing v-else-if="section === 'options'" />
-          <SettingsShifts v-else-if="section === 'shifts'" />
-          <SettingsCommission v-else-if="section === 'commission'" />
-          <SettingsRoles v-else-if="section === 'roles'" />
-          <SettingsAi v-else-if="section === 'ai'" />
-          <SettingsMemory v-else-if="section === 'ai-memory'" />
-          <SettingsChanges v-else-if="section === 'changes'" />
-        </template>
+      <div class="min-w-0 border-line md:min-h-[calc(100dvh-180px)] md:border-s md:ps-10">
+        <div :class="narrow && 'max-w-192'">
+          <LoadError v-if="loadError && !settings.length" title="设置加载失败" :hint="loadError" @retry="load()" />
+          <section v-else-if="searching" data-testid="settings-results">
+            <SettingsHead :title="hits.length ? `找到 ${hits.length} 项` : '搜索结果'" />
+            <EmptyState v-if="!hits.length" :title="`未找到与「${term.trim()}」相关的设置`" />
+            <SettingRow v-for="s in hits" :key="s.key" :setting="s" :place="sectionLabel(placeOf(s).section)" :open="opened === s.key" @toggle="opened = opened === s.key ? '' : s.key" />
+          </section>
+          <template v-else>
+            <SettingsStore v-if="section === 'store'" />
+            <SettingsBooking v-else-if="section === 'booking'" />
+            <SettingsRotation v-else-if="section === 'rotation'" />
+            <SettingsCashier v-else-if="section === 'cashier'" />
+            <SettingsItems v-else-if="section === 'items'" />
+            <SettingsCards v-else-if="section === 'card-types'" />
+            <SettingsDeals v-else-if="section === 'groupbuy-deals'" />
+            <SettingsStaffing v-else-if="section === 'options'" />
+            <SettingsShifts v-else-if="section === 'shifts'" />
+            <SettingsCommission v-else-if="section === 'commission'" />
+            <SettingsRoles v-else-if="section === 'roles'" />
+            <SettingsAi v-else-if="section === 'ai'" />
+            <SettingsMemory v-else-if="section === 'ai-memory'" />
+            <SettingsChanges v-else-if="section === 'changes'" />
+          </template>
+        </div>
       </div>
     </div>
   </div>

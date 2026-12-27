@@ -323,7 +323,7 @@ async function submitScan() {
   newPhone.value = ''
   const intent = scanIntent(value)
   const findPerson = intent !== 'code' && canCustomer.value
-  scanKind.value = SCAN_INTENT_LABEL[findPerson || !canGroupbuy.value ? intent : 'code']
+  scanKind.value = findPerson || !canGroupbuy.value ? '' : SCAN_INTENT_LABEL.code
   if (findPerson) {
     const found = await searchCustomers(scanQuery(value))
     if (!found) return
@@ -608,7 +608,9 @@ onDataChanged(['orders'], () => void reloadAfterAIChange())
 // 单子多的时候先列这些；正在收的那张总在里面。
 const SHORT = 8
 const allOpen = ref(false)
-const shownOrders = computed(() => openOrders.value.filter((o, i) => allOpen.value || i < SHORT || o.id === selectedOrderID.value))
+// 超时的排最前，其余照开单先后。
+const sortedOrders = computed(() => openOrders.value.toSorted((a, b) => Number(overOrders.value.has(b.id)) - Number(overOrders.value.has(a.id))))
+const shownOrders = computed(() => sortedOrders.value.filter((o, i) => allOpen.value || i < SHORT || o.id === selectedOrderID.value))
 
 // 正在收一张单：左边收成一窄列单子，右边整块给它。
 const working = computed(() => !!selectedOrderID.value && !picking.value)
@@ -635,7 +637,7 @@ defineExpose({
             :disabled="checkoutSaving"
             autocomplete="off"
             icon="i-lucide-scan-line"
-            :placeholder="canGroupbuy ? '扫码枪扫券，或输入姓名、手机号、券码' : '输入姓名、手机号或尾号'"
+            :placeholder="canGroupbuy ? '扫团购券，或搜姓名、手机号' : '搜姓名、手机号或尾号'"
             aria-label="扫码或输入手机号、券码"
             data-testid="scan-input"
             class="min-w-0 flex-1 basis-64"
