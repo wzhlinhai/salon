@@ -149,7 +149,7 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
   grid-template-columns: repeat(var(--n), minmax(0, 1fr));
   column-gap: var(--gap);
   overflow-wrap: anywhere;
-  animation: grow 0.2s ease-out;
+  animation: grow var(--expand-time) var(--ease-enter);
 }
 /* 占住照片和名字的位置。 */
 .pane::before { content: ""; grid-area: 1 / 1; aspect-ratio: 4/5; margin-bottom: 58px; }

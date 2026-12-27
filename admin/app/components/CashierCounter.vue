@@ -767,7 +767,7 @@ defineExpose({
           </button>
         </div>
       </div>
-      <button v-if="openOrders.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="allOpen" data-testid="open-orders-toggle" @click="allOpen = !allOpen">{{ allOpen ? '收起' : `展开全部 ${openOrders.length} 单` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="allOpen && 'rotate-180'" aria-hidden="true" /></button>
+      <button v-if="openOrders.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="allOpen" data-testid="open-orders-toggle" @click="allOpen = !allOpen">{{ allOpen ? '收起' : `展开全部 ${openOrders.length} 单` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="allOpen && 'rotate-180'" aria-hidden="true" /></button>
       <div v-if="canCollect && lastReceipt" class="mt-2 flex items-center gap-2 text-meta text-muted" data-testid="last-receipt">
         <span>最近一次结账 {{ yuanFixed(lastReceipt.total) }}</span>
         <UButton size="xs" color="neutral" variant="ghost" class="ms-auto" @click="receipt = lastReceipt">补打小票</UButton>

@@ -79,16 +79,22 @@ function clipOf(rect: DOMRect) {
 
 onMounted(() => {
   if (props.from && !calm()) {
-    root.value?.animate([{ clipPath: clipOf(props.from) }, { clipPath: 'inset(0)' }], { duration: 420, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' })
+    root.value?.animate([{ clipPath: clipOf(props.from) }, { clipPath: 'inset(0)' }], { duration: 250, easing: 'cubic-bezier(0.05, 0.7, 0.1, 1)' })
   }
   closeButton.value?.focus({ preventScroll: true })
 })
 
-async function close() {
+let closing = false
+
+// 从当前画面往回收，展开到一半也不会先跳到全开；Esc 不等动画。
+async function close(instant = false) {
   // 正在提交结账：等结果回来，别让人以为没收成。
   if (busy.value) return
-  if (props.from && !calm()) {
-    await root.value?.animate([{ clipPath: 'inset(0)' }, { clipPath: clipOf(props.from) }], { duration: 240, easing: 'cubic-bezier(0.3, 0, 0.8, 0.15)', fill: 'forwards' }).finished
+  if (!instant && root.value && props.from && !calm()) {
+    if (closing) return
+    closing = true
+    const now = getComputedStyle(root.value).clipPath
+    await root.value.animate([{ clipPath: now === 'none' ? 'inset(0)' : now }, { clipPath: clipOf(props.from) }], { duration: 200, easing: 'cubic-bezier(0.23, 1, 0.32, 1)', fill: 'forwards' }).finished
   }
   emit('close')
 }
@@ -97,7 +103,7 @@ function onKeydown(event: KeyboardEvent) {
   if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
   // 上面还开着弹窗、菜单时，Esc 先关它们。
   if ([...document.querySelectorAll('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')].some(el => el !== root.value)) return
-  void close()
+  void close(true)
 }
 
 // 侧栏还露着，键盘别走到底下去（app.vue 看这个）。
@@ -121,7 +127,7 @@ usePageContext(() => ({
 <template>
   <section ref="root" role="dialog" :aria-label="block.title" data-testid="customer-stage" class="fixed top-0 right-0 bottom-(--dock) left-(--side) z-30 flex min-w-0 flex-col bg-page">
     <div class="min-h-0 flex-1 overflow-y-auto px-(--gutter) pt-5 pb-10 sm:pt-7">
-      <button ref="closeButton" type="button" class="tap-area -ms-1 mb-5 inline-flex items-center gap-1 text-meta text-dimmed hover:text-default" data-testid="stage-close" :disabled="busy" @click="close">
+      <button ref="closeButton" type="button" class="tap-area -ms-1 mb-5 inline-flex items-center gap-1 text-meta text-dimmed hover:text-default" data-testid="stage-close" :disabled="busy" @click="close()">
         <UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />今天
       </button>
       <header class="flex flex-wrap items-end gap-x-6 gap-y-3">

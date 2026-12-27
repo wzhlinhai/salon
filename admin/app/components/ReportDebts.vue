@@ -68,7 +68,7 @@ const cells = (t: { amount: string, repaid: string, outstanding: string }) => ({
           </NuxtLink>
         </li>
       </ul>
-      <button v-if="(debts?.length ?? 0) > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="show-all" @click="all = !all">{{ all ? '收起' : `展开全部 ${debts!.length} 笔` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+      <button v-if="(debts?.length ?? 0) > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="show-all" @click="all = !all">{{ all ? '收起' : `展开全部 ${debts!.length} 笔` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
       <ReportTable title="按来源对账" first="来源" :columns="columns" :rows="[{ key: 'order', label: '结账挂账', cells: cells(summary.order) }, { key: 'historical', label: '历史欠款', cells: cells(summary.historical) }]" :totals="cells(summary)" testid="debt-table" />
     </template>
   </HomeWidget>

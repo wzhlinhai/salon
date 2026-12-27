@@ -122,7 +122,7 @@ const focusSelf = (event: Event) => (event.currentTarget as HTMLElement).focus({
 
 <style scoped>
 .unroll {
-  animation: unroll 0.2s ease-out;
+  animation: unroll var(--expand-time) var(--ease-enter);
 }
 @keyframes unroll {
   from { clip-path: inset(0 0 calc(100% - 36px) 0 round 12px); }

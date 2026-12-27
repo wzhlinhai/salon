@@ -243,7 +243,7 @@ onMounted(loadQueues)
         </ul>
         <!-- 展开员工和接客记录并在一行；没有轮牌时只剩前一个。 -->
         <RotationLog v-if="people.length" class="mt-5" :queues="queues" :orders="orders">
-          <button v-if="people.length > WALL" type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="everyone" data-testid="wall-toggle" @click="everyone = !everyone">{{ everyone ? '收起' : `展开全部 ${people.length} 位` }}<UIcon name="i-lucide-chevron-down" class="size-4" :class="everyone && 'rotate-180'" aria-hidden="true" /></button>
+          <button v-if="people.length > WALL" type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="everyone" data-testid="wall-toggle" @click="everyone = !everyone">{{ everyone ? '收起' : `展开全部 ${people.length} 位` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="everyone && 'rotate-180'" aria-hidden="true" /></button>
         </RotationLog>
         <p v-if="noQueue" class="mt-5 flex items-center gap-3 text-base text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
       </section>
