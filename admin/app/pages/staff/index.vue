@@ -179,7 +179,7 @@ function onReread(fresh: Schema['Payroll']) {
     </PageActions>
 
     <LoadError v-if="loadError && !ready" title="员工加载失败" :hint="loadError" @retry="load()" />
-    <ListSkeleton v-else-if="!ready" :rows="8" />
+    <StaffListSkeleton v-else-if="!ready" />
     <div v-else :aria-busy="loading">
       <div v-if="headline || odd.length" class="home-two items-start pt-2" data-testid="staff-overview">
         <section v-if="headline" :data-testid="payroll ? 'payroll-brief' : undefined">

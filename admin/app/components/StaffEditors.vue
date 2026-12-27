@@ -8,6 +8,8 @@ const emit = defineEmits<{ changed: [] }>()
 const api = useApi()
 const toast = useToast()
 const NONE = 'none'
+const NUMBER_TAKEN = '员工编号已存在'
+const ACCOUNT_TAKEN = '登录账号已被使用'
 
 const roles = ref<components['schemas']['RoleOption'][]>([])
 const levels = ref<components['schemas']['Level'][]>([])
@@ -56,9 +58,15 @@ const { open: profileOpen, saving: profileSaving } = profileEditor
 const editing = ref<Staff | null>(null)
 const profile = reactive({ name: '', number: '', level: NONE, position: NONE, role_ids: [] as string[], self_bookable: false, aliases: [] as string[] })
 
+// 逐格报错：哪一格不对写在哪一格下面，光标落到第一格。
+const profileForm = useTemplateRef<HTMLElement>('profileForm')
+const profileCheck = useFieldErrors()
+const { errors: profileErrors } = profileCheck
+
 function openProfile(s: Staff | null) {
   if (!optionsLoaded) loadOptions()
   profileEditor.begin(() => {
+    profileCheck.clear()
     editing.value = s
     Object.assign(profile, {
       name: s?.name ?? '',
@@ -72,12 +80,25 @@ function openProfile(s: Staff | null) {
   })
 }
 
+function profileInvalid() {
+  profileCheck.clear()
+  const name = profile.name.trim()
+  const number = profile.number.trim()
+  if (!name) profileErrors.name = '请填写姓名'
+  else if (name.length > 50) profileErrors.name = '姓名最多 50 个字'
+  if (!number) profileErrors.number = '请填写编号'
+  else if (number.length > 20) profileErrors.number = '编号最多 20 个字符'
+  return Object.keys(profileErrors)[0]
+}
+
 async function saveProfile() {
+  const invalid = profileInvalid()
+  if (invalid) return profileCheck.focus(profileForm.value, invalid)
   await profileEditor.save(async (current) => {
     // 档案和别名一次保存；按下保存时的值不能借用之后重开的表单。
     const common = {
-      name: profile.name,
-      number: profile.number,
+      name: profile.name.trim(),
+      number: profile.number.trim(),
       level_id: profile.level === NONE ? undefined : profile.level,
       position_id: profile.position === NONE ? undefined : profile.position,
       self_bookable: profile.self_bookable,
@@ -86,6 +107,11 @@ async function saveProfile() {
     const res = editing.value
       ? await api.POST('/api/ops/update_staff', { body: { ...common, staff_id: editing.value.id } })
       : await api.POST('/api/ops/create_staff', { body: { ...common, role_ids: [...profile.role_ids] } })
+    // 编号重复由后端查出来，也写在编号那一格。
+    if (current() && !res.data && errorText(res.error) === NUMBER_TAKEN) {
+      profileCheck.fail('number', NUMBER_TAKEN, profileForm.value)
+      return
+    }
     if (done(res.error, res.data, '已保存', current)) profileOpen.value = false
   })
 }
@@ -119,16 +145,37 @@ const { open: loginOpen, saving: loginSaving } = loginEditor
 const loginTarget = ref<Staff | null>(null)
 const login = reactive({ login_account: '', password: '' })
 
+const loginForm = useTemplateRef<HTMLElement>('loginForm')
+const loginCheck = useFieldErrors()
+const { errors: loginErrors } = loginCheck
+
 function openLogin(s: Staff) {
   loginEditor.begin(() => {
+    loginCheck.clear()
     loginTarget.value = s
     Object.assign(login, { login_account: s.login_account ?? '', password: '' })
   })
 }
 
+function loginInvalid() {
+  loginCheck.clear()
+  const account = login.login_account.trim()
+  if (!account) loginErrors.account = '请填写账号'
+  else if (!/^[\w.@-]{3,50}$/.test(account)) loginErrors.account = '账号须为 3 到 50 位字母、数字或 _ . @ -'
+  if (!login.password) loginErrors.password = '请填写新密码'
+  else if (login.password.length < 8) loginErrors.password = '密码至少 8 位'
+  return Object.keys(loginErrors)[0]
+}
+
 async function saveLogin() {
+  const invalid = loginInvalid()
+  if (invalid) return loginCheck.focus(loginForm.value, invalid)
   await loginEditor.save(async (current) => {
-    const res = await api.POST('/api/ops/set_staff_login', { body: { ...login, staff_id: loginTarget.value!.id } })
+    const res = await api.POST('/api/ops/set_staff_login', { body: { login_account: login.login_account.trim(), password: login.password, staff_id: loginTarget.value!.id } })
+    if (current() && !res.data && errorText(res.error) === ACCOUNT_TAKEN) {
+      loginCheck.fail('account', ACCOUNT_TAKEN, loginForm.value)
+      return
+    }
     if (done(res.error, res.data, '登录账号已设置', current)) loginOpen.value = false
   })
 }
@@ -156,9 +203,9 @@ defineExpose({ openProfile, openRoles, openLogin, setActive, activeSaving })
 
 <template>
   <FormModal v-model:open="profileOpen" :title="editing ? '修改档案' : '新建员工'" submit-label="保存" :loading="profileSaving" @submit="saveProfile">
-    <div class="grid grid-cols-2 gap-4">
-      <UFormField label="姓名"><UInput v-model="profile.name" class="w-full" /></UFormField>
-      <UFormField label="编号"><UInput v-model="profile.number" class="w-full" /></UFormField>
+    <div ref="profileForm" class="grid grid-cols-2 items-start gap-4">
+      <UFormField label="姓名" :error="profileErrors.name" data-field="name"><UInput v-model="profile.name" class="w-full" @update:model-value="profileCheck.clear('name')" /></UFormField>
+      <UFormField label="编号" :error="profileErrors.number" data-field="number"><UInput v-model="profile.number" class="w-full" @update:model-value="profileCheck.clear('number')" /></UFormField>
     </div>
     <div class="grid grid-cols-2 gap-4">
       <UFormField label="级别"><USelect v-model="profile.level" :items="optionItems(levels)" class="w-full" /></UFormField>
@@ -178,7 +225,9 @@ defineExpose({ openProfile, openRoles, openLogin, setActive, activeSaving })
   </FormModal>
 
   <FormModal v-model:open="loginOpen" :title="`登录账号：${loginTarget?.name ?? ''}`" submit-label="保存" :loading="loginSaving" @submit="saveLogin">
-    <UFormField label="账号"><UInput v-model="login.login_account" class="w-full" /></UFormField>
-    <UFormField label="新密码（至少 8 位）"><UInput v-model="login.password" type="password" class="w-full" /></UFormField>
+    <div ref="loginForm" class="space-y-5">
+      <UFormField label="账号" :error="loginErrors.account" data-field="account"><UInput v-model="login.login_account" class="w-full" @update:model-value="loginCheck.clear('account')" /></UFormField>
+      <UFormField label="新密码（至少 8 位）" :error="loginErrors.password" data-field="password"><UInput v-model="login.password" type="password" class="w-full" @update:model-value="loginCheck.clear('password')" /></UFormField>
+    </div>
   </FormModal>
 </template>

@@ -92,6 +92,7 @@ const categoryOptions = computed(() => [
 
 function openEditor(item: Item | null) {
   editor.begin(() => {
+    itemCheck.clear()
     editing.value = item
     name.value = item?.name ?? ''
     kind.value = item?.kind ?? 'service'
@@ -112,9 +113,41 @@ function addPriceRow(rows: { _key: number, target_id: string, price: string }[],
   rows.push({ _key: nextRowKey++, target_id: list.find(x => x.active)?.id ?? '', price: '0.00' })
 }
 
+// 逐格报错：哪一格不对写在哪一格下面，光标落到第一格；岗位比例的合计由后端算。
+const itemForm = useTemplateRef<HTMLElement>('itemForm')
+const itemCheck = useFieldErrors()
+const { errors: itemErrors } = itemCheck
+const PRICE = /^\d{1,8}(\.\d{1,2})?$/
+
+function invalidField() {
+  itemCheck.clear()
+  const minutes = Number(durationMinutes.value)
+  if (!name.value.trim()) itemErrors.name = '请填写项目名称'
+  if (!PRICE.test(String(price.value).trim())) itemErrors.price = '请填写金额，最多两位小数'
+  if (String(durationMinutes.value).trim() === '' || !Number.isInteger(minutes) || minutes < 0 || minutes > 600) itemErrors.duration = '时长须为 0–600 的整数，0 为未设置'
+  for (const row of positionRows.value) if (!row.position_id) itemErrors[`position-${row._key}`] = '请选择岗位'
+  for (const [rows, what] of [[levelRows.value, '级别'], [memberRows.value, '卡类型']] as const) {
+    const seen = new Set<string>()
+    for (const row of rows) {
+      if (!row.target_id) itemErrors[`price-${row._key}`] = `请选择${what}`
+      else if (seen.has(row.target_id)) itemErrors[`price-${row._key}`] = `${what}不能重复`
+      else if (!PRICE.test(String(row.price).trim())) itemErrors[`price-${row._key}`] = '请填写金额，最多两位小数'
+      seen.add(row.target_id)
+    }
+  }
+  return Object.keys(itemErrors)[0]
+}
+
+// 改了哪一行，那一行的错就收起。
+watch([positionRows, levelRows, memberRows], () => {
+  for (const key of Object.keys(itemErrors)) if (/^(position|price)-/.test(key)) itemCheck.clear(key)
+}, { deep: true })
+
 async function save() {
+  const invalid = invalidField()
+  if (invalid) return itemCheck.focus(itemForm.value, invalid)
   const body = {
-    name: name.value, kind: kind.value, price: price.value, discountable: discountable.value,
+    name: name.value.trim(), kind: kind.value, price: String(price.value).trim(), discountable: discountable.value,
     duration_minutes: Number(durationMinutes.value), bookable: bookable.value,
     category_id: categoryId.value === 'none' ? null : categoryId.value,
     // 手工费本店不用（美管加里也没有），界面不显示；编辑时原样带回已有的值，新建为无。
@@ -323,24 +356,26 @@ const moreItems = computed<MoreAction[]>(() => [
     <ItemPositionsModal ref="positionsModal" :items="noPosition" :positions="positions" @saved="load()" />
     <ItemBasicsModal ref="basics" :groups="serviceGroups" @saved="load()" />
     <FormModal v-model:open="open" :title="editing ? '编辑项目' : '新建项目'" :ui="{ content: 'sm:max-w-[600px]' }" submit-label="保存" :loading="saving" @submit="save">
-      <UFormField label="项目名称"><UInput v-model="name" aria-label="项目名称" :maxlength="40" class="w-full" /></UFormField>
-      <AliasField v-model="aliases" placeholder="例如：大波浪" />
-      <div class="grid grid-cols-2 gap-3">
-        <UFormField label="种类"><MethodPicker v-model="kind" label="种类" :items="[{ label: '服务', value: 'service' as const }, { label: '卖品', value: 'goods' as const }]" /></UFormField>
-        <UFormField label="类别"><USelect v-model="categoryId" aria-label="类别" :items="categoryOptions" class="w-full" /></UFormField>
+      <div ref="itemForm" class="space-y-5">
+        <UFormField label="项目名称" :error="itemErrors.name" data-field="name"><UInput v-model="name" aria-label="项目名称" :maxlength="40" class="w-full" @update:model-value="itemCheck.clear('name')" /></UFormField>
+        <AliasField v-model="aliases" placeholder="例如：大波浪" />
+        <div class="grid grid-cols-2 gap-3">
+          <UFormField label="种类"><MethodPicker v-model="kind" label="种类" :items="[{ label: '服务', value: 'service' as const }, { label: '卖品', value: 'goods' as const }]" /></UFormField>
+          <UFormField label="类别"><USelect v-model="categoryId" aria-label="类别" :items="categoryOptions" class="w-full" /></UFormField>
+        </div>
+        <div class="grid grid-cols-2 gap-3">
+          <UFormField label="标准价" :error="itemErrors.price" data-field="price"><UInput v-model="price" aria-label="标准价" inputmode="decimal" class="w-full" @update:model-value="itemCheck.clear('price')" /></UFormField>
+          <UFormField label="服务时长（分钟）" :error="itemErrors.duration" data-field="duration"><UInput v-model="durationMinutes" type="number" min="0" max="600" aria-label="服务时长（分钟）" class="w-full" @update:model-value="itemCheck.clear('duration')" /></UFormField>
+        </div>
+        <div class="flex items-center gap-6">
+          <USwitch v-model="bookable" label="可预约" />
+          <USwitch v-model="discountable" label="可打折" />
+        </div>
+        <FieldGroup label="项目岗位"><PositionRows v-model="positionRows" :positions="positions" :errors="itemErrors" /></FieldGroup>
+        <PriceRowsField label="级别价" :errors="itemErrors" :rows="levelRows" :options="levelOptions" row-testid="level-row" select-prefix="级别" select-placeholder="选择级别" price-prefix="级别价" remove-label="移除级别价" add-label="添加级别价" @add="addPriceRow(levelRows, levels)" @remove="levelRows.splice($event, 1)" />
+        <PriceRowsField label="会员价" :errors="itemErrors" :rows="memberRows" :options="memberOptions" row-testid="member-row" select-prefix="卡类型" select-placeholder="选择卡类型" price-prefix="会员价" remove-label="移除会员价" add-label="添加会员价" @add="addPriceRow(memberRows, cardTypes)" @remove="memberRows.splice($event, 1)" />
+        <USwitch v-if="editing" v-model="active" label="启用项目" />
       </div>
-      <div class="grid grid-cols-2 gap-3">
-        <UFormField label="标准价"><UInput v-model="price" aria-label="标准价" inputmode="decimal" class="w-full" /></UFormField>
-        <UFormField label="服务时长（分钟）"><UInput v-model="durationMinutes" type="number" min="0" max="600" aria-label="服务时长（分钟）" class="w-full" /></UFormField>
-      </div>
-      <div class="flex items-center gap-6">
-        <USwitch v-model="bookable" label="可预约" />
-        <USwitch v-model="discountable" label="可打折" />
-      </div>
-      <FieldGroup label="项目岗位"><PositionRows v-model="positionRows" :positions="positions" /></FieldGroup>
-      <PriceRowsField label="级别价" :rows="levelRows" :options="levelOptions" row-testid="level-row" select-prefix="级别" select-placeholder="选择级别" price-prefix="级别价" remove-label="移除级别价" add-label="添加级别价" @add="addPriceRow(levelRows, levels)" @remove="levelRows.splice($event, 1)" />
-      <PriceRowsField label="会员价" :rows="memberRows" :options="memberOptions" row-testid="member-row" select-prefix="卡类型" select-placeholder="选择卡类型" price-prefix="会员价" remove-label="移除会员价" add-label="添加会员价" @add="addPriceRow(memberRows, cardTypes)" @remove="memberRows.splice($event, 1)" />
-      <USwitch v-if="editing" v-model="active" label="启用项目" />
     </FormModal>
   </div>
 </template>

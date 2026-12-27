@@ -18,6 +18,8 @@ export interface WallPerson {
   hot: boolean
   // 不在岗、在休息。
   off: boolean
+  // 只是空着：没在做、没人迟到、也不在轮牌里，照片上没有别的可说。
+  idle: boolean
   // 正在做的这位走到哪了，0 到 1；没在做就没有。照片底色按它从下往上涨。
   progress?: number
   current: DayBlock | null
@@ -83,7 +85,7 @@ export function floorWall({ floor, day, now, me, customerName }: WallInput): Wal
     const turn = (floor?.queues ?? []).some(queue => queue.next_staff_id === person.id)
     const upcoming = next?.startsAt ?? person.floor?.next_appointment_at ?? null
     const later = upcoming ? `${storeTime(upcoming)} 有约` : '暂无预约'
-    const base = { id: person.id, name: person.name, current, others, next, turn, hot: false, off: false }
+    const base = { id: person.id, name: person.name, current, others, next, turn, hot: false, off: false, idle: false }
     const mine = person.id === me
     const place = (rank: number) => mine ? -1 : rank
 
@@ -114,6 +116,6 @@ export function floorWall({ floor, day, now, me, customerName }: WallInput): Wal
     }
     // 空着的按牌序排，写排第几。
     if (waiting) return { ...base, cover: '空闲', line: `第 ${spot(waiting)} 位${upcoming ? `，${later}` : ''}`, rank: place(800 + spot(waiting) / 100) }
-    return { ...base, cover: '空闲', line: later, rank: place(890) }
+    return { ...base, cover: '空闲', line: later, idle: true, rank: place(890) }
   }).sort((a, b) => a.rank - b.rank)
 }

@@ -5,8 +5,9 @@ import { BLOCK_STATE_LABELS, type DayBlock } from '~/utils/colorDay'
 import type { WallPerson } from '~/utils/floorWall'
 
 // 照片墙上的一位员工：点开后照片不动，说明在原位展开，正好占满旁边一张照片的位置；最右边的往左展。
-// 单据、预约下面接着轮牌操作（StaffTurn）。
-const props = defineProps<{ person: WallPerson, me?: boolean, clash?: string, queues: components['schemas']['FloorQueue'][], orders: DayOrders }>()
+// 单据、预约下面接着轮牌操作（StaffTurn）；手上没人的先列开单、新建预约，都带上这位。
+// small：全店都空着时收成一枚小头像，「空闲」写在上面的标题里，只有约了人的写几点。
+const props = defineProps<{ person: WallPerson, me?: boolean, clash?: string, queues: components['schemas']['FloorQueue'][], orders: DayOrders, small?: boolean }>()
 const emit = defineEmits<{ pick: [block: DayBlock, el: HTMLElement], turned: [] }>()
 
 const root = useTemplateRef<HTMLElement>('root')
@@ -59,6 +60,11 @@ function pick(block: DayBlock) {
   emit('pick', block, photo.value!)
 }
 
+// 不在岗、在休息的不替他接人。
+const free = computed(() => !props.person.current && !props.person.off)
+const canOpen = computed(() => free.value && can('order.create'))
+const canBook = computed(() => free.value && can('booking.manage'))
+
 const turns = computed(() => props.queues.filter(queue => queue.entries.some(turn => turn.staff_id === props.person.id)))
 
 async function turned() {
@@ -92,7 +98,7 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
 </script>
 
 <template>
-  <li ref="root" class="tile relative min-w-0" :class="{ flip }" data-testid="floor-row" :data-staff="person.id" @keydown="onKeydown" @focusout="leave">
+  <li ref="root" class="tile relative min-w-0" :class="{ flip, small }" data-testid="floor-row" :data-staff="person.id" @keydown="onKeydown" @focusout="leave">
     <button type="button" class="block w-full min-w-0 text-start" :class="open && 'relative z-31'" :aria-expanded="open" @click="toggle">
       <span ref="photo" class="photo relative mb-2.5 block aspect-4/5 overflow-hidden rounded-photo" :class="person.progress !== undefined && 'bg-fill'">
         <!-- 正在做的：底色按服务进度从下往上涨，和预约表同一种蓝，不看字也知道谁快好了。 -->
@@ -105,7 +111,7 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
         <!-- 手上有事也可能轮到：和照片上的状态分开写。 -->
         <span v-if="person.turn" class="shrink-0 text-meta font-medium" data-testid="tile-turn">{{ me ? '轮到你' : '轮到' }}</span>
       </span>
-      <span class="block truncate text-meta tabular-nums" :class="person.hot ? 'text-error' : 'text-dimmed'">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
+      <span class="line block truncate text-meta tabular-nums" :class="[small && !person.next && 'spare', person.hot ? 'text-error' : 'text-dimmed']">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
     </button>
 
     <div v-if="open" class="pane absolute z-30 grid rounded-sheet bg-fill p-2 text-meta text-muted tabular-nums shadow-lift" role="group" :aria-label="person.name">
@@ -126,7 +132,9 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
       </div>
       <p v-if="glance?.formula" class="col-span-full pb-2">{{ monthDay(glance.formula.date) }} {{ glance.formula.item }}配方<br>{{ glance.formula.formula }}</p>
       <p v-if="clash" class="col-span-full pb-2 text-default" data-testid="clash">{{ clash }}</p>
-      <div class="col-span-full grid">
+      <div class="acts col-span-full grid">
+        <NuxtLink v-if="canOpen" :to="{ path: '/cashier', query: { open: 'walkin', staff: person.id } }" class="act" data-testid="tile-open-order">开单<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></NuxtLink>
+        <NuxtLink v-if="canBook" :to="{ path: '/bookings', query: { open: 'new', staff: person.id } }" class="act" data-testid="tile-book">新建预约<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></NuxtLink>
         <button v-if="person.current" type="button" class="act" @click="pick(person.current)">{{ person.current.orderId ? '查看单据' : '查看预约' }}<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></button>
         <button v-for="block in person.others" :key="block.key" type="button" class="act" @click="pick(block)">
           <span class="min-w-0"><span class="block truncate">{{ BLOCK_STATE_LABELS[block.state] }} {{ block.title }}</span><small class="block truncate text-xs text-muted">{{ block.items.join('、') }}</small></span>
@@ -137,7 +145,7 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
           <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
         </button>
       </div>
-      <StaffTurn v-if="turns.length" class="col-span-full" :class="(person.current || person.others.length || person.next) && 'mt-2 border-t border-line pt-2'" :staff-id="person.id" :name="person.name" :queues="turns" :orders="orders" @done="turned" />
+      <StaffTurn v-if="turns.length" class="col-span-full" :class="(person.current || person.others.length || person.next || canOpen || canBook) && 'mt-2 border-t border-line pt-2'" :staff-id="person.id" :name="person.name" :queues="turns" :orders="orders" @done="turned" />
     </div>
   </li>
 </template>
@@ -170,6 +178,12 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
 :deep(.act.fold:hover) { background: none; box-shadow: none; color: var(--ui-text); }
 @keyframes grow { from { clip-path: inset(0 50% 45% 0 round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }
 @keyframes grow-left { from { clip-path: inset(0 0 45% 50% round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }
+@media (width >= 60rem) {
+  .small .photo { width: 56px; aspect-ratio: 1; margin-bottom: 8px; border-radius: var(--radius-card); }
+  .small .photo :deep(span) { font-size: var(--text-lead); }
+  .small .cover, .small .spare { display: none; }
+  .small .pane::before { width: 56px; aspect-ratio: 1; margin-bottom: 34px; }
+}
 @media (width <= 1150px) { .tile { --n: 3; } }
 @media (width < 40rem) { .tile { --n: 2; } }
 @media (prefers-reduced-motion: reduce) { .pane { animation: none; } }

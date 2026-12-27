@@ -312,3 +312,24 @@ test('项目类别迟到的旧列表不覆盖后来新建的类别', async ({ pa
   await releaseStale(page, 'list_item_categories', gate)
   await expect(later).toBeVisible()
 })
+
+test('新建项目空着保存：哪格不对写在哪格下面，光标落到第一格，没有发请求', async ({ page }) => {
+  let sent = 0
+  await page.route('**/api/ops/create_item', (route) => {
+    sent++
+    return route.abort()
+  })
+  await loginOwner(page, '/settings/items')
+  await page.getByRole('button', { name: '新建项目', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '新建项目', exact: true })
+  await dialog.getByLabel('标准价', { exact: true }).fill('12.345')
+  await dialog.getByLabel('服务时长（分钟）', { exact: true }).fill('700')
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog.locator('[data-field="name"]')).toContainText('请填写项目名称')
+  await expect(dialog.locator('[data-field="price"]')).toContainText('请填写金额，最多两位小数')
+  await expect(dialog.locator('[data-field="duration"]')).toContainText('时长须为 0–600 的整数')
+  await expect(dialog.getByRole('textbox', { name: '项目名称', exact: true })).toBeFocused()
+  await dialog.getByRole('textbox', { name: '项目名称', exact: true }).fill('试填')
+  await expect(dialog.getByText('请填写项目名称', { exact: true })).toHaveCount(0)
+  expect(sent).toBe(0)
+})

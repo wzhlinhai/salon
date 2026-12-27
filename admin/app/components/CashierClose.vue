@@ -317,12 +317,12 @@ defineExpose({ busy: closing })
 
 <template>
   <section class="min-w-0" data-testid="cashier-close" :aria-busy="loading">
-    <HomeWidget title="当日收款">
+    <HomeWidget title="当日现场收款">
       <template v-if="stateText" #aside><span data-testid="closed-state">{{ stateText }}</span></template>
       <LoadError v-if="failed" :title="knownVersion ? `第 ${knownVersion} 版日结已保存，账目加载不完整` : '当日账目加载失败'" :hint="failed" @retry="load()" />
       <ListSkeleton v-else-if="!figures" :rows="6" />
       <template v-else>
-        <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-figure="on_site">{{ yuanFixed(systemTotal) }}</p>
+        <p class="mt-1 flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site">{{ yuanFixed(systemTotal) }}</span><span v-if="nonSite.length" class="text-base text-muted" data-testid="off-site">{{ offSiteText(nonSite) }}</span></p>
         <ReportBrief :parts="brief" plain data-testid="close-brief" />
 
         <div class="mt-5">
@@ -408,7 +408,7 @@ defineExpose({ busy: closing })
     <FormModal v-model:open="sealForm.open.value" :title="`提前封账到${shortDate(day)}`" body-class="space-y-2 text-sm" submit-label="封账" :loading="sealForm.saving.value" @submit="saveSeal">
       <!-- 封之前把这天的数再摆一遍：收了多少、日结对出的差。 -->
       <div class="rounded-card bg-fill px-4 py-3" data-testid="seal-summary">
-        <p>当日收款 <span class="font-semibold tabular-nums">{{ yuan(systemTotal) }}</span>，结账 {{ figures?.checkout_count ?? 0 }} 单。</p>
+        <p>当日现场收款 <span class="font-semibold tabular-nums">{{ yuan(systemTotal) }}</span>{{ nonSite.length ? `，${offSiteText(nonSite)}` : '' }}，结账 {{ figures?.checkout_count ?? 0 }} 单。</p>
         <template v-if="saved">
           <p :class="hasAnyDifference ? 'text-default' : 'text-muted'">日结核对：{{ offText(saved.differences) }}</p>
           <p v-if="saved.note" class="wrap-anywhere text-muted">备注：{{ saved.note }}</p>

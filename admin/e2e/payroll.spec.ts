@@ -458,6 +458,7 @@ async function rereadRoster(page: Page) {
   await page.getByRole('button', { name: '新建员工', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '新建员工', exact: true })
   await dialog.getByLabel('姓名', { exact: true }).fill('新员工')
+  await dialog.getByLabel('编号', { exact: true }).fill('新编号')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).toHaveCount(0)
 }

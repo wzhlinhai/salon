@@ -26,11 +26,11 @@ function cells(r: { new_customers: number, returning: number, revenue: string })
 </script>
 
 <template>
-  <HomeWidget id="sources" title="新客来源" large data-testid="report-sources" :aria-busy="loading">
+  <HomeWidget id="sources" title="新客来源" data-testid="report-sources" :aria-busy="loading">
     <LoadError v-if="failed && !data" title="新客来源加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" />
     <template v-else>
-      <p class="mt-1 text-item font-semibold tabular-nums"><span data-figure="new_customers">{{ data.totals.new_customers }}</span> 位新客</p>
+      <p class="mt-1 text-sum font-semibold tabular-nums"><span data-figure="new_customers">{{ data.totals.new_customers }}</span> 位新客</p>
       <p class="text-base text-dimmed tabular-nums">{{ note }}</p>
       <ReportRank class="mt-6" :rows="rows.filter(r => r.new_customers).map(r => ({ key: r.source_id ?? '', name: nameOf(r.source_name), value: r.new_customers, display: `${r.new_customers} 位` }))" />
       <p v-if="data.unidentified_orders" class="mt-3 text-meta text-dimmed" data-testid="unidentified-orders">另有 {{ data.unidentified_orders }} 单顾客无手机号，无法判定是否新客，未计入</p>

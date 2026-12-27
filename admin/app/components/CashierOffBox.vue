@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 不进钱箱的收款方式，和没记收款方式的那几笔。今日收款和日结共用。
+// 不进钱箱的收款方式，和没记收款方式的那几笔。今日现场收款和日结共用。
 defineProps<{ lines: components['schemas']['MethodAmount'][], unrecorded: components['schemas']['UnrecordedSales'] }>()
 </script>
 

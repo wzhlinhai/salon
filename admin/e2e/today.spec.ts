@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { createCustomer, getBusinessDate, openOrder, seedShop } from './fixtures/seed'
-import { loginOwner, payWith, stubPrint } from './fixtures/ui'
+import { loginOwner, payWith, pickItem, stubPrint } from './fixtures/ui'
 import { api, uniquePhone } from './helpers'
 
 // 今天的照片墙、一位客人、今天和本月实收。库里可能还有别的用例的客人和员工，所以都按本用例的名字找。
@@ -232,11 +232,69 @@ test('今天、收银：顾客资料没读到时写明安全提醒没显示，�
 
 test('今天：稍后到店在首屏，标题旁写今天实收', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
+  // 有人在做，才是平常的排法；全店空着另有一条。
+  const shop = await seedShop('首屏')
+  await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id })
   await loginOwner(page)
   await expect(page.getByTestId('home-sum')).toContainText('实收 ¥')
   await expect(page.getByTestId('home-next').getByRole('heading', { name: '稍后到店' })).toBeInViewport()
   const [next, money] = await Promise.all([page.getByTestId('home-next').boundingBox(), page.getByTestId('home-today').boundingBox()])
   expect(next!.y).toBeLessThan(money!.y)
+})
+
+// 全店都空着：没有预约、没有在做的单，也没开轮牌。
+async function allIdle(page: Page, staffIds: string[]) {
+  await noGuests(page)
+  await page.route('**/api/ops/get_staff_floor', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json() as { staff: { staff: { id: string } }[] }
+    const staff = json.staff.filter(row => staffIds.includes(row.staff.id)).map(row => ({ ...row, open_orders: [], next_appointment_at: null }))
+    await route.fulfill({ response, json: { ...json, queues: [], staff } })
+  })
+}
+
+test('今天：全店空着时照片墙收成一行，实收和走势提到前面；点空着的员工能开单、新建预约，人已选好', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 })
+  const shop = await seedShop('空闲甲')
+  const other = await seedShop('空闲乙')
+  for (const { token, staff, position } of [shop, other]) {
+    await api(token, 'update_staff', { staff_id: staff.id, name: staff.name, number: staff.name.slice('发型师'.length), position_id: position.id })
+  }
+  await allIdle(page, [shop.staff.id, other.staff.id])
+  await loginOwner(page)
+  const floor = page.getByTestId('home-floor')
+  await expect(floor.getByRole('heading', { name: '2 人空闲' })).toBeVisible()
+  await expect(floor.getByTestId('floor-row')).toHaveCount(2)
+  expect((await floor.boundingBox())!.height).toBeLessThan(180)
+  const [money, inbox, next] = await Promise.all(['home-today', 'home-inbox', 'home-next'].map(id => page.getByTestId(id).boundingBox()))
+  expect(money!.x).toBeLessThan(inbox!.x)
+  expect(next!.y).toBeGreaterThan(inbox!.y)
+  await expect(page.getByTestId('home-next').getByTestId('empty-state')).toBeVisible()
+  // 大字已经写了今天实收，标题旁不再写一遍。
+  await expect(page.getByTestId('home-sum')).toHaveCount(0)
+
+  const tile = page.locator(`[data-testid="floor-row"][data-staff="${shop.staff.id}"]`)
+  await photoOf(tile).click()
+  await tile.getByTestId('tile-open-order').click()
+  const order = page.getByRole('dialog', { name: '开单', exact: true })
+  await pickItem(order, shop.item.name)
+  await expect(order.getByRole('combobox', { name: '项目1岗位1员工' })).toContainText(shop.staff.name)
+
+  await page.goto('/')
+  await photoOf(tile).click()
+  await tile.getByTestId('tile-book').click()
+  await expect(page).toHaveURL(/\/bookings$/)
+  await expect(page.getByRole('dialog', { name: '新建预约', exact: true }).getByRole('combobox', { name: '发型师', exact: true })).toContainText(shop.staff.name)
+})
+
+test('今天：营业日没读到时只写加载失败，不再画占位', async ({ page }) => {
+  await loginOwner(page)
+  await page.route('**/api/ops/get_settings', route => route.fulfill(broken))
+  await page.reload()
+  await expect(page.getByTestId('load-error').first()).toContainText('今日安排加载失败')
+  await expect(page.getByTestId('home-floor').getByRole('status', { name: '加载中' })).toHaveCount(0)
+  // 待处理不靠营业日，照样读得到。
+  await expect(page.getByTestId('home-inbox')).toBeVisible()
 })
 
 const broken = { status: 500, contentType: 'application/problem+json', body: JSON.stringify({ status: 500, detail: 'internal error' }) }

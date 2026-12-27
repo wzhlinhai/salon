@@ -72,7 +72,7 @@ async function init() {
   if (!await openFromQuery()) focusScanIfFinePointer()
 }
 
-// 网址带 ?open= 时直接开单：walkin 是散客；customer 是从顾客档案或全局搜索来，为这位顾客开单，「照这个开单」还带着上次的项目；
+// 网址带 ?open= 时直接开单：walkin 是散客，从首页点空着的员工来时带着 staff，选了项目就派给这位；customer 是从顾客档案或全局搜索来，为这位顾客开单，「照这个开单」还带着上次的项目；
 // appointment 是从预约详情「到店开单」来，顾客、项目、发型师照预约带过来，开好单挂回这条预约。
 // 已经在收银页时从全局搜索再来一次，页面不重新挂载，所以也盯着网址。开了单返回 true。
 function warnOrderOpen() {
@@ -89,8 +89,10 @@ async function fetchQueryCustomer(customerID: string, current: () => boolean) {
 async function openFromQuery() {
   const current = initGuard.hold()
   if (route.query.open === 'walkin') {
-    await router.replace({ query: { ...route.query, open: undefined } })
-    openOrderBegin(null)
+    const staffID = typeof route.query.staff === 'string' ? route.query.staff : ''
+    await router.replace({ query: { ...route.query, open: undefined, staff: undefined } })
+    if (openOrderModal.value?.open) return (warnOrderOpen(), true)
+    openOrderModal.value?.begin(null, null, null, [], null, staffID)
     return true
   }
   if (route.query.open === 'customer' && typeof route.query.customer === 'string') {

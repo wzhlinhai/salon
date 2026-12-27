@@ -56,7 +56,7 @@ function left(row: Row) {
 </script>
 
 <template>
-  <HomeWidget id="expiring" :title="title" large data-testid="report-expiring" :aria-busy="busy">
+  <HomeWidget id="expiring" :title="title" data-testid="report-expiring" :aria-busy="busy">
     <template #aside>
       <span class="flex gap-4" role="group" aria-label="到期时间"><button v-for="[key, label] in choices" :key="key" type="button" class="tap-area hover:text-default" :class="within === key && 'text-default'" :aria-pressed="within === key" @click="within = key">{{ label }}</button></span>
     </template>
@@ -64,7 +64,7 @@ function left(row: Row) {
     <FigureSkeleton v-else-if="!report" />
     <EmptyState v-else-if="!report.rows.length" title="暂无到期的卡" />
     <div v-else :class="busy && 'opacity-60'">
-      <p class="mt-1 text-item font-semibold tabular-nums"><span data-figure="cards">{{ report.totals.cards }}</span> 张</p>
+      <p class="mt-1 text-sum font-semibold tabular-nums"><span data-figure="cards">{{ report.totals.cards }}</span> 张</p>
       <p class="text-base text-dimmed tabular-nums">剩余价值 {{ yuan(report.totals.remaining_value) }}，不含赠送<template v-if="report.truncated">，仅列最近 {{ report.rows.length }} 张</template></p>
       <p v-if="!live.length && within !== 'all'" class="mt-6 text-base">{{ within }} 天内没有要到期的卡</p>
       <ul v-if="listed.length" class="mt-6 border-t border-line text-base tabular-nums">

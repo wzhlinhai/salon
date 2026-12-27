@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 今日收款：现场收了多少、各收款方式多少；不进钱箱的（卡、团购、挂账……）灰字列在下面。过去的日子在 CashierClose 里对账。
+// 今天的现场收款：现场收了多少、各收款方式多少；不进钱箱的（卡、团购、挂账……）大字旁边先写一句，再灰字列在下面。过去的日子在 CashierClose 里对账。
 type Figures = components['schemas']['SystemFigures']
 const props = defineProps<{ today: string, refreshKey: number }>()
 const api = useApi()
@@ -34,11 +34,11 @@ const note = computed(() => {
 </script>
 
 <template>
-  <HomeWidget title="今日收款" data-testid="cashier-money">
-    <LoadError v-if="failed && !figures" title="今日收款加载失败" :hint="failed" @retry="load()" />
+  <HomeWidget title="今日现场收款" data-testid="cashier-money">
+    <LoadError v-if="failed && !figures" title="现场收款加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!figures" large :rows="3" />
     <template v-else>
-      <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-figure="on_site">{{ yuanFixed(total) }}</p>
+      <p class="mt-1 flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site">{{ yuanFixed(total) }}</span><span v-if="others.length" class="text-base text-muted" data-testid="off-site">{{ offSiteText(others) }}</span></p>
       <p class="text-base text-dimmed tabular-nums">{{ note }}</p>
       <ReportRank :rows="methods" class="mt-5" />
       <CashierOffBox :lines="others" :unrecorded="figures.unrecorded" />

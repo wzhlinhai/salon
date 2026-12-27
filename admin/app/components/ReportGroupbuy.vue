@@ -65,7 +65,7 @@ const save = () => form.post(
 </script>
 
 <template>
-  <HomeWidget id="groupbuy" title="团购对账" large data-testid="report-groupbuy" :aria-busy="busy">
+  <HomeWidget id="groupbuy" title="团购对账" data-testid="report-groupbuy" :aria-busy="busy">
     <template #aside>
       <span class="flex gap-4" role="group" aria-label="平台"><button v-for="[key, label] in choices" :key="key" type="button" class="tap-area hover:text-default" :class="platform === key && 'text-default'" :aria-pressed="platform === key" @click="platform = key">{{ label }}</button></span>
     </template>
@@ -73,7 +73,7 @@ const save = () => form.post(
     <FigureSkeleton v-else-if="!data" />
     <div v-else class="tabular-nums" :class="busy && 'opacity-60'">
       <div class="mt-1 flex items-start justify-between gap-4">
-        <p class="text-item font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount">{{ data.settlement ? yuan(data.settlement.amount) : '未录入结算' }}</p>
+        <p class="text-sum font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount">{{ data.settlement ? yuan(data.settlement.amount) : '未录入结算' }}</p>
         <span class="flex shrink-0 gap-2">
           <MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" />
           <UButton v-if="can('closing.daily')" color="neutral" variant="ghost" @click="record">录入结算</UButton>

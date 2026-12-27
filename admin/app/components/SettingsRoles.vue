@@ -177,7 +177,7 @@ async function confirmRemove() {
                 <tr class="border-b border-default">
                   <th scope="col" class="sticky left-0 z-10 w-[36%] min-w-40 bg-page py-2 pe-3 text-start align-bottom text-meta font-normal text-muted">权限</th>
                   <th v-for="r in columns" :key="r.id" scope="col" class="min-w-24 px-1 pb-2 align-bottom font-normal">
-                    <span class="block max-w-28 truncate text-base font-medium">{{ r.name }}</span>
+                    <span class="mx-auto block max-w-28 truncate text-center text-base font-medium">{{ r.name }}</span>
                   </th>
                 </tr>
               </thead>
