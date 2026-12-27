@@ -185,7 +185,7 @@ function onReread(fresh: Schema['Payroll']) {
         <section v-if="headline" :data-testid="payroll ? 'payroll-brief' : undefined">
           <h2 class="text-lead font-semibold">{{ headline.title }}</h2>
           <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums">{{ yuanFixed(headline.amount) }}</p>
-          <p class="text-base text-dimmed tabular-nums">{{ [`${payroll?.lines.length || rows.length} 人`, against, lockText].filter(Boolean).join('，') }}</p>
+          <p class="text-base text-dimmed tabular-nums">{{ [`${payroll?.lines.length || rows.length} 人`, against, payUnset ? '' : lockText].filter(Boolean).join('，') }}</p>
           <p v-if="payUnset" class="mt-3 flex items-center gap-3 text-base" data-testid="pay-unset">未设置底薪和提成，工资暂不计算<UButton v-if="can('settings.manage')" to="/settings/commission" size="sm" color="neutral" variant="ghost">设置提成</UButton></p>
         </section>
         <section v-if="odd.length" data-testid="attendance-odd">
@@ -207,7 +207,7 @@ function onReread(fresh: Schema['Payroll']) {
 
       <EmptyState v-if="!rows.length" title="暂无员工" />
       <div v-else class="mt-12 tabular-nums" data-testid="staff-list">
-        <table v-if="!phone" class="roster middle">
+        <table v-if="!phone" class="roster middle" :class="!has.shift && !has.attendance && !has.pay && 'lean'">
           <thead>
             <tr>
               <th scope="col">员工</th>
@@ -292,6 +292,9 @@ function onReread(fresh: Schema['Payroll']) {
 
 <style scoped>
 .bar { width: 32%; }
+/* 只剩业绩一列时，姓名收窄，条形紧跟在名字后面并占满中间。 */
+.lean th:first-child { width: 240px; }
+.lean .bar { width: auto; }
 @media (width < 1000px) {
   .bar { display: none; }
 }

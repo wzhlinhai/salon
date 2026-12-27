@@ -15,17 +15,17 @@ const roles = ref<components['schemas']['RoleOption'][]>([])
 const levels = ref<components['schemas']['Level'][]>([])
 const positions = ref<components['schemas']['Position'][]>([])
 
-// 选项取失败时，下次打开弹窗再取一次，免得下拉一直是空的。
+// 进页面先悄悄取一次；没取到不弹提示，打开弹窗时再取，那时还不行才说。
 let optionsLoaded = false
 
-async function loadOptions() {
+async function loadOptions(quiet = false) {
   const [r, l, p] = await Promise.all([
     api.POST('/api/ops/list_role_options', { body: {} }),
     api.POST('/api/ops/list_levels', { body: {} }),
     api.POST('/api/ops/list_positions', { body: {} })
   ])
   if (!r.data || !l.data || !p.data) {
-    toast.add({ title: errorText(r.error ?? l.error ?? p.error), color: 'error' })
+    if (!quiet) toast.add({ title: errorText(r.error ?? l.error ?? p.error), color: 'error' })
     return
   }
   roles.value = r.data.roles
@@ -34,7 +34,7 @@ async function loadOptions() {
   optionsLoaded = true
 }
 
-onMounted(loadOptions)
+onMounted(() => loadOptions(true))
 
 const roleItems = computed(() => roles.value.map(r => ({ label: r.name, value: r.id })))
 const optionItems = (list: (components['schemas']['Level'] | components['schemas']['Position'])[]) => [

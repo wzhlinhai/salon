@@ -3,7 +3,7 @@ import type { ReportRange } from '~/utils/report'
 
 // 经营：顶上选一段时间，整页都看这一段。先是营业，再是项目和新客、卡和到期、欠款和团购；每区先说结论，对账用的大表都收着。
 // 员工业绩和工资在员工页。快到期的卡和欠款看的是今天，不跟时间范围走。
-definePageMeta({ permission: 'report.view', title: '经营' })
+definePageMeta({ permission: 'report.view', title: '经营', description: '实收是扣除折扣后顾客应付的金额，含卡余额、团购和挂账抵的部分，不含办卡充值。客数按结账单算，一张单一位。快到期的卡和欠款按今天算，不随所选时间变。' })
 
 const route = useRoute()
 const router = useRouter()

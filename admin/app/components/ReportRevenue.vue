@@ -136,7 +136,7 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
         <HomeWidget :title="title">
           <template #aside>
             <span class="flex gap-4">
-              <button v-for="[value, label] in ([[false, '每日'], [true, '近 12 个月']] as const)" :key="label" type="button" class="tap-area hover:text-default" :class="months === value && 'text-default'" :aria-pressed="months === value" @click="months = value">{{ label }}</button>
+              <button v-for="[value, label] in ([[false, '每日'], [true, '近 12 个月']] as const)" :key="label" type="button" class="tap-area hover:text-default" :class="months === value && 'font-medium text-default'" :aria-pressed="months === value" @click="months = value">{{ label }}</button>
             </span>
           </template>
           <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-figure="service_revenue">{{ yuanFixed((hovered ?? totals).service_revenue) }}</p>

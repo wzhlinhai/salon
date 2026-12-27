@@ -40,7 +40,7 @@ const spoken = computed(() => (props.bars.find(bar => bar.key === at.value) ?? p
   >
     <span v-for="tick in ticks" :key="tick" class="tick" :style="{ '--at': height(tick) }" aria-hidden="true">{{ tickLabel(tick) }}</span>
     <span v-for="bar in bars" :key="bar.key" class="slot" @pointerenter="at = bar.future ? null : bar.key">
-      <i :class="bar.current ? 'bg-ink' : at === bar.key ? 'bg-bar-hover' : 'bg-bar'" :style="{ '--at': height(bar.value) }" :hidden="bar.future" />
+      <i :class="bar.current ? 'bg-ink' : at === bar.key ? 'bg-bar-hover' : 'bg-bar'" :style="{ '--at': height(bar.value) }" :hidden="bar.future || bar.value <= 0" />
       <small v-if="labels" class="text-meta text-dimmed" :class="bar.current && 'text-default'">{{ bar.label }}</small>
     </span>
   </div>
@@ -49,6 +49,8 @@ const spoken = computed(() => (props.bars.find(bar => bar.key === at.value) ?? p
 <style scoped>
 .columns { --foot: 0px; margin-inline: -3px; padding-right: 40px; border-radius: 8px; }
 .with-labels { --foot: 28px; }
+/* 底线：没有柱子的日子也看得出是 0。 */
+.columns::after { content: ""; position: absolute; left: 3px; right: 40px; bottom: var(--foot); border-top: 1px solid var(--color-line); }
 .slot { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 3px; }
 .slot i { width: 100%; max-width: 64px; flex: none; min-height: 2px; height: calc((100% - var(--foot)) * var(--at)); border-radius: 4px; transition: background-color 0.15s; }
 .slot small { flex: none; height: var(--foot); padding-top: 8px; line-height: 20px; white-space: nowrap; }
