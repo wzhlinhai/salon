@@ -136,11 +136,19 @@ function go(to: Parameters<typeof navigateTo>[0]) {
   void navigateTo(to)
 }
 
+const helpOpen = useHelpOpen()
+
+function showHelp() {
+  open.value = false
+  term.value = ''
+  helpOpen.value = true
+}
+
 function customerLine(row: Overview) {
   return [row.customer.phone, settledOrderCount(row), lastOrderMeta(row)].filter(Boolean).join('，')
 }
 
-const customerName = (row: Overview) => row.customer.name || '未填写姓名'
+const customerName = (row: Overview) => row.customer.name || UNNAMED_CUSTOMER
 
 // 新建顾客：手机号从搜索框带过去。
 const createOpen = ref(false)
@@ -212,6 +220,7 @@ function searchGroups(): Group[] {
       onSelect: () => go(item.to)
     }))
   }
+  pages.items.push({ label: '使用说明与快捷键', icon: 'i-lucide-help-circle', ui: { itemLeadingIcon: 'text-muted' }, onSelect: showHelp })
   // 输入正好是一个页面名（「收银」）时页面排最前，回车就去那页，不被名字里带这两个字的顾客抢走。
   const pageFirst = visiblePages.value.some(item => item.label === said.value)
   if (pageFirst) list.push(pages)

@@ -5,7 +5,8 @@ export default defineNuxtRouteMiddleware(async (to) => {
   if (moved) return navigateTo(moved, { replace: true })
   if (!getToken()) return navigateTo('/login')
   const { me, load, can } = useMe()
-  if (!me.value && !(await load())) return navigateTo('/login')
+  // 登录过期时 useApi 已经清掉凭证；凭证还在就是没读到，外壳写原因给重试。
+  if (!me.value && !(await load())) return getToken() ? undefined : navigateTo('/login')
   const permission = to.meta.permission
   if (permission && !can(permission)) return navigateTo('/forbidden')
 })

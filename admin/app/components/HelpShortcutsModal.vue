@@ -4,6 +4,7 @@ const open = defineModel<boolean>('open', { required: true })
 
 const shortcuts = [
   { keys: ['Ctrl / ⌘', 'K'], label: '全局搜索', detail: '搜索顾客、员工、设置和页面' },
+  { keys: ['?'], label: '使用说明', detail: '任意页面，不在输入时' },
   { keys: ['Alt', 'N'], label: '收银开单', detail: '收银页' },
   { keys: ['Alt', '1–9'], label: '选择收款方式', detail: '收银页，按按钮从左到右的顺序' },
   { keys: ['[', ']'], label: '切换日期', detail: '预约页', separator: '/' },

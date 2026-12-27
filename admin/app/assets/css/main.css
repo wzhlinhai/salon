@@ -657,7 +657,7 @@ button[role="switch"]::after {
 .edit-panel { display: flex; flex-direction: column; gap: 16px; border-radius: var(--radius-sheet); background: var(--color-panel); padding: 16px; --color-field: var(--color-page); --color-fill: var(--color-page); --color-picked: var(--color-page); }
 
 /* 底部输入框上沿：正文往下渐隐，不把一行字切成半截。右边让出滚动条。 */
-.dock-fade::before { content: ""; position: absolute; inset: auto 14px 100% 0; height: 28px; background: linear-gradient(to top, var(--color-page), transparent); pointer-events: none; }
+.dock-fade::before { content: ""; position: absolute; inset: auto 14px 100% 0; height: 56px; background: linear-gradient(to top, var(--color-page) 12%, color-mix(in srgb, var(--color-page) 82%, transparent) 40%, color-mix(in srgb, var(--color-page) 36%, transparent) 72%, transparent); pointer-events: none; }
 
 /* 问 AI 停在底部输入框的位置：同宽、同底边，内容多了往上长。 */
 .ai-dock { --w: min(520px, 100vw - var(--side) - 2 * var(--gutter)); right: auto; bottom: calc(var(--dock) - 52px); left: calc(var(--side) + (100vw - var(--side) - var(--w)) / 2); width: var(--w); max-height: min(640px, 72dvh); }

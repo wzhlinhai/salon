@@ -241,7 +241,7 @@ export default defineAppConfig({
         }
       }
     },
-    // 禁用的实心按钮用极浅底（bg-hover）配淡灰字、70% 不透明度与禁用光标，和旁边可点的按钮一眼区分。
+    // 禁用的实心按钮用灰底（bg-fill）配淡灰字与禁用光标，不再减透明度，白底弹窗里也看得见边界，和旁边可点的按钮一眼区分。
     // 其余按钮一律 ghost：灰底胶囊，移上去深一档；不描边。
     // 实心主按钮是墨色，悬停和按下深一档。
     // 行内的删除类文字按钮（去掉、撤销、删除）平时是灰字，悬停才变红，免得列表里一排红字。
@@ -255,8 +255,8 @@ export default defineAppConfig({
         { color: ['primary', 'neutral'], variant: 'ghost', square: false, class: 'bg-fill disabled:bg-fill aria-disabled:bg-fill' },
         { color: 'primary', variant: 'solid', class: 'hover:bg-ink-soft active:bg-ink-soft' },
         { color: 'error', variant: 'ghost', class: 'text-muted hover:bg-hover hover:text-error active:bg-hover' },
-        { color: 'primary', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed' },
-        { color: 'ai', variant: 'solid', class: 'disabled:bg-hover disabled:text-dimmed disabled:opacity-70 disabled:cursor-not-allowed aria-disabled:bg-hover aria-disabled:text-dimmed aria-disabled:opacity-70 aria-disabled:cursor-not-allowed' }
+        { color: 'primary', variant: 'solid', class: 'disabled:bg-fill disabled:text-dimmed disabled:opacity-100 disabled:cursor-not-allowed aria-disabled:bg-fill aria-disabled:text-dimmed aria-disabled:opacity-100 aria-disabled:cursor-not-allowed' },
+        { color: 'ai', variant: 'solid', class: 'disabled:bg-fill disabled:text-dimmed disabled:opacity-100 disabled:cursor-not-allowed aria-disabled:bg-fill aria-disabled:text-dimmed aria-disabled:opacity-100 aria-disabled:cursor-not-allowed' }
       ]
     },
     // 输入类控件聚焦时细墨色线加一圈很淡的光晕，不用 Nuxt UI 默认的 3px 粗光晕。

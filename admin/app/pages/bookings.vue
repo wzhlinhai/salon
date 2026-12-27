@@ -237,7 +237,7 @@ const bookedCount = computed(() => {
 
 const visibleEntries = (staffID: string) => entries.value.filter(entry => entry.staff.id === staffID && (showCancelled.value || entry.status !== 'cancelled'))
 const visibleWalkIns = (staffID: string) => walkInsByStaff.value.get(staffID) ?? []
-const walkInTitle = (walk: Walkin) => walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : '散客'
+const walkInTitle = (walk: Walkin) => walk.customer ? walk.customer.name || UNNAMED_CUSTOMER : UNIDENTIFIED_CUSTOMER
 const walkInKey = (walk: Walkin) => `walk-${walk.order_id}-${walk.starts_at}`
 
 // 到店占用和预约块一样画成「服务中」；点开去收银这张单。

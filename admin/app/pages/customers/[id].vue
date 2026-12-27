@@ -46,7 +46,7 @@ const genderItems = [
   { label: '女', value: 'female' }
 ]
 const genderName = (value: string | null) => value === 'male' ? '男' : value === 'female' ? '女' : '未填写'
-const customerName = (c: Customer) => c.name || (c.unidentified ? '未识别顾客' : '未填写姓名')
+const customerName = (c: Customer) => c.name || (c.unidentified ? UNIDENTIFIED_CUSTOMER : UNNAMED_CUSTOMER)
 const sourceItems = computed(() => [
   { label: '不设来源', value: NONE },
   ...sources.value

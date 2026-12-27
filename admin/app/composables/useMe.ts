@@ -6,11 +6,15 @@ export type Me = components['schemas']['Me']
 export function useMe() {
   const me = useState<Me | null>('me', () => null)
 
+  // 登录还有效、只是没读到身份（断网、服务器出错）时写原因：外壳据此给「重试」，不把人赶去登录页。
+  const failed = useState('me-failed', () => '')
+
   async function load() {
     const token = getToken()
-    const { data } = await useApi().POST('/api/ops/get_me', { body: {} })
+    const { data, error } = await useApi().POST('/api/ops/get_me', { body: {} })
     if (getToken() !== token) return me.value
     me.value = data ?? null
+    failed.value = data ? '' : errorText(error)
     return me.value
   }
 
@@ -32,5 +36,5 @@ export function useMe() {
     return { scope: spec.scope === 'self' ? 'self' : 'store', windowDays: spec.window_days ?? null }
   }
 
-  return { me, load, can, grant }
+  return { me, failed, load, can, grant }
 }

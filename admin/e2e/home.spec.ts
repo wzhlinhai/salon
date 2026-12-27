@@ -73,7 +73,7 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
   await expect(mine).toContainText('另 1 位')
   await mine.getByRole('button').first().click()
   const pane = mine.getByRole('group', { name: stylist.name })
-  await expectTexts(pane, customer.name, '散客', item.name)
+  await expectTexts(pane, customer.name, '未识别顾客', item.name)
   await expect(pane).toContainText(/\d{2}:\d{2} 到 \d{2}:\d{2}/)
 })
 
@@ -152,12 +152,12 @@ test('前台首页：稍后到店按时间排、超时未到写明，正在做�
   // 正在做的在照片墙：谁做、还剩几分、超时几分；点开看时段和上次配方。
   const floor = page.getByTestId('home-floor')
   const helperTile = floor.locator(`[data-staff="${helper.id}"]`)
-  await expectTexts(helperTile, '小美', '超时 10 分', '散客')
+  await expectTexts(helperTile, '小美', '超时 10 分', '未识别顾客')
   const tile = floor.locator(`[data-staff="${staff.id}"]`)
   await expectTexts(tile, '阿杰', '剩 50 分', '王女士')
   await tile.getByRole('button').first().click()
   const pane = tile.getByRole('group', { name: '阿杰' })
-  await expectTexts(pane, '染发', '14:00 到 15:50', '9/12 染发配方', '7/1 + 6% 双氧 1:1.5', '服务中 散客', '超时未到 林小姐', '下一位 16:00 新客')
+  await expectTexts(pane, '染发', '14:00 到 15:50', '9/12 染发配方', '7/1 + 6% 双氧 1:1.5', '服务中 未识别顾客', '超时未到 林小姐', '下一位 16:00 新客')
   // 键盘能走、Esc 收起后焦点回到照片。
   await page.keyboard.press('Escape')
   await expect(pane).toHaveCount(0)
