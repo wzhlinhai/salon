@@ -27,7 +27,7 @@ function cells(r: { new_customers: number, returning: number, revenue: string })
 
 <template>
   <HomeWidget id="sources" title="新客来源" data-testid="report-sources" :aria-busy="loading">
-    <LoadError v-if="failed && !data" title="新客来源加载失败" :hint="failed" @retry="load()" />
+    <LoadError v-if="failed && !data" whole title="新客来源加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" />
     <template v-else>
       <p class="mt-1 text-sum font-semibold tabular-nums"><span data-figure="new_customers">{{ data.totals.new_customers }}</span> 位新客</p>

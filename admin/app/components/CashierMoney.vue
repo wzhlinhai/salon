@@ -35,7 +35,7 @@ const note = computed(() => {
 
 <template>
   <HomeWidget title="今日现场收款" data-testid="cashier-money">
-    <LoadError v-if="failed && !figures" title="现场收款加载失败" :hint="failed" @retry="load()" />
+    <LoadError v-if="failed && !figures" whole title="现场收款加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!figures" large :rows="3" />
     <template v-else>
       <p class="mt-1 flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site">{{ yuanFixed(total) }}</span><span v-if="others.length" class="text-base text-muted" data-testid="off-site">{{ offSiteText(others) }}</span></p>

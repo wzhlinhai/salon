@@ -54,7 +54,7 @@ const cells = (t: { amount: string, repaid: string, outstanding: string }) => ({
 
 <template>
   <HomeWidget id="debts" title="顾客欠款" data-testid="report-debts" :aria-busy="busy">
-    <LoadError v-if="failed && !summary" title="欠款加载失败" :hint="failed" @retry="load()" />
+    <LoadError v-if="failed && !summary" whole title="欠款加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!summary" />
     <EmptyState v-else-if="zeroText(summary.amount)" title="暂无欠款" />
     <template v-else>

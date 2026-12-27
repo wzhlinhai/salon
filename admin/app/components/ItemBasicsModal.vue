@@ -2,8 +2,8 @@
 import { DEFAULT_MINUTES, ITEM_KIND_LABELS, ITEM_KINDS, kindOf, type ItemKind } from '~/utils/colorDay'
 import type { components } from '~/utils/api'
 
-// 一次补好全部服务项目的颜色和时长：「今天」的色块、报表构成、预约占多久都照这两样。
-// 颜色拿不准的那几个不替店里选，空着等人选；只提交改过的行。
+// 一次补好全部服务项目的报表分类和时长：经营页按分类汇总，预约按时长占位。接口里分类叫 color，沿用旧名。
+// 分类拿不准的那几个不替店里选，空着等人选；只提交改过的行。
 type Group = { key: string, name: string, items: components['schemas']['Item'][] }
 const props = defineProps<{ groups: Group[] }>()
 const emit = defineEmits<{ saved: [] }>()
@@ -15,7 +15,7 @@ const editor = useModalForm()
 const { open, saving, loading } = editor
 const rows = ref<Record<string, { color: ItemKind | undefined, minutes: string }>>({})
 const fill = ref<Record<string, string>>({})
-const colorOptions = ITEM_KINDS.map(kind => ({ label: ITEM_KIND_LABELS[kind], value: kind }))
+const kindOptions = ITEM_KINDS.map(kind => ({ label: ITEM_KIND_LABELS[kind], value: kind }))
 const items = computed(() => props.groups.flatMap(group => group.items))
 const colorBefore = (id: string) => unsure.value.has(id) ? undefined : kindOf(kinds.value, id)
 
@@ -72,8 +72,8 @@ defineExpose({ start })
 <template>
   <FormModal
     v-model:open="open"
-    title="颜色和时长"
-    :description="`未填时长按 ${DEFAULT_MINUTES} 分钟计；修改颜色会同步到历史报表。`"
+    title="报表分类和时长"
+    :description="`未填时长按 ${DEFAULT_MINUTES} 分钟计；修改分类会同步到历史报表。`"
     :ui="{ content: 'sm:max-w-[600px]' }"
     submit-label="保存"
     :loading="saving"
@@ -94,9 +94,7 @@ defineExpose({ start })
         <div v-for="item in group.items" :key="item.id" class="-mx-3 flex flex-wrap items-center gap-2 px-3 py-2" :data-basics-item="item.name">
           <span class="min-w-0 flex-1 text-sm max-sm:basis-full">{{ item.name }}</span>
           <template v-if="rows[item.id]">
-            <USelect v-model="rows[item.id]!.color" :items="colorOptions" placeholder="未选" class="w-28 max-sm:flex-1" :aria-label="`${item.name}的颜色`">
-              <template #leading><span class="size-3 rounded-full" :class="!rows[item.id]!.color && 'border border-accented'" :style="rows[item.id]!.color && { background: `var(--color-${rows[item.id]!.color})` }" /></template>
-            </USelect>
+            <USelect v-model="rows[item.id]!.color" :items="kindOptions" placeholder="未选" class="w-28 max-sm:flex-1" :aria-label="`${item.name}的报表分类`" />
             <UInput v-model="rows[item.id]!.minutes" type="number" min="0" max="600" placeholder="未填" class="w-24 max-sm:flex-1" :aria-label="`${item.name}的时长（分钟）`">
               <template #trailing><span class="text-meta text-muted">分</span></template>
             </UInput>

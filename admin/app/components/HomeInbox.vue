@@ -131,7 +131,7 @@ watch(() => pending.value.map(draft => draft.id), (now, before) => {
 <template>
   <HomeWidget id="inbox" title="待处理" data-testid="home-inbox">
     <template v-if="groups.count" #aside>{{ groups.count }} 项</template>
-    <LoadError v-if="!loaded && loadError" class="mt-3" title="待处理加载失败" :hint="loadError" @retry="load()" />
+    <LoadError v-if="!loaded && loadError" class="mt-3" whole title="待处理加载失败" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="!loaded" :rows="3" />
     <EmptyState v-else-if="!rows.length" class="mt-3" title="暂无待处理" data-testid="inbox-empty" />
     <ul v-else class="row-list mt-1 [--row-inset:12px]" data-testid="inbox-rows">

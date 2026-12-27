@@ -50,9 +50,9 @@ async function save() {
         </UFormField>
         <UFormField label="生效日期"><DateInput v-model="from" :min="today" class="w-full" /></UFormField>
       </div>
-      <div class="flex items-center gap-2">
-        <UButton type="submit" size="sm" :loading="saving" :disabled="!changes.length || !from">保存</UButton>
+      <div class="flex items-center justify-end gap-2">
         <UButton size="sm" color="neutral" variant="ghost" :disabled="saving" @click="open = false">取消</UButton>
+        <UButton type="submit" size="sm" :loading="saving" :disabled="!changes.length || !from">保存</UButton>
       </div>
     </form>
     <dl v-else class="grid grid-cols-2 gap-x-14 sm:grid-cols-2" data-testid="ratio-table">

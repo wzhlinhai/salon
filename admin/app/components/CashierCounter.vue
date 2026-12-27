@@ -615,6 +615,7 @@ const working = computed(() => !!selectedOrderID.value && !picking.value)
 
 defineExpose({
   canBegin,
+  ready: computed(() => !!businessDate.value),
   busy: checkoutSaving,
   working,
   begin: () => openOrderBegin(null),
@@ -726,13 +727,13 @@ defineExpose({
     </section>
 
     <!-- 源码顺序就是窄屏一栏时的顺序（也是键盘顺序）：找顾客 → 进行中 → 当前单 → 已结账 → 右边那一栏。 -->
-    <LoadError v-if="initError" title="收银台加载失败" :hint="initError" @retry="init()" />
-    <section v-show="!orderShown && !picking" class="open min-w-0">
+    <LoadError v-if="initError" whole title="收银台加载失败" :hint="initError" @retry="init()" />
+    <section v-show="!orderShown && !picking && (!initError || openOrders.length)" class="open min-w-0">
       <h2 class="mb-1 text-lead font-semibold">进行中<span v-if="ordersReady || openOrders.length" class="ms-2 text-sm font-normal text-dimmed tabular-nums">{{ openOrders.length }}</span></h2>
       <div class="row-list [--row-inset:12px]" data-testid="open-orders">
         <!-- 营业日还没读到时也算加载中，不能先说「没有进行中的订单」。 -->
         <ListSkeleton v-if="!openOrders.length && !ordersReady && !ordersError && !initError" :rows="3" />
-        <LoadError v-else-if="ordersError && !openOrders.length" title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />
+        <LoadError v-else-if="ordersError && !openOrders.length" whole title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />
         <EmptyState v-else-if="!openOrders.length && !initError" title="暂无进行中的订单" />
         <!-- 一行一位，整行点了选这张单；顾客小窗在单据标题的姓名上打开。铺满时各项排成列，让出右边后折成两行。 -->
         <div

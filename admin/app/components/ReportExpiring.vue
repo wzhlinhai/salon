@@ -60,7 +60,7 @@ function left(row: Row) {
     <template #aside>
       <span class="flex gap-4" role="group" aria-label="到期时间"><button v-for="[key, label] in choices" :key="key" type="button" class="tap-area hover:text-default" :class="within === key && 'text-default'" :aria-pressed="within === key" @click="within = key">{{ label }}</button></span>
     </template>
-    <LoadError v-if="failed" title="持卡数据加载失败" :hint="failed" @retry="load()" />
+    <LoadError v-if="failed" whole title="持卡数据加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!report" />
     <EmptyState v-else-if="!report.rows.length" title="暂无到期的卡" />
     <div v-else :class="busy && 'opacity-60'">

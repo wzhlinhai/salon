@@ -26,7 +26,7 @@ const others = computed(() => days.value.filter(d => d !== props.day))
 </script>
 
 <template>
-  <LoadError v-if="failed" title="未日结的日子加载失败" :hint="failed" @retry="load()" />
+  <LoadError v-if="failed" whole title="未日结的日子加载失败" :hint="failed" @retry="load()" />
   <HomeWidget v-else-if="others.length" :title="day === today ? '未日结' : '其他未日结'" data-testid="pending-days">
     <template #aside>{{ others.length }} 天</template>
     <ul class="row-list mt-1 [--row-inset:12px]">

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { tallyText, yuanCell, yuanFixed } from '~/utils/money'
+import { tallyText, yuan, yuanCell, yuanFixed } from '~/utils/money'
 
 describe('日结差额写成结论', () => {
   it('没填写一道横，对上写「对上了」，多了少了写方向和金额', () => {
@@ -16,6 +16,12 @@ describe('表格里的金额', () => {
     expect(yuanFixed('1234.5')).toBe('¥1,234.50')
     expect(yuanFixed('-50')).toBe('−¥50.00')
     expect(yuanFixed('0')).toBe('¥0.00')
+  })
+
+  it('整数不带小数的写法，负号也在 ¥ 前面', () => {
+    expect(yuan('-1864.00')).toBe('−¥1,864')
+    expect(yuan('-12.5')).toBe('−¥12.50')
+    expect(yuan('18640')).toBe('¥18,640')
   })
 
   it('明细里的零写成一道长横', () => {

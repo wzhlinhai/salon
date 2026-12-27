@@ -712,15 +712,16 @@ onBeforeUnmount(() => {
             <section data-testid="customer-summary" @mouseleave="gapAt = null">
               <h2 class="text-lead font-semibold">{{ rhythmTitle }}</h2>
               <p class="mt-1 min-h-5 text-sm text-muted tabular-nums">{{ rhythmLine }}</p>
-              <template v-if="gaps.length > 1">
+              <!-- 次数少时每根一样宽、靠左排，不撑满一栏。 -->
+              <div v-if="gaps.length > 1" :style="{ maxWidth: `${Math.max(gaps.length * 56, 144)}px` }">
                 <ol class="mt-4 flex h-38 gap-1.5 tabular-nums" aria-label="最近到店间隔">
                   <li v-for="(gap, i) in gaps" :key="gap.to" class="flex flex-1 flex-col items-center justify-end" @mouseenter="gapAt = i">
                     <small class="mb-1 text-meta text-muted">{{ gap.days }}<span class="sr-only"> 天</span></small>
-                    <i class="w-full rounded-tick" :class="i === gaps.length - 1 ? 'bg-ink' : gapAt === i ? 'bg-bar-hover' : 'bg-bar'" :style="{ height: `calc((100% - 28px) * ${gap.days / gapPeak})` }" aria-hidden="true" />
+                    <i class="w-full max-w-8 rounded-tick" :class="i === gaps.length - 1 ? 'bg-ink' : gapAt === i ? 'bg-bar-hover' : 'bg-bar'" :style="{ height: `calc((100% - 28px) * ${gap.days / gapPeak})` }" aria-hidden="true" />
                   </li>
                 </ol>
                 <p class="mt-2 flex justify-between text-meta text-muted tabular-nums"><span>{{ dayText(gaps[0]!.from) }}</span><span>{{ dayText(gaps[gaps.length - 1]!.to) }}</span></p>
-              </template>
+              </div>
             </section>
           </aside>
         </div>

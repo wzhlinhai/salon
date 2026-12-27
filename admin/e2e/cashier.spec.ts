@@ -1789,6 +1789,21 @@ test('进行中的单撞上后面的预约时，那一行写会晚几分和约�
   await expect(rows.locator(`[data-order-id="${held.id}"]`).getByTestId('clash')).toHaveText('将延迟 20 分钟（16:00 私约）')
 })
 
+test('收银台没读到时「开单」置灰占着位置，不留空的「进行中」，重试后可用', async ({ page }) => {
+  await loginOwner(page)
+  await page.route('**/api/ops/list_items', route => route.fulfill({ status: 500, contentType: 'application/problem+json', body: JSON.stringify({ status: 500, detail: 'internal error' }) }))
+  await page.goto('/cashier')
+  const error = page.getByTestId('load-error').filter({ hasText: '收银台加载失败' })
+  await expect(error).toBeVisible()
+  const begin = page.getByRole('button', { name: '开单', exact: true })
+  await expect(begin).toBeDisabled()
+  await expect(page.getByRole('heading', { name: /^进行中/ })).toBeHidden()
+  await page.unroute('**/api/ops/list_items')
+  await error.getByRole('button', { name: '重试', exact: true }).click()
+  await expect(begin).toBeEnabled()
+  await expect(page.getByRole('heading', { name: /^进行中/ })).toBeVisible()
+})
+
 test('今日已结和收款记录断网时原地重试，挂账和现金分别列出，不重提结账或退款', async ({ page }) => {
   const s = await seed()
   const order = await openAndCheckout(s, [{ method: 'cash', amount: '50.00' }, { method: 'debt', amount: '38.00' }])

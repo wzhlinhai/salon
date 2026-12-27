@@ -41,13 +41,15 @@ function choose(value: ReportRange) {
       <HomeWidget title="本月实收"><FigureSkeleton large chart :rows="0" /></HomeWidget>
       <HomeWidget title="收款方式"><FigureSkeleton :rows="4" /></HomeWidget>
     </div>
-    <div v-else class="space-y-20 pt-2">
-      <ReportRevenue v-model:months="months" :range="range" :today="today" />
-      <!-- 两栏各自往下排：一边短了下一块就接上来，不留半屏空白。 -->
-      <div class="home-two items-start">
-        <div class="min-w-0 space-y-20"><ReportItems :range="range" /><ReportCards :range="range" /></div>
-        <div class="min-w-0 space-y-20"><ReportSources :range="range" /><ReportExpiring v-if="can('customer.view')" /><ReportGroupbuy :until="range.to" :today="today" /><ReportDebts :today="today" /></div>
+    <ErrorGroup v-else class="pt-2">
+      <div class="space-y-20">
+        <ReportRevenue v-model:months="months" :range="range" :today="today" />
+        <!-- 两栏各自往下排：一边短了下一块就接上来，不留半屏空白。 -->
+        <div class="home-two items-start">
+          <div class="min-w-0 space-y-20"><ReportItems :range="range" /><ReportCards :range="range" /></div>
+          <div class="min-w-0 space-y-20"><ReportSources :range="range" /><ReportExpiring v-if="can('customer.view')" /><ReportGroupbuy :until="range.to" :today="today" /><ReportDebts :today="today" /></div>
+        </div>
       </div>
-    </div>
+    </ErrorGroup>
   </div>
 </template>

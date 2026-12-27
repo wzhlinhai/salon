@@ -69,17 +69,17 @@ const save = () => form.post(
     <template #aside>
       <span class="flex gap-4" role="group" aria-label="平台"><button v-for="[key, label] in choices" :key="key" type="button" class="tap-area hover:text-default" :class="platform === key && 'text-default'" :aria-pressed="platform === key" @click="platform = key">{{ label }}</button></span>
     </template>
-    <LoadError v-if="failed" title="团购对账加载失败" :hint="failed" @retry="load()" />
+    <LoadError v-if="failed" whole title="团购对账加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" />
     <div v-else class="tabular-nums" :class="busy && 'opacity-60'">
       <div class="mt-1 flex items-start justify-between gap-4">
         <p class="text-sum font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount">{{ data.settlement ? yuan(data.settlement.amount) : '未录入结算' }}</p>
-        <span class="flex shrink-0 gap-2">
-          <MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" />
-          <UButton v-if="can('closing.daily')" color="neutral" variant="ghost" @click="record">录入结算</UButton>
-        </span>
+        <MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" class="shrink-0" />
       </div>
-      <p class="text-base text-dimmed">核销购买价 <span data-testid="purchase-total">{{ yuan(data.purchase_total) }}</span><template v-if="data.difference && !zeroText(data.difference)">，差额 <span class="text-default" data-testid="difference">{{ yuanFixed(data.difference) }}</span></template></p>
+      <div class="flex items-center justify-between gap-4">
+        <p class="text-base text-dimmed">核销购买价 <span data-testid="purchase-total">{{ yuan(data.purchase_total) }}</span><template v-if="data.difference && !zeroText(data.difference)">，差额 <span class="text-default" data-testid="difference">{{ yuan(data.difference) }}</span></template></p>
+        <UButton v-if="can('closing.daily')" size="sm" color="neutral" variant="ghost" class="shrink-0" @click="record">录入结算</UButton>
+      </div>
       <EmptyState v-if="!data.redeemed_count" class="mt-6" title="本月暂无核销券" />
       <dl v-else class="mt-6 border-t border-line text-base">
         <div v-for="row in rows" :key="row.key" class="flex min-h-12 items-center gap-4 border-b border-line" :data-testid="row.key"><dt class="flex-1 text-muted">{{ row.name }}</dt><dd :class="!row.count && 'text-dimmed'">{{ row.count }} 张</dd><dd class="w-28 text-right" :class="!row.count && 'text-dimmed'">{{ yuanCell(row.purchase_total) }}</dd></div>

@@ -218,7 +218,7 @@ export default defineAppConfig({
         { variant: 'subtle', color: 'warning', class: { root: 'bg-tag-yellow text-highlighted ring-0' } }
       ]
     },
-    // 提示条浮在底部输入框上面，不盖住它。
+    // 提示条浮在底部输入框上面，不盖住它；和输入框同一条中线（app.vue 给左边让出侧栏）。
     toaster: { slots: { viewport: 'bottom-32! sm:bottom-24!' } },
     // 提示条：深底白字一行，做完了说一声；出错是浅红底黑字，说清哪里不行。
     // 矮矮一条、按字数收窄居中，不带关闭叉和进度条；同时只留一条，新的顶掉旧的（app.vue 的 toaster 设置）。
@@ -229,8 +229,9 @@ export default defineAppConfig({
         title: 'text-inverted font-normal',
         description: 'text-inverted/70',
         close: 'hidden',
+        // 只剩藏起来的关闭叉时这一格不占位置，不然字右边空一截。
         // 「撤销」「记配方」这类操作按钮在深底上要反白，默认的灰字看不清。
-        actions: '[&_button]:text-inverted [&_button:hover]:text-inverted/80 [&_button]:underline [&_button]:underline-offset-2'
+        actions: 'has-[>[data-slot=close]:only-child]:hidden [&_button]:text-inverted [&_button:hover]:text-inverted/80 [&_button]:underline [&_button]:underline-offset-2'
       },
       variants: {
         color: {

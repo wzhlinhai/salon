@@ -79,7 +79,7 @@ const cells = computed(() => {
   return [...Array.from({ length: lead }, () => null), ...Array.from({ length: count }, (_, i) => {
     const date = `${props.month}-${String(i + 1).padStart(2, '0')}`
     const value = byDate.value.get(date)
-    return { date, number: i + 1, day: value, worked: !!(value?.clock_in || value?.clock_out), mark: mark(value), future: date > props.today }
+    return { date, number: i + 1, day: value, worked: !!(value?.clock_in || value?.clock_out), mark: mark(value), today: date === props.today, future: date > props.today }
   })]
 })
 
@@ -199,7 +199,8 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
             v-if="cell?.day"
             type="button"
             class="day"
-            :class="[cell.worked && 'worked', cell.date === picked && 'picked']"
+            :class="[cell.worked && 'worked', cell.today && 'today', cell.date === picked && 'picked']"
+            :aria-current="cell.today ? 'date' : undefined"
             :aria-pressed="cell.date === picked"
             :aria-label="`${dayLabel(cell.date)}${cell.mark ? `，${cell.mark}` : ''}`"
             data-testid="attendance-day"
@@ -208,7 +209,7 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
           >
             {{ cell.number }}<small v-if="cell.mark" :class="cell.day.approval ? 'text-dimmed' : 'font-medium'">{{ cell.mark }}</small>
           </button>
-          <span v-else-if="cell" class="day text-dimmed" :class="cell.future && 'opacity-60'">{{ cell.number }}</span>
+          <span v-else-if="cell" class="day" :class="cell.today ? 'today' : ['text-dimmed', cell.future && 'opacity-60']" :aria-current="cell.today ? 'date' : undefined">{{ cell.number }}</span>
           <span v-else />
         </template>
       </div>
@@ -267,6 +268,7 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
 .day { display: flex; height: 48px; flex-direction: column; align-items: center; justify-content: center; border-radius: 8px; font-size: 14px; line-height: 18px; }
 .day small { font-size: 12px; line-height: 14px; }
 .worked { background: var(--color-fill); }
+.today { font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--color-ink); }
 button.day:hover { background: var(--color-fill-hover); }
 button.picked { background: var(--color-ink); color: var(--ui-bg); }
 button.picked small { color: inherit; }

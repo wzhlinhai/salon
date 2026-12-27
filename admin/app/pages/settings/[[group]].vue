@@ -61,6 +61,10 @@ watch([() => route.query.item, loaded], async ([item]) => {
 }, { immediate: true })
 onBeforeUnmount(() => clearTimeout(flashTimer))
 
+// 一行一条规则的页限宽，名称和右边的值、开关离得近；价目、角色、记录这些多列的表铺满。
+const WIDE = ['items', 'card-types', 'groupbuy-deals', 'roles', 'changes', 'cashier']
+const narrow = computed(() => searching.value || !WIDE.includes(section.value))
+
 provideSettingsPage({ settings, today, editable: computed(() => can('settings.manage')), flash, reload: load })
 </script>
 
@@ -87,8 +91,7 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
         </nav>
       </aside>
 
-      <!-- 每页内容铺满，右缘和其他页对齐；输入框自己限宽。 -->
-      <div class="min-w-0">
+      <div class="min-w-0" :class="narrow && 'max-w-192'">
         <LoadError v-if="loadError && !settings.length" title="设置加载失败" :hint="loadError" @retry="load()" />
         <section v-else-if="searching" data-testid="settings-results">
           <SettingsHead :title="hits.length ? `找到 ${hits.length} 项` : '搜索结果'" />
