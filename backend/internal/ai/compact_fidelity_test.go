@@ -292,3 +292,41 @@ func TestCompactFidelityBoundsHandleCountAcrossManyTurns(t *testing.T) {
 		}
 	}
 }
+
+// 假设条件问句与客套话不得误杀仍在进行的活跃单号；明确已取消陈述仍正常淘汰。
+func TestCompactFidelityDoesNotKillActiveHandleOnHypotheticalOrPoliteText(t *testing.T) {
+	hypotheticalID := uuid.NewString()
+	politeID := uuid.NewString()
+	canceledID := uuid.NewString()
+	model := &fixedSummaryModel{reply: "## 目标\n继续结账"}
+	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model}
+
+	messages := append([]ai.Message{
+		{Role: ai.RoleUser, Content: "先开三张单"},
+		{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{
+			{ID: "h1", Name: "open_order", Arguments: `{}`},
+			{ID: "h2", Name: "open_order", Arguments: `{}`},
+			{ID: "h3", Name: "open_order", Arguments: `{}`},
+		}},
+		{Role: ai.RoleTool, ToolCallID: "h1", Content: fmt.Sprintf(`{"order":{"id":%q,"status":"open","payable":"198.00"}}`, hypotheticalID)},
+		{Role: ai.RoleTool, ToolCallID: "h2", Content: fmt.Sprintf(`{"order":{"id":%q,"status":"open","payable":"268.00"}}`, politeID)},
+		{Role: ai.RoleTool, ToolCallID: "h3", Content: fmt.Sprintf(`{"order":{"id":%q,"status":"open","payable":"88.00"}}`, canceledID)},
+		{Role: ai.RoleUser, Content: fmt.Sprintf("问下如果 %s 取消了会扣手续费吗？", hypotheticalID)},
+		{Role: ai.RoleUser, Content: fmt.Sprintf("不用了谢谢，继续按 %s 结账；另外 %s 已取消。", politeID, canceledID)},
+		{Role: ai.RoleAssistant, Content: "好的，按原单继续处理"},
+	}, trailingTurns()...)
+
+	_, compaction, err := c.Force(context.Background(), messages)
+	if err != nil || compaction == nil {
+		t.Fatalf("Force err=%v comp=%v", err, compaction)
+	}
+	if !strings.Contains(compaction.Summary, hypotheticalID) || !strings.Contains(compaction.Summary, "198.00") {
+		t.Fatalf("hypothetical question wrongly killed active handle %q:\n%s", hypotheticalID, compaction.Summary)
+	}
+	if !strings.Contains(compaction.Summary, politeID) || !strings.Contains(compaction.Summary, "268.00") {
+		t.Fatalf("polite phrase wrongly killed active handle %q:\n%s", politeID, compaction.Summary)
+	}
+	if strings.Contains(compaction.Summary, canceledID) || strings.Contains(compaction.Summary, "88.00") {
+		t.Fatalf("explicitly canceled handle %q should have been deactivated:\n%s", canceledID, compaction.Summary)
+	}
+}

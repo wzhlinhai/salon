@@ -156,8 +156,6 @@ type Compactor struct {
 	Meta   ModelCall
 	// Request 判断一条 user 消息算不算「当前请求」的候选（摘要消息永远不算）；nil 表示所有 user 消息都算。
 	Request func(Message) bool
-	// Redact 是可选的额外脱敏回调，在压缩摘要与句柄区块拼装后二次去除调用方掌握的敏感姓名；nil 时仍执行内置手机号与顾客姓名脱敏。
-	Redact func(string) string
 }
 
 // Compact 在每次调模型前调用，分两步，便宜的先做：
@@ -454,8 +452,9 @@ func (c Compactor) summarize(ctx context.Context, previous string, older, kept [
 	if summary == "" {
 		return "", errors.New("empty summary")
 	}
-	fidelity := buildCompactFidelity(prevFacts, older, kept, c.Redact)
-	summary = mergeSummaryWithFidelity(summary, fidelity, older, kept, c.Redact)
+	customerNames := collectCustomerNames(older, kept)
+	fidelity := buildCompactFidelity(prevFacts, older, kept, customerNames)
+	summary = mergeSummaryWithFidelity(summary, fidelity, customerNames)
 	if utf8.RuneCountInString(summary) > summaryMaxRunes {
 		summary = string([]rune(summary)[:summaryMaxRunes])
 	}

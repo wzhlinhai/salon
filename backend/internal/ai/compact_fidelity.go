@@ -194,11 +194,15 @@ var amountKeysByPriority = []string{
 
 var textCancelCues = []string{
 	"已取消", "已撤单", "已作废", "已拒绝", "已过期", "已合并", "已退卡", "已撤回", "已撤销",
-	"取消", "撤单", "作废", "退掉", "不要了", "不用了", "换一张单", "改成了",
+	"被拒绝", "取消了", "撤单了", "作废了", "退掉了",
 }
 
 var textAmountChangeCues = []string{
-	"改价", "改金额", "金额改", "价格改", "调价", "重新计价", "改成", "优惠后",
+	"已改价", "已改金额", "金额已改", "价格已改", "已调价", "改价为", "改成了", "调价为", "优惠后",
+}
+
+var textHypotheticalCues = []string{
+	"?", "？", "如果", "假如", "要是", "请问", "问下", "问一下", "会不会", "能不能", "是否", "吗",
 }
 
 // splitFidelityBlock 把上一份摘要拆成模型撰写的自然语言部分和代码生成的句柄区块，避免跨轮压缩把旧句柄抄进正文导致膨胀。
@@ -397,7 +401,7 @@ type recordedToolCall struct {
 }
 
 // buildCompactFidelity 按时间顺序从历史消息中提取并维护仍活跃的业务句柄，并结合保留段（kept）淘汰跨切点已取消/作废/合并/改价的旧值，强制去除顾客姓名与手机号。
-func buildCompactFidelity(prevFacts []compactFact, older, kept []Message, redact func(string) string) string {
+func buildCompactFidelity(prevFacts []compactFact, older, kept []Message, customerNames []string) string {
 	tr := newFidelityTracker(prevFacts)
 	callsByID := map[string]recordedToolCall{}
 
@@ -448,7 +452,7 @@ func buildCompactFidelity(prevFacts []compactFact, older, kept []Message, redact
 	if block == fidelitySectionHeader {
 		return ""
 	}
-	return sanitizeSummaryPII(block, collectCustomerNames(older, kept), redact)
+	return sanitizeSummaryPII(block, customerNames)
 }
 
 func formatFidelityLine(f compactFact) string {
@@ -611,55 +615,70 @@ func extractHandlesFromJSON(tr *fidelityTracker, node any, hintKind string, dept
 	}
 }
 
-// applyTextStateUpdates 根据用户/草稿结果/助手自然语言中的取消、撤单、拒绝、改价语义，及时淘汰已作废句柄或清空过时旧金额。
+// applyTextStateUpdates 根据用户/草稿结果/助手文本中明确已发生的取消、撤单、拒绝、改价陈述，按子句淘汰已作废句柄或清空过时旧金额；
+// 疑问句或假设条件句（如「问下如果取消 <uuid> 会扣手续费吗？」）不误杀活跃句柄。
 func applyTextStateUpdates(tr *fidelityTracker, text string) {
 	if text == "" || len(tr.facts) == 0 {
 		return
 	}
-	hasCancel := containsAny(text, textCancelCues)
-	hasAmountChange := containsAny(text, textAmountChangeCues)
-	if !hasCancel && !hasAmountChange {
-		return
-	}
-	mentioned := fidelityUUIDPattern.FindAllString(text, -1)
-	if len(mentioned) > 0 {
-		for _, raw := range mentioned {
-			id, ok := parseValidUUID(raw)
-			if !ok {
-				continue
-			}
-			if hasCancel {
-				tr.deactivate("", id)
-			} else if hasAmountChange {
-				tr.clearAmount("", id)
-			}
+	clauses := strings.FieldsFunc(text, func(r rune) bool {
+		switch r {
+		case '。', '！', '？', '!', '?', '\n', '；', ';', '，', ',':
+			return true
 		}
-		return
-	}
-	// 没有点名具体 UUID 但出现明确改价/改金额语境时，清空所有活跃单据/草稿的缓存旧金额，防把旧金额硬补回摘要。
-	if hasAmountChange {
-		for _, f := range tr.facts {
-			if f.Active && (f.Kind == "order" || f.Kind == "draft") {
-				f.Amount = ""
+		return false
+	})
+	for _, clause := range clauses {
+		clause = strings.TrimSpace(clause)
+		if clause == "" || containsAny(clause, textHypotheticalCues) {
+			continue
+		}
+		hasCancel := containsAny(clause, textCancelCues)
+		hasAmountChange := containsAny(clause, textAmountChangeCues)
+		if !hasCancel && !hasAmountChange {
+			continue
+		}
+		mentioned := fidelityUUIDPattern.FindAllString(clause, -1)
+		if len(mentioned) > 0 {
+			for _, raw := range mentioned {
+				id, ok := parseValidUUID(raw)
+				if !ok {
+					continue
+				}
+				if hasCancel {
+					tr.deactivate("", id)
+				} else if hasAmountChange {
+					tr.clearAmount("", id)
+				}
+			}
+			continue
+		}
+		// 没有点名具体 UUID 但出现明确已发生改价/改金额语境时，清空所有活跃单据/草稿的缓存旧金额，防把旧金额硬补回摘要。
+		if hasAmountChange {
+			for _, f := range tr.facts {
+				if f.Active && (f.Kind == "order" || f.Kind == "draft") {
+					f.Amount = ""
+				}
 			}
 		}
 	}
 }
 
 // mergeSummaryWithFidelity 对模型摘要和代码句柄区统一执行 PII 脱敏与拼接；带句柄区时预留句柄预算以防截断切碎 UUID。
-func mergeSummaryWithFidelity(summary, fidelity string, older, kept []Message, redact func(string) string) string {
-	names := collectCustomerNames(older, kept)
-	cleanSummary := sanitizeSummaryPII(summary, names, redact)
+func mergeSummaryWithFidelity(summary, fidelity string, customerNames []string) string {
+	cleanSummary := sanitizeSummaryPII(summary, customerNames)
 	if fidelity == "" {
 		return cleanSummary
 	}
-	cleanFidelity := sanitizeSummaryPII(fidelity, names, redact)
+	cleanFidelity := sanitizeSummaryPII(fidelity, customerNames)
 	sep := "\n\n"
-	fidelityRunes := utf8.RuneCountInString(cleanFidelity) + utf8.RuneCountInString(sep)
-	proseBudget := summaryMaxRunes - fidelityRunes
-	if proseBudget < 0 {
+	maxBlock := min(maxFidelityRunes, summaryMaxRunes-utf8.RuneCountInString(sep))
+	cleanFidelity = trimFidelityByLines(cleanFidelity, maxBlock)
+	if cleanFidelity == "" {
 		return cleanSummary
 	}
+	fidelityRunes := utf8.RuneCountInString(cleanFidelity) + utf8.RuneCountInString(sep)
+	proseBudget := summaryMaxRunes - fidelityRunes
 	cleanSummary = truncateSummaryRunes(cleanSummary, proseBudget)
 	if cleanSummary == "" {
 		return cleanFidelity
@@ -667,8 +686,37 @@ func mergeSummaryWithFidelity(summary, fidelity string, older, kept []Message, r
 	return cleanSummary + sep + cleanFidelity
 }
 
+func trimFidelityByLines(block string, maxRunes int) string {
+	if maxRunes <= 0 || block == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(block) <= maxRunes {
+		return block
+	}
+	lines := strings.Split(block, "\n")
+	var b strings.Builder
+	for i, line := range lines {
+		add := utf8.RuneCountInString(line)
+		if i > 0 {
+			add++
+		}
+		if utf8.RuneCountInString(b.String())+add > maxRunes {
+			break
+		}
+		if i > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(line)
+	}
+	out := b.String()
+	if out == fidelitySectionHeader {
+		return ""
+	}
+	return out
+}
+
 // sanitizeSummaryPII 强制去掉手机号和已识别的顾客姓名/别名，确保压缩摘要与句柄区块绝不外泄顾客 PII。
-func sanitizeSummaryPII(text string, customerNames []string, redact func(string) string) string {
+func sanitizeSummaryPII(text string, customerNames []string) string {
 	if text == "" {
 		return ""
 	}
@@ -679,11 +727,6 @@ func sanitizeSummaryPII(text string, customerNames []string, redact func(string)
 		if name != "" {
 			out = strings.ReplaceAll(out, name, redactedCustomerPlaceholder)
 		}
-	}
-	if redact != nil {
-		out = redact(out)
-		// 再兜底清一遍手机号，防自定义回调引入或拼出手机号。
-		out = privacy.ReplacePhones(out, "")
 	}
 	return strings.TrimSpace(out)
 }
