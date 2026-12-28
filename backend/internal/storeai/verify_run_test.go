@@ -705,3 +705,14 @@ func TestStoreRunVerificationAsksInJSONMode(t *testing.T) {
 		t.Fatalf("json mode per call = %v", verifier.jsonMode)
 	}
 }
+
+func TestStoreRunVerificationDoesNotRetryWhenCircuitOpen(t *testing.T) {
+	shop := open(t)
+	_, verifier := verifyStoreRun(t, shop, []ai.Message{finishClosed("f1")},
+		verifyReply{err: &ai.CircuitOpenError{RetryAt: at("2026-11-27", 10, 5)}},
+		verdict(true, ""),
+	)
+	if verifier.calls() != 1 {
+		t.Fatalf("verifier calls = %d, want 1 (must not retry when circuit is open)", verifier.calls())
+	}
+}

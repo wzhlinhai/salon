@@ -29,6 +29,12 @@ func TestPrometheusExpositionFormatAndAllMetrics(t *testing.T) {
 	reg.ObserveToolCall("fill_order", "ai_chat", true, "none")
 	reg.ObserveToolCall("fill_order", "ai_chat", false, "rule")
 	reg.ObserveToolCall("13800138000", "ai_chat", false, "validation")
+	reg.SetAICircuitState("primary", 2)
+	reg.SetAICircuitState("judge", 0)
+	reg.SetAICircuitState("13800138000", 1)
+	reg.IncAICircuitTrip("primary")
+	reg.IncAICircuitRejected("primary")
+	reg.IncAICircuitRejected("primary")
 
 	rec := httptest.NewRecorder()
 	reg.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -58,6 +64,11 @@ func TestPrometheusExpositionFormatAndAllMetrics(t *testing.T) {
 		`salon_ai_tool_calls_total{channel="ai_chat",error_kind="none",ok="true",tool="fill_order"} 1`,
 		`salon_ai_tool_calls_total{channel="ai_chat",error_kind="rule",ok="false",tool="fill_order"} 1`,
 		`salon_ai_tool_calls_total{channel="ai_chat",error_kind="validation",ok="false",tool="other"} 1`,
+		`salon_ai_circuit_state{name="primary"} 2`,
+		`salon_ai_circuit_state{name="judge"} 0`,
+		`salon_ai_circuit_state{name="other"} 1`,
+		`salon_ai_circuit_trips_total{name="primary"} 1`,
+		`salon_ai_circuit_rejected_total{name="primary"} 2`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q in /metrics output:\n%s", want, body)
@@ -90,6 +101,9 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 				reg.SetStoreAIInboxQueueDepth(2)
 				reg.IncStoreAILeaseLoss()
 				reg.ObserveToolCall("fill_order", "ai_chat", true, "none")
+				reg.SetAICircuitState("primary", 1)
+				reg.IncAICircuitTrip("primary")
+				reg.IncAICircuitRejected("primary")
 				var sb strings.Builder
 				_ = reg.WritePrometheus(&sb)
 			}

@@ -21,6 +21,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	"github.com/wzhlinhai/salon/backend/internal/storeobs"
@@ -511,5 +512,42 @@ func TestOnlineEvalJudgeStopsAtDailyAILimit(t *testing.T) {
 	}
 	if n != 0 {
 		t.Fatalf("blocked judge produced %d model usage rows", n)
+	}
+}
+
+// 上游模型处于熔断开启状态时，在线抽样评测裁判直接记为 skipped、不消耗当日名额、不写失败调用记录。
+func TestOnlineEvalJudgeSkipsWhenCircuitOpen(t *testing.T) {
+	shop := open(t)
+	now := at(alertDay1, 16, 30)
+	shop.SetNow(now)
+	judge := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
+		return ai.Message{}, &ai.CircuitOpenError{RetryAt: now.Add(30 * time.Second)}
+	}}
+	ev := storeai.NewOnlineEvaluator(storeai.OnlineEvalConfig{
+		SampleRate: 1, DailyCap: 10, JudgeEnabled: true, QueueSize: 4, Workers: 1,
+	}, shop.Pool, func() ai.Model { return judge }, nil, discardLogger())
+	ev.Start()
+	ev.SampleAndEnqueue(storeai.OnlineEvalJob{
+		TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, Now: now,
+		Source: storeai.OnlineEvalSourceChat,
+		Messages: []ai.Message{
+			{Role: ai.RoleUser, Content: "今天营业额多少"},
+			{Role: ai.RoleAssistant, Content: "今天暂时没有结账单。"},
+		},
+	})
+	shutdownOnlineEval(t, ev)
+	var status string
+	if err := shop.Pool.QueryRow(context.Background(), `SELECT judge_status FROM ai_online_evals WHERE store_id=$1`, shop.Res.StoreID).Scan(&status); err != nil {
+		t.Fatal(err)
+	}
+	if status != storeai.OnlineEvalJudgeSkipped {
+		t.Fatalf("judge_status = %q, want skipped", status)
+	}
+	var n int
+	if err := shop.Pool.QueryRow(context.Background(), `SELECT count(*) FROM ai_model_calls WHERE store_id=$1 AND run_kind='online_eval'`, shop.Res.StoreID).Scan(&n); err != nil {
+		t.Fatal(err)
+	}
+	if n != 0 {
+		t.Fatalf("circuit-open judge produced %d model usage rows, want 0", n)
 	}
 }

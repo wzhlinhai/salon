@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -728,5 +729,68 @@ func TestShutdownOnSIGTERMWithOpenSSE(t *testing.T) {
 	}
 	if elapsed := time.Since(start); elapsed > 2*time.Second {
 		t.Fatalf("SIGTERM shutdown with open SSE took %s, expected far less than 10s graceful timeout", elapsed)
+	}
+}
+
+type failingTestModel struct {
+	err error
+}
+
+func (m failingTestModel) ModelName() string { return "test-model" }
+
+func (m failingTestModel) Chat(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) {
+	return ai.Message{}, m.err
+}
+
+func TestWrapModelWithCircuitBreakerWiresMetrics(t *testing.T) {
+	reg := metrics.New()
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	cfg := ai.CircuitBreakerConfig{
+		FailureThreshold: 2,
+		OpenTimeout:      15 * time.Second,
+		MaxOpenTimeout:   time.Minute,
+		Now:              func() time.Time { return now },
+	}
+	wrapped := wrapModelWithCircuitBreaker("primary", failingTestModel{err: &ai.ModelError{Status: 503}}, cfg, reg, slog.Default())
+	if got := ai.ModelName(wrapped); got != "test-model" {
+		t.Fatalf("ModelName = %q, want test-model", got)
+	}
+
+	// 初始状态为 closed（0）。
+	var out strings.Builder
+	if err := reg.WritePrometheus(&out); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out.String(), `salon_ai_circuit_state{name="primary"} 0`) {
+		t.Fatalf("expected initial closed metric, got:\n%s", out.String())
+	}
+
+	// 连续 2 次 503 触发熔断，第 3 次被快速失败拒绝。
+	_, _ = wrapped.Chat(context.Background(), nil, nil)
+	_, _ = wrapped.Chat(context.Background(), nil, nil)
+	_, err := wrapped.Chat(context.Background(), nil, nil)
+	if !errors.Is(err, ai.ErrCircuitOpen) {
+		t.Fatalf("3rd call err = %v, want ErrCircuitOpen", err)
+	}
+
+	out.Reset()
+	if err := reg.WritePrometheus(&out); err != nil {
+		t.Fatal(err)
+	}
+	body := out.String()
+	for _, want := range []string{
+		`salon_ai_circuit_state{name="primary"} 2`,
+		`salon_ai_circuit_trips_total{name="primary"} 1`,
+		`salon_ai_circuit_rejected_total{name="primary"} 1`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("missing %q in metrics:\n%s", want, body)
+		}
+	}
+
+	// FailureThreshold <= 0 时不包装，原样返回。
+	raw := failingTestModel{err: &ai.ModelError{Status: 503}}
+	if got := wrapModelWithCircuitBreaker("primary", raw, ai.CircuitBreakerConfig{FailureThreshold: 0}, reg, slog.Default()); got != raw {
+		t.Fatal("disabled circuit breaker should return inner model unchanged")
 	}
 }

@@ -566,7 +566,7 @@ func (e *OnlineEvaluator) processJob(job OnlineEvalJob) {
 			}
 			scores, err := e.runJudge(ctx, job, rawModel)
 			if err != nil {
-				if errors.Is(err, ai.ErrDailyLimit) {
+				if errors.Is(err, ai.ErrDailyLimit) || errors.Is(err, ai.ErrCircuitOpen) {
 					judgeStatus = OnlineEvalJudgeSkipped
 				} else {
 					judgeCalled = true

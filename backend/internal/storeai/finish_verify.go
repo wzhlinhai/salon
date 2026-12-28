@@ -113,7 +113,7 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 	plan := planFromHistory(history)
 	input := rc.verifyInput(history, plan)
 	verdict, ok, err := rc.askVerifier(ctx, input, timeout)
-	if ctx.Err() == nil && !errors.Is(err, ai.ErrDailyLimit) && (err != nil || !ok) {
+	if ctx.Err() == nil && !errors.Is(err, ai.ErrDailyLimit) && !errors.Is(err, ai.ErrCircuitOpen) && (err != nil || !ok) {
 		// 没法判断：同一次运行里再核对一次。
 		verdict, ok, err = rc.askVerifier(ctx, input, timeout)
 	}

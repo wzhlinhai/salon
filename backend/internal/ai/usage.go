@@ -167,8 +167,8 @@ func ChatRecorded(ctx context.Context, model Model, messages []Message, tools []
 	message, err := model.Chat(spanCtx, messages, tools)
 	finishChatSpan(span, model, message, err)
 	spanDone = true
-	if errors.Is(err, ErrDailyLimit) {
-		// 被每日上限拦下，调用没有发出，不记一行失败的调用。
+	if errors.Is(err, ErrDailyLimit) || errors.Is(err, ErrCircuitOpen) {
+		// 被每日上限或上游熔断器拦下，调用没有发出，不记一行失败的调用。
 		return message, err
 	}
 	if record == nil {
@@ -199,6 +199,8 @@ func CallErrorText(err error) string {
 	switch {
 	case errors.Is(err, ErrDailyLimit):
 		text = "daily_limit"
+	case errors.Is(err, ErrCircuitOpen):
+		text = "circuit_open"
 	case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrTimeout):
 		text = "timeout"
 	case errors.Is(err, context.Canceled):

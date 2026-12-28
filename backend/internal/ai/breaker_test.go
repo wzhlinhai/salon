@@ -1,0 +1,452 @@
+package ai_test
+
+import (
+	"context"
+	"errors"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
+)
+
+type namedStubModel struct {
+	name string
+	fn   func(ctx context.Context) (ai.Message, error)
+}
+
+func (m *namedStubModel) ModelName() string { return m.name }
+
+func (m *namedStubModel) Chat(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+	return m.fn(ctx)
+}
+
+type fakeClock struct {
+	mu  sync.Mutex
+	now time.Time
+}
+
+func newFakeClock() *fakeClock {
+	return &fakeClock{now: time.Date(2026, 12, 28, 10, 0, 0, 0, time.UTC)}
+}
+
+func (c *fakeClock) Now() time.Time {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.now
+}
+
+func (c *fakeClock) Advance(d time.Duration) {
+	c.mu.Lock()
+	c.now = c.now.Add(d)
+	c.mu.Unlock()
+}
+
+func TestCircuitBreakerConfigFromEnv(t *testing.T) {
+	cfg, err := ai.CircuitBreakerConfigFromEnv(func(string) string { return "" })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.FailureThreshold != ai.DefaultCircuitFailureThreshold ||
+		cfg.OpenTimeout != ai.DefaultCircuitOpenTimeout ||
+		cfg.MaxOpenTimeout != ai.DefaultCircuitMaxOpenTimeout {
+		t.Fatalf("default cfg = %+v", cfg)
+	}
+
+	// 显式关闭熔断器（threshold=0）。
+	disabled, err := ai.CircuitBreakerConfigFromEnv(func(k string) string {
+		if k == ai.CircuitBreakerThresholdEnv {
+			return "0"
+		}
+		return ""
+	})
+	if err != nil || disabled.FailureThreshold != 0 {
+		t.Fatalf("disabled cfg = %+v, err = %v", disabled, err)
+	}
+	if b := ai.NewCircuitBreaker(disabled); b != nil {
+		t.Fatalf("threshold=0 should return nil breaker, got %+v", b)
+	}
+
+	// OpenTimeout 超过默认 MaxOpenTimeout 且未显式设 MaxOpenTimeout 时自动抬高上限。
+	longOpen, err := ai.CircuitBreakerConfigFromEnv(func(k string) string {
+		if k == ai.CircuitBreakerOpenTimeoutEnv {
+			return "10m"
+		}
+		return ""
+	})
+	if err != nil || longOpen.OpenTimeout != 10*time.Minute || longOpen.MaxOpenTimeout != 10*time.Minute {
+		t.Fatalf("longOpen cfg = %+v, err = %v", longOpen, err)
+	}
+
+	// 合法自定义参数。
+	customEnv := map[string]string{
+		ai.CircuitBreakerThresholdEnv:      "3",
+		ai.CircuitBreakerOpenTimeoutEnv:    "15s",
+		ai.CircuitBreakerMaxOpenTimeoutEnv: "2m",
+	}
+	custom, err := ai.CircuitBreakerConfigFromEnv(func(k string) string { return customEnv[k] })
+	if err != nil || custom.FailureThreshold != 3 || custom.OpenTimeout != 15*time.Second || custom.MaxOpenTimeout != 2*time.Minute {
+		t.Fatalf("custom cfg = %+v, err = %v", custom, err)
+	}
+
+	// 非法参数一律拒绝。
+	badCases := []map[string]string{
+		{ai.CircuitBreakerThresholdEnv: "-1"},
+		{ai.CircuitBreakerThresholdEnv: "five"},
+		{ai.CircuitBreakerOpenTimeoutEnv: "0s"},
+		{ai.CircuitBreakerOpenTimeoutEnv: "-5s"},
+		{ai.CircuitBreakerOpenTimeoutEnv: "abc"},
+		{ai.CircuitBreakerMaxOpenTimeoutEnv: "0s"},
+		{ai.CircuitBreakerMaxOpenTimeoutEnv: "xyz"},
+		{ai.CircuitBreakerOpenTimeoutEnv: "1m", ai.CircuitBreakerMaxOpenTimeoutEnv: "30s"},
+	}
+	for _, env := range badCases {
+		if _, err := ai.CircuitBreakerConfigFromEnv(func(k string) string { return env[k] }); err == nil {
+			t.Fatalf("expected error for invalid env %+v", env)
+		}
+	}
+}
+
+func TestCircuitBreakerLifecycleBackoffAndRecovery(t *testing.T) {
+	clk := newFakeClock()
+	type transition struct {
+		from, to ai.CircuitState
+		trips    int
+		openFor  time.Duration
+	}
+	var transitions []transition
+	var rejects int
+
+	var innerCalls atomic.Int32
+	failMode := true
+	inner := &namedStubModel{
+		name: "deepseek-flash",
+		fn: func(context.Context) (ai.Message, error) {
+			innerCalls.Add(1)
+			if failMode {
+				return ai.Message{}, &ai.ModelError{Status: 503}
+			}
+			return ai.Message{Content: "恢复了"}, nil
+		},
+	}
+
+	breaker := ai.NewCircuitBreaker(ai.CircuitBreakerConfig{
+		FailureThreshold: 3,
+		OpenTimeout:      10 * time.Second,
+		MaxOpenTimeout:   30 * time.Second,
+		Now:              clk.Now,
+		OnStateChange: func(from, to ai.CircuitState, trips int, openFor time.Duration) {
+			transitions = append(transitions, transition{from, to, trips, openFor})
+		},
+		OnReject: func(ai.CircuitState) { rejects++ },
+	})
+	wrapped := breaker.Wrap(inner)
+	if got := ai.ModelName(wrapped); got != "deepseek-flash" {
+		t.Fatalf("ModelName = %q, want deepseek-flash", got)
+	}
+
+	// 失败 2 次后成功一次，连续失败计数应清零，不触发熔断。
+	for range 2 {
+		if _, err := wrapped.Chat(context.Background(), question, nil); err == nil {
+			t.Fatal("expected 503 error")
+		}
+	}
+	failMode = false
+	if msg, err := wrapped.Chat(context.Background(), question, nil); err != nil || msg.Content != "恢复了" {
+		t.Fatalf("msg=%+v err=%v", msg, err)
+	}
+	if breaker.State() != ai.CircuitClosed || breaker.Snapshot().ConsecutiveFailures != 0 {
+		t.Fatalf("snapshot = %+v, want closed with 0 failures", breaker.Snapshot())
+	}
+
+	// 连续 3 次上游 503 -> 触发首次熔断（冷却 10s）。
+	failMode = true
+	for range 3 {
+		_, err := wrapped.Chat(context.Background(), question, nil)
+		if errors.Is(err, ai.ErrCircuitOpen) {
+			t.Fatalf("unexpected early circuit open: %v", err)
+		}
+	}
+	if breaker.State() != ai.CircuitOpen {
+		t.Fatalf("state = %v, want open", breaker.State())
+	}
+
+	// 冷却期内直接快速失败，底层模型不再被调用。
+	beforeCalls := innerCalls.Load()
+	_, err := wrapped.Chat(context.Background(), question, nil)
+	if !errors.Is(err, ai.ErrCircuitOpen) || !errors.Is(err, ai.ErrUnavailable) {
+		t.Fatalf("err = %v, want ErrCircuitOpen & ErrUnavailable", err)
+	}
+	if innerCalls.Load() != beforeCalls || rejects != 1 {
+		t.Fatalf("innerCalls=%d (before=%d) rejects=%d", innerCalls.Load(), beforeCalls, rejects)
+	}
+
+	// 10s 冷却到期 -> 半开探测失败 -> 指数退避二次熔断（20s）。
+	clk.Advance(10 * time.Second)
+	if breaker.State() != ai.CircuitHalfOpen {
+		t.Fatalf("state after cooldown = %v, want half_open", breaker.State())
+	}
+	_, err = wrapped.Chat(context.Background(), question, nil)
+	if errors.Is(err, ai.ErrCircuitOpen) {
+		t.Fatalf("probe should have reached inner model, got %v", err)
+	}
+	if breaker.State() != ai.CircuitOpen {
+		t.Fatalf("state after failed probe = %v, want open", breaker.State())
+	}
+	clk.Advance(19 * time.Second)
+	if _, err := wrapped.Chat(context.Background(), question, nil); !errors.Is(err, ai.ErrCircuitOpen) {
+		t.Fatalf("expected still open at 19s of 20s backoff, got %v", err)
+	}
+
+	// 20s 冷却到期 -> 半开探测再次失败 -> 三次熔断被上限截断为 30s（原为 40s）。
+	clk.Advance(time.Second)
+	_, _ = wrapped.Chat(context.Background(), question, nil)
+	if got := transitions[len(transitions)-1]; got.to != ai.CircuitOpen || got.trips != 3 || got.openFor != 30*time.Second {
+		t.Fatalf("3rd trip transition = %+v, want open trips=3 openFor=30s", got)
+	}
+
+	// 30s 后探测成功 -> 恢复关闭，连续熔断次数归零。
+	clk.Advance(30 * time.Second)
+	failMode = false
+	msg, err := wrapped.Chat(context.Background(), question, nil)
+	if err != nil || msg.Content != "恢复了" {
+		t.Fatalf("recovery probe failed: msg=%+v err=%v", msg, err)
+	}
+	snap := breaker.Snapshot()
+	if snap.State != ai.CircuitClosed || snap.ConsecutiveTrips != 0 || snap.ConsecutiveFailures != 0 || snap.ProbeInFlight {
+		t.Fatalf("recovered snapshot = %+v", snap)
+	}
+}
+
+func TestCircuitBreakerIgnoresNonUpstreamErrors(t *testing.T) {
+	clk := newFakeClock()
+	breaker := ai.NewCircuitBreaker(ai.CircuitBreakerConfig{
+		FailureThreshold: 2,
+		OpenTimeout:      10 * time.Second,
+		Now:              clk.Now,
+	})
+
+	cases := []struct {
+		name string
+		ctx  func() context.Context
+		err  error
+	}{
+		{"caller canceled", func() context.Context { c, cancel := context.WithCancel(context.Background()); cancel(); return c }, context.Canceled},
+		{"caller deadline", func() context.Context {
+			c, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Second))
+			defer cancel()
+			return c
+		}, &ai.ModelError{Status: 500}},
+		{"daily limit", context.Background, &ai.DailyLimitError{LimitYuan: 100}},
+		{"context too long", context.Background, &ai.ModelError{Status: 400, ContextTooLong: true}},
+		{"http 400", context.Background, &ai.ModelError{Status: 400}},
+		{"http 404", context.Background, &ai.ModelError{Status: 404}},
+		{"not configured", context.Background, ai.ErrNotConfigured},
+	}
+
+	for _, tc := range cases {
+		wrapped := breaker.Wrap(&namedStubModel{
+			name: "m",
+			fn:   func(context.Context) (ai.Message, error) { return ai.Message{}, tc.err },
+		})
+		for range 3 {
+			_, _ = wrapped.Chat(tc.ctx(), question, nil)
+		}
+		if breaker.State() != ai.CircuitClosed {
+			t.Fatalf("%s unexpectedly tripped circuit breaker", tc.name)
+		}
+	}
+
+	// 相反，429 和连接错误（Status=0）在 ctx 存活时必须计入上游故障并触发熔断。
+	wrapped := breaker.Wrap(&namedStubModel{
+		name: "m",
+		fn: func(context.Context) (ai.Message, error) {
+			return ai.Message{}, &ai.ModelError{Status: 429, RetryAfter: 45 * time.Second}
+		},
+	})
+	_, _ = wrapped.Chat(context.Background(), question, nil)
+	_, _ = wrapped.Chat(context.Background(), question, nil)
+	snap := breaker.Snapshot()
+	if snap.State != ai.CircuitOpen {
+		t.Fatalf("expected 429 to trip circuit breaker, snap = %+v", snap)
+	}
+	// RetryAfter 45s 超过初始 10s，应按 RetryAfter 延长冷却。
+	if got := snap.OpenUntil.Sub(clk.Now()); got != 45*time.Second {
+		t.Fatalf("cooldown = %v, want 45s from Retry-After", got)
+	}
+}
+
+func TestCircuitBreakerHalfOpenAllowsSingleProbeAndHandlesCancelOrPanic(t *testing.T) {
+	clk := newFakeClock()
+	breaker := ai.NewCircuitBreaker(ai.CircuitBreakerConfig{
+		FailureThreshold: 1,
+		OpenTimeout:      5 * time.Second,
+		Now:              clk.Now,
+	})
+
+	// 1. 先触发熔断并等到半开。
+	failOnce := breaker.Wrap(&namedStubModel{
+		name: "m",
+		fn:   func(context.Context) (ai.Message, error) { return ai.Message{}, &ai.ModelError{Status: 500} },
+	})
+	_, _ = failOnce.Chat(context.Background(), question, nil)
+	clk.Advance(5 * time.Second)
+
+	// 2. 半开探测正在执行时，其他并发调用立即被 ErrCircuitOpen 挡回（防惊群）。
+	started := make(chan struct{})
+	var startOnce sync.Once
+	release := make(chan struct{})
+	var probeCalls atomic.Int32
+	blockingModel := breaker.Wrap(&namedStubModel{
+		name: "m",
+		fn: func(ctx context.Context) (ai.Message, error) {
+			n := probeCalls.Add(1)
+			startOnce.Do(func() { close(started) })
+			if n == 1 {
+				<-release
+			}
+			return ai.Message{}, ctx.Err()
+		},
+	})
+
+	probeCtx, cancelProbe := context.WithCancel(context.Background())
+	probeDone := make(chan error, 1)
+	go func() {
+		_, err := blockingModel.Chat(probeCtx, question, nil)
+		probeDone <- err
+	}()
+	<-started
+
+	var wg sync.WaitGroup
+	var rejectedCount atomic.Int32
+	for range 8 {
+		wg.Go(func() {
+			_, err := blockingModel.Chat(context.Background(), question, nil)
+			if errors.Is(err, ai.ErrCircuitOpen) {
+				rejectedCount.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if probeCalls.Load() != 1 || rejectedCount.Load() != 8 {
+		t.Fatalf("probeCalls=%d rejected=%d, want 1 and 8", probeCalls.Load(), rejectedCount.Load())
+	}
+
+	// 3. 探测被调用方取消（非上游故障）：释放 probeInFlight，保持 half_open，下一次请求仍可探测。
+	cancelProbe()
+	close(release)
+	if err := <-probeDone; !errors.Is(err, context.Canceled) {
+		t.Fatalf("canceled probe err = %v, want context.Canceled", err)
+	}
+	if snap := breaker.Snapshot(); snap.State != ai.CircuitHalfOpen || snap.ProbeInFlight {
+		t.Fatalf("after canceled probe: snap = %+v, want half_open & ProbeInFlight=false", snap)
+	}
+
+	// 4. 探测发生 panic：同样必须释放 probeInFlight，不能死锁在 half_open。
+	panicModel := breaker.Wrap(&namedStubModel{
+		name: "m",
+		fn:   func(context.Context) (ai.Message, error) { panic("boom") },
+	})
+	func() {
+		defer func() { _ = recover() }()
+		_, _ = panicModel.Chat(context.Background(), question, nil)
+	}()
+	if snap := breaker.Snapshot(); snap.State != ai.CircuitHalfOpen || snap.ProbeInFlight {
+		t.Fatalf("after panic probe: snap = %+v, want half_open & ProbeInFlight=false", snap)
+	}
+
+	// 5. 下一次探测成功 -> 恢复 closed。
+	okModel := breaker.Wrap(&namedStubModel{
+		name: "m",
+		fn:   func(context.Context) (ai.Message, error) { return ai.Message{Content: "ok"}, nil },
+	})
+	if msg, err := okModel.Chat(context.Background(), question, nil); err != nil || msg.Content != "ok" {
+		t.Fatalf("final probe failed: msg=%+v err=%v", msg, err)
+	}
+	if breaker.State() != ai.CircuitClosed {
+		t.Fatalf("state = %v, want closed", breaker.State())
+	}
+}
+
+func TestCircuitOpenIntegratesWithLoopUsageAndCompactor(t *testing.T) {
+	openErr := &ai.CircuitOpenError{RetryAt: time.Date(2026, 12, 28, 10, 0, 30, 0, time.UTC)}
+	if got := ai.CallErrorText(openErr); got != "circuit_open" {
+		t.Fatalf("CallErrorText = %q, want circuit_open", got)
+	}
+
+	// 1. ChatRecorded 不把熔断拦截记作一次失败的上游调用。
+	var recorded []ai.ModelCall
+	blocked := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
+		return ai.Message{}, openErr
+	}}
+	if _, err := ai.ChatRecorded(context.Background(), blocked, nil, nil, ai.ModelCall{}, func(_ context.Context, c ai.ModelCall) {
+		recorded = append(recorded, c)
+	}); !errors.Is(err, ai.ErrCircuitOpen) {
+		t.Fatalf("ChatRecorded err = %v, want ErrCircuitOpen", err)
+	}
+	if len(recorded) != 0 {
+		t.Fatalf("circuit-open call must not be recorded, got %+v", recorded)
+	}
+
+	// 2. Loop 遇到 ErrCircuitOpen 立即结束，不做 1+3 重试也不等待。
+	var waits []time.Duration
+	loopModel := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
+		return ai.Message{}, openErr
+	}}
+	loop := ai.Loop{
+		Model:  loopModel,
+		System: ai.Message{Role: ai.RoleSystem, Content: "系"},
+		Sleep: func(_ context.Context, d time.Duration) error {
+			waits = append(waits, d)
+			return nil
+		},
+	}
+	if _, err := loop.Run(context.Background(), question); !errors.Is(err, ai.ErrCircuitOpen) || loopModel.Calls() != 1 || len(waits) != 0 {
+		t.Fatalf("err=%v calls=%d waits=%v, want ErrCircuitOpen after 1 call and 0 waits", err, loopModel.Calls(), waits)
+	}
+
+	// 3. Compactor 遇到 ErrCircuitOpen 原样透传，不包成 ErrCompactionFailed。
+	cModel := &summaryModel{fail: openErr}
+	messages := []ai.Message{userN(300), answerN(300), userN(301)}
+	if _, _, err := newCompactor(cModel).Compact(context.Background(), messages, nil); !errors.Is(err, ai.ErrCircuitOpen) || errors.Is(err, ai.ErrCompactionFailed) {
+		t.Fatalf("Compact err = %v, want ErrCircuitOpen and not ErrCompactionFailed", err)
+	}
+}
+
+func TestCircuitBreakerConcurrentRaceSafety(t *testing.T) {
+	clk := newFakeClock()
+	var step atomic.Int64
+	breaker := ai.NewCircuitBreaker(ai.CircuitBreakerConfig{
+		FailureThreshold: 3,
+		OpenTimeout:      2 * time.Second,
+		MaxOpenTimeout:   10 * time.Second,
+		Now:              clk.Now,
+	})
+	wrapped := breaker.Wrap(&namedStubModel{
+		name: "race-model",
+		fn: func(context.Context) (ai.Message, error) {
+			n := step.Add(1)
+			if n%4 == 0 {
+				return ai.Message{Content: "ok"}, nil
+			}
+			return ai.Message{}, &ai.ModelError{Status: 502}
+		},
+	})
+
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Go(func() {
+			for i := range 30 {
+				_, _ = wrapped.Chat(context.Background(), question, nil)
+				_ = breaker.Snapshot()
+				if i%5 == 0 {
+					clk.Advance(time.Second)
+				}
+			}
+		})
+	}
+	wg.Wait()
+}

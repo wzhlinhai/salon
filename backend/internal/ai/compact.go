@@ -210,8 +210,8 @@ func (c *Compactor) summarizeOlder(ctx context.Context, messages []Message, cutA
 		return messages, nil, nil
 	}
 	summary, err := c.summarize(ctx, previous, messages[start:cut])
-	if errors.Is(err, ErrDailyLimit) {
-		// 额度用完不是摘要失败：原样交回，让调用方按额度用完处理。
+	if errors.Is(err, ErrDailyLimit) || errors.Is(err, ErrCircuitOpen) {
+		// 额度用完或上游熔断不是摘要失败：原样交回，让调用方按对应错误快速处理。
 		return messages, nil, err
 	}
 	if err != nil {

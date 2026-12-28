@@ -362,9 +362,13 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	if err != nil {
 		return err
 	}
+	cbCfg, err := ai.CircuitBreakerConfigFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	var model func() ai.Model
 	if cfg.APIKey != "" {
-		m := ai.NewOpenAIModel(cfg)
+		m := wrapModelWithCircuitBreaker("primary", ai.NewOpenAIModel(cfg), cbCfg, metrics.Default(), slog.Default())
 		model = func() ai.Model { return m }
 	}
 	compaction, err := ai.CompactConfigFromEnv()
@@ -445,7 +449,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	runner.Browse = aibrowse.FromService(platformConn)
 	runner.BrowseGap = aibrowse.NewGap()
 
-	onlineEval, err := newOnlineEvaluator(os.Getenv, pool, cfg, model, aiLimit, slog.Default())
+	onlineEval, err := newOnlineEvaluator(os.Getenv, pool, cfg, cbCfg, model, aiLimit, slog.Default())
 	if err != nil {
 		return err
 	}
@@ -746,8 +750,42 @@ func newStoreRunner(getenv func(string) string, registry *ops.Registry, model fu
 	}, nil
 }
 
+// wrapModelWithCircuitBreaker 为上游模型挂载自适应熔断器并接入内部 Prometheus 指标与结构化日志；
+// 熔断器被配置禁用（FailureThreshold <= 0）时原样返回底层模型。
+func wrapModelWithCircuitBreaker(name string, inner ai.Model, cfg ai.CircuitBreakerConfig, reg *metrics.Registry, logger *slog.Logger) ai.Model {
+	if inner == nil || cfg.FailureThreshold <= 0 {
+		return inner
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	modelName := ai.ModelName(inner)
+	if reg != nil {
+		reg.SetAICircuitState(name, int(ai.CircuitClosed))
+	}
+	cfg.OnStateChange = func(from, to ai.CircuitState, trips int, openFor time.Duration) {
+		if reg != nil {
+			reg.SetAICircuitState(name, int(to))
+			if to == ai.CircuitOpen {
+				reg.IncAICircuitTrip(name)
+			}
+		}
+		if to == ai.CircuitOpen {
+			logger.Warn("ai upstream circuit opened", "circuit", name, "model", modelName, "from", from.String(), "trips", trips, "open_for", openFor)
+		} else {
+			logger.Info("ai upstream circuit state changed", "circuit", name, "model", modelName, "from", from.String(), "to", to.String())
+		}
+	}
+	cfg.OnReject = func(ai.CircuitState) {
+		if reg != nil {
+			reg.IncAICircuitRejected(name)
+		}
+	}
+	return ai.NewCircuitBreaker(cfg).Wrap(inner)
+}
+
 // newOnlineEvaluator 按环境变量装配可选的异步在线抽样评测器与 Langfuse 评分推送器；采样率为 0 时返回 (nil, nil)。
-func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai.OpenAIConfig, mainModel func() ai.Model, limit *aiusage.Limiter, logger *slog.Logger) (*storeai.OnlineEvaluator, error) {
+func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai.OpenAIConfig, cbCfg ai.CircuitBreakerConfig, mainModel func() ai.Model, limit *aiusage.Limiter, logger *slog.Logger) (*storeai.OnlineEvaluator, error) {
 	evalCfg, err := storeai.OnlineEvalConfigFromEnv(getenv)
 	if err != nil {
 		return nil, err
@@ -763,7 +801,7 @@ func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai
 	if evalCfg.JudgeModel != "" && aiCfg.APIKey != "" {
 		overrideCfg := aiCfg
 		overrideCfg.Model = evalCfg.JudgeModel
-		jm := ai.NewOpenAIModel(overrideCfg)
+		jm := wrapModelWithCircuitBreaker("judge", ai.NewOpenAIModel(overrideCfg), cbCfg, metrics.Default(), logger)
 		judgeModel = func() ai.Model { return jm }
 	}
 	var scoreSink storeai.OnlineScoreSink
