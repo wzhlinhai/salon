@@ -450,3 +450,121 @@ func TestCircuitBreakerConcurrentRaceSafety(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+func TestCircuitBreakerCountsOneFailurePerLogicalLoopCallAcrossRetries(t *testing.T) {
+	clk := newFakeClock()
+	var innerCalls atomic.Int32
+	failMode := true
+	inner := &namedStubModel{
+		name: "deepseek-flash",
+		fn: func(context.Context) (ai.Message, error) {
+			innerCalls.Add(1)
+			if failMode {
+				return ai.Message{}, &ai.ModelError{Status: 503}
+			}
+			return ai.Message{Content: "好了"}, nil
+		},
+	}
+
+	breaker := ai.NewCircuitBreaker(ai.CircuitBreakerConfig{
+		FailureThreshold: 5,
+		OpenTimeout:      30 * time.Second,
+		MaxOpenTimeout:   2 * time.Minute,
+		Now:              clk.Now,
+	})
+	wrapped := breaker.Wrap(inner)
+	newLoop := func(waits *[]time.Duration) *ai.Loop {
+		return &ai.Loop{
+			Model:  wrapped,
+			System: ai.Message{Role: ai.RoleSystem, Content: "s"},
+			Sleep: func(_ context.Context, d time.Duration) error {
+				*waits = append(*waits, d)
+				return nil
+			},
+		}
+	}
+
+	// 前 4 次完整对话（每次内部 1+3=4 次尝试，累计 16 次 503）只能计 4 次失败，不能提前熔断。
+	for call := 1; call <= 4; call++ {
+		var waits []time.Duration
+		_, err := newLoop(&waits).Run(context.Background(), question)
+		if err == nil || errors.Is(err, ai.ErrCircuitOpen) {
+			t.Fatalf("call %d: err = %v, want upstream 503 without circuit open", call, err)
+		}
+		if len(waits) != ai.MaxModelRetries {
+			t.Fatalf("call %d: waits = %d, want %d", call, len(waits), ai.MaxModelRetries)
+		}
+		snap := breaker.Snapshot()
+		if snap.State != ai.CircuitClosed || snap.ConsecutiveFailures != call {
+			t.Fatalf("call %d: snap = %+v, want closed with %d consecutive failures", call, snap, call)
+		}
+	}
+	if innerCalls.Load() != 16 {
+		t.Fatalf("innerCalls = %d, want 16", innerCalls.Load())
+	}
+
+	// 若中途某次调用在第 2 次尝试恢复成功，连续失败清零。
+	attemptInCall := 0
+	flaky := breaker.Wrap(&namedStubModel{
+		name: "deepseek-flash",
+		fn: func(context.Context) (ai.Message, error) {
+			attemptInCall++
+			if attemptInCall == 1 {
+				return ai.Message{}, &ai.ModelError{Status: 503}
+			}
+			return ai.Message{Content: "重试成功"}, nil
+		},
+	})
+	var flakyWaits []time.Duration
+	flakyLoop := &ai.Loop{
+		Model:  flaky,
+		System: ai.Message{Role: ai.RoleSystem, Content: "s"},
+		Sleep: func(_ context.Context, d time.Duration) error {
+			flakyWaits = append(flakyWaits, d)
+			return nil
+		},
+	}
+	if _, err := flakyLoop.Run(context.Background(), question); err != nil {
+		t.Fatalf("flaky recovery failed: %v", err)
+	}
+	if snap := breaker.Snapshot(); snap.State != ai.CircuitClosed || snap.ConsecutiveFailures != 0 {
+		t.Fatalf("after retry recovery: snap = %+v, want closed with 0 failures", snap)
+	}
+
+	// 重新连续失败 5 次完整逻辑调用 -> 第 5 次才触发熔断。
+	for call := 1; call <= 5; call++ {
+		var waits []time.Duration
+		_, err := newLoop(&waits).Run(context.Background(), question)
+		if err == nil || errors.Is(err, ai.ErrCircuitOpen) {
+			t.Fatalf("round 2 call %d: err = %v", call, err)
+		}
+	}
+	if breaker.State() != ai.CircuitOpen {
+		t.Fatalf("state after 5th logical call = %v, want open", breaker.State())
+	}
+
+	// 第 6 次调用立即快速失败，0 上游尝试、0 退避等待。
+	beforeCalls := innerCalls.Load()
+	var openWaits []time.Duration
+	if _, err := newLoop(&openWaits).Run(context.Background(), question); !errors.Is(err, ai.ErrCircuitOpen) {
+		t.Fatalf("6th call err = %v, want ErrCircuitOpen", err)
+	}
+	if innerCalls.Load() != beforeCalls || len(openWaits) != 0 {
+		t.Fatalf("open call hit upstream: calls=%d (before=%d) waits=%d", innerCalls.Load(), beforeCalls, len(openWaits))
+	}
+
+	// 冷却期满后半开探测在 Loop 内失败：立即重新打开且不再继续退避重试（仅 1 次探测、0 次等待、连续熔断计 2 次）。
+	clk.Advance(30 * time.Second)
+	beforeProbe := innerCalls.Load()
+	var probeWaits []time.Duration
+	_, err := newLoop(&probeWaits).Run(context.Background(), question)
+	if err == nil || errors.Is(err, ai.ErrCircuitOpen) {
+		t.Fatalf("half-open probe err = %v, want upstream 503", err)
+	}
+	if innerCalls.Load()-beforeProbe != 1 || len(probeWaits) != 0 {
+		t.Fatalf("failed half-open probe retried: calls=%d waits=%d, want 1 and 0", innerCalls.Load()-beforeProbe, len(probeWaits))
+	}
+	if snap := breaker.Snapshot(); snap.State != ai.CircuitOpen || snap.ConsecutiveTrips != 2 {
+		t.Fatalf("after failed half-open probe: snap = %+v, want open with trips=2", snap)
+	}
+}

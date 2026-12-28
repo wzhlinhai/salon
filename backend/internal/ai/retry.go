@@ -75,9 +75,13 @@ func (l *Loop) callModel(ctx context.Context, sent []Message) (Message, error) {
 	if l.ModelTools != nil {
 		tools = l.ModelTools(tools)
 	}
+	callCtx, finishCircuit := BeginCircuitCall(ctx)
+	var lastErr error
+	defer func() { finishCircuit(ctx, lastErr) }()
 	for attempt := 0; ; attempt++ {
-		message, err := ChatRecorded(l.streamContext(ctx), l.Model, sent, tools, l.Meta, l.Record)
-		if err == nil || attempt >= MaxModelRetries || !retryableModelError(ctx, err) {
+		message, err := ChatRecorded(l.streamContext(callCtx), l.Model, sent, tools, l.Meta, l.Record)
+		lastErr = err
+		if err == nil || attempt >= MaxModelRetries || circuitProbeReopened(callCtx) || !retryableModelError(ctx, err) {
 			return message, err
 		}
 		wait := retryDelay(err, attempt)

@@ -112,11 +112,13 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 	}
 	plan := planFromHistory(history)
 	input := rc.verifyInput(history, plan)
-	verdict, ok, err := rc.askVerifier(ctx, input, timeout)
+	verifyCtx, finishCircuit := ai.BeginCircuitCall(ctx)
+	verdict, ok, err := rc.askVerifier(verifyCtx, input, timeout)
 	if ctx.Err() == nil && !errors.Is(err, ai.ErrDailyLimit) && !errors.Is(err, ai.ErrCircuitOpen) && (err != nil || !ok) {
 		// 没法判断：同一次运行里再核对一次。
-		verdict, ok, err = rc.askVerifier(ctx, input, timeout)
+		verdict, ok, err = rc.askVerifier(verifyCtx, input, timeout)
 	}
+	finishCircuit(ctx, err)
 	if ctx.Err() != nil {
 		if runDeadlineHit(ctx) {
 			// 核对在途时运行期限到了：和别处一样按超时撞上限处理。

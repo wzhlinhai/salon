@@ -171,6 +171,80 @@ func NewCircuitBreaker(cfg CircuitBreakerConfig) *CircuitBreaker {
 	}
 }
 
+type circuitCallKey struct{}
+
+// circuitCallScope 归并一次逻辑模型调用的多次重试：
+// 重试循环内的失败不在每次尝试时累加熔断计数，仅在整个逻辑调用最终仍失败时计 1 次；
+// 若中途某次重试成功则立即清零连续失败计数；半开探测仍立即结算以防占锁跨退避等待。
+type circuitCallScope struct {
+	mu            sync.Mutex
+	breaker       *CircuitBreaker
+	probeHandled  bool
+	probeReopened bool
+	finished      bool
+}
+
+func circuitCallFrom(ctx context.Context) *circuitCallScope {
+	scope, _ := ctx.Value(circuitCallKey{}).(*circuitCallScope)
+	return scope
+}
+
+func (s *circuitCallScope) recordDeferred(b *CircuitBreaker) {
+	s.mu.Lock()
+	s.breaker = b
+	s.mu.Unlock()
+}
+
+func (s *circuitCallScope) clearDeferred() {
+	s.mu.Lock()
+	s.breaker = nil
+	s.mu.Unlock()
+}
+
+func (s *circuitCallScope) markProbeOutcome(b *CircuitBreaker, reopened bool) {
+	s.mu.Lock()
+	s.breaker = b
+	s.probeHandled = true
+	if reopened {
+		s.probeReopened = true
+	}
+	s.mu.Unlock()
+}
+
+func circuitProbeReopened(ctx context.Context) bool {
+	scope := circuitCallFrom(ctx)
+	if scope == nil {
+		return false
+	}
+	scope.mu.Lock()
+	defer scope.mu.Unlock()
+	return scope.probeReopened
+}
+
+// BeginCircuitCall 为包含重试循环的一次逻辑模型调用开启熔断归并作用域：
+// 循环内的多次上游失败不会叠加熔断计数，调用返回的 finish(ctx, finalErr) 在逻辑调用结束时最多计 1 次失败。
+func BeginCircuitCall(ctx context.Context) (context.Context, func(ctx context.Context, finalErr error)) {
+	scope := &circuitCallScope{}
+	callCtx := context.WithValue(ctx, circuitCallKey{}, scope)
+	finish := func(finishCtx context.Context, finalErr error) {
+		scope.mu.Lock()
+		if scope.finished {
+			scope.mu.Unlock()
+			return
+		}
+		scope.finished = true
+		b := scope.breaker
+		probeHandled := scope.probeHandled
+		scope.mu.Unlock()
+
+		if b == nil || probeHandled || finalErr == nil || errors.Is(finalErr, ErrCircuitOpen) {
+			return
+		}
+		b.record(finishCtx, false, finalErr)
+	}
+	return callCtx, finish
+}
+
 // Wrap 用当前熔断器包装底层模型；熔断器为 nil 或底层模型为 nil 时原样返回。
 func (b *CircuitBreaker) Wrap(inner Model) Model {
 	if b == nil || inner == nil {
@@ -270,7 +344,7 @@ func (b *CircuitBreaker) abortProbe(isProbe bool) {
 	b.mu.Unlock()
 }
 
-func (b *CircuitBreaker) record(ctx context.Context, isProbe bool, err error) {
+func (b *CircuitBreaker) record(ctx context.Context, isProbe bool, err error) (reopened bool) {
 	now := b.cfg.Now()
 	var (
 		changed  bool
@@ -314,6 +388,7 @@ func (b *CircuitBreaker) record(ctx context.Context, isProbe bool, err error) {
 			b.consecutiveFailures = 0
 			trips = b.consecutiveTrips
 			changed = true
+			reopened = true
 		} else if b.state == CircuitClosed {
 			b.consecutiveFailures++
 			if b.consecutiveFailures >= b.cfg.FailureThreshold {
@@ -334,6 +409,7 @@ func (b *CircuitBreaker) record(ctx context.Context, isProbe bool, err error) {
 	if changed && b.cfg.OnStateChange != nil {
 		b.cfg.OnStateChange(from, to, trips, openFor)
 	}
+	return reopened
 }
 
 func (b *CircuitBreaker) cooldownLocked(trips int, retryAfter time.Duration) time.Duration {
@@ -403,6 +479,23 @@ func (m *circuitBreakerModel) Chat(ctx context.Context, messages []Message, tool
 	}()
 	msg, err := m.inner.Chat(ctx, messages, tools)
 	completed = true
-	m.breaker.record(ctx, isProbe, err)
+	scope := circuitCallFrom(ctx)
+	if scope == nil {
+		m.breaker.record(ctx, isProbe, err)
+		return msg, err
+	}
+	if isProbe {
+		reopened := m.breaker.record(ctx, true, err)
+		scope.markProbeOutcome(m.breaker, reopened)
+		return msg, err
+	}
+	if err == nil {
+		scope.clearDeferred()
+		m.breaker.record(ctx, false, nil)
+		return msg, err
+	}
+	if isCircuitFailure(ctx, err) {
+		scope.recordDeferred(m.breaker)
+	}
 	return msg, err
 }

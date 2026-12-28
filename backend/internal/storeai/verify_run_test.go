@@ -716,3 +716,32 @@ func TestStoreRunVerificationDoesNotRetryWhenCircuitOpen(t *testing.T) {
 		t.Fatalf("verifier calls = %d, want 1 (must not retry when circuit is open)", verifier.calls())
 	}
 }
+
+func TestStoreRunVerificationCountsOneCircuitFailureAcrossRetry(t *testing.T) {
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	id := insertCouponRedemption(t, shop, now)
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
+	main := &scriptedModel{turns: []ai.Message{finishClosed("f1")}}
+	verifier := &verifierModel{replies: []verifyReply{
+		{err: &ai.ModelError{Status: 503}},
+		{err: &ai.ModelError{Status: 503}},
+	}}
+	breaker := ai.NewCircuitBreaker(ai.CircuitBreakerConfig{
+		FailureThreshold: 2,
+		OpenTimeout:      30 * time.Second,
+		Now:              func() time.Time { return now },
+	})
+	wrappedVerifier := breaker.Wrap(verifier)
+	runner := newRunner(shop, main)
+	runner.Classifier = func() ai.Model { return wrappedVerifier }
+	runOnce(t, shop, now, runner.Run)
+
+	if verifier.calls() != 2 {
+		t.Fatalf("verifier calls = %d, want 2 (1 initial + 1 retry)", verifier.calls())
+	}
+	snap := breaker.Snapshot()
+	if snap.State != ai.CircuitClosed || snap.ConsecutiveFailures != 1 {
+		t.Fatalf("breaker snap = %+v, want closed with 1 failure across both verify attempts", snap)
+	}
+}
