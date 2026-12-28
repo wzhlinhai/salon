@@ -342,6 +342,7 @@ func (r *Registry) callTool(ctx context.Context, caller Caller, name string, arg
 	if len(args) == 0 {
 		args = json.RawMessage("{}")
 	}
+	args = r.repairToolArgs(e, args)
 	utterance, summary := "", e.summary
 	if e.ai == AIDraft {
 		var err error

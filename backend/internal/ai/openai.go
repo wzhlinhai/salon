@@ -156,7 +156,11 @@ func finishToolCall(id, name, arguments string, truncated bool) (ToolCall, error
 		arguments = "{}"
 	}
 	if !truncated && !json.Valid([]byte(arguments)) {
-		return ToolCall{}, &ModelError{Err: ErrMalformedResponse}
+		if repaired := ops.RepairJSONSyntax([]byte(arguments)); json.Valid(repaired) {
+			arguments = string(repaired)
+		} else {
+			return ToolCall{}, &ModelError{Err: ErrMalformedResponse}
+		}
 	}
 	return ToolCall{ID: id, Name: name, Arguments: arguments}, nil
 }

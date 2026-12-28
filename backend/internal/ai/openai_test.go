@@ -236,6 +236,23 @@ func TestOpenAIEmptyToolArgumentsBecomeObject(t *testing.T) {
 	}
 }
 
+// 工具参数仅有尾逗号或外层 markdown 代码块围栏时可无歧义修复为合法 JSON，且绝不改动其中的金额/字符串值。
+func TestOpenAIRepairsMildToolArgumentSyntaxWithoutMutatingValues(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"id":"x","object":"chat.completion","created":1,"model":"deepseek-flash","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":"recharge","arguments":"` + "```json\\n{\\\"amount\\\":\\\"100.00\\\",\\\"note\\\":\\\"a,}\\\",}\\n```" + `"}}]}}]}`))
+	}))
+	defer server.Close()
+	model := ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "test-key"})
+	message, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: "x"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(message.ToolCalls) != 1 || message.ToolCalls[0].Arguments != `{"amount":"100.00","note":"a,}"}` {
+		t.Fatalf("tool calls = %+v", message.ToolCalls)
+	}
+}
+
 func TestOpenAIOutboundMessages(t *testing.T) {
 	var request map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
