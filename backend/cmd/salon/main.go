@@ -57,6 +57,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/airetention"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
@@ -1010,5 +1011,5 @@ func isStreamingRequest(r *http.Request) bool {
 		return true
 	}
 	p := r.URL.Path
-	return p == "/api/ai/inbox/stream" || (strings.HasPrefix(p, "/api/ai/conversations/") && strings.HasSuffix(p, "/stream"))
+	return p == storeai.InboxStreamPath || aiconversations.IsStreamPath(p)
 }

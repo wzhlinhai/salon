@@ -1,0 +1,196 @@
+// Package ssehub 提供进程内通用的泛型 SSE 订阅分发中心与标准 SSE 响应循环，
+// 统一管理单 key 并发连接上限（超限淘汰最老连接）、慢订阅踢出、原子回放钩子与心跳 Flush。
+package ssehub
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"sync"
+	"time"
+)
+
+const (
+	// DefaultBuffer 是未指定时的单订阅者事件通道缓冲条数。
+	DefaultBuffer = 64
+	// DefaultMaxPerKey 是单个 key 允许的最大并发 SSE 订阅数，超限时淘汰最老的连接防泄漏。
+	DefaultMaxPerKey = 8
+	// DefaultHeartbeat 是无事件时发送 SSE 注释心跳的默认间隔。
+	DefaultHeartbeat = 15 * time.Second
+)
+
+// Options 配置泛型 SSE 分发中心的缓冲、连接上限与锁内钩子。
+type Options[K comparable, E any] struct {
+	// Buffer 是单个订阅者通道缓冲容量；<=0 使用 DefaultBuffer。
+	Buffer int
+	// MaxPerKey 是单个 key 的最大并发订阅数；<=0 使用 DefaultMaxPerKey。
+	MaxPerKey int
+	// OnSubscribe 在登记新订阅时于 Hub 锁内调用，返回的事件会按顺序预先写入新订阅通道，
+	// 保证回放快照与后续实时广播之间不漏不重。
+	OnSubscribe func(K) []E
+	// OnPublish 在向订阅者广播前于 Hub 锁内调用，用于同步更新业务侧回放状态。
+	OnPublish func(K, E)
+}
+
+type sub[E any] struct {
+	events chan E
+	closed bool
+}
+
+// Hub 是并发安全的进程内泛型 SSE 订阅分发中心。
+type Hub[K comparable, E any] struct {
+	mu          sync.Mutex
+	buffer      int
+	maxPerKey   int
+	onSubscribe func(K) []E
+	onPublish   func(K, E)
+	subs        map[K][]*sub[E]
+}
+
+// New 构造一个泛型 SSE 订阅分发中心。
+func New[K comparable, E any](opts Options[K, E]) *Hub[K, E] {
+	buf := opts.Buffer
+	if buf <= 0 {
+		buf = DefaultBuffer
+	}
+	maxPerKey := opts.MaxPerKey
+	if maxPerKey <= 0 {
+		maxPerKey = DefaultMaxPerKey
+	}
+	return &Hub[K, E]{
+		buffer:      buf,
+		maxPerKey:   maxPerKey,
+		onSubscribe: opts.OnSubscribe,
+		onPublish:   opts.OnPublish,
+		subs:        map[K][]*sub[E]{},
+	}
+}
+
+// Subscribe 订阅指定 key 的事件，返回带缓冲的只读通道和可重复调用的取消函数。
+// 若该 key 当前活跃订阅已达到 MaxPerKey，会淘汰并关闭最早注册的订阅连接。
+func (h *Hub[K, E]) Subscribe(key K) (<-chan E, func()) {
+	s := &sub[E]{events: make(chan E, h.buffer)}
+	h.mu.Lock()
+	if h.onSubscribe != nil {
+		for _, ev := range h.onSubscribe(key) {
+			select {
+			case s.events <- ev:
+			default:
+			}
+		}
+	}
+	list := h.subs[key]
+	for len(list) >= h.maxPerKey {
+		oldest := list[0]
+		list = list[1:]
+		oldest.closed = true
+		close(oldest.events)
+	}
+	h.subs[key] = append(list, s)
+	h.mu.Unlock()
+	return s.events, func() { h.remove(key, s) }
+}
+
+// Publish 向指定 key 的全部订阅者非阻塞广播一条事件；缓冲已满的慢订阅者会被关闭并移除。
+func (h *Hub[K, E]) Publish(key K, ev E) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.onPublish != nil {
+		h.onPublish(key, ev)
+	}
+	list := h.subs[key]
+	if len(list) == 0 {
+		return
+	}
+	kept := list[:0]
+	for _, s := range list {
+		select {
+		case s.events <- ev:
+			kept = append(kept, s)
+		default:
+			s.closed = true
+			close(s.events)
+		}
+	}
+	if len(kept) == 0 {
+		delete(h.subs, key)
+		return
+	}
+	clear(list[len(kept):])
+	h.subs[key] = kept
+}
+
+// Count 返回指定 key 当前活跃的订阅数。
+func (h *Hub[K, E]) Count(key K) int {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return len(h.subs[key])
+}
+
+func (h *Hub[K, E]) remove(key K, target *sub[E]) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if target.closed {
+		return
+	}
+	list := h.subs[key]
+	for i, s := range list {
+		if s == target {
+			list = slices.Delete(list, i, i+1)
+			if len(list) == 0 {
+				delete(h.subs, key)
+			} else {
+				h.subs[key] = list
+			}
+			target.closed = true
+			close(target.events)
+			return
+		}
+	}
+}
+
+// WriteHeaders 写入标准 SSE 响应头与 200 状态码，并返回安全 Flush 函数。
+func WriteHeaders(w http.ResponseWriter) func() {
+	h := w.Header()
+	h.Set("Content-Type", "text/event-stream")
+	h.Set("Cache-Control", "no-cache")
+	h.Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+	return func() { _ = http.NewResponseController(w).Flush() }
+}
+
+// Serve 启动标准 SSE 推送主循环：先写入响应头与首包刷新，再持续转发 events 并按 heartbeat 间隔发保活注释，
+// 直到 ctx 取消、订阅通道关闭、写入失败或 write 回调返回 done=true。
+func Serve[E any](ctx context.Context, w http.ResponseWriter, events <-chan E, heartbeat time.Duration, write func(http.ResponseWriter, E) (done bool, err error)) error {
+	flush := WriteHeaders(w)
+	flush()
+	if heartbeat <= 0 {
+		heartbeat = DefaultHeartbeat
+	}
+	ticker := time.NewTicker(heartbeat)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			if _, err := fmt.Fprint(w, ": keep-alive\n\n"); err != nil {
+				return nil
+			}
+		case ev, open := <-events:
+			if !open {
+				return nil
+			}
+			done, err := write(w, ev)
+			if err != nil {
+				return nil
+			}
+			if done {
+				flush()
+				return nil
+			}
+		}
+		flush()
+	}
+}
