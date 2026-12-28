@@ -370,6 +370,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	}
 	ctx, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
+	ctx = WithInteractiveCircuitPriority(ctx)
 	ctx = aidirect.WithRunID(ctx, c.runID)
 	caller.Channel = ops.ChannelAI
 	now := c.now()

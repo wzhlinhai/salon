@@ -568,3 +568,195 @@ func TestCircuitBreakerCountsOneFailurePerLogicalLoopCallAcrossRetries(t *testin
 		t.Fatalf("after failed half-open probe: snap = %+v, want open with trips=2", snap)
 	}
 }
+
+func TestCircuitBreakerHalfOpenAllowsInteractiveChatDuringBackgroundProbe(t *testing.T) {
+	clk := newFakeClock()
+	var mu sync.Mutex
+	var states []ai.CircuitState
+	breaker := ai.NewCircuitBreaker(ai.CircuitBreakerConfig{
+		FailureThreshold: 1,
+		OpenTimeout:      10 * time.Second,
+		MaxOpenTimeout:   time.Minute,
+		Now:              clk.Now,
+		OnStateChange: func(_, to ai.CircuitState, _ int, _ time.Duration) {
+			mu.Lock()
+			states = append(states, to)
+			mu.Unlock()
+		},
+	})
+
+	// 1. 先触发熔断：冷却期内连交互对话也必须快速失败。
+	tripModel := breaker.Wrap(&namedStubModel{
+		name: "m",
+		fn:   func(context.Context) (ai.Message, error) { return ai.Message{}, &ai.ModelError{Status: 503} },
+	})
+	_, _ = tripModel.Chat(context.Background(), question, nil)
+	if _, err := tripModel.Chat(ai.WithInteractiveCircuitPriority(context.Background()), question, nil); !errors.Is(err, ai.ErrCircuitOpen) {
+		t.Fatalf("interactive call during open cooldown: err = %v, want ErrCircuitOpen", err)
+	}
+
+	// 2. 冷却到期进入半开态，后台慢探测先占住探测槽。
+	clk.Advance(10 * time.Second)
+	bgStarted := make(chan struct{})
+	bgRelease := make(chan struct{})
+	var bgDone sync.WaitGroup
+	var bgCalls, interactiveCalls atomic.Int32
+
+	sharedModel := breaker.Wrap(&namedStubModel{
+		name: "m",
+		fn: func(_ context.Context) (ai.Message, error) {
+			// 第 1 次调用是后台慢探测（模拟在恢复前已发出的长耗时后台任务），后续是员工实时对话。
+			if bgCalls.Add(1) == 1 {
+				close(bgStarted)
+				<-bgRelease
+				// 模拟陈旧后台探测最终迟到返回 503。
+				return ai.Message{}, &ai.ModelError{Status: 503}
+			}
+			interactiveCalls.Add(1)
+			return ai.Message{Content: "员工对话已成功"}, nil
+		},
+	})
+
+	bgDone.Go(func() {
+		_, _ = sharedModel.Chat(context.Background(), question, nil)
+	})
+	<-bgStarted
+
+	// 3. 后台探测在途期间：其他后台请求仍被 ErrCircuitOpen 挡回（防后台惊群）。
+	if _, err := sharedModel.Chat(context.Background(), question, nil); !errors.Is(err, ai.ErrCircuitOpen) {
+		t.Fatalf("second background call during bg probe: err = %v, want ErrCircuitOpen", err)
+	}
+
+	// 4. 后台探测在途期间，上游已恢复：员工实时对话（带交互优先级）必须放行并成功，且把熔断器收口为 closed。
+	msg, err := sharedModel.Chat(ai.WithInteractiveCircuitPriority(context.Background()), question, nil)
+	if err != nil || msg.Content != "员工对话已成功" {
+		t.Fatalf("interactive call during bg probe: msg=%+v err=%v", msg, err)
+	}
+	if interactiveCalls.Load() != 1 {
+		t.Fatalf("interactiveCalls = %d, want 1", interactiveCalls.Load())
+	}
+	if snap := breaker.Snapshot(); snap.State != ai.CircuitClosed || snap.ConsecutiveTrips != 0 || snap.ProbeInFlight {
+		t.Fatalf("after interactive recovery: snap = %+v, want closed & clean", snap)
+	}
+
+	// 5. 陈旧后台探测稍后迟到并带回 503：绝不能把已恢复的熔断器重新打成 open，也不能污染状态机。
+	close(bgRelease)
+	bgDone.Wait()
+	if snap := breaker.Snapshot(); snap.State != ai.CircuitClosed || snap.ConsecutiveTrips != 0 || snap.ProbeInFlight {
+		t.Fatalf("after stale bg probe finished: snap = %+v, want still closed", snap)
+	}
+	mu.Lock()
+	gotStates := append([]ai.CircuitState(nil), states...)
+	mu.Unlock()
+	// 状态序列严格为：open -> half_open -> closed（无重复切换）。
+	if len(gotStates) != 3 || gotStates[0] != ai.CircuitOpen || gotStates[1] != ai.CircuitHalfOpen || gotStates[2] != ai.CircuitClosed {
+		t.Fatalf("transitions = %v, want [open half_open closed]", gotStates)
+	}
+
+	// 6. 验证半开态下：后台探测 + 交互对话双双失败时，只记一次重开（不重复累加 consecutiveTrips），
+	// 且交互探测在途时后台请求被挡回、交互探测 panic 后正确释放占位。
+	_, _ = tripModel.Chat(context.Background(), question, nil)
+	clk.Advance(10 * time.Second)
+	bgStarted2 := make(chan struct{})
+	bgRelease2 := make(chan struct{})
+	var bgDone2 sync.WaitGroup
+	var callIdx atomic.Int32
+	failBoth := breaker.Wrap(&namedStubModel{
+		name: "m",
+		fn: func(context.Context) (ai.Message, error) {
+			if callIdx.Add(1) == 1 {
+				close(bgStarted2)
+				<-bgRelease2
+			}
+			return ai.Message{}, &ai.ModelError{Status: 503}
+		},
+	})
+	bgDone2.Go(func() {
+		_, _ = failBoth.Chat(context.Background(), question, nil)
+	})
+	<-bgStarted2
+	_, _ = failBoth.Chat(ai.WithInteractiveCircuitPriority(context.Background()), question, nil)
+	close(bgRelease2)
+	bgDone2.Wait()
+	if snap := breaker.Snapshot(); snap.State != ai.CircuitOpen || snap.ConsecutiveTrips != 2 {
+		t.Fatalf("after concurrent half-open failure: snap = %+v, want open with trips=2 (no double trip)", snap)
+	}
+
+	// 7. 交互探测在途时后台请求被挡回；交互探测 panic 后释放占位不死锁。
+	clk.Advance(20 * time.Second)
+	intStarted := make(chan struct{})
+	intRelease := make(chan struct{})
+	var intDone sync.WaitGroup
+	intPanicModel := breaker.Wrap(&namedStubModel{
+		name: "m",
+		fn: func(context.Context) (ai.Message, error) {
+			close(intStarted)
+			<-intRelease
+			panic("interactive boom")
+		},
+	})
+	intDone.Go(func() {
+		defer func() { _ = recover() }()
+		_, _ = intPanicModel.Chat(ai.WithInteractiveCircuitPriority(context.Background()), question, nil)
+	})
+	<-intStarted
+	if _, err := intPanicModel.Chat(context.Background(), question, nil); !errors.Is(err, ai.ErrCircuitOpen) {
+		t.Fatalf("background call during interactive probe: err = %v, want ErrCircuitOpen", err)
+	}
+	close(intRelease)
+	intDone.Wait()
+	if snap := breaker.Snapshot(); snap.State != ai.CircuitHalfOpen || snap.ProbeInFlight {
+		t.Fatalf("after interactive panic: snap = %+v, want half_open & ProbeInFlight=false", snap)
+	}
+}
+
+func TestChatAskBypassesHalfOpenBackgroundProbe(t *testing.T) {
+	clk := newFakeClock()
+	breaker := ai.NewCircuitBreaker(ai.CircuitBreakerConfig{
+		FailureThreshold: 1,
+		OpenTimeout:      10 * time.Second,
+		Now:              clk.Now,
+	})
+
+	bgStarted := make(chan struct{})
+	bgRelease := make(chan struct{})
+	var callNum atomic.Int32
+	wrapped := breaker.Wrap(&namedStubModel{
+		name: "deepseek-flash",
+		fn: func(context.Context) (ai.Message, error) {
+			switch callNum.Add(1) {
+			case 1:
+				return ai.Message{}, &ai.ModelError{Status: 503}
+			case 2:
+				close(bgStarted)
+				<-bgRelease
+				return ai.Message{Content: "bg ok"}, nil
+			default:
+				return ai.Message{Content: "你好，可以帮您查预约"}, nil
+			}
+		},
+	})
+
+	// 触发熔断并推进到半开，启动后台探测占槽。
+	_, _ = wrapped.Chat(context.Background(), question, nil)
+	clk.Advance(10 * time.Second)
+	var bgWG sync.WaitGroup
+	bgWG.Go(func() {
+		_, _ = wrapped.Chat(context.Background(), question, nil)
+	})
+	<-bgStarted
+
+	// 通过真实 ai.Chat.Ask 发起员工对话：自动带交互优先级，即使后台探测未返回也能直接成功。
+	reg := ops.NewRegistry(nil, nil, clk.Now)
+	chat := ai.NewChat(reg, func() ai.Model { return wrapped }, clk.Now, nil)
+	ans, err := chat.Ask(context.Background(), ops.Caller{Name: "小王"}, nil, question)
+	if err != nil || ans.Reply != "你好，可以帮您查预约" {
+		t.Fatalf("Chat.Ask during half-open bg probe: ans=%+v err=%v", ans, err)
+	}
+	if breaker.State() != ai.CircuitClosed {
+		t.Fatalf("state after Chat.Ask recovery = %v, want closed", breaker.State())
+	}
+
+	close(bgRelease)
+	bgWG.Wait()
+}

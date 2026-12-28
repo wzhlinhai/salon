@@ -136,15 +136,37 @@ type CircuitSnapshot struct {
 }
 
 // CircuitBreaker 是并发安全的上游模型三态自适应熔断器（closed → open → half_open → closed）。
-// 上游持续 429/5xx/断连/超时时快速失败以防重试风暴，冷却后仅放行单个探测请求防惊群恢复。
+// 上游持续 429/5xx/断连/超时时快速失败以防重试风暴，冷却后半开态限制后台单探测防惊群，同时允许带交互优先级的员工实时对话穿透。
 type CircuitBreaker struct {
 	mu                  sync.Mutex
 	cfg                 CircuitBreakerConfig
 	state               CircuitState
+	epoch               uint64
 	consecutiveFailures int
 	consecutiveTrips    int
 	openUntil           time.Time
-	probeInFlight       bool
+	bgProbeInFlight     bool
+	interactiveInFlight int
+}
+
+type probeToken struct {
+	isProbe     bool
+	interactive bool
+	epoch       uint64
+}
+
+type interactiveCircuitKey struct{}
+
+// WithInteractiveCircuitPriority 标记本次调用属于员工实时交互对话：
+// 熔断器处于半开（half_open）且已有后台探测在途时，仍允许员工实时对话放行而不被后台探测阻塞；
+// 熔断器处于开启（open）冷却期内仍快速失败。
+func WithInteractiveCircuitPriority(ctx context.Context) context.Context {
+	return context.WithValue(ctx, interactiveCircuitKey{}, true)
+}
+
+func hasInteractiveCircuitPriority(ctx context.Context) bool {
+	v, _ := ctx.Value(interactiveCircuitKey{}).(bool)
+	return v
 }
 
 // NewCircuitBreaker 构造一个上游模型熔断器；FailureThreshold <= 0 时返回 nil（禁用）。
@@ -240,7 +262,7 @@ func BeginCircuitCall(ctx context.Context) (context.Context, func(ctx context.Co
 		if b == nil || probeHandled || finalErr == nil || errors.Is(finalErr, ErrCircuitOpen) {
 			return
 		}
-		b.record(finishCtx, false, finalErr)
+		b.record(finishCtx, probeToken{}, finalErr)
 	}
 	return callCtx, finish
 }
@@ -275,12 +297,13 @@ func (b *CircuitBreaker) Snapshot() CircuitSnapshot {
 		ConsecutiveFailures: b.consecutiveFailures,
 		ConsecutiveTrips:    b.consecutiveTrips,
 		OpenUntil:           b.openUntil,
-		ProbeInFlight:       b.probeInFlight,
+		ProbeInFlight:       b.bgProbeInFlight || b.interactiveInFlight > 0,
 	}
 }
 
-func (b *CircuitBreaker) allow() (isProbe bool, err error) {
+func (b *CircuitBreaker) allow(ctx context.Context) (token probeToken, err error) {
 	now := b.cfg.Now()
+	interactive := hasInteractiveCircuitPriority(ctx)
 	var (
 		rejected   bool
 		rejectFrom CircuitState
@@ -305,19 +328,31 @@ func (b *CircuitBreaker) allow() (isProbe bool, err error) {
 			from = CircuitOpen
 			to = CircuitHalfOpen
 			b.state = CircuitHalfOpen
-			b.probeInFlight = true
+			b.epoch++
+			b.bgProbeInFlight = false
+			b.interactiveInFlight = 0
+			if interactive {
+				b.interactiveInFlight = 1
+			} else {
+				b.bgProbeInFlight = true
+			}
 			trips = b.consecutiveTrips
 			changed = true
-			isProbe = true
+			token = probeToken{isProbe: true, interactive: interactive, epoch: b.epoch}
 		}
 	case CircuitHalfOpen:
-		if b.probeInFlight {
+		if interactive {
+			// 半开态允许员工实时对话放行，不被在途的后台慢探测挡住。
+			b.interactiveInFlight++
+			token = probeToken{isProbe: true, interactive: true, epoch: b.epoch}
+		} else if b.bgProbeInFlight || b.interactiveInFlight > 0 {
+			// 后台请求在任意探测在途时一律挡回，防后台任务惊群。
 			rejected = true
 			rejectFrom = CircuitHalfOpen
 			retryAt = now
 		} else {
-			b.probeInFlight = true
-			isProbe = true
+			b.bgProbeInFlight = true
+			token = probeToken{isProbe: true, interactive: false, epoch: b.epoch}
 		}
 	}
 	b.mu.Unlock()
@@ -329,22 +364,35 @@ func (b *CircuitBreaker) allow() (isProbe bool, err error) {
 		if b.cfg.OnReject != nil {
 			b.cfg.OnReject(rejectFrom)
 		}
-		return false, &CircuitOpenError{RetryAt: retryAt, RetryAfter: retryAfter}
+		return probeToken{}, &CircuitOpenError{RetryAt: retryAt, RetryAfter: retryAfter}
 	}
-	return isProbe, nil
+	return token, nil
+}
+
+func (b *CircuitBreaker) releaseProbeLocked(token probeToken) {
+	if !token.isProbe || token.epoch != b.epoch {
+		return
+	}
+	if token.interactive {
+		if b.interactiveInFlight > 0 {
+			b.interactiveInFlight--
+		}
+	} else {
+		b.bgProbeInFlight = false
+	}
 }
 
 // abortProbe 在底层调用发生 panic 时释放半开探测占位，避免熔断器卡死在 half_open。
-func (b *CircuitBreaker) abortProbe(isProbe bool) {
-	if !isProbe {
+func (b *CircuitBreaker) abortProbe(token probeToken) {
+	if !token.isProbe {
 		return
 	}
 	b.mu.Lock()
-	b.probeInFlight = false
+	b.releaseProbeLocked(token)
 	b.mu.Unlock()
 }
 
-func (b *CircuitBreaker) record(ctx context.Context, isProbe bool, err error) (reopened bool) {
+func (b *CircuitBreaker) record(ctx context.Context, token probeToken, err error) (reopened bool) {
 	now := b.cfg.Now()
 	var (
 		changed  bool
@@ -354,31 +402,43 @@ func (b *CircuitBreaker) record(ctx context.Context, isProbe bool, err error) (r
 	)
 
 	b.mu.Lock()
+	staleProbe := token.isProbe && token.epoch != b.epoch
 	switch {
 	case err == nil:
-		b.consecutiveFailures = 0
-		if b.state != CircuitClosed {
-			from = b.state
-			to = CircuitClosed
-			b.state = CircuitClosed
-			b.consecutiveTrips = 0
-			b.openUntil = time.Time{}
-			b.probeInFlight = false
-			changed = true
-		} else if isProbe {
-			b.probeInFlight = false
+		if staleProbe {
+			if b.state == CircuitClosed {
+				b.consecutiveFailures = 0
+			}
+		} else {
+			b.consecutiveFailures = 0
+			if b.state != CircuitClosed {
+				from = b.state
+				to = CircuitClosed
+				b.state = CircuitClosed
+				b.epoch++
+				b.consecutiveTrips = 0
+				b.openUntil = time.Time{}
+				b.bgProbeInFlight = false
+				b.interactiveInFlight = 0
+				changed = true
+			} else {
+				b.releaseProbeLocked(token)
+			}
 		}
 
 	case !isCircuitFailure(ctx, err):
 		// 调用方取消、业务额度用完、上下文超长或普通 4xx 参数错误不是上游故障，不计入熔断。
-		if isProbe {
-			b.probeInFlight = false
-		}
+		b.releaseProbeLocked(token)
 
 	default:
 		retryAfter := circuitRetryAfter(err)
-		if isProbe || b.state == CircuitHalfOpen {
-			b.probeInFlight = false
+		switch {
+		case staleProbe:
+			// 陈旧半开探测迟到失败：本轮半开已由并发交互/探测收口，不重复打开或误关新周期。
+		case token.isProbe || b.state == CircuitHalfOpen:
+			b.epoch++
+			b.bgProbeInFlight = false
+			b.interactiveInFlight = 0
 			b.consecutiveTrips++
 			openFor = b.cooldownLocked(b.consecutiveTrips, retryAfter)
 			from = b.state
@@ -389,9 +449,10 @@ func (b *CircuitBreaker) record(ctx context.Context, isProbe bool, err error) (r
 			trips = b.consecutiveTrips
 			changed = true
 			reopened = true
-		} else if b.state == CircuitClosed {
+		case b.state == CircuitClosed:
 			b.consecutiveFailures++
 			if b.consecutiveFailures >= b.cfg.FailureThreshold {
+				b.epoch++
 				b.consecutiveTrips++
 				openFor = b.cooldownLocked(b.consecutiveTrips, retryAfter)
 				from = CircuitClosed
@@ -467,31 +528,31 @@ type circuitBreakerModel struct {
 func (m *circuitBreakerModel) ModelName() string { return ModelName(m.inner) }
 
 func (m *circuitBreakerModel) Chat(ctx context.Context, messages []Message, tools []ops.Tool) (Message, error) {
-	isProbe, err := m.breaker.allow()
+	token, err := m.breaker.allow(ctx)
 	if err != nil {
 		return Message{}, err
 	}
 	completed := false
 	defer func() {
 		if !completed {
-			m.breaker.abortProbe(isProbe)
+			m.breaker.abortProbe(token)
 		}
 	}()
 	msg, err := m.inner.Chat(ctx, messages, tools)
 	completed = true
 	scope := circuitCallFrom(ctx)
 	if scope == nil {
-		m.breaker.record(ctx, isProbe, err)
+		m.breaker.record(ctx, token, err)
 		return msg, err
 	}
-	if isProbe {
-		reopened := m.breaker.record(ctx, true, err)
+	if token.isProbe {
+		reopened := m.breaker.record(ctx, token, err)
 		scope.markProbeOutcome(m.breaker, reopened)
 		return msg, err
 	}
 	if err == nil {
 		scope.clearDeferred()
-		m.breaker.record(ctx, false, nil)
+		m.breaker.record(ctx, probeToken{}, nil)
 		return msg, err
 	}
 	if isCircuitFailure(ctx, err) {

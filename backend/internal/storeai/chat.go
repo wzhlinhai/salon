@@ -416,6 +416,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	if skip {
 		return RunResult{}, nil
 	}
+	// 员工实时对话带交互优先级：上游熔断半开期即使已有后台探测在途，也不挡员工发话。
+	ctx = ai.WithInteractiveCircuitPriority(ctx)
 	// 员工自己的话也照常去标识（#726）：历史、回答、草稿结果说明、工具结果、摘要全部经同一去标识点发给外部模型。
 	model = r.deidentify(model, in)
 	// 量这次运行的延迟（首个回复文字、整次时长、模型调用次数），结束时写一行 ai_chat_turns。
