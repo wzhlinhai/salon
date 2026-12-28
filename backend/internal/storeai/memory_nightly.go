@@ -134,15 +134,16 @@ func noteKey(path string, updated time.Time) string {
 
 // nightlyLoad 是夜间整理读到的全部输入。
 type nightlyLoad struct {
-	from, to time.Time
-	entries  []memoryEntry   // notes/、progress/、topics/ 全部（含人手写的，校验要用）
-	notes    []nightlyNote   // 窗口内自动写下、还没处理过的非人手写笔记
-	records  []nightlyRecord // 窗口内还没处理过、有料的当天记录（#604）
-	core     memoryEntry     // core.md（#605）；文件不存在时 Path 为空
-	index    string          // index.md 正文，给编排和整理看
-	hygiene  HygieneReport   // 确定性记忆卫生预检报告（过期、重复、冲突、损坏表格、过大未索引）
-	skipped  []nightlyItem   // 水位线之后上次已经处理过、这次不再读的记录和笔记（#646）
-	skips    int32           // 到上次为止连续没整理完的晚数（#635）
+	from, to   time.Time
+	entries    []memoryEntry   // notes/、progress/、topics/ 全部（含人手写的，校验要用）
+	notes      []nightlyNote   // 窗口内自动写下、还没处理过的非人手写笔记
+	records    []nightlyRecord // 窗口内还没处理过、有料的当天记录（#604）
+	core       memoryEntry     // core.md（#605）；文件不存在时 Path 为空
+	index      string          // index.md 正文，给编排和整理看
+	hygiene    HygieneReport   // 确定性记忆卫生预检报告（过期、重复、冲突、损坏表格、过大未索引、相似候选）
+	staffNames []string        // 本店员工姓名清单，用于安全合并时识别不同人员
+	skipped    []nightlyItem   // 水位线之后上次已经处理过、这次不再读的记录和笔记（#646）
+	skips      int32           // 到上次为止连续没整理完的晚数（#635）
 }
 
 // loadNightly 在一个事务里读夜间整理要用的一切；只读本收件箱：调用过程按收件箱（员工收件箱还要对话属于这位员工）取。
@@ -167,6 +168,15 @@ func loadNightly(ctx context.Context, q *dbgen.Queries, in RunInput) (nightlyLoa
 	}
 	for _, row := range rows {
 		load.entries = append(load.entries, memoryEntry{Path: row.Path, Kind: stringValue(row.Kind), Source: row.Source, Durable: row.Durable, Content: row.Content, Updated: row.UpdatedAt.Time})
+	}
+	if staffRows, err := q.ListStaff(ctx, in.StoreID); err != nil {
+		return load, err
+	} else {
+		for _, member := range staffRows {
+			if member.StoreID == in.StoreID && strings.TrimSpace(member.Name) != "" {
+				load.staffNames = append(load.staffNames, strings.TrimSpace(member.Name))
+			}
+		}
 	}
 	if load.core, err = loadCoreMemory(ctx, q, inbox); err != nil {
 		return load, err
@@ -387,16 +397,19 @@ func (p nightlyPlan) empty() bool {
 }
 
 // planMerge 校验一次合并：来源至少两份、都是非人手写的 notes/、没被别的动作碰过；合并后的文件路径合法、不占人手写的路径、
-// 种类合规、不含手机号、不超大小，来源里 durable 的内容原文留下且合并后 durable。
-func planMerge(from []string, into consolidatedFile, byPath map[string]memoryEntry, touched map[string]memoryEntry, newTargets []string) (nightlyMerge, error) {
+// 种类合规、不含手机号、不超大小，来源里 durable 的内容原文留下且合并后 durable；非完全相同的合并必须通过语义一致闸门，
+// 并在合并后正文末尾追加来源与原文留痕以便追溯和恢复。
+func planMerge(from []string, into consolidatedFile, byPath map[string]memoryEntry, touched map[string]memoryEntry, newTargets []string, staffNames []string) (nightlyMerge, error) {
 	if len(from) < 2 || len(slices.Compact(slices.Sorted(slices.Values(from)))) != len(from) {
 		return nightlyMerge{}, errors.New("needs at least two distinct sources")
 	}
+	sources := make([]memoryEntry, 0, len(from))
 	for _, path := range from {
 		e, ok := byPath[path]
 		if _, busy := touched[path]; !ok || busy || e.Source == SourceManual || !strings.HasPrefix(path, "notes/") {
 			return nightlyMerge{}, fmt.Errorf("source %q cannot be merged", path)
 		}
+		sources = append(sources, e)
 	}
 	if !strings.HasPrefix(into.Path, "notes/") || !validMemoryPath(into.Path) {
 		return nightlyMerge{}, errors.New("bad target path")
@@ -413,6 +426,9 @@ func planMerge(from []string, into consolidatedFile, byPath map[string]memoryEnt
 	if strings.TrimSpace(into.Content) == "" || byteLen(into.Content) > MaxMemoryFileBytes || checkMemoryContent(into.Content) != nil {
 		return nightlyMerge{}, errors.New("unusable content")
 	}
+	if err := CheckSafeNoteMerge(sources, staffNames); err != nil {
+		return nightlyMerge{}, err
+	}
 	anyDurable := false
 	for _, path := range from {
 		anyDurable = anyDurable || byPath[path].Durable
@@ -425,6 +441,7 @@ func planMerge(from []string, into consolidatedFile, byPath map[string]memoryEnt
 			return nightlyMerge{}, fmt.Errorf("durable content of %s would be lost", path)
 		}
 	}
+	into.Content = AppendMergeProvenance(into.Content, sources)
 	return nightlyMerge{from: from, into: into}, nil
 }
 
@@ -600,7 +617,7 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 		tx: in.Tx, tenant: in.TenantID, store: in.StoreID, inbox: in.Inbox.ID, now: in.Now, eventID: runEventID(in.Events), logger: log,
 		recordC: aiusage.TxRecorder(aiusage.Tx(in.Tx), log),
 	}
-	report := RunMemoryHygiene(knowledgeDocsFromEntries(load.entries), load.index, load.core.Content, in.Now, HygieneConfig{})
+	report := RunMemoryHygiene(knowledgeDocsFromEntries(load.entries), load.index, load.core.Content, in.Now, HygieneConfig{StaffNames: load.staffNames})
 	load.hygiene = report
 	expired := report.ExpiredProgress
 	dupSet := make(map[string]bool, len(report.DuplicateNotes))

@@ -43,7 +43,8 @@ var memoryNightlyPrompt = "你是门店 AI 的记忆分析员。每晚整理时�
 	"不写手机号和顾客姓名（顾客只记编号）；不要改删没出现在输入里的旧文件。\n" +
 	"输出一个 JSON 对象：{\"corrections\":[{\"path\":\"notes/<名>.md\",\"action\":\"correct|delete\",\"content\":\"改后的完整正文（action 为 correct 时必填）\"}]," +
 	"\"topics\":[{\"path\":\"topics/<名>.md\",\"title\":\"主题标题\",\"entries\":[{\"note\":\"notes/<名>.md 或 R1\",\"text\":\"一条事实\",\"replaces\":\"可选的旧条目整行\"}]}]}。" +
-	"没有要做的就把列表留空。"
+	"没有要做的就把列表留空。\n" +
+	"时间与承诺硬规则：记录与笔记里的相对时间（如「今天」「明天」「下周」）必须结合条目上的营业日期与时间锚点换算成明确日期；员工或 AI 说「待会儿改」「稍后处理」「回头办」仅是承诺，不等于已完成，未在工具结果中确认落地的不得记作已执行或生效规则。"
 
 var memoryNightlyOrganizePrompt = "你是门店 AI 的记忆整理员。当天的记录和新笔记已经由分析员逐批看过、往主题页追加了条目，你在最后通读全部记忆，让记忆保持少而精。" +
 	"整理的目的：让白天的 AI 第二天更懂这家店，少犯同样的错；只留推理出来、以后用得上的东西，每次都能从业务库或当前状态查到的不留。" +
@@ -62,7 +63,8 @@ var memoryNightlyOrganizePrompt = "你是门店 AI 的记忆整理员。当天�
 	"输出一个 JSON 对象：{\"remove\":[\"progress/<名>.md\"],\"merge\":[{\"from\":[\"notes/a.md\",\"notes/b.md\"],\"into\":{\"path\":\"notes/a.md\",\"kind\":\"practice\",\"durable\":true,\"content\":\"...\"}}]," +
 	"\"absorbed\":[\"notes/<名>.md\"],\"topic_merges\":[{\"from\":[\"topics/a.md\",\"topics/b.md\"],\"into\":\"topics/a.md\",\"title\":\"可选的新标题\"}]," +
 	"\"promote\":[{\"rule\":\"一行规则\",\"topic\":\"topics/<名>.md\",\"entries\":[\"主题页里仍有效的条目整行\"]}],\"demote\":[{\"line\":\"core.md 里被推翻的整行\",\"note\":\"notes/<名>.md 或 R1\"}]}。" +
-	"没有要做的就把列表留空。"
+	"没有要做的就把列表留空。\n" +
+	"安全合并红线：卫生预检里的「相似候选」仅作候选提示，不能仅凭相似度合并；正文完全相同的可直接合并，其余必须确认语义完全一致，否定词、金额、日期或人员有任何不同一律不得合并。"
 
 // topicLimit 是提示里写的主题页份数上限，和代码校验用的 MaxTopicPages 同一个数。
 var topicLimit = strconv.Itoa(MaxTopicPages)
@@ -106,7 +108,7 @@ func nightlyPieces(load nightlyLoad) []nightlyPiece {
 		out = append(out, nightlyPiece{id: r.id, kind: r.kind, key: r.key, at: r.at, date: r.date, text: r.section()})
 	}
 	for _, n := range load.notes {
-		text := fmt.Sprintf("=== %s kind=%s durable=%t\n%s\n", n.Path, n.Kind, n.Durable, n.Content)
+		text := fmt.Sprintf("=== %s %s kind=%s durable=%t\n%s\n", n.Path, FormatTemporalAnchor(n.date, n.Updated), n.Kind, n.Durable, n.Content)
 		if n.Evidence != "" {
 			text += "--- 写下它那一轮的调用过程：\n" + n.Evidence + "\n"
 		}
@@ -699,7 +701,7 @@ func planOrganize(parsed nightlyOrganizeReply, load nightlyLoad, byPath map[stri
 			drop("merge into %q: source %q is not processed yet", m.Into.Path, m.From[i])
 			continue
 		}
-		merge, err := planMerge(m.From, m.Into, byPath, plan.touched, plan.absent)
+		merge, err := planMerge(m.From, m.Into, byPath, plan.touched, plan.absent, load.staffNames)
 		if err != nil {
 			drop("merge into %q: %v", m.Into.Path, err)
 			continue

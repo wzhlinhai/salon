@@ -29,6 +29,7 @@ type HygieneConfig struct {
 	NoteTTL            time.Duration
 	TopicTTL           time.Duration
 	OversizedBlobBytes int
+	StaffNames         []string
 }
 
 func (c HygieneConfig) resolved() HygieneConfig {
@@ -58,24 +59,32 @@ type HygieneFinding struct {
 
 // HygieneReport 是 RunMemoryHygiene 输出的结构化健康检查报告，供夜间整理消费。
 type HygieneReport struct {
-	ExpiredProgress []string         `json:"expired_progress,omitempty"`
-	DuplicateNotes  []string         `json:"duplicate_notes,omitempty"`
-	StaleFiles      []string         `json:"stale_files,omitempty"`
-	ConflictingDefs []HygieneFinding `json:"conflicting_defs,omitempty"`
-	BrokenTables    []HygieneFinding `json:"broken_tables,omitempty"`
-	OversizedBlobs  []HygieneFinding `json:"oversized_blobs,omitempty"`
-	Findings        []HygieneFinding `json:"findings,omitempty"`
+	ExpiredProgress   []string               `json:"expired_progress,omitempty"`
+	DuplicateNotes    []string               `json:"duplicate_notes,omitempty"`
+	SimilarCandidates []SimilarNoteCandidate `json:"similar_candidates,omitempty"`
+	StaleFiles        []string               `json:"stale_files,omitempty"`
+	ConflictingDefs   []HygieneFinding       `json:"conflicting_defs,omitempty"`
+	BrokenTables      []HygieneFinding       `json:"broken_tables,omitempty"`
+	OversizedBlobs    []HygieneFinding       `json:"oversized_blobs,omitempty"`
+	Findings          []HygieneFinding       `json:"findings,omitempty"`
 }
 
 // FormatSummary 把卫生检查报告渲染成简洁的中文治理提示（不含顾客隐私），放进夜间整理的输入里。
 func (r HygieneReport) FormatSummary() string {
-	if len(r.StaleFiles) == 0 && len(r.ConflictingDefs) == 0 && len(r.BrokenTables) == 0 && len(r.OversizedBlobs) == 0 {
+	if len(r.StaleFiles) == 0 && len(r.ConflictingDefs) == 0 && len(r.BrokenTables) == 0 && len(r.OversizedBlobs) == 0 && len(r.SimilarCandidates) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString("\n记忆卫生预检（请优先处理冲突、陈旧和格式异常文件）：\n")
 	for _, f := range r.ConflictingDefs {
 		fmt.Fprintf(&b, "- [冲突] 标题/定义「%s」在 %s 中存在矛盾：%s\n", f.Heading, strings.Join(f.Paths, "、"), f.Detail)
+	}
+	for _, c := range r.SimilarCandidates {
+		if c.BlockReason != "" {
+			fmt.Fprintf(&b, "- [相似候选·禁止直接合并] %s 与 %s（相似度 %.2f，原因：%s）\n", c.Paths[0], c.Paths[1], c.Similarity, c.BlockReason)
+		} else {
+			fmt.Fprintf(&b, "- [相似候选] %s 与 %s（相似度 %.2f，仅作候选，须核对否定词、金额、日期与人员完全一致后方可合并）\n", c.Paths[0], c.Paths[1], c.Similarity)
+		}
 	}
 	for _, p := range r.StaleFiles {
 		fmt.Fprintf(&b, "- [陈旧] %s 已超过时效阈值且近期无引用，请确认是否吸收或清理\n", p)
@@ -188,6 +197,21 @@ func RunMemoryHygiene(docs []KnowledgeDoc, indexContent, coreContent string, now
 		seenBody[norm] = d.Path
 	}
 	sort.Strings(report.DuplicateNotes)
+
+	// 2b) 非完全相同的相似笔记仅列为候选，绝不直接自动合并或加入 DuplicateNotes。
+	report.SimilarCandidates = FindSimilarNoteCandidates(docs, cfg.StaffNames)
+	for _, cand := range report.SimilarCandidates {
+		detail := fmt.Sprintf("文本相似度 %.2f，仅作候选，不可直接自动合并", cand.Similarity)
+		if cand.BlockReason != "" {
+			detail += "（" + cand.BlockReason + "）"
+		}
+		report.Findings = append(report.Findings, HygieneFinding{
+			Kind:     HygieneSimilarCandidate,
+			Paths:    []string{cand.Paths[0], cand.Paths[1]},
+			Detail:   detail,
+			Severity: "low",
+		})
+	}
 
 	// 3) 跨 topics/ 与 notes/ 的重复标题/矛盾定义检测。
 	type headingDef struct {

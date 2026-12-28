@@ -102,6 +102,9 @@ func planTopicUpdate(update nightlyTopicUpdate, old memoryEntry, candidates map[
 		if !ok || !validTopicText(text) {
 			return "", errors.New("entry needs an in-window note and single-line text")
 		}
+		if IsUnconfirmedPromiseText(text) {
+			return "", errors.New("unconfirmed promise cannot be recorded as an established fact")
+		}
 		if entry.Replaces != "" {
 			// 模型照抄整行时可能漏掉行尾的来源，去掉来源之后一样也认。
 			i := slices.IndexFunc(lines, func(line string) bool {

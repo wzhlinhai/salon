@@ -72,7 +72,7 @@ func runMarks(done map[string]bool) map[string]time.Time {
 }
 
 func (r nightlyRecord) section() string {
-	return fmt.Sprintf("=== %s %s %s\n%s\n", r.id, r.date, r.kind, r.text)
+	return fmt.Sprintf("=== %s %s %s（%s）\n%s\n", r.id, r.date, r.kind, FormatTemporalAnchor(r.date, r.at), r.text)
 }
 
 // loadNightlyRecords 读窗口 [from, to) 内本收件箱有料的当天记录，按时间从旧到新编号 R1、R2…，日期取营业日期；
