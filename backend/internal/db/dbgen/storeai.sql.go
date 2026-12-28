@@ -1947,16 +1947,27 @@ func (q *Queries) ListInboxEvents(ctx context.Context, inboxID uuid.UUID) ([]AiI
 }
 
 const listInboxesWithPending = `-- name: ListInboxesWithPending :many
-SELECT i.tenant_id, i.store_id, i.id, i.staff_id, i.lease_token, i.lease_until, i.created_at, i.memory_consolidated_until, i.memory_consolidated_done, i.memory_nightly_skips FROM ai_inboxes i
-WHERE i.store_id = $1
+SELECT
+  i.tenant_id, i.store_id, i.id, i.staff_id, i.lease_token, i.lease_until, i.created_at, i.memory_consolidated_until, i.memory_consolidated_done, i.memory_nightly_skips,
+  EXISTS (
+    SELECT 1 FROM ai_inbox_events e
+    WHERE e.tenant_id = i.tenant_id AND e.store_id = i.store_id AND e.inbox_id = i.id
+      AND e.subject_kind = 'ai_conversation'
+      AND (
+        (e.status = 'pending' AND e.not_before <= $1)
+        OR (e.status = 'running' AND (i.lease_until IS NULL OR i.lease_until < $2))
+      )
+  )::boolean AS has_chat
+FROM ai_inboxes i
+WHERE i.store_id = $3
   AND (
     EXISTS (
       SELECT 1 FROM ai_inbox_events e
       WHERE e.tenant_id = i.tenant_id AND e.store_id = i.store_id AND e.inbox_id = i.id
-        AND e.status = 'pending' AND e.not_before <= $2
+        AND e.status = 'pending' AND e.not_before <= $1
     )
     OR (
-      (i.lease_until IS NULL OR i.lease_until < $3)
+      (i.lease_until IS NULL OR i.lease_until < $2)
       AND EXISTS (
         SELECT 1 FROM ai_inbox_events e
         WHERE e.tenant_id = i.tenant_id AND e.store_id = i.store_id AND e.inbox_id = i.id
@@ -1964,24 +1975,38 @@ WHERE i.store_id = $1
       )
     )
   )
-ORDER BY i.id
+ORDER BY has_chat DESC, i.id
 `
 
 type ListInboxesWithPendingParams struct {
-	StoreID       uuid.UUID
 	PendingBefore pgtype.Timestamptz
 	LeaseBefore   pgtype.Timestamptz
+	StoreID       uuid.UUID
 }
 
-func (q *Queries) ListInboxesWithPending(ctx context.Context, arg ListInboxesWithPendingParams) ([]AiInbox, error) {
-	rows, err := q.db.Query(ctx, listInboxesWithPending, arg.StoreID, arg.PendingBefore, arg.LeaseBefore)
+type ListInboxesWithPendingRow struct {
+	TenantID                uuid.UUID
+	StoreID                 uuid.UUID
+	ID                      uuid.UUID
+	StaffID                 *uuid.UUID
+	LeaseToken              *uuid.UUID
+	LeaseUntil              pgtype.Timestamptz
+	CreatedAt               pgtype.Timestamptz
+	MemoryConsolidatedUntil pgtype.Timestamptz
+	MemoryConsolidatedDone  []string
+	MemoryNightlySkips      int32
+	HasChat                 bool
+}
+
+func (q *Queries) ListInboxesWithPending(ctx context.Context, arg ListInboxesWithPendingParams) ([]ListInboxesWithPendingRow, error) {
+	rows, err := q.db.Query(ctx, listInboxesWithPending, arg.PendingBefore, arg.LeaseBefore, arg.StoreID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AiInbox
+	var items []ListInboxesWithPendingRow
 	for rows.Next() {
-		var i AiInbox
+		var i ListInboxesWithPendingRow
 		if err := rows.Scan(
 			&i.TenantID,
 			&i.StoreID,
@@ -1993,6 +2018,7 @@ func (q *Queries) ListInboxesWithPending(ctx context.Context, arg ListInboxesWit
 			&i.MemoryConsolidatedUntil,
 			&i.MemoryConsolidatedDone,
 			&i.MemoryNightlySkips,
+			&i.HasChat,
 		); err != nil {
 			return nil, err
 		}

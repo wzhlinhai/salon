@@ -269,21 +269,25 @@ func TestBackgroundRoundSkipsInboxesWhenSlotsAreFull(t *testing.T) {
 		return RunResult{}, nil
 	}
 	tracker := newInboxTracker(true)
+	pending := make([]pendingInbox, len(inboxes))
+	for i, inbox := range inboxes {
+		pending[i] = pendingInbox{inbox: inbox, lane: laneBackground}
+	}
 	for range inboxParallelism - 1 {
-		if !tracker.acquire() {
+		if !tracker.acquire(laneBackground) {
 			t.Fatal("slots exhausted early")
 		}
 	}
-	processInboxes(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inboxes, clock, run, logger, tracker)
+	processInboxes(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, pending, clock, run, logger, tracker)
 	tracker.wg.Wait()
 	if len(ran) != 1 || ran[0] != inboxes[0].ID {
 		t.Fatalf("first round ran %v, want only the first inbox", ran)
 	}
 	// 占着名额的运行结束了，下一轮才轮到被跳过的收件箱。
 	for range inboxParallelism - 1 {
-		tracker.release()
+		tracker.release(laneBackground)
 	}
-	processInboxes(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, inboxes, clock, run, logger, tracker)
+	processInboxes(ctx, shop.pool, shop.res.TenantID, shop.res.StoreID, pending, clock, run, logger, tracker)
 	tracker.wg.Wait()
 	if len(ran) != 2 || ran[1] != inboxes[1].ID {
 		t.Fatalf("second round ran %v, want the skipped inbox next", ran)

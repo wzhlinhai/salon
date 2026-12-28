@@ -33,9 +33,22 @@ const (
 	// CircuitDeferMaxAge 是单个后台事件因上游熔断最多容忍延后多久（按创建时间计）；超过后恢复正常重试计数与失败告警。
 	CircuitDeferMaxAge = 30 * time.Minute
 
-	storePhaseTimeout = 5 * time.Minute
-	inboxParallelism  = 4
+	storePhaseTimeout    = 5 * time.Minute
+	inboxParallelism     = 4
+	chatInboxParallelism = 4
 )
+
+type inboxLane uint8
+
+const (
+	laneBackground inboxLane = iota
+	laneChat
+)
+
+type pendingInbox struct {
+	inbox dbgen.AiInbox
+	lane  inboxLane
+}
 
 // LeaseDuration 是一个 worker 认领收件箱后的租约时长（按业务时钟算）。开发时钟加速时由
 // ScaleLeaseForClock 放大，使真实时长仍是 5 分钟；其余时候是常量。
@@ -165,7 +178,7 @@ func RunLoop(ctx context.Context, pool *pgxpool.Pool, now func() time.Time, run 
 }
 
 // runStoreSafely 给一家门店的调度器、派发器和选收件箱加超时与 panic 恢复。
-func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, now time.Time, logger *slog.Logger, listInboxes bool) (inboxes []dbgen.AiInbox, err error) {
+func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, now time.Time, logger *slog.Logger, listInboxes bool) (inboxes []pendingInbox, err error) {
 	ctx, cancel := context.WithTimeout(ctx, storePhaseTimeout)
 	defer cancel()
 	defer func() {
@@ -195,11 +208,35 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		if !listInboxes {
 			return nil
 		}
-		var err error
-		inboxes, err = q.ListInboxesWithPending(ctx, dbgen.ListInboxesWithPendingParams{
+		rows, err := q.ListInboxesWithPending(ctx, dbgen.ListInboxesWithPendingParams{
 			StoreID: storeID, PendingBefore: timestamp(now), LeaseBefore: timestamp(now),
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		inboxes = make([]pendingInbox, len(rows))
+		for i, row := range rows {
+			lane := laneBackground
+			if row.HasChat {
+				lane = laneChat
+			}
+			inboxes[i] = pendingInbox{
+				inbox: dbgen.AiInbox{
+					TenantID:                row.TenantID,
+					StoreID:                 row.StoreID,
+					ID:                      row.ID,
+					StaffID:                 row.StaffID,
+					LeaseToken:              row.LeaseToken,
+					LeaseUntil:              row.LeaseUntil,
+					CreatedAt:               row.CreatedAt,
+					MemoryConsolidatedUntil: row.MemoryConsolidatedUntil,
+					MemoryConsolidatedDone:  row.MemoryConsolidatedDone,
+					MemoryNightlySkips:      row.MemoryNightlySkips,
+				},
+				lane: lane,
+			}
+		}
+		return nil
 	})
 	if err == nil {
 		notifyInboxBatch(dispatched)
@@ -209,31 +246,45 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 
 // inboxTracker 记着哪些收件箱正在被处理，让同一个收件箱同时只有一个在跑。
 // background 为真时（RunLoop）一轮不等收件箱跑完：跑完且处理了事件的收件箱叫醒 worker，这期间到的事件马上接着处理；
-// 同时在跑的收件箱不超过 inboxParallelism（门店收件箱和每个有对话的员工收件箱各占一个名额），
-// 名额满了就跳过这个收件箱、下一轮再取，不阻塞本轮。互斥只是少跑重复的活，真正的互斥靠数据库里的租约。
+// 交互对话车道（chatSlots，容量 chatInboxParallelism）与后台任务车道（bgSlots，容量 inboxParallelism）分离，
+// 防止慢后台巡检/汇总/夜间整理占满名额后饿死实时员工对话；名额满了就跳过该收件箱、下一轮再取，不阻塞本轮。
+// 互斥只是少跑重复的活，真正的互斥靠数据库里的租约。
 type inboxTracker struct {
 	mu         sync.Mutex
 	busy       map[uuid.UUID]bool
 	wg         sync.WaitGroup
 	background bool
-	slots      chan struct{}
+	chatSlots  chan struct{}
+	bgSlots    chan struct{}
 }
 
 func newInboxTracker(background bool) *inboxTracker {
-	return &inboxTracker{busy: map[uuid.UUID]bool{}, background: background, slots: make(chan struct{}, inboxParallelism)}
+	return &inboxTracker{
+		busy:       map[uuid.UUID]bool{},
+		background: background,
+		chatSlots:  make(chan struct{}, chatInboxParallelism),
+		bgSlots:    make(chan struct{}, inboxParallelism),
+	}
 }
 
-// acquire 占一个跨轮共享的名额；满了返回 false，不等待。
-func (t *inboxTracker) acquire() bool {
+func (t *inboxTracker) slotChan(lane inboxLane) chan struct{} {
+	if lane == laneChat {
+		return t.chatSlots
+	}
+	return t.bgSlots
+}
+
+// acquire 占一个跨轮共享的对应车道名额；满了返回 false，不等待。
+func (t *inboxTracker) acquire(lane inboxLane) bool {
 	select {
-	case t.slots <- struct{}{}:
+	case t.slotChan(lane) <- struct{}{}:
 		return true
 	default:
 		return false
 	}
 }
 
-func (t *inboxTracker) release() { <-t.slots }
+func (t *inboxTracker) release(lane inboxLane) { <-t.slotChan(lane) }
 
 func (t *inboxTracker) begin(id uuid.UUID) bool {
 	t.mu.Lock()
@@ -258,42 +309,50 @@ func (t *inboxTracker) end(id uuid.UUID, processed bool) {
 	}
 }
 
-func processInboxes(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inboxes []dbgen.AiInbox, clock func() time.Time, run RunFunc, logger *slog.Logger, tracker *inboxTracker) {
-	sem := make(chan struct{}, inboxParallelism)
+func processInboxes(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inboxes []pendingInbox, clock func() time.Time, run RunFunc, logger *slog.Logger, tracker *inboxTracker) {
+	chatSem := make(chan struct{}, chatInboxParallelism)
+	bgSem := make(chan struct{}, inboxParallelism)
+	semFor := func(lane inboxLane) chan struct{} {
+		if lane == laneChat {
+			return chatSem
+		}
+		return bgSem
+	}
 	var round sync.WaitGroup
 	for _, inbox := range inboxes {
 		if ctx.Err() != nil {
 			break
 		}
+		sem := semFor(inbox.lane)
 		if tracker.background {
-			if !tracker.acquire() {
+			if !tracker.acquire(inbox.lane) {
 				continue
 			}
 		} else {
 			sem <- struct{}{}
 		}
-		if !tracker.begin(inbox.ID) {
+		if !tracker.begin(inbox.inbox.ID) {
 			if tracker.background {
-				tracker.release()
+				tracker.release(inbox.lane)
 			} else {
 				<-sem
 			}
 			continue
 		}
 		round.Add(1)
-		go func(inbox dbgen.AiInbox) {
+		go func(item pendingInbox, sem chan struct{}) {
 			defer round.Done()
 			processed := false
 			defer func() {
 				if tracker.background {
-					tracker.release()
+					tracker.release(item.lane)
 				} else {
 					<-sem
 				}
-				tracker.end(inbox.ID, processed)
+				tracker.end(item.inbox.ID, processed)
 			}()
-			processed = processInboxSafely(ctx, pool, tenantID, storeID, inbox, clock, run, logger)
-		}(inbox)
+			processed = processInboxSafely(ctx, pool, tenantID, storeID, item.inbox, clock, run, logger)
+		}(inbox, sem)
 	}
 	if !tracker.background {
 		round.Wait()
@@ -569,6 +628,9 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 		}
 		groups[at].events = append(groups[at].events, event)
 	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		return conversationGroup(groups[i].subject) && !conversationGroup(groups[j].subject)
+	})
 	return groups
 }
 

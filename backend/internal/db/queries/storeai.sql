@@ -20,7 +20,18 @@ SELECT * FROM ai_inboxes
 WHERE tenant_id = sqlc.arg(tenant_id) AND store_id = sqlc.arg(store_id) AND staff_id = sqlc.arg(staff_id);
 
 -- name: ListInboxesWithPending :many
-SELECT i.* FROM ai_inboxes i
+SELECT
+  i.*,
+  EXISTS (
+    SELECT 1 FROM ai_inbox_events e
+    WHERE e.tenant_id = i.tenant_id AND e.store_id = i.store_id AND e.inbox_id = i.id
+      AND e.subject_kind = 'ai_conversation'
+      AND (
+        (e.status = 'pending' AND e.not_before <= sqlc.arg(pending_before))
+        OR (e.status = 'running' AND (i.lease_until IS NULL OR i.lease_until < sqlc.arg(lease_before)))
+      )
+  )::boolean AS has_chat
+FROM ai_inboxes i
 WHERE i.store_id = sqlc.arg(store_id)
   AND (
     EXISTS (
@@ -37,7 +48,7 @@ WHERE i.store_id = sqlc.arg(store_id)
       )
     )
   )
-ORDER BY i.id;
+ORDER BY has_chat DESC, i.id;
 
 -- name: InsertInboxEvent :execrows
 INSERT INTO ai_inbox_events (tenant_id, store_id, inbox_id, kind, source_key, subject_kind, subject_id, payload, status, attempts, not_before, created_at)

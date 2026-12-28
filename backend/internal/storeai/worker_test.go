@@ -600,3 +600,112 @@ func TestCircuitOpenDoesNotDeferConversation(t *testing.T) {
 		t.Fatalf("conversation event = %+v, want immediate failed attempts=1", events)
 	}
 }
+
+// 交互对话车道与后台任务车道分离：4 个后台收件箱把后台名额全部占满时，
+// 第 5 个后台收件箱必须等待名额释放，而实时员工对话（SubjectAIConversation）走独立对话车道立刻执行完成、绝不被饿死。
+func TestRunLoopChatLaneNotStarvedBySaturatedBackgroundLane(t *testing.T) {
+	shop := open(t)
+	now := at("2026-11-27", 10, 15)
+	roleID := shop.Role("发型师")
+
+	bgInboxes := make([]dbgen.AiInbox, 5)
+	bgSet := make(map[uuid.UUID]bool, len(bgInboxes))
+	for i := range bgInboxes {
+		staffID, _ := shop.Hire(
+			fmt.Sprintf("后台员工%d", i+1),
+			fmt.Sprintf("20%d", i+1),
+			fmt.Sprintf("bgstaff%d", i+1),
+			roleID,
+		)
+		inbox := staffInbox(t, shop, staffID)
+		bgInboxes[i] = inbox
+		bgSet[inbox.ID] = true
+		emitEvent(t, shop, inbox, now, storeai.EventRequest, source(fmt.Sprintf("bg-%d", i)), storeai.Subject{}, "{}")
+	}
+
+	chatStaffID, _ := shop.Hire("实时对话员工", "299", "chatstaff1", roleID)
+	chatInbox := staffInbox(t, shop, chatStaffID)
+
+	bgStarted := make(chan uuid.UUID, 8)
+	releaseBg := make(chan struct{})
+	chatRan := make(chan struct{}, 1)
+
+	loopCtx, cancel := context.WithCancel(context.Background())
+	loopDone := make(chan struct{})
+	go func() {
+		defer close(loopDone)
+		storeai.RunLoop(loopCtx, shop.Pool, func() time.Time { return now }, func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
+			if bgSet[in.Inbox.ID] {
+				bgStarted <- in.Inbox.ID
+				select {
+				case <-releaseBg:
+				case <-ctx.Done():
+				}
+				return storeai.RunResult{Status: "active"}, nil
+			}
+			if in.Inbox.ID == chatInbox.ID {
+				chatRan <- struct{}{}
+				return storeai.RunResult{Status: "active"}, nil
+			}
+			return storeai.RunResult{Status: "active"}, nil
+		}, discardLogger())
+	}()
+	defer func() {
+		cancel()
+		select {
+		case <-releaseBg:
+		default:
+			close(releaseBg)
+		}
+		<-loopDone
+	}()
+
+	// 等待 4 个后台车道全部被慢任务占满。
+	for range 4 {
+		select {
+		case <-bgStarted:
+		case <-time.After(5 * time.Second):
+			t.Fatal("background lane did not saturate all 4 slots in time")
+		}
+	}
+
+	// 第 5 个后台收件箱在名额占满期间不得抢占对话车道提前启动。
+	select {
+	case id := <-bgStarted:
+		t.Fatalf("5th background inbox %s started while all 4 background slots were occupied", id)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	// 此时提交一条实时员工对话事件并唤醒 worker：必须立即走对话车道完成，不等后台释放。
+	convSubject := storeai.Subject{Kind: storeai.SubjectAIConversation, ID: uuid.New()}
+	emitEvent(t, shop, chatInbox, now, storeai.EventChatMessage, source("chat-urgent"), convSubject, "{}")
+	storeai.Wake()
+
+	select {
+	case <-chatRan:
+	case <-time.After(3 * time.Second):
+		t.Fatal("interactive chat inbox was starved while background slots were saturated")
+	}
+
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		events := allEvents(t, shop, chatInbox.ID)
+		if len(events) == 1 && events[0].Status == "done" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("chat event did not complete while background remained blocked: %+v", events)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// 释放后台阻塞后，第 5 个后台收件箱正常接续完成。
+	close(releaseBg)
+	select {
+	case <-bgStarted:
+	case <-time.After(5 * time.Second):
+		t.Fatal("5th background inbox did not start after background slots freed")
+	}
+	cancel()
+	<-loopDone
+}
