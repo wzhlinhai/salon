@@ -107,11 +107,11 @@ type CardUpgradeList struct {
 }
 
 func registerUpgrades(r *ops.Registry) {
-	ops.Register(r, ops.Operation[ListCardUpgradeRulesInput, CardUpgradeRuleList]{Name: "list_card_upgrade_rules", Summary: "列出升级规则", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Handle: listCardUpgradeRules})
+	ops.Register(r, ops.Operation[ListCardUpgradeRulesInput, CardUpgradeRuleList]{Name: "list_card_upgrade_rules", Summary: "列出升级规则", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Deferred: true, Handle: listCardUpgradeRules})
 	ops.Register(r, ops.Operation[CreateCardUpgradeRuleInput, CardUpgradeRule]{Name: "create_card_upgrade_rule", Summary: "新建升级规则", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: createCardUpgradeRule})
 	ops.Register(r, ops.Operation[UpdateCardUpgradeRuleInput, CardUpgradeRule]{Name: "update_card_upgrade_rule", Summary: "编辑升级规则", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: updateCardUpgradeRule})
 	ops.Register(r, ops.Operation[UpgradeCardInput, Card]{Name: "upgrade_card", Summary: "补差价升级储值卡", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, HighRisk: true, Preview: previewUpgradeCard, Handle: upgradeCard})
-	ops.Register(r, ops.Operation[ListCardUpgradesInput, CardUpgradeList]{Name: "list_card_upgrades", Summary: "查看升级记录", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCardUpgrades})
+	ops.Register(r, ops.Operation[ListCardUpgradesInput, CardUpgradeList]{Name: "list_card_upgrades", Summary: "查看升级记录", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Deferred: true, Handle: listCardUpgrades})
 }
 func ruleView(r dbgen.CardUpgradeRule, from, to string) CardUpgradeRule {
 	return CardUpgradeRule{CreateCardUpgradeRuleInput: CreateCardUpgradeRuleInput{FromTypeID: r.FromTypeID, ToTypeID: r.ToTypeID, ConditionKind: r.ConditionKind, Threshold: r.Threshold}, ID: r.ID, FromTypeName: from, ToTypeName: to, Active: r.Active, CreatedAt: r.CreatedAt.Time}

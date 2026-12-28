@@ -22,20 +22,20 @@ import (
 
 // Register 声明卡类型、开卡、充值和卡流水操作。
 func Register(r *ops.Registry) {
-	ops.Register(r, ops.Operation[ListCardPointsInput, PointsLedgerList]{Name: "list_card_points", Summary: "查看积分流水", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCardPoints})
+	ops.Register(r, ops.Operation[ListCardPointsInput, PointsLedgerList]{Name: "list_card_points", Summary: "查看积分流水", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Deferred: true, Handle: listCardPoints})
 	registerRefunds(r)
 	registerUpgrades(r)
 	registerTransfers(r)
-	ops.Register(r, ops.Operation[ListCardCountsInput, CardCountList]{Name: "list_card_counts", Summary: "查看次数流水", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCardCounts})
+	ops.Register(r, ops.Operation[ListCardCountsInput, CardCountList]{Name: "list_card_counts", Summary: "查看次数流水", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Deferred: true, Handle: listCardCounts})
 	ops.Register(r, ops.Operation[AdjustCardInput, Card]{Name: "adjust_card", Summary: "更正卡并追加调整单", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, HighRisk: true, Preview: previewAdjustCard, Handle: adjustCard})
-	ops.Register(r, ops.Operation[ListCardAdjustmentsInput, CardAdjustmentList]{Name: "list_card_adjustments", Summary: "查看卡调整单", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCardAdjustments})
+	ops.Register(r, ops.Operation[ListCardAdjustmentsInput, CardAdjustmentList]{Name: "list_card_adjustments", Summary: "查看卡调整单", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Deferred: true, Handle: listCardAdjustments})
 	ops.Register(r, ops.Operation[ListCardTypesInput, CardTypeList]{Name: "list_card_types", Summary: "列出本店卡类型", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Handle: listCardTypes})
 	ops.Register(r, ops.Operation[CreateCardTypeInput, CardType]{Name: "create_card_type", Summary: "新建卡类型", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: createCardType})
 	ops.Register(r, ops.Operation[UpdateCardTypeInput, CardType]{Name: "update_card_type", Summary: "编辑或停用卡类型", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: updateCardType})
 	ops.Register(r, ops.Operation[OpenCardInput, Card]{Name: "open_card", Summary: "为顾客开卡并记录首次充值", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, HighRisk: true, Preview: previewOpenCard, Handle: openCard})
 	ops.Register(r, ops.Operation[RechargeInput, RechargeResult]{Name: "recharge_card", Summary: "充值并追加卡流水", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, HighRisk: true, Preview: previewRechargeCard, Handle: rechargeCard})
 	ops.Register(r, ops.Operation[ListCustomerCardsInput, CardList]{Name: "list_customer_cards", Summary: "查看顾客在发行门店的卡", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCustomerCards})
-	ops.Register(r, ops.Operation[ListCardLedgerInput, CardLedgerList]{Name: "list_card_ledger", Summary: "查看卡流水和业绩归属人", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCardLedger})
+	ops.Register(r, ops.Operation[ListCardLedgerInput, CardLedgerList]{Name: "list_card_ledger", Summary: "查看卡流水和业绩归属人", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Deferred: true, Handle: listCardLedger})
 }
 func listCardTypes(ctx context.Context, env ops.Env, _ *ListCardTypesInput) (*CardTypeList, error) {
 	rows, err := env.Q.ListCardTypes(ctx, env.Caller.StoreID)

@@ -74,58 +74,10 @@ func mustDraftHints(list []defaultDraftTool, from []Skill) map[string]string {
 	return hints
 }
 
-// deferredReadTools 是 tool-trim 开着时移到按需取用（tool_search）的不常用管理配置与历史明细只读工具；
-// 名单固定、按调用者权限过滤后按名字排序，保持前缀缓存稳定。核心日常读工具（lookup_customer_context、quote_price、
-// find_orders、search_customers、list_items、list_staff_options、list_open_orders、list_appointments 等）留在默认列表；
-// list_staff 移出默认列表以避免与 list_staff_options 冲突。
-var deferredReadTools = map[string]bool{
-	"get_aftersale":                   true,
-	"get_collection":                  true,
-	"get_commission_scheme":           true,
-	"get_import_batch":                true,
-	"get_order_refundable":            true,
-	"get_payroll":                     true,
-	"get_staff_attendance":            true,
-	"get_trend_series":                true,
-	"get_trend_snapshot":              true,
-	"list_aftersales":                 true,
-	"list_attendance_summary":         true,
-	"list_audit_log":                  true,
-	"list_base_salaries":              true,
-	"list_card_adjustments":           true,
-	"list_card_counts":                true,
-	"list_card_ledger":                true,
-	"list_card_points":                true,
-	"list_card_upgrade_rules":         true,
-	"list_card_upgrades":              true,
-	"list_collections":                true,
-	"list_commission_scheme_versions": true,
-	"list_half_turn_items":            true,
-	"list_import_batches":             true,
-	"list_my_attendance":              true,
-	"list_payroll_adjustments":        true,
-	"list_payroll_months":             true,
-	"list_permissions":                true,
-	"list_role_options":               true,
-	"list_roles":                      true,
-	"list_rotation_events":            true,
-	"list_setting_changes":            true,
-	"list_shifts":                     true,
-	"list_staff":                      true,
-	"list_staff_shifts":               true,
-	"list_trend_accounts":             true,
-	"list_trend_keywords":             true,
-	"payroll_precheck_facts":          true,
-	"preview_card_refund":             true,
-}
-
-// IsDeferredReadTool 报告 name 是否在按需取用的不常用只读工具名单里。
-func IsDeferredReadTool(name string) bool { return deferredReadTools[name] }
-
 // SplitChatTools 把员工对话里调用者可用的工具分成默认发的 loaded 和按需取用的 deferred（都按名字排序）：
 // tool-trim 约束开着时：
 //   - 起草工具里只有 defaultDraftToolList、所有 fill_* 槽位填充工具和 compose_draft 留在 loaded（加上各自的用法要点），其余进 deferred；
-//   - 只读工具里 deferredReadTools 中的不常用管理配置查询进 deferred，其余和 update_draft_params 留在 loaded。
+//   - 只读工具里由各模块在 ops.Operation.Deferred 声明为按需取用的不常用查询进 deferred，其余和 update_draft_params 留在 loaded。
 //
 // tool-trim 被关掉时 loaded 就是 registry 给的全部工具，deferred 为空，和以前逐字节相同。
 // 同一调用者（同一权限）的结果固定，不随对话变化，前缀缓存才稳。
@@ -136,7 +88,7 @@ func SplitChatTools(registry *ops.Registry, caller ops.Caller, off ConstraintsOf
 	}
 	for _, tool := range all {
 		if !tool.Draft {
-			if deferredReadTools[tool.Name] {
+			if tool.Deferred {
 				deferred = append(deferred, tool)
 			} else {
 				loaded = append(loaded, tool)

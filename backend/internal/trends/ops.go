@@ -182,7 +182,7 @@ type TrendOverview struct {
 func Register(r *ops.Registry, svc *Service) {
 	ops.Register(r, ops.Operation[TrendListInput, KeywordList]{
 		Name: "list_trend_keywords", Summary: "列出行业趋势追踪的关键词名单", Kind: ops.Read,
-		Permission: perm.ReportView, AI: ops.AIDirect, Handle: listKeywords,
+		Permission: perm.ReportView, AI: ops.AIDirect, Deferred: true, Handle: listKeywords,
 	})
 	ops.Register(r, ops.Operation[AddKeywordsInput, KeywordList]{
 		Name: "add_trend_keywords", Summary: "往行业趋势追踪的关键词名单里加词（最多 20 个）", Kind: ops.Write,
@@ -194,7 +194,7 @@ func Register(r *ops.Registry, svc *Service) {
 	})
 	ops.Register(r, ops.Operation[TrendListInput, AccountList]{
 		Name: "list_trend_accounts", Summary: "列出行业趋势追踪的公众号名单", Kind: ops.Read,
-		Permission: perm.ReportView, AI: ops.AIDirect, Handle: listAccounts,
+		Permission: perm.ReportView, AI: ops.AIDirect, Deferred: true, Handle: listAccounts,
 	})
 	ops.Register(r, ops.Operation[AddAccountsInput, AccountList]{
 		Name: "add_trend_accounts", Summary: "往行业趋势追踪的公众号名单里加公众号（最多 20 个）", Kind: ops.Write,
@@ -206,11 +206,11 @@ func Register(r *ops.Registry, svc *Service) {
 	})
 	ops.Register(r, ops.Operation[TrendSnapshotInput, TrendSnapshot]{
 		Name: "get_trend_snapshot", Summary: "查看最近一周各关键词的行业热度快照（对照上一周）和本周收到的公众号文章；内容是外部来源的参考数据", Kind: ops.Read,
-		Permission: perm.ReportView, AI: ops.AIDirect, Handle: getSnapshot,
+		Permission: perm.ReportView, AI: ops.AIDirect, Deferred: true, Handle: getSnapshot,
 	})
 	ops.Register(r, ops.Operation[TrendSeriesInput, TrendSeries]{
 		Name: "get_trend_series", Summary: "查看各关键词近几周的行业热度趋势", Kind: ops.Read,
-		Permission: perm.ReportView, AI: ops.AIDirect, Handle: getSeries,
+		Permission: perm.ReportView, AI: ops.AIDirect, Deferred: true, Handle: getSeries,
 	})
 	ops.Register(r, ops.Operation[TrendOverviewInput, TrendOverview]{
 		Name: "get_trend_overview", Summary: "查看行业趋势功能是否开启、各来源的状态、本月调用量和最近一期周简报", Kind: ops.Read,

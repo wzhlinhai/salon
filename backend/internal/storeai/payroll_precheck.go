@@ -79,7 +79,7 @@ func payrollPrecheckMonth(ctx context.Context, q *dbgen.Queries, storeID uuid.UU
 func registerPayrollPrecheckOps(r *ops.Registry) {
 	ops.Register(r, ops.Operation[PayrollPrecheckInput, PayrollPrecheckFacts]{
 		Name: "payroll_precheck_facts", Summary: "工资锁定前检查的事实：漏打卡、没关联单据的团购券、待审批售后单；只有编号和数字，不含姓名和手机号",
-		Kind: ops.Read, Permission: perm.PayrollManage, AI: ops.AIDirect, Handle: payrollPrecheckFacts,
+		Kind: ops.Read, Permission: perm.PayrollManage, AI: ops.AIDirect, Deferred: true, Handle: payrollPrecheckFacts,
 	})
 }
 

@@ -28,9 +28,9 @@ func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[CreateAftersaleInput, Aftersale]{Name: "create_aftersale", Summary: "为已结账的原单创建售后单", Kind: ops.Write, Permission: perm.AfterSalesManage, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: createAftersale})
 	ops.Register(r, ops.Operation[ApproveAftersaleInput, Aftersale]{Name: "approve_aftersale", Summary: "审批售后单并执行退款", Kind: ops.Write, Permission: perm.AfterSalesManage, AI: ops.AINone, Handle: approveAftersale})
 	ops.Register(r, ops.Operation[RejectAftersaleInput, Aftersale]{Name: "reject_aftersale", Summary: "拒绝售后单", Kind: ops.Write, Permission: perm.AfterSalesManage, AI: ops.AINone, Handle: rejectAftersale})
-	ops.Register(r, ops.Operation[GetAftersaleInput, Aftersale]{Name: "get_aftersale", Summary: "查看一张售后单", Kind: ops.Read, Permission: perm.AfterSalesManage, AI: ops.AIDirect, Handle: getAftersale})
-	ops.Register(r, ops.Operation[ListAftersalesInput, AftersaleList]{Name: "list_aftersales", Summary: "按营业日范围、状态或原单查看售后单", Kind: ops.Read, Permission: perm.AfterSalesManage, AI: ops.AIDirect, Handle: listAftersales})
-	ops.Register(r, ops.Operation[OrderRefundableInput, OrderRefundable]{Name: "get_order_refundable", Summary: "查看一张已结账原单当前可退金额", Kind: ops.Read, Permission: perm.AfterSalesManage, AI: ops.AIDirect, Handle: getOrderRefundable})
+	ops.Register(r, ops.Operation[GetAftersaleInput, Aftersale]{Name: "get_aftersale", Summary: "查看一张售后单", Kind: ops.Read, Permission: perm.AfterSalesManage, AI: ops.AIDirect, Deferred: true, Handle: getAftersale})
+	ops.Register(r, ops.Operation[ListAftersalesInput, AftersaleList]{Name: "list_aftersales", Summary: "按营业日范围、状态或原单查看售后单", Kind: ops.Read, Permission: perm.AfterSalesManage, AI: ops.AIDirect, Deferred: true, Handle: listAftersales})
+	ops.Register(r, ops.Operation[OrderRefundableInput, OrderRefundable]{Name: "get_order_refundable", Summary: "查看一张已结账原单当前可退金额", Kind: ops.Read, Permission: perm.AfterSalesManage, AI: ops.AIDirect, Deferred: true, Handle: getOrderRefundable})
 }
 
 func rowError(err error) error { return ops.RowError(err) }

@@ -20,6 +20,8 @@ type Tool struct {
 	Parameters map[string]any
 	// Draft 为 true 时是写操作，AI 只能起草，由人确认后执行（ADR-0004）。调用只创建草稿。
 	Draft bool
+	// Deferred 为 true 时表示该只读工具在 tool-trim 开启时按需经 tool_search 取用；不进入对外 JSON 序列化。
+	Deferred bool `json:"-"`
 }
 
 // ToolError 是 AI 工具调用的参数错误，信息可以原样返回给模型，让它修正参数。
@@ -83,7 +85,7 @@ func (r *Registry) Tools(caller Caller) []Tool {
 		if e.ai == AIDraft {
 			desc += DraftNote
 		}
-		tools = append(tools, Tool{Name: e.name, Description: desc, Parameters: r.toolSchema(e), Draft: e.ai == AIDraft})
+		tools = append(tools, Tool{Name: e.name, Description: desc, Parameters: r.toolSchema(e), Draft: e.ai == AIDraft, Deferred: e.deferred})
 	}
 	sort.Slice(tools, func(i, j int) bool { return tools[i].Name < tools[j].Name })
 	return tools
@@ -175,7 +177,7 @@ func (r *Registry) ChatTools(caller Caller) []Tool {
 			}
 		case exposureRead:
 			if r.allowed(caller, e) {
-				tools = append(tools, Tool{Name: e.name, Description: e.toolSummary(), Parameters: r.toolSchema(e)})
+				tools = append(tools, Tool{Name: e.name, Description: e.toolSummary(), Parameters: r.toolSchema(e), Deferred: e.deferred})
 			}
 		case exposureDraft:
 			if !r.allowed(caller, e) || replaced[e.name] != "" {

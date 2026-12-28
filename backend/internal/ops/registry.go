@@ -37,6 +37,7 @@ type entry struct {
 	scopedBy          Permission
 	draftViewRequires []Permission
 	ai                AIMode
+	deferred          bool
 	riskTier          RiskTier
 	highRisk          bool
 	phased            bool
@@ -98,6 +99,9 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 	if op.Self && op.Kind != Read {
 		panic(fmt.Sprintf("ops: invalid operation %q: self operations must be reads", op.Name))
 	}
+	if op.Deferred && (op.Kind != Read || op.AI != AIDirect) {
+		panic(fmt.Sprintf("ops: invalid operation %q: only AI direct reads can be marked Deferred", op.Name))
+	}
 	if err := validateInputDefaults(reflect.TypeFor[I]()); err != nil {
 		panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
 	}
@@ -127,6 +131,7 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 		scopedBy:          op.ScopedBy,
 		draftViewRequires: append([]Permission{}, op.DraftViewRequires...),
 		ai:                op.AI,
+		deferred:          op.Deferred,
 		riskTier:          op.RiskTier,
 		highRisk:          op.HighRisk,
 		phased:            op.Phased,

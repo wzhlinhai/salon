@@ -259,6 +259,9 @@ type Operation[I, O any] struct {
 	// DraftViewRequires 是非发起人查看这项操作的草稿还需要的权限，用于参数带着执行本身不要求查看的资料的操作。
 	DraftViewRequires []Permission
 	AI                AIMode
+	// Deferred 声明该只读操作在 tool-trim 开启时移至按需取用列表（经 tool_search 获取定义后再调用），
+	// 避免不常用的管理配置与历史明细查询占满默认工具上下文；只有 Read + AIDirect 允许声明，否则注册时 panic。
+	Deferred bool
 	// RiskTier 是 AIDraft 操作必须显式声明的风险档（#734）：普通档写 TierStandard；高风险写 HighRisk: true（同时要有 Preview）；
 	// 低风险写 LowRisk。三种必须恰好一种，没声明时注册 panic，避免新操作漏标后被当成普通档放行在无预览、无双人确认的路径上。
 	RiskTier RiskTier
