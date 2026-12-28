@@ -56,8 +56,9 @@ type InboxHub struct {
 func NewInboxHub() *InboxHub {
 	return &InboxHub{
 		hub: ssehub.New(ssehub.Options[inboxSubKey, InboxEvent]{
-			Buffer:    inboxStreamBuffer,
-			MaxPerKey: ssehub.DefaultMaxPerKey,
+			Buffer:     inboxStreamBuffer,
+			MaxPerKey:  ssehub.DefaultMaxPerKey,
+			StreamName: "inbox",
 		}),
 		heartbeat: inboxStreamHeartbeat,
 	}

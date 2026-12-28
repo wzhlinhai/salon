@@ -112,8 +112,9 @@ var liveStreams = map[uuid.UUID]*liveStream{}
 
 // streams 是进程内按会话编号分发的订阅中心：worker 和 HTTP 在同一个进程里。多实例部署时要改成 Postgres NOTIFY（见 backend/README.md）。
 var streams = ssehub.New(ssehub.Options[uuid.UUID, StreamEvent]{
-	Buffer:    streamBuffer,
-	MaxPerKey: ssehub.DefaultMaxPerKey,
+	Buffer:     streamBuffer,
+	MaxPerKey:  ssehub.DefaultMaxPerKey,
+	StreamName: "chat",
 	OnSubscribe: func(conversationID uuid.UUID) []StreamEvent {
 		live := liveStreams[conversationID]
 		if live == nil {

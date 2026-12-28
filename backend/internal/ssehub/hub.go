@@ -9,6 +9,8 @@ import (
 	"slices"
 	"sync"
 	"time"
+
+	"github.com/wzhlinhai/salon/backend/internal/metrics"
 )
 
 const (
@@ -31,6 +33,10 @@ type Options[K comparable, E any] struct {
 	OnSubscribe func(K) []E
 	// OnPublish 在向订阅者广播前于 Hub 锁内调用，用于同步更新业务侧回放状态。
 	OnPublish func(K, E)
+	// StreamName 是可选的低基数 Prometheus 流标签（如 "chat"、"inbox"），非空时上报活跃连接、超限驱逐与慢消费丢弃指标。
+	StreamName string
+	// Metrics 是可选的指标注册表；StreamName 非空且 Metrics 为 nil 时上报到 metrics.Default()。
+	Metrics *metrics.Registry
 }
 
 type sub[E any] struct {
@@ -45,6 +51,8 @@ type Hub[K comparable, E any] struct {
 	maxPerKey   int
 	onSubscribe func(K) []E
 	onPublish   func(K, E)
+	streamName  string
+	metrics     *metrics.Registry
 	subs        map[K][]*sub[E]
 }
 
@@ -58,11 +66,17 @@ func New[K comparable, E any](opts Options[K, E]) *Hub[K, E] {
 	if maxPerKey <= 0 {
 		maxPerKey = DefaultMaxPerKey
 	}
+	reg := opts.Metrics
+	if opts.StreamName != "" && reg == nil {
+		reg = metrics.Default()
+	}
 	return &Hub[K, E]{
 		buffer:      buf,
 		maxPerKey:   maxPerKey,
 		onSubscribe: opts.OnSubscribe,
 		onPublish:   opts.OnPublish,
+		streamName:  opts.StreamName,
+		metrics:     reg,
 		subs:        map[K][]*sub[E]{},
 	}
 }
@@ -80,27 +94,37 @@ func (h *Hub[K, E]) Subscribe(key K) (<-chan E, func()) {
 			}
 		}
 	}
+	evicted := 0
 	list := h.subs[key]
 	for len(list) >= h.maxPerKey {
 		oldest := list[0]
 		list = list[1:]
 		oldest.closed = true
 		close(oldest.events)
+		evicted++
 	}
 	h.subs[key] = append(list, s)
 	h.mu.Unlock()
+	if h.metrics != nil {
+		h.metrics.IncSSEStream(h.streamName)
+		for range evicted {
+			h.metrics.DecSSEStream(h.streamName)
+			h.metrics.IncSSEEviction(h.streamName)
+		}
+	}
 	return s.events, func() { h.remove(key, s) }
 }
 
 // Publish 向指定 key 的全部订阅者非阻塞广播一条事件；缓冲已满的慢订阅者会被关闭并移除。
 func (h *Hub[K, E]) Publish(key K, ev E) {
+	dropped := 0
 	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.onPublish != nil {
 		h.onPublish(key, ev)
 	}
 	list := h.subs[key]
 	if len(list) == 0 {
+		h.mu.Unlock()
 		return
 	}
 	kept := list[:0]
@@ -113,12 +137,20 @@ func (h *Hub[K, E]) Publish(key K, ev E) {
 			close(s.events)
 		}
 	}
+	dropped = len(list) - len(kept)
 	if len(kept) == 0 {
 		delete(h.subs, key)
-		return
+	} else {
+		clear(list[len(kept):])
+		h.subs[key] = kept
 	}
-	clear(list[len(kept):])
-	h.subs[key] = kept
+	h.mu.Unlock()
+	if h.metrics != nil {
+		for range dropped {
+			h.metrics.DecSSEStream(h.streamName)
+			h.metrics.IncSSESlowDrop(h.streamName)
+		}
+	}
 }
 
 // Count 返回指定 key 当前活跃的订阅数。
@@ -129,24 +161,28 @@ func (h *Hub[K, E]) Count(key K) int {
 }
 
 func (h *Hub[K, E]) remove(key K, target *sub[E]) {
+	removed := false
 	h.mu.Lock()
-	defer h.mu.Unlock()
-	if target.closed {
-		return
-	}
-	list := h.subs[key]
-	for i, s := range list {
-		if s == target {
-			list = slices.Delete(list, i, i+1)
-			if len(list) == 0 {
-				delete(h.subs, key)
-			} else {
-				h.subs[key] = list
+	if !target.closed {
+		list := h.subs[key]
+		for i, s := range list {
+			if s == target {
+				list = slices.Delete(list, i, i+1)
+				if len(list) == 0 {
+					delete(h.subs, key)
+				} else {
+					h.subs[key] = list
+				}
+				target.closed = true
+				close(target.events)
+				removed = true
+				break
 			}
-			target.closed = true
-			close(target.events)
-			return
 		}
+	}
+	h.mu.Unlock()
+	if removed && h.metrics != nil {
+		h.metrics.DecSSEStream(h.streamName)
 	}
 }
 

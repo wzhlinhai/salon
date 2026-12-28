@@ -63,6 +63,8 @@ type Registry struct {
 	httpRequests    map[httpReqKey]uint64
 	httpDurations   map[httpDurKey]*httpDurAgg
 	sseStreams      map[string]int64
+	sseEvictions    map[string]uint64
+	sseSlowDrops    map[string]uint64
 	toolCalls       map[toolCallKey]uint64
 	aiCircuitState  map[string]int
 	aiCircuitTrips  map[string]uint64
@@ -78,6 +80,8 @@ func New() *Registry {
 		httpRequests:    map[httpReqKey]uint64{},
 		httpDurations:   map[httpDurKey]*httpDurAgg{},
 		sseStreams:      map[string]int64{},
+		sseEvictions:    map[string]uint64{},
+		sseSlowDrops:    map[string]uint64{},
 		toolCalls:       map[toolCallKey]uint64{},
 		aiCircuitState:  map[string]int{},
 		aiCircuitTrips:  map[string]uint64{},
@@ -152,6 +156,22 @@ func (r *Registry) DecSSEStream(stream string) {
 	if r.sseStreams[s] > 0 {
 		r.sseStreams[s]--
 	}
+	r.mu.Unlock()
+}
+
+// IncSSEEviction 将指定类型 SSE 流因单 key 超限触发的最老连接驱逐次数加一。
+func (r *Registry) IncSSEEviction(stream string) {
+	s := normalizeStream(stream)
+	r.mu.Lock()
+	r.sseEvictions[s]++
+	r.mu.Unlock()
+}
+
+// IncSSESlowDrop 将指定类型 SSE 流因慢消费者缓冲满被丢弃断开的次数加一。
+func (r *Registry) IncSSESlowDrop(stream string) {
+	s := normalizeStream(stream)
+	r.mu.Lock()
+	r.sseSlowDrops[s]++
 	r.mu.Unlock()
 }
 
@@ -269,6 +289,18 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 		sseKeys = append(sseKeys, k)
 		sseVals[k] = v
 	}
+	sseEvictKeys := make([]string, 0, len(r.sseEvictions))
+	sseEvictVals := make(map[string]uint64, len(r.sseEvictions))
+	for k, v := range r.sseEvictions {
+		sseEvictKeys = append(sseEvictKeys, k)
+		sseEvictVals[k] = v
+	}
+	sseDropKeys := make([]string, 0, len(r.sseSlowDrops))
+	sseDropVals := make(map[string]uint64, len(r.sseSlowDrops))
+	for k, v := range r.sseSlowDrops {
+		sseDropKeys = append(sseDropKeys, k)
+		sseDropVals[k] = v
+	}
 	toolRows := make([]struct {
 		k toolCallKey
 		v uint64
@@ -318,6 +350,8 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 		return a.route < c.route
 	})
 	slices.Sort(sseKeys)
+	slices.Sort(sseEvictKeys)
+	slices.Sort(sseDropKeys)
 	slices.Sort(circuitStateKeys)
 	slices.Sort(circuitTripKeys)
 	slices.Sort(circuitRejectKeys)
@@ -378,11 +412,23 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 	b.WriteString("# TYPE salon_db_pool_max_conns gauge\n")
 	fmt.Fprintf(&b, "salon_db_pool_max_conns %d\n", ps.MaxConns)
 
-	// 3. Active SSE streams
+	// 3. Active SSE streams, evictions & slow drops
 	b.WriteString("# HELP salon_sse_active_streams Currently active SSE streams.\n")
 	b.WriteString("# TYPE salon_sse_active_streams gauge\n")
 	for _, k := range sseKeys {
 		fmt.Fprintf(&b, "salon_sse_active_streams{stream=\"%s\"} %d\n", escapeLabel(k), sseVals[k])
+	}
+
+	b.WriteString("# HELP salon_sse_evictions_total Total SSE connections evicted due to per-key limit.\n")
+	b.WriteString("# TYPE salon_sse_evictions_total counter\n")
+	for _, k := range sseEvictKeys {
+		fmt.Fprintf(&b, "salon_sse_evictions_total{stream=\"%s\"} %d\n", escapeLabel(k), sseEvictVals[k])
+	}
+
+	b.WriteString("# HELP salon_sse_slow_drops_total Total slow SSE consumers dropped due to full buffer.\n")
+	b.WriteString("# TYPE salon_sse_slow_drops_total counter\n")
+	for _, k := range sseDropKeys {
+		fmt.Fprintf(&b, "salon_sse_slow_drops_total{stream=\"%s\"} %d\n", escapeLabel(k), sseDropVals[k])
 	}
 
 	// 4. StoreAI queue depth & lease losses

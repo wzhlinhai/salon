@@ -23,6 +23,10 @@ func TestPrometheusExpositionFormatAndAllMetrics(t *testing.T) {
 	reg.IncSSEStream("inbox")
 	reg.IncSSEStream("chat")
 	reg.DecSSEStream("chat")
+	reg.IncSSEEviction("chat")
+	reg.IncSSEEviction("13800138000")
+	reg.IncSSESlowDrop("inbox")
+	reg.IncSSESlowDrop("inbox")
 	reg.SetStoreAIInboxQueueDepth(4)
 	reg.IncStoreAILeaseLoss()
 	reg.IncStoreAILeaseLoss()
@@ -59,6 +63,9 @@ func TestPrometheusExpositionFormatAndAllMetrics(t *testing.T) {
 		"salon_db_pool_max_conns 20",
 		`salon_sse_active_streams{stream="inbox"} 1`,
 		`salon_sse_active_streams{stream="chat"} 0`,
+		`salon_sse_evictions_total{stream="chat"} 1`,
+		`salon_sse_evictions_total{stream="other"} 1`,
+		`salon_sse_slow_drops_total{stream="inbox"} 2`,
 		"salon_storeai_inbox_queue_depth 4",
 		"salon_storeai_lease_losses_total 2",
 		`salon_ai_tool_calls_total{channel="ai_chat",error_kind="none",ok="true",tool="fill_order"} 1`,
@@ -98,6 +105,8 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 				reg.ObserveHTTP("POST", "/api/ops/get_ai_health_metrics", 200, time.Millisecond)
 				reg.IncSSEStream("inbox")
 				reg.DecSSEStream("inbox")
+				reg.IncSSEEviction("chat")
+				reg.IncSSESlowDrop("inbox")
 				reg.SetStoreAIInboxQueueDepth(2)
 				reg.IncStoreAILeaseLoss()
 				reg.ObserveToolCall("fill_order", "ai_chat", true, "none")

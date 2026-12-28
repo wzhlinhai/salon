@@ -10,7 +10,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/metrics"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
 const (
@@ -31,11 +30,6 @@ func accessLogMiddleware(logger *slog.Logger) echo.MiddlewareFunc {
 			c.Response().Header().Set(requestIDHeader, reqID)
 
 			path := req.URL.Path
-			sseStream := sseStreamKind(path)
-			if sseStream != "" {
-				metrics.Default().IncSSEStream(sseStream)
-				defer metrics.Default().DecSSEStream(sseStream)
-			}
 
 			elapsed := ai.Stopwatch()
 			err := next(c)
@@ -101,14 +95,4 @@ func sanitizeRequestID(raw string) string {
 		}
 	}
 	return s
-}
-
-func sseStreamKind(path string) string {
-	if path == storeai.InboxStreamPath {
-		return "inbox"
-	}
-	if strings.HasPrefix(path, "/api/ai/conversations/") && strings.HasSuffix(path, "/stream") {
-		return "chat"
-	}
-	return ""
 }
