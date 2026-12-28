@@ -1,6 +1,6 @@
--- name: LockStoreSkillSlug :exec
--- 同一门店同一技能标识的审批串行：避免并发批准同一 slug 时竞争唯一生效索引。
-SELECT pg_advisory_xact_lock(hashtextextended('store_skill:' || sqlc.arg(store_id)::uuid::text || ':' || sqlc.arg(slug)::text, 0));
+-- name: LockStoreSkillApproval :exec
+-- 同一门店的技能审批串行：先拿门店级排队锁，再锁建议卡业务行，避免同 slug 并发冲突及生效总数上限并发击穿，且永无 AB-BA 死锁。
+SELECT pg_advisory_xact_lock(hashtextextended('store_skill:' || sqlc.arg(store_id)::uuid::text, 0));
 
 -- name: InsertStoreSkillProposal :one
 -- 新建一条待审批的门店 SOP 技能建议卡；初始状态永远为 pending，绝不直接生效。
@@ -37,11 +37,18 @@ WHERE p.store_id = sqlc.arg(store_id)
 ORDER BY p.updated_at DESC, p.id;
 
 -- name: ListApprovedStoreSkills :many
--- 只读取本店已由老板批准生效（approved）的门店 SOP 技能，按 slug 排序。
+-- 只读取本店已由老板批准生效（approved）的门店 SOP 技能，按 slug 排序并限制最多 30 条。
 SELECT id, slug, title, summary, runs, body, reviewed_at, updated_at
 FROM store_skill_proposals
 WHERE store_id = sqlc.arg(store_id) AND status = 'approved'
-ORDER BY slug;
+ORDER BY slug
+LIMIT 30;
+
+-- name: CountApprovedStoreSkillsExcludingSlug :one
+-- 统计本店除当前 slug 外已生效的门店 SOP 数量，用于控制单店生效技能总数上限（同 slug 覆盖升级不计新增）。
+SELECT COUNT(*)::int
+FROM store_skill_proposals
+WHERE store_id = sqlc.arg(store_id) AND status = 'approved' AND slug <> sqlc.arg(slug);
 
 -- name: SupersedeApprovedStoreSkillBySlug :exec
 -- 将本店同一 slug 此前已生效的技能标为已替代，以便新批准的版本生效。

@@ -21,6 +21,9 @@ var phonePattern = regexp.MustCompile(`(?:(?:\+?86|0086)[ \-._]{0,2})?(?:1[3-9][
 // 它们会先处理全角数字、全角分隔符和 UUID。
 var MobilePhone = phonePattern
 
+// MaskedPhonePattern 匹配规范化后的打码手机号（138****5678，全角半角星号都算）及手机尾号写法（尾号 5678 / 后四位 5678）。
+var MaskedPhonePattern = regexp.MustCompile(`1[3-9][0-9][*＊]{4}[0-9]{4}|(?:手机)?(?:尾号|后四位)\s*[:：]?\s*[0-9]{4}`)
+
 // uuidText 匹配标准 UUID 文本（8-4-4-4-12 十六进制，大小写都算）。编号末段 12 位可能含 11 位连续数字，不能当手机号打码。
 var uuidText = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 
@@ -96,6 +99,43 @@ func isASCIIDigit(b byte) bool { return b >= '0' && b <= '9' }
 
 // ContainsPhone 报告自由文字里有没有完整手机号（含全角数字、点/下划线/多空格分隔和 3-8/5-6/4-7 分组）。
 func ContainsPhone(text string) bool { return len(phoneSpans(text)) > 0 }
+
+// maskedPhoneSpans 找出自由文字里的打码手机号与手机尾号（先规范化全角数字和空格，再按原文字节位置返回）。
+func maskedPhoneSpans(text string) []sourceSpan {
+	normalized, positions := normalizePhoneText(text)
+	locs := MaskedPhonePattern.FindAllStringIndex(normalized, -1)
+	if len(locs) == 0 {
+		return nil
+	}
+	out := make([]sourceSpan, 0, len(locs))
+	for _, loc := range locs {
+		out = append(out, sourceSpan{
+			start: positions[loc[0]].start,
+			end:   positions[loc[1]-1].end,
+		})
+	}
+	return out
+}
+
+// ContainsMaskedPhone 报告自由文字里有没有打码手机号或手机尾号（含全角数字和全角星号）。
+func ContainsMaskedPhone(text string) bool { return len(maskedPhoneSpans(text)) > 0 }
+
+// ReplaceMaskedPhones 把自由文字里的打码手机号和手机尾号替换为 replacement（含全角数字和全角星号）。
+func ReplaceMaskedPhones(text, replacement string) string {
+	spans := maskedPhoneSpans(text)
+	if len(spans) == 0 {
+		return text
+	}
+	var out strings.Builder
+	last := 0
+	for _, span := range spans {
+		out.WriteString(text[last:span.start])
+		out.WriteString(replacement)
+		last = span.end
+	}
+	out.WriteString(text[last:])
+	return out.String()
+}
 
 // ReplacePhones 把自由文字里识别到的每个完整手机号换成 replacement；标准 UUID 原样保留。
 func ReplacePhones(text, replacement string) string {

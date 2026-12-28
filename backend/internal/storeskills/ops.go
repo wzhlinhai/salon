@@ -3,6 +3,7 @@ package storeskills
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -142,6 +143,10 @@ func approveStoreSkill(ctx context.Context, env ops.Env, in *ApproveStoreSkillIn
 	if utf8.RuneCountInString(reason) > maxReviewReasonRunes {
 		return nil, ops.Rule("审批备注不能超过 200 字")
 	}
+	// 先拿门店级排队锁再锁业务行，保证同 slug 覆盖与单店生效上限校验全程串行且无 AB-BA 死锁。
+	if err := env.Q.LockStoreSkillApproval(ctx, env.Caller.StoreID); err != nil {
+		return nil, err
+	}
 	row, err := env.Q.GetStoreSkillProposalForUpdate(ctx, dbgen.GetStoreSkillProposalForUpdateParams{
 		StoreID: env.Caller.StoreID,
 		ID:      in.ID,
@@ -158,14 +163,21 @@ func approveStoreSkill(ctx context.Context, env ops.Env, in *ApproveStoreSkillIn
 	if ai.HasBuiltinSkill(row.Slug) {
 		return nil, ops.Rule("技能标识与系统内置技能重名，请更换其他标识")
 	}
+	if hasControlOrNewline(row.Title) || hasControlOrNewline(row.Summary) {
+		return nil, ops.Rule("技能标题和简介不能包含换行或控制字符")
+	}
 	if err := checkProposalPII(ctx, env.Q, env.Caller.StoreID, row.Title, row.Summary, row.Body, row.SourceNote); err != nil {
 		return nil, err
 	}
-	if err := env.Q.LockStoreSkillSlug(ctx, dbgen.LockStoreSkillSlugParams{
+	otherApproved, err := env.Q.CountApprovedStoreSkillsExcludingSlug(ctx, dbgen.CountApprovedStoreSkillsExcludingSlugParams{
 		StoreID: env.Caller.StoreID,
 		Slug:    row.Slug,
-	}); err != nil {
+	})
+	if err != nil {
 		return nil, err
+	}
+	if otherApproved >= MaxApprovedStoreSkills {
+		return nil, ops.Rule(fmt.Sprintf("门店生效技能已达上限（最多 %d 条），请先更新现有标识或清理后再新增", MaxApprovedStoreSkills))
 	}
 	now := pgTimestamp(env.Now)
 	if err := env.Q.SupersedeApprovedStoreSkillBySlug(ctx, dbgen.SupersedeApprovedStoreSkillBySlugParams{

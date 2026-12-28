@@ -63,6 +63,25 @@ func (q *Queries) ApproveStoreSkillProposal(ctx context.Context, arg ApproveStor
 	return i, err
 }
 
+const countApprovedStoreSkillsExcludingSlug = `-- name: CountApprovedStoreSkillsExcludingSlug :one
+SELECT COUNT(*)::int
+FROM store_skill_proposals
+WHERE store_id = $1 AND status = 'approved' AND slug <> $2
+`
+
+type CountApprovedStoreSkillsExcludingSlugParams struct {
+	StoreID uuid.UUID
+	Slug    string
+}
+
+// 统计本店除当前 slug 外已生效的门店 SOP 数量，用于控制单店生效技能总数上限（同 slug 覆盖升级不计新增）。
+func (q *Queries) CountApprovedStoreSkillsExcludingSlug(ctx context.Context, arg CountApprovedStoreSkillsExcludingSlugParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countApprovedStoreSkillsExcludingSlug, arg.StoreID, arg.Slug)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const getStoreSkillProposalForUpdate = `-- name: GetStoreSkillProposalForUpdate :one
 SELECT id, tenant_id, store_id, slug, title, summary, runs, body, source_kind, source_note, status, proposed_by, proposed_at, reviewed_by, reviewed_at, review_reason, updated_at FROM store_skill_proposals
 WHERE store_id = $1 AND id = $2
@@ -171,6 +190,7 @@ SELECT id, slug, title, summary, runs, body, reviewed_at, updated_at
 FROM store_skill_proposals
 WHERE store_id = $1 AND status = 'approved'
 ORDER BY slug
+LIMIT 30
 `
 
 type ListApprovedStoreSkillsRow struct {
@@ -184,7 +204,7 @@ type ListApprovedStoreSkillsRow struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
-// 只读取本店已由老板批准生效（approved）的门店 SOP 技能，按 slug 排序。
+// 只读取本店已由老板批准生效（approved）的门店 SOP 技能，按 slug 排序并限制最多 30 条。
 func (q *Queries) ListApprovedStoreSkills(ctx context.Context, storeID uuid.UUID) ([]ListApprovedStoreSkillsRow, error) {
 	rows, err := q.db.Query(ctx, listApprovedStoreSkills, storeID)
 	if err != nil {
@@ -296,18 +316,13 @@ func (q *Queries) ListStoreSkillProposals(ctx context.Context, arg ListStoreSkil
 	return items, nil
 }
 
-const lockStoreSkillSlug = `-- name: LockStoreSkillSlug :exec
-SELECT pg_advisory_xact_lock(hashtextextended('store_skill:' || $1::uuid::text || ':' || $2::text, 0))
+const lockStoreSkillApproval = `-- name: LockStoreSkillApproval :exec
+SELECT pg_advisory_xact_lock(hashtextextended('store_skill:' || $1::uuid::text, 0))
 `
 
-type LockStoreSkillSlugParams struct {
-	StoreID uuid.UUID
-	Slug    string
-}
-
-// 同一门店同一技能标识的审批串行：避免并发批准同一 slug 时竞争唯一生效索引。
-func (q *Queries) LockStoreSkillSlug(ctx context.Context, arg LockStoreSkillSlugParams) error {
-	_, err := q.db.Exec(ctx, lockStoreSkillSlug, arg.StoreID, arg.Slug)
+// 同一门店的技能审批串行：先拿门店级排队锁，再锁建议卡业务行，避免同 slug 并发冲突及生效总数上限并发击穿，且永无 AB-BA 死锁。
+func (q *Queries) LockStoreSkillApproval(ctx context.Context, storeID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockStoreSkillApproval, storeID)
 	return err
 }
 

@@ -121,7 +121,8 @@ func StoreSkillCatalog(run string, extra []Skill) string {
 	var out strings.Builder
 	out.WriteString("门店自定义 SOP 技能目录（已由老板批准生效；需要对应门店做法时，先用 " + LoadSkillName + " 读正文再执行）：\n")
 	for _, skill := range filtered {
-		out.WriteString("- " + skill.Name + "：" + skill.Summary + "\n")
+		summary := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(skill.Summary))
+		out.WriteString("- " + skill.Name + "：" + summary + "\n")
 	}
 	return out.String()
 }

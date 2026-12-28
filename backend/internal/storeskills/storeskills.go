@@ -10,12 +10,14 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/audit"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
@@ -38,6 +40,8 @@ const (
 	SourceManual = "manual"
 	// SourceAIProposal 表示 AI 在对话中主动沉淀提交的建议卡（同样必须经老板批准）。
 	SourceAIProposal = "ai_proposal"
+	// MaxApprovedStoreSkills 是单店同时生效的自定义 SOP 技能上限（同 slug 升级替换不计新增），防止系统提示词目录无上限膨胀。
+	MaxApprovedStoreSkills = 30
 )
 
 const (
@@ -49,7 +53,6 @@ const (
 
 var (
 	slugPattern       = regexp.MustCompile(`^[a-z][a-z0-9_]{1,63}$`)
-	maskedPhoneText   = regexp.MustCompile(`1[3-9][0-9][*＊]{4}[0-9]{4}|(?:手机)?(?:尾号|后四位)\s*[:：]?\s*[0-9]{4}`)
 	canonicalRunOrder = []string{ai.RunKindChat, ai.RunKindStaff, ai.RunKindStore}
 )
 
@@ -109,7 +112,12 @@ func ProposeFromAI(ctx context.Context, q *dbgen.Queries, now time.Time, tenantI
 	if err != nil {
 		return Proposal{}, err
 	}
-	return proposalFromRow(row, "", ""), nil
+	out := proposalFromRow(row, "", "")
+	auditEnv := ops.Env{Q: q, Now: now, Caller: ops.Caller{TenantID: tenantID, StoreID: storeID, StaffID: staffID}}
+	if err := audit.Record(ctx, auditEnv, "propose_store_skill", audit.StoreSkillProposalTarget(row.ID), nil, out); err != nil {
+		return Proposal{}, err
+	}
+	return out, nil
 }
 
 // LoadApproved 返回本店已由老板批准生效（approved）的门店 SOP 技能列表，供 AI 提示与 load_skill 使用。
@@ -147,9 +155,15 @@ func normalizeAndValidateDraft(d Draft) (Draft, error) {
 	if title == "" || utf8.RuneCountInString(title) > maxTitleRunes {
 		return Draft{}, ops.Rule("技能标题不能为空且不超过 80 字")
 	}
+	if hasControlOrNewline(title) {
+		return Draft{}, ops.Rule("技能标题不能包含换行或控制字符")
+	}
 	summary := strings.TrimSpace(d.Summary)
 	if summary == "" || utf8.RuneCountInString(summary) > maxSummaryRunes {
 		return Draft{}, ops.Rule("技能简介不能为空且不超过 120 字")
+	}
+	if hasControlOrNewline(summary) {
+		return Draft{}, ops.Rule("技能简介不能包含换行或控制字符")
 	}
 	runs, err := normalizeRuns(d.Runs)
 	if err != nil {
@@ -194,6 +208,15 @@ func normalizeRuns(raw []string) ([]string, error) {
 	return out, nil
 }
 
+func hasControlOrNewline(s string) bool {
+	for _, r := range s {
+		if r == '\n' || r == '\r' || unicode.IsControl(r) {
+			return true
+		}
+	}
+	return false
+}
+
 // checkProposalPII 严格拦截建议卡所有文本字段中的手机号、打码手机号/尾号以及本店顾客姓名与别名（本店员工姓名/别名允许出现）。
 func checkProposalPII(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, fields ...string) error {
 	combined := strings.Join(fields, "\n")
@@ -207,62 +230,41 @@ func checkProposalPII(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, 
 		if privacy.ContainsPhone(text) {
 			return ops.Rule("技能建议不能包含手机号")
 		}
-		if maskedPhoneText.MatchString(normalizeMaskedDigits(text)) {
+		if privacy.ContainsMaskedPhone(text) {
 			return ops.Rule("技能建议不能包含打码手机号或手机尾号")
 		}
 	}
-	staffNames, err := q.ListStaffNames(ctx, storeID)
+	staffSet, err := ai.LoadStaffNameSet(ctx, q, storeID)
 	if err != nil {
 		return err
 	}
-	isStaff := make(map[string]bool, len(staffNames))
-	for _, name := range staffNames {
-		isStaff[strings.ToLower(strings.TrimSpace(name))] = true
+	have := map[uuid.UUID]bool{}
+	found, err := ai.FindCustomersMentionedInText(ctx, q, storeID, combined, staffSet, have)
+	if err != nil {
+		return err
 	}
-	hasCustomerName := func(spelling string) bool {
-		spelling = strings.TrimSpace(spelling)
-		if spelling == "" || isStaff[strings.ToLower(spelling)] {
-			return false
+	if len(found) == 0 {
+		return nil
+	}
+	names, err := ai.LoadCustomerNamesByIDs(ctx, q, storeID, found)
+	if err != nil {
+		return err
+	}
+	aliases, err := ai.LoadCustomerAliasesByIDs(ctx, q, storeID, found, staffSet)
+	if err != nil {
+		return err
+	}
+	for _, id := range found {
+		if name := strings.TrimSpace(names[id]); name != "" && !staffSet[strings.ToLower(name)] && ai.NameInText(combined, name) {
+			return ops.Rule("技能建议不能包含顾客姓名或别名，请改写为通用做法")
 		}
-		for _, text := range fields {
-			if ai.NameInText(text, spelling) {
-				return true
+		for _, alias := range aliases[id] {
+			if ai.NameInText(combined, alias) {
+				return ops.Rule("技能建议不能包含顾客姓名或别名，请改写为通用做法")
 			}
-		}
-		return false
-	}
-	named, err := q.ListCustomersNamedInText(ctx, dbgen.ListCustomersNamedInTextParams{StoreID: storeID, Body: combined})
-	if err != nil {
-		return err
-	}
-	for _, row := range named {
-		if row.Name != nil && hasCustomerName(*row.Name) {
-			return ops.Rule("技能建议不能包含顾客姓名或别名，请改写为通用做法")
-		}
-	}
-	aliased, err := q.ListCustomersAliasedInText(ctx, dbgen.ListCustomersAliasedInTextParams{StoreID: storeID, Body: combined})
-	if err != nil {
-		return err
-	}
-	for _, row := range aliased {
-		if hasCustomerName(row.Alias) {
-			return ops.Rule("技能建议不能包含顾客姓名或别名，请改写为通用做法")
 		}
 	}
 	return nil
-}
-
-// normalizeMaskedDigits 把全角数字换成半角，确保「尾号５６７８」「１３８****５６７８」同样被拦截。
-func normalizeMaskedDigits(text string) string {
-	return strings.Map(func(r rune) rune {
-		if r >= '０' && r <= '９' {
-			return r - '０' + '0'
-		}
-		if r == '　' {
-			return ' '
-		}
-		return r
-	}, text)
 }
 
 func pgTimestamp(t time.Time) pgtype.Timestamptz {

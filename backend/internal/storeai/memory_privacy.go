@@ -3,7 +3,6 @@ package storeai
 import (
 	"context"
 	"errors"
-	"regexp"
 	"strings"
 	"time"
 
@@ -12,14 +11,12 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
 
 // 记忆里不留顾客姓名和手机号（工单 #602 真实数据实测）：发给模型的顾客姓名会换成代号，但模型回复里的代号在工具参数和夜间整理的回复里
 // 都换回了真名；员工自己的话外发前也换代号（#726），但模型回复还原后仍可能写回真名或打了码的手机号。所以模型写进记忆的内容（记忆工具写的、夜间整理写的）
 // 落库前在这里统一处理：顾客姓名和别名换成顾客编号，打了码的手机号、手机尾号删掉。人在后台写的不动。
-
-// maskedPhoneText 匹配打了码的手机号（138****5678，星号全角半角都算）和「尾号 5678」「后四位 5678」这类手机尾号的写法。
-var maskedPhoneText = regexp.MustCompile(`1[3-9][0-9][*＊]{4}[0-9]{4}|(?:手机)?(?:尾号|后四位)\s*[:：]?\s*[0-9]{4}`)
 
 // droppedPhoneText 是删掉手机号的地方留下的字。
 const droppedPhoneText = "（手机号不记）"
@@ -77,7 +74,7 @@ func scrubCustomers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, co
 			}
 		}
 	}
-	return maskedPhoneText.ReplaceAllString(ai.ReplaceNames(content, to), droppedPhoneText), nil
+	return privacy.ReplaceMaskedPhones(ai.ReplaceNames(content, to), droppedPhoneText), nil
 }
 
 // scrubInboxMemory 把收件箱里模型写过的现有记忆（notes/、progress/、topics/、core.md、reported.md，人在后台写的除外）按 scrubCustomers 处理，

@@ -327,7 +327,7 @@ func safetyLabelText(kind string) string {
 // sanitizePageField 清理页面上下文里的自由文本：去掉换行与控制字符、剥离完整及打码手机号并限长。
 func sanitizePageField(raw string, limit int) string {
 	clean := privacy.ReplacePhones(raw, maskedPhone)
-	clean = maskedPhoneText.ReplaceAllString(clean, maskedPhone)
+	clean = privacy.ReplaceMaskedPhones(clean, maskedPhone)
 	var b strings.Builder
 	prevSpace := false
 	for _, r := range clean {

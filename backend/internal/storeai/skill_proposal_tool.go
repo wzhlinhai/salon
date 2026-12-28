@@ -51,7 +51,7 @@ func (t skillProposalTool) call(ctx context.Context, args string) (json.RawMessa
 		Body       string   `json:"body"`
 		SourceNote string   `json:"source_note"`
 	}
-	if err := json.Unmarshal([]byte(args), &in); err != nil {
+	if err := json.Unmarshal(ops.RepairJSONSyntax([]byte(args)), &in); err != nil {
 		// rule-untested: 模型 JSON 参数由工具循环保证合法，解析失败退回规则提示
 		return nil, ops.Rule("技能建议卡参数格式不正确")
 	}
