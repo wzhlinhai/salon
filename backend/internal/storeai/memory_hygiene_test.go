@@ -11,10 +11,10 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
-	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 func TestRunMemoryHygieneDetectsStaleConflictsBrokenTablesAndOversizedBlobs(t *testing.T) {

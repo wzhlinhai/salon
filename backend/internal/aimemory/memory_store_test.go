@@ -7,12 +7,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
-	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 func TestMemoryStoreWriterPathMatrix(t *testing.T) {

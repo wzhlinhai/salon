@@ -8,11 +8,11 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
-	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 // memoryVersions 是 token 对应的人在 scope 范围里看到的一个文件的版本历史（新到旧）。

@@ -50,34 +50,34 @@ var builtinTools = func() []builtinToolAttrs {
 		{tool: memTools[2], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
 		{tool: memTools[3], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
 		{tool: aimemory.SearchKnowledgeTool(), runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
-	// 门店运行专用：交办/跟进/回访/汇总类。
-	{tool: storeRunTools[0], runs: runsOf(RunStore), write: true, classifier: true, alert: true, listed: true},
-	{tool: storeRunTools[1], runs: runsOf(RunStore), write: true, alert: true, listed: true},
-	{tool: storeRunTools[2], runs: runsOf(RunStore), write: true, ending: true, alert: true, listed: true},
-	{tool: storeRunTools[3], runs: runsOf(RunStore), write: true, alert: true, listed: true},
-	{tool: storeRunTools[4], runs: runsOf(RunStore), write: true, alert: true, listed: true},
-	{tool: saveTrendBriefTool, runs: runsOf(RunStore), write: true, alert: true},
-	// 员工运行专用：提醒本人（过分类器）、结束。
-	{tool: employeeRunTools[0], runs: runsOf(RunEmployee), write: true, classifier: true, ending: true, alert: true, numberEcho: true, listed: true},
-	// 汇总运行专用：发出汇总、结束。
-	{tool: digestRunTools[0], runs: runsOf(RunDigest), write: true, ending: true, alert: true, listed: true},
-	// 三种后台运行都有的收尾：finish（汇总的 finish 定义与员工/门店不同描述，取 finishRunTool；digestRunTools[1] 是同名定义）。
-	{tool: finishRunTool, runs: runsOf(RunStore, RunEmployee, RunDigest), ending: true, alert: true, numberEcho: true, listed: true},
-	// 计划清单：门店/员工运行（汇总没有）；回显模型自己写的内容不算事实。
-	{tool: planUpdateTool, runs: runsOf(RunStore, RunEmployee), alert: true, numberEcho: true, listed: true},
-	// 循环自己执行的工具：read_tool_result/compact 只在门店/员工运行（LoopTools 仅在那里追加；汇总运行不带）。
-	{tool: ai.LoopTools[0], runs: runsOf(RunStore, RunEmployee), alert: true, listed: false},
-	{tool: ai.LoopTools[1], runs: runsOf(RunStore, RunEmployee), alert: true, listed: false},
-	// delegate/load_skill/tool_search（及按需起草 tool_search 同名的 DeferredToolSearchTool）只在门店/员工运行。
-	{tool: ai.DelegateTool, runs: runsOf(RunStore, RunEmployee), alert: true, listed: false},
-	{tool: ai.LoadSkillTool, runs: runsOf(RunStore, RunEmployee), alert: true, listed: false},
-	{tool: ai.ToolSearchTool, runs: runsOf(RunStore, RunEmployee), alert: true, listed: false},
-	// 门店运行专用：升级到门店（零自由文字）。
-	{tool: escalateToStoreTool, runs: runsOf(RunStore), alert: true, listed: false},
-	// 下面是注册表里的两个趋势名单起草工具（不是本包定义的内置工具），旧 isWriteTool 把它们的调用算作写（wrote=true）；
-	// 它们只在门店运行且带 TrendDraft 事件时由 trendTools 从注册表工具表取出，可见性仍由 trendTools/Registry 决定；这里保留写属性以免行为变化。
-	{name: "add_trend_keywords", runs: runsOf(RunStore), write: true},
-	{name: "add_trend_accounts", runs: runsOf(RunStore), write: true},
+		// 门店运行专用：交办/跟进/回访/汇总类。
+		{tool: storeRunTools[0], runs: runsOf(RunStore), write: true, classifier: true, alert: true, listed: true},
+		{tool: storeRunTools[1], runs: runsOf(RunStore), write: true, alert: true, listed: true},
+		{tool: storeRunTools[2], runs: runsOf(RunStore), write: true, ending: true, alert: true, listed: true},
+		{tool: storeRunTools[3], runs: runsOf(RunStore), write: true, alert: true, listed: true},
+		{tool: storeRunTools[4], runs: runsOf(RunStore), write: true, alert: true, listed: true},
+		{tool: saveTrendBriefTool, runs: runsOf(RunStore), write: true, alert: true},
+		// 员工运行专用：提醒本人（过分类器）、结束。
+		{tool: employeeRunTools[0], runs: runsOf(RunEmployee), write: true, classifier: true, ending: true, alert: true, numberEcho: true, listed: true},
+		// 汇总运行专用：发出汇总、结束。
+		{tool: digestRunTools[0], runs: runsOf(RunDigest), write: true, ending: true, alert: true, listed: true},
+		// 三种后台运行都有的收尾：finish（汇总的 finish 定义与员工/门店不同描述，取 finishRunTool；digestRunTools[1] 是同名定义）。
+		{tool: finishRunTool, runs: runsOf(RunStore, RunEmployee, RunDigest), ending: true, alert: true, numberEcho: true, listed: true},
+		// 计划清单：门店/员工运行（汇总没有）；回显模型自己写的内容不算事实。
+		{tool: planUpdateTool, runs: runsOf(RunStore, RunEmployee), alert: true, numberEcho: true, listed: true},
+		// 循环自己执行的工具：read_tool_result/compact 只在门店/员工运行（LoopTools 仅在那里追加；汇总运行不带）。
+		{tool: ai.LoopTools[0], runs: runsOf(RunStore, RunEmployee), alert: true, listed: false},
+		{tool: ai.LoopTools[1], runs: runsOf(RunStore, RunEmployee), alert: true, listed: false},
+		// delegate/load_skill/tool_search（及按需起草 tool_search 同名的 DeferredToolSearchTool）只在门店/员工运行。
+		{tool: ai.DelegateTool, runs: runsOf(RunStore, RunEmployee), alert: true, listed: false},
+		{tool: ai.LoadSkillTool, runs: runsOf(RunStore, RunEmployee), alert: true, listed: false},
+		{tool: ai.ToolSearchTool, runs: runsOf(RunStore, RunEmployee), alert: true, listed: false},
+		// 门店运行专用：升级到门店（零自由文字）。
+		{tool: escalateToStoreTool, runs: runsOf(RunStore), alert: true, listed: false},
+		// 下面是注册表里的两个趋势名单起草工具（不是本包定义的内置工具），旧 isWriteTool 把它们的调用算作写（wrote=true）；
+		// 它们只在门店运行且带 TrendDraft 事件时由 trendTools 从注册表工具表取出，可见性仍由 trendTools/Registry 决定；这里保留写属性以免行为变化。
+		{name: "add_trend_keywords", runs: runsOf(RunStore), write: true},
+		{name: "add_trend_accounts", runs: runsOf(RunStore), write: true},
 	}
 }()
 

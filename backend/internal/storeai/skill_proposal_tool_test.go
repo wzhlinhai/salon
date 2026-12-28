@@ -64,13 +64,13 @@ func TestConversationStoreSkillProposalAndApprovalActivation(t *testing.T) {
 				Role: ai.RoleAssistant,
 				ToolCalls: []ai.ToolCall{
 					{
-						ID:   "bad_pii",
-						Name: storeai.ProposeStoreSkillToolName,
+						ID:        "bad_pii",
+						Name:      storeai.ProposeStoreSkillToolName,
 						Arguments: `{"slug":"vip_tea_sop","title":"老客茶饮规范","summary":"老客到店茶饮习惯","runs":["chat"],"body":"周小梅爱喝热红茶，其他老客先问冷热。"}`,
 					},
 					{
-						ID:   "good_prop",
-						Name: storeai.ProposeStoreSkillToolName,
+						ID:        "good_prop",
+						Name:      storeai.ProposeStoreSkillToolName,
 						Arguments: `{"slug":"vip_tea_sop","title":"到店茶饮接待规范","summary":"顾客到店先询问冷热饮并登记偏好","runs":["chat","store"],"body":"新老客到店先询问偏好热茶或温水，烫染超两小时主动续杯一次。","source_note":"前台接待复盘"}`,
 					},
 					{

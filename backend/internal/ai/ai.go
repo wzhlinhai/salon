@@ -449,7 +449,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		ToolRecord:     c.toolRecord,
 		ToolChannel:    ToolChannelChat,
 		ConversationID: c.conversationID,
-		Compaction:      c.compaction, Archive: c.archive, Request: c.notNotice(c.request), Sleep: c.sleep, Stream: c.stream,
+		Compaction:     c.compaction, Archive: c.archive, Request: c.notNotice(c.request), Sleep: c.sleep, Stream: c.stream,
 		CompactionRules: c.registry.CompactionRules(),
 		ExtraSkills:     extension.ExtraSkills,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {

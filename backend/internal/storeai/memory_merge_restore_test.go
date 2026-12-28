@@ -9,9 +9,9 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 // 端到端测试：夜间整理拒绝反义/金额冲突合并；合法合并保留原文留痕与版本快照，合错后经 RestoreMergedNotes 完整恢复双方原文。
