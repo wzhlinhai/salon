@@ -325,3 +325,128 @@ func TestOpenAIJSONModeIsPerCall(t *testing.T) {
 		}
 	}
 }
+
+// 非流式请求被中转代理强行返回 text/event-stream 或带 data: 前缀的 SSE 响应时，自动折叠成普通 Message（文本、工具调用、用量、截断状态齐全）。
+func TestOpenAINonStreamingAutoFoldsSSEResponse(t *testing.T) {
+	sseBody := strings.Join([]string{
+		`: proxy keepalive`,
+		``,
+		`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"你"}}]}`,
+		``,
+		`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"好"}}]}`,
+		``,
+		`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"list_orders","arguments":"{\"da"}}]}}]}`,
+		``,
+		`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"function":{"arguments":"te\":\"2026-11-05\"}"}}]}}]}`,
+		``,
+		`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+		``,
+		`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"usage":{"prompt_tokens":80,"completion_tokens":20,"total_tokens":100}}`,
+		``,
+		`data: [DONE]`,
+		``,
+	}, "\n")
+
+	cases := []struct {
+		name        string
+		contentType string
+		body        string
+	}{
+		{"event_stream_header", "text/event-stream; charset=utf-8", sseBody},
+		{"json_header_with_data_prefix", "application/json", strings.TrimPrefix(sseBody, ": proxy keepalive\n\n")},
+		{"plain_header_with_comment_and_data", "text/plain", "\xef\xbb\xbf" + sseBody},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			var sawStreamField bool
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req map[string]any
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					t.Errorf("decode request: %v", err)
+				}
+				_, sawStreamField = req["stream"]
+				w.Header().Set("Content-Type", tc.contentType)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			model := ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "k", Model: "m"})
+			msg, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: "查"}}, nil)
+			if err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if sawStreamField {
+				t.Fatal("non-streaming request must still omit stream field")
+			}
+			if msg.Role != ai.RoleAssistant || msg.Content != "你好" || msg.Truncated {
+				t.Fatalf("msg = %+v", msg)
+			}
+			if len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != "call_1" || msg.ToolCalls[0].Name != "list_orders" || msg.ToolCalls[0].Arguments != `{"date":"2026-11-05"}` {
+				t.Fatalf("tool calls = %+v", msg.ToolCalls)
+			}
+			if msg.Usage == nil || msg.Usage.InputTokens == nil || *msg.Usage.InputTokens != 80 || msg.Usage.OutputTokens == nil || *msg.Usage.OutputTokens != 20 {
+				t.Fatalf("usage = %+v", msg.Usage)
+			}
+		})
+	}
+}
+
+// 非流式 SSE 自动折叠绝不掩盖真实错误：401/403/429/400（即便带 text/event-stream 头）和 200 SSE 内嵌 error 均原样按错误返回。
+func TestOpenAINonStreamingSSEFallbackDoesNotMaskRealErrors(t *testing.T) {
+	httpCases := []struct {
+		name           string
+		status         int
+		contentType    string
+		retryAfter     string
+		body           string
+		wantTooLong    bool
+		wantRetryAfter time.Duration
+	}{
+		{"auth_401_event_stream", http.StatusUnauthorized, "text/event-stream", "", `{"error":{"message":"invalid api key","code":"invalid_api_key"}}`, false, 0},
+		{"quota_429_event_stream", http.StatusTooManyRequests, "text/event-stream", "12", `{"error":{"message":"rate limit exceeded","code":"rate_limit_exceeded"}}`, false, 12 * time.Second},
+		{"context_400_event_stream", http.StatusBadRequest, "text/event-stream", "", `{"error":{"message":"maximum context length exceeded","code":"context_length_exceeded"}}`, true, 0},
+	}
+	for _, tc := range httpCases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", tc.contentType)
+				if tc.retryAfter != "" {
+					w.Header().Set("Retry-After", tc.retryAfter)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+
+			model := ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "k", Model: "m"})
+			_, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: "x"}}, nil)
+			var modelErr *ai.ModelError
+			if !errors.As(err, &modelErr) {
+				t.Fatalf("err = %v, want *ModelError", err)
+			}
+			if modelErr.Status != tc.status {
+				t.Fatalf("status = %d, want %d", modelErr.Status, tc.status)
+			}
+			if modelErr.ContextTooLong != tc.wantTooLong {
+				t.Fatalf("ContextTooLong = %v, want %v", modelErr.ContextTooLong, tc.wantTooLong)
+			}
+			if modelErr.RetryAfter != tc.wantRetryAfter {
+				t.Fatalf("RetryAfter = %v, want %v", modelErr.RetryAfter, tc.wantRetryAfter)
+			}
+		})
+	}
+
+	t.Run("sse_200_embedded_error", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			_, _ = w.Write([]byte("data: {\"error\":{\"message\":\"insufficient_quota\",\"type\":\"insufficient_quota\"}}\n\ndata: [DONE]\n\n"))
+		}))
+		defer server.Close()
+		model := ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "k", Model: "m"})
+		_, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: "x"}}, nil)
+		var modelErr *ai.ModelError
+		if !errors.As(err, &modelErr) {
+			t.Fatalf("err = %v, want *ModelError", err)
+		}
+	})
+}
