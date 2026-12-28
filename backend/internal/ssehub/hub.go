@@ -104,7 +104,6 @@ func (h *Hub[K, E]) Subscribe(key K) (<-chan E, func()) {
 		evicted++
 	}
 	h.subs[key] = append(list, s)
-	h.mu.Unlock()
 	if h.metrics != nil {
 		h.metrics.IncSSEStream(h.streamName)
 		for range evicted {
@@ -112,6 +111,7 @@ func (h *Hub[K, E]) Subscribe(key K) (<-chan E, func()) {
 			h.metrics.IncSSEEviction(h.streamName)
 		}
 	}
+	h.mu.Unlock()
 	return s.events, func() { h.remove(key, s) }
 }
 
@@ -144,13 +144,13 @@ func (h *Hub[K, E]) Publish(key K, ev E) {
 		clear(list[len(kept):])
 		h.subs[key] = kept
 	}
-	h.mu.Unlock()
 	if h.metrics != nil {
 		for range dropped {
 			h.metrics.DecSSEStream(h.streamName)
 			h.metrics.IncSSESlowDrop(h.streamName)
 		}
 	}
+	h.mu.Unlock()
 }
 
 // Count 返回指定 key 当前活跃的订阅数。
@@ -180,10 +180,10 @@ func (h *Hub[K, E]) remove(key K, target *sub[E]) {
 			}
 		}
 	}
-	h.mu.Unlock()
 	if removed && h.metrics != nil {
 		h.metrics.DecSSEStream(h.streamName)
 	}
+	h.mu.Unlock()
 }
 
 // WriteHeaders 写入标准 SSE 响应头与 200 状态码，并返回安全 Flush 函数。

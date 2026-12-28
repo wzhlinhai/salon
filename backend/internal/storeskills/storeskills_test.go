@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db"
@@ -457,6 +458,26 @@ func TestMultilineRejectionApprovedCapConcurrentApproveAndAIAudit(t *testing.T) 
 		"runs":    []string{"chat"},
 		"body":    "正常正文",
 	}), http.StatusConflict, "技能简介不能包含换行或控制字符")
+
+	// 审批阶段的防御性复检：即便历史库行中混入换行字符，老板批准时也必须拒绝。
+	var badRowID uuid.UUID
+	if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		row, err := q.InsertStoreSkillProposal(context.Background(), dbgen.InsertStoreSkillProposalParams{
+			TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID,
+			Slug: "legacy_multiline", Title: "历史标题", Summary: "第一行\n第二行",
+			Runs: []string{"chat"}, Body: "正常正文", SourceKind: storeskills.SourceManual,
+			SourceNote: "", ProposedBy: shop.Res.OwnerID,
+			Now: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+		})
+		if err != nil {
+			return err
+		}
+		badRowID = row.ID
+		return nil
+	}); err != nil {
+		t.Fatalf("insert legacy multiline proposal: %v", err)
+	}
+	assertRejected(t, shop.HTTPWithToken(t, shop.Owner, "approve_store_skill", map[string]any{"id": badRowID}), http.StatusConflict, "技能标题和简介不能包含换行或控制字符")
 
 	// 2. AI 提议路径同样落 audit_log（与后台手动提议保持写操作留审计一致）。
 	var aiProp storeskills.Proposal
