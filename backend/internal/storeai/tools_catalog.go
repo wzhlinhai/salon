@@ -2,6 +2,7 @@ package storeai
 
 import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -40,13 +41,15 @@ func runsOf(ks ...RunKind) map[RunKind]bool {
 
 // builtinTools 是运行内置工具的唯一能力声明（顺序同各运行工具表：普通工具按名字稳定排序时由调用方决定）。
 // 行为与改前逐工具一致：previous 的可见列表、isWriteTool、classifierTools、endingTools、alert 名单、numberEchoTools。
-var builtinTools = []builtinToolAttrs{
-	// 读工具的包装（注册表工具另算）：记忆四件、知识搜索只在门店/员工运行，汇总运行没有。
-	{tool: memoryTools[0], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
-	{tool: memoryTools[1], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
-	{tool: memoryTools[2], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
-	{tool: memoryTools[3], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
-	{tool: searchKnowledgeTool, runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
+var builtinTools = func() []builtinToolAttrs {
+	memTools := aimemory.Tools()
+	return []builtinToolAttrs{
+		// 读工具的包装（注册表工具另算）：记忆四件、知识搜索只在门店/员工运行，汇总运行没有。
+		{tool: memTools[0], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
+		{tool: memTools[1], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
+		{tool: memTools[2], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
+		{tool: memTools[3], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
+		{tool: aimemory.SearchKnowledgeTool(), runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
 	// 门店运行专用：交办/跟进/回访/汇总类。
 	{tool: storeRunTools[0], runs: runsOf(RunStore), write: true, classifier: true, alert: true, listed: true},
 	{tool: storeRunTools[1], runs: runsOf(RunStore), write: true, alert: true, listed: true},
@@ -75,7 +78,8 @@ var builtinTools = []builtinToolAttrs{
 	// 它们只在门店运行且带 TrendDraft 事件时由 trendTools 从注册表工具表取出，可见性仍由 trendTools/Registry 决定；这里保留写属性以免行为变化。
 	{name: "add_trend_keywords", runs: runsOf(RunStore), write: true},
 	{name: "add_trend_accounts", runs: runsOf(RunStore), write: true},
-}
+	}
+}()
 
 var builtinByName = func() map[string]builtinToolAttrs {
 	out := make(map[string]builtinToolAttrs, len(builtinTools))

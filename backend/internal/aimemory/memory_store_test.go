@@ -1,4 +1,4 @@
-package storeai_test
+package aimemory_test
 
 import (
 	"context"
@@ -9,39 +9,40 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 func TestMemoryStoreWriterPathMatrix(t *testing.T) {
 	cases := []struct {
-		writer    storeai.MemoryWriter
+		writer    aimemory.MemoryWriter
 		path      string
 		wantAllow bool
 	}{
-		{storeai.WriterAITool, "notes/a.md", true},
-		{storeai.WriterAITool, "instructions.md", false},
-		{storeai.WriterAITool, "index.md", false},
-		{storeai.WriterNightly, "notes/a.md", true},
-		{storeai.WriterNightly, "core.md", true},
-		{storeai.WriterNightly, "instructions.md", false},
-		{storeai.WriterHuman, "notes/a.md", true},
-		{storeai.WriterHuman, "instructions.md", false},
-		{storeai.WriterRestore, "notes/a.md", true},
-		{storeai.WriterRestore, "instructions.md", true},
-		{storeai.WriterRestore, "index.md", false},
-		{storeai.WriterInstructions, "instructions.md", true},
-		{storeai.WriterInstructions, "notes/a.md", false},
-		{storeai.WriterScrub, "notes/a.md", true},
-		{storeai.WriterScrub, "instructions.md", false},
+		{aimemory.WriterAITool, "notes/a.md", true},
+		{aimemory.WriterAITool, "instructions.md", false},
+		{aimemory.WriterAITool, "index.md", false},
+		{aimemory.WriterNightly, "notes/a.md", true},
+		{aimemory.WriterNightly, "core.md", true},
+		{aimemory.WriterNightly, "instructions.md", false},
+		{aimemory.WriterHuman, "notes/a.md", true},
+		{aimemory.WriterHuman, "instructions.md", false},
+		{aimemory.WriterRestore, "notes/a.md", true},
+		{aimemory.WriterRestore, "instructions.md", true},
+		{aimemory.WriterRestore, "index.md", false},
+		{aimemory.WriterInstructions, "instructions.md", true},
+		{aimemory.WriterInstructions, "notes/a.md", false},
+		{aimemory.WriterScrub, "notes/a.md", true},
+		{aimemory.WriterScrub, "instructions.md", false},
 	}
 	for _, tc := range cases {
-		err := storeai.CheckMemoryWrite(tc.writer, tc.path, "正常内容")
+		err := aimemory.CheckMemoryWrite(tc.writer, tc.path, "正常内容")
 		if tc.wantAllow && err != nil {
 			t.Fatalf("CheckMemoryWrite(%s, %s) unexpected err: %v", tc.writer, tc.path, err)
 		}
-		if !tc.wantAllow && !errors.Is(err, storeai.ErrMemoryPathDenied) {
+		if !tc.wantAllow && !errors.Is(err, aimemory.ErrMemoryPathDenied) {
 			t.Fatalf("CheckMemoryWrite(%s, %s) = %v, want ErrMemoryPathDenied", tc.writer, tc.path, err)
 		}
 	}
@@ -56,25 +57,25 @@ func TestMemoryStoreWriterPoliciesDB(t *testing.T) {
 
 	cases := []struct {
 		name            string
-		writer          storeai.MemoryWriter
+		writer          aimemory.MemoryWriter
 		path            string
 		origin          string
 		wantScrub       bool
 		wantRejectPhone bool
 		wantIndexed     bool
 	}{
-		{"AI工具去名查手机号建索引", storeai.WriterAITool, "notes/ai.md", storeai.OriginTool, true, true, true},
-		{"夜间整理去名查手机号不立即建索引", storeai.WriterNightly, "notes/nightly.md", storeai.OriginConsolidate, true, true, false},
-		{"人工笔记不去名查手机号建索引", storeai.WriterHuman, "notes/human.md", storeai.OriginManual, false, true, true},
-		{"版本恢复不去名查手机号建索引", storeai.WriterRestore, "notes/restore.md", storeai.OriginManual, false, true, true},
-		{"系统指令不去名查手机号不建索引", storeai.WriterInstructions, "instructions.md", storeai.OriginManual, false, true, false},
-		{"隐私清理去名不查手机号不建索引", storeai.WriterScrub, "notes/scrub.md", storeai.OriginConsolidate, true, false, false},
+		{"AI工具去名查手机号建索引", aimemory.WriterAITool, "notes/ai.md", aimemory.OriginTool, true, true, true},
+		{"夜间整理去名查手机号不立即建索引", aimemory.WriterNightly, "notes/nightly.md", aimemory.OriginConsolidate, true, true, false},
+		{"人工笔记不去名查手机号建索引", aimemory.WriterHuman, "notes/human.md", aimemory.OriginManual, false, true, true},
+		{"版本恢复不去名查手机号建索引", aimemory.WriterRestore, "notes/restore.md", aimemory.OriginManual, false, true, true},
+		{"系统指令不去名查手机号不建索引", aimemory.WriterInstructions, "instructions.md", aimemory.OriginManual, false, true, false},
+		{"隐私清理去名不查手机号不建索引", aimemory.WriterScrub, "notes/scrub.md", aimemory.OriginConsolidate, true, false, false},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// 1. 手机号检查
-			phoneErr := storeai.CheckMemoryWrite(tc.writer, tc.path, "联系 13800001111")
+			phoneErr := aimemory.CheckMemoryWrite(tc.writer, tc.path, "联系 13800001111")
 			if tc.wantRejectPhone && phoneErr == nil {
 				t.Fatalf("expected phone rejection for writer=%s", tc.writer)
 			}
@@ -84,38 +85,38 @@ func TestMemoryStoreWriterPoliciesDB(t *testing.T) {
 
 			// 2. 实际写入（含顾客姓名）+ 索引 + 覆盖记版本
 			if err := db.InTenant(context.Background(), s.Pool, s.Res.TenantID, func(q *dbgen.Queries) error {
-				inbox, err := storeai.EnsureInbox(context.Background(), q, s.Res.StoreID, nil)
+				inbox, err := inboxevent.EnsureInbox(context.Background(), q, s.Res.StoreID, nil)
 				if err != nil {
 					return err
 				}
 				// 清掉 index.md 以便准确验证本写入方是否触发重建。
-				if err := storeai.DeleteMemory(context.Background(), q, now, inbox.ID, "index.md", storeai.MemoryChange{}); err != nil {
+				if err := aimemory.DeleteMemory(context.Background(), q, now, inbox.ID, "index.md", aimemory.MemoryChange{}); err != nil {
 					return err
 				}
-				by := storeai.MemoryChange{Origin: tc.origin}
-				if tc.origin == storeai.OriginManual {
+				by := aimemory.MemoryChange{Origin: tc.origin}
+				if tc.origin == aimemory.OriginManual {
 					by.ActorID = &s.Res.OwnerID
 				}
-				meta := storeai.MemoryMeta{Source: storeai.SourceChat, Durable: true}
+				meta := aimemory.MemoryMeta{Source: aimemory.SourceChat, Durable: true}
 				if tc.path != "instructions.md" {
 					meta.Kind = "preference"
 				}
 				// 2a. StoreWriteMemory 也必须执行手机号检查（不依赖 preflight）
-				storePhoneErr := storeai.StoreWriteMemory(context.Background(), q, now, s.Res.StoreID, inbox.ID, tc.writer, tc.path, "联系 13800001111", meta, by)
+				storePhoneErr := aimemory.StoreWriteMemory(context.Background(), q, now, s.Res.StoreID, inbox.ID, tc.writer, tc.path, "联系 13800001111", meta, by)
 				if tc.wantRejectPhone && storePhoneErr == nil {
 					t.Fatalf("StoreWriteMemory did not reject phone for writer=%s", tc.writer)
 				}
 				if !tc.wantRejectPhone && storePhoneErr != nil {
 					t.Fatalf("StoreWriteMemory unexpectedly rejected phone for writer=%s: %v", tc.writer, storePhoneErr)
 				}
-				if err := storeai.DeleteMemory(context.Background(), q, now, inbox.ID, tc.path, by); err != nil {
+				if err := aimemory.DeleteMemory(context.Background(), q, now, inbox.ID, tc.path, by); err != nil {
 					return err
 				}
-				if err := storeai.DeleteMemory(context.Background(), q, now, inbox.ID, "index.md", storeai.MemoryChange{}); err != nil {
+				if err := aimemory.DeleteMemory(context.Background(), q, now, inbox.ID, "index.md", aimemory.MemoryChange{}); err != nil {
 					return err
 				}
 				content := "顾客王淑芬偏好短发"
-				if err := storeai.StoreWriteMemory(context.Background(), q, now, s.Res.StoreID, inbox.ID, tc.writer, tc.path, content, meta, by); err != nil {
+				if err := aimemory.StoreWriteMemory(context.Background(), q, now, s.Res.StoreID, inbox.ID, tc.writer, tc.path, content, meta, by); err != nil {
 					return err
 				}
 				got, err := q.GetMemoryFile(context.Background(), dbgen.GetMemoryFileParams{InboxID: inbox.ID, Path: tc.path})

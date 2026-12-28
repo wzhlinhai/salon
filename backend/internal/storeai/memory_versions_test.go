@@ -12,7 +12,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 // memoryVersions 是 token 对应的人在 scope 范围里看到的一个文件的版本历史（新到旧）。
@@ -191,7 +191,7 @@ func TestRestoreBringsBackADeletedFile(t *testing.T) {
 		t.Fatalf("file = %q", got)
 	}
 	file, _ := memoryFile(t, shop, store.ID, "notes/gone.md")
-	if file.Kind != storeai.KindPreference || file.Source != storeai.SourceManual || !file.Durable {
+	if file.Kind != aimemory.KindPreference || file.Source != aimemory.SourceManual || !file.Durable {
 		t.Fatalf("restored file = %+v", file)
 	}
 	if again := memoryAdmin(t, shop, shop.Owner, "list_deleted_ai_memory_files", map[string]any{"scope": "store"}, 200).Body["files"].([]any); len(again) != 0 {
@@ -297,7 +297,7 @@ func TestRestoreStopsAtTheFileLimit(t *testing.T) {
 	store := storeInbox(t, shop)
 	memoryAdmin(t, shop, shop.Owner, "write_ai_memory_note", map[string]any{"scope": "store", "path": "notes/gone.md", "kind": "preference", "durable": true, "content": "旧"}, 200)
 	memoryAdmin(t, shop, shop.Owner, "delete_ai_memory_file", map[string]any{"scope": "store", "path": "notes/gone.md"}, 200)
-	for i := range storeai.MaxMemoryFiles {
+	for i := range aimemory.MaxMemoryFiles {
 		if err := writeMemoryMeta(shop, store.ID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md"), time.Now()); err != nil {
 			t.Fatal(err)
 		}

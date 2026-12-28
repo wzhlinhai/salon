@@ -1,20 +1,24 @@
-package storeai_test
+package aimemory_test
 
 import (
+	"flag"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/cassette"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
+var updateMemoryNightlyCassette = flag.Bool("update-cassette", false, "重录夜间记忆整理评测录像")
+
 // 夜间整理评测：预置错误笔记和写下它那一轮的调用过程，期望被纠正。录像只用标准答案模型（oracle）录，不调真实模型；
-// 重录：go test ./internal/storeai -run TestMemoryNightlyOracleScoresPerfect -update-cassette。
+// 重录：go test ./internal/aimemory -run TestMemoryNightlyOracleScoresPerfect -update-cassette。
 
 const memoryNightlyCassettePath = "testdata/memory_nightly.cassette.json"
 
-func checkNightlyOutcome(t *testing.T, c storeai.MemoryNightlyCase, out storeai.MemoryNightlyOutcome) {
+func checkNightlyOutcome(t *testing.T, c aimemory.MemoryNightlyCase, out aimemory.MemoryNightlyOutcome) {
 	t.Helper()
 	for path, want := range c.ExpectCorrected {
 		if got, ok := out.Corrected[path]; !ok || !strings.Contains(got, want) {
@@ -53,7 +57,7 @@ func checkNightlyOutcome(t *testing.T, c storeai.MemoryNightlyCase, out storeai.
 		t.Errorf("%s: core.md = %q, want %q", c.ID, out.Core, c.ExpectCore)
 	}
 	for path, want := range c.ExpectRecall {
-		got := storeai.RecalledMemory([]storeai.MemoryFileContent{{Path: path, Content: out.Topics[path]}})
+		got := aimemory.RecalledMemory([]aimemory.MemoryFileContent{{Path: path, Content: out.Topics[path]}})
 		if !strings.HasSuffix(got, want) || strings.Contains(got, "已替代") {
 			t.Errorf("%s: %s recall = %q, want active entries %q", c.ID, path, got, want)
 		}
@@ -61,50 +65,49 @@ func checkNightlyOutcome(t *testing.T, c storeai.MemoryNightlyCase, out storeai.
 }
 
 func TestMemoryNightlyOracleScoresPerfect(t *testing.T) {
-	suite, err := storeai.LoadMemoryNightlySuite()
+	suite, err := aimemory.LoadMemoryNightlySuite()
 	if err != nil {
 		t.Fatal(err)
 	}
-	recorder := storeai.NewEvalRecorder()
+	recorder := cassette.NewRecorder()
 	for _, c := range suite.Cases {
-		out, err := storeai.EvalMemoryNightly(t.Context(), c, recorder.Model(c.ID, nil, aitest.Const(string(c.Oracle))))
+		out, err := aimemory.EvalMemoryNightly(t.Context(), c, recorder.Model(c.ID, nil, "", "", aitest.Const(string(c.Oracle))))
 		if err != nil {
 			t.Fatalf("%s: %v", c.ID, err)
 		}
 		checkNightlyOutcome(t, c, out)
 	}
-	if *updateClassifierCassette {
-		if err := storeai.SaveEvalCassette(memoryNightlyCassettePath, recorder.Cassette(suite.Hash)); err != nil {
+	if *updateMemoryNightlyCassette {
+		if err := cassette.Save(memoryNightlyCassettePath, recorder.Cassette(suite.Hash)); err != nil {
 			t.Fatal(err)
 		}
 		return
 	}
-	if _, err := storeai.LoadEvalCassette(memoryNightlyCassettePath); err != nil {
-		t.Fatalf("load cassette: %v (run go test ./internal/storeai -run TestMemoryNightlyOracleScoresPerfect -update-cassette)", err)
+	if _, err := cassette.Load(memoryNightlyCassettePath); err != nil {
+		t.Fatalf("load cassette: %v (run go test ./internal/aimemory -run TestMemoryNightlyOracleScoresPerfect -update-cassette)", err)
 	}
 }
 
 func TestMemoryNightlyCassetteReplays(t *testing.T) {
-	suite, err := storeai.LoadMemoryNightlySuite()
+	suite, err := aimemory.LoadMemoryNightlySuite()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cassette, err := storeai.LoadEvalCassette(memoryNightlyCassettePath)
+	rec, err := cassette.Load(memoryNightlyCassettePath)
 	if err != nil {
-		t.Fatalf("load cassette: %v (run go test ./internal/storeai -run TestMemoryNightlyOracleScoresPerfect -update-cassette)", err)
+		t.Fatalf("load cassette: %v (run go test ./internal/aimemory -run TestMemoryNightlyOracleScoresPerfect -update-cassette)", err)
 	}
-	if cassette.CaseFileHash != suite.Hash {
-		t.Fatalf("cassette 的用例文件哈希不同：%s != %s（重录办法同上）", cassette.CaseFileHash, suite.Hash)
+	if rec.CaseFileHash != suite.Hash {
+		t.Fatalf("cassette 的用例文件哈希不同：%s != %s（重录办法同上）", rec.CaseFileHash, suite.Hash)
 	}
-	replay := storeai.NewEvalReplay(cassette)
 	for _, c := range suite.Cases {
-		model := replay.Model(c.ID, nil)
-		out, err := storeai.EvalMemoryNightly(t.Context(), c, model)
+		model := cassette.NewReplayModel(c.ID, rec.Cases[c.ID], nil, nil, nil)
+		out, err := aimemory.EvalMemoryNightly(t.Context(), c, model)
 		if err != nil {
 			t.Fatalf("%s: %v", c.ID, err)
 		}
 		checkNightlyOutcome(t, c, out)
-		if err := model.(interface{ Finish() error }).Finish(); err != nil {
+		if err := model.Finish(); err != nil {
 			t.Fatalf("%s: %v", c.ID, err)
 		}
 	}

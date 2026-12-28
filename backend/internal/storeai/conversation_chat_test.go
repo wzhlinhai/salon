@@ -12,6 +12,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -88,8 +89,8 @@ func TestConversationChatGuardTreatsSearchKnowledgeAsReadOnly(t *testing.T) {
 	inbox := staffInbox(t, shop, shop.Res.OwnerID)
 	writeMemory(t, shop, inbox.ID, "notes/vip.md", "# 会员折扣\n储值卡满 3000 打 8.5 折")
 	assertConversationToolReadOnly(t, shop, now, inbox.ID, true, "查一下会员折扣",
-		toolTurn(storeai.SearchKnowledgeName, map[string]any{"query": "会员折扣"}),
-		ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "again", Name: storeai.SearchKnowledgeName, Arguments: `{"query":"会员折扣"}`}}})
+		toolTurn(aimemory.SearchKnowledgeName, map[string]any{"query": "会员折扣"}),
+		ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "again", Name: aimemory.SearchKnowledgeName, Arguments: `{"query":"会员折扣"}`}}})
 }
 
 // 关掉的约束进员工对话的构造：计划、技能、教做法改提示词和工具集（指纹变），数字打回和打转检测不改请求（指纹不变）；

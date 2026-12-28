@@ -22,6 +22,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -343,7 +344,7 @@ func TestEmployeeRunRemindsSelfWithOwnPermissions(t *testing.T) {
 	}
 	got := []string{}
 	for _, name := range names {
-		if name != "remind_me" && name != "finish" && name != "load_skill" && name != "delegate" && name != "plan_update" && name != "read_tool_result" && name != "compact" && name != storeai.SearchKnowledgeName && !strings.HasPrefix(name, "memory_") {
+		if name != "remind_me" && name != "finish" && name != "load_skill" && name != "delegate" && name != "plan_update" && name != "read_tool_result" && name != "compact" && name != aimemory.SearchKnowledgeName && !strings.HasPrefix(name, "memory_") {
 			got = append(got, name)
 		}
 	}

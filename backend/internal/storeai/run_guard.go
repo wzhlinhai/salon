@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -64,7 +65,7 @@ func (rc *runContext) subRunGuard() ai.GuardConfig {
 // 这些调用在同一次运行里重复时返回上次的结果（见 ai.Guard）。
 func (rc *runContext) readOnly(name string) bool {
 	switch name {
-	case "memory_list", "memory_read", SearchKnowledgeName, ai.LoadSkillName, ai.ReadToolResultName:
+	case "memory_list", "memory_read", aimemory.SearchKnowledgeName, ai.LoadSkillName, ai.ReadToolResultName:
 		return true
 	}
 	return rc.runner.Registry.IsReadTool(name)

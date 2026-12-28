@@ -191,7 +191,7 @@ func (rc *runContext) askVerifier(ctx context.Context, input string, timeout tim
 		rc.logger.Warn("store ai: finish verification model", "inbox_id", rc.in.Inbox.ID, "err", err)
 		return verdict, false, err
 	}
-	if !parseJSONReply(reply, &verdict) || verdict.Done == nil {
+	if !ai.ParseJSONReply(reply, &verdict) || verdict.Done == nil {
 		rc.logger.Warn("store ai: finish verification reply unparsable", "inbox_id", rc.in.Inbox.ID)
 		return verdict, false, nil
 	}

@@ -17,6 +17,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/metrics"
@@ -190,7 +191,7 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 	err = db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
 		aligners := []func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) (int64, error){
 			alignDigestTimers, alignRevisitTimer, alignPayrollPrecheckTimer, alignTrendBriefTimer,
-			alignMemoryNightlyTimers, storeobs.AlignAIAlertTimer, alignLateArrivalTimer, alignEndOfDaySweepTimer,
+			aimemory.AlignNightlyTimers, storeobs.AlignAIAlertTimer, alignLateArrivalTimer, alignEndOfDaySweepTimer,
 		}
 		for _, align := range aligners {
 			if _, err := align(ctx, q, storeID, now); err != nil {
@@ -613,7 +614,7 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 		} else if digestPeriodicKey(event) != "" {
 			// 汇总事件没有对象；当日和每周可能同一时刻到点，各开一次运行和一条汇总。
 			key = "digest/" + event.ID.String()
-		} else if memoryNightlyEvent(event) {
+		} else if aimemory.IsNightlyEvent(event) {
 			// 夜间整理事件单独一组：它只做记忆，不和别的无对象事件混跑。
 			key = "memory/" + event.ID.String()
 		} else if aiAlertEvent(event) {
@@ -644,7 +645,7 @@ func followUpGroup(group eventGroup) bool {
 	if len(group.events) > 0 && aiAlertEvent(group.events[0]) {
 		return false
 	}
-	return !group.subject.Empty() || len(group.events) == 0 || (digestPeriodicKey(group.events[0]) == "" && !memoryNightlyEvent(group.events[0]) && !aiAlertEvent(group.events[0]))
+	return !group.subject.Empty() || len(group.events) == 0 || (digestPeriodicKey(group.events[0]) == "" && !aimemory.IsNightlyEvent(group.events[0]) && !aiAlertEvent(group.events[0]))
 }
 
 // takeFollowUp 取同一分组键的新事件（一次运行属于一个会话，别的对象的事件留给下一轮认领）。

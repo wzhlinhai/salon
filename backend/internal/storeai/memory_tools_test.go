@@ -16,6 +16,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -171,9 +172,9 @@ func TestSearchKnowledgeRejectsBadArguments(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	_, model := runStoreWith(t, shop, now,
-		toolTurn(storeai.SearchKnowledgeName, map[string]any{"query": "  "}),
-		toolTurn(storeai.SearchKnowledgeName, map[string]any{"query": "储值卡", "category": "bogus"}),
-		toolTurn(storeai.SearchKnowledgeName, map[string]any{"query": "储值卡", "since_days": -1}),
+		toolTurn(aimemory.SearchKnowledgeName, map[string]any{"query": "  "}),
+		toolTurn(aimemory.SearchKnowledgeName, map[string]any{"query": "储值卡", "category": "bogus"}),
+		toolTurn(aimemory.SearchKnowledgeName, map[string]any{"query": "储值卡", "since_days": -1}),
 		finishTurn())
 	results := strings.Join(lastToolResults(model), "\n")
 	for _, want := range []string{"搜索词不能为空", "category 只能是 all、topic、note、progress、core 或 policy", "since_days 不能为负数"} {
@@ -187,7 +188,7 @@ func TestAIMemoryWriteRejectsTooLargeAndBadPath(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	_, model := runStoreWith(t, shop, now,
-		toolTurn("memory_write", map[string]any{"path": "notes/big.md", "kind": "practice", "content": strings.Repeat("a", storeai.MaxMemoryFileBytes+1)}),
+		toolTurn("memory_write", map[string]any{"path": "notes/big.md", "kind": "practice", "content": strings.Repeat("a", aimemory.MaxMemoryFileBytes+1)}),
 		toolTurn("memory_write", map[string]any{"path": "../x.md", "content": "x"}),
 		finishTurn())
 	results := strings.Join(lastToolResults(model), "\n")
@@ -307,7 +308,7 @@ func TestConversationPromptLoadsTheEmployeesMemory(t *testing.T) {
 	names := model.toolNames(0)
 	names = names[:len(names)-len(ai.LoopTools)-2] // 去掉 load_skill、tool_search（tool-trim）和 LoopTools
 	// 员工对话在记忆工具后多给计划清单、按需知识检索和门店升级工具。
-	want := []string{"memory_list", "memory_read", "memory_write", "memory_delete", "plan_update", storeai.SearchKnowledgeName, "escalate_to_store"}
+	want := []string{"memory_list", "memory_read", "memory_write", "memory_delete", "plan_update", aimemory.SearchKnowledgeName, "escalate_to_store"}
 	if len(names) < len(want) || !sameStrings(names[len(names)-len(want):], want) {
 		t.Fatalf("tools = %v", names)
 	}
@@ -431,7 +432,7 @@ func TestSetInstructionsRejectsPhoneAndOversize(t *testing.T) {
 	if !strings.Contains(r.Detail(), "记忆里不写手机号，存顾客编号") {
 		t.Fatalf("detail = %s", r.Detail())
 	}
-	r = memoryAdmin(t, shop, shop.Owner, "set_ai_instructions", map[string]any{"scope": "me", "content": strings.Repeat("a", storeai.MaxMemoryFileBytes+1)}, 409)
+	r = memoryAdmin(t, shop, shop.Owner, "set_ai_instructions", map[string]any{"scope": "me", "content": strings.Repeat("a", aimemory.MaxMemoryFileBytes+1)}, 409)
 	if !strings.Contains(r.Detail(), "内容超过 16384 字节") {
 		t.Fatalf("detail = %s", r.Detail())
 	}
@@ -455,11 +456,11 @@ func TestDeleteAIMemoryFileRewritesIndexAndKeepsOtherFiles(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
 		for path, content := range map[string]string{"notes/a.md": "错的记忆", "notes/b.md": "对的记忆", "instructions.md": "规矩"} {
-			if err := storeai.WriteMemory(context.Background(), q, now, store.ID, path, content, testMeta(path), testChange); err != nil {
+			if err := aimemory.WriteMemory(context.Background(), q, now, store.ID, path, content, testMeta(path), testChange); err != nil {
 				return err
 			}
 		}
-		return storeai.WriteMemory(context.Background(), q, now, store.ID, "index.md", "notes/a.md [practice] — 错的记忆\nnotes/b.md [practice] — 对的记忆\n", testMeta("index.md"), testChange)
+		return aimemory.WriteMemory(context.Background(), q, now, store.ID, "index.md", "notes/a.md [practice] — 错的记忆\nnotes/b.md [practice] — 对的记忆\n", testMeta("index.md"), testChange)
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -581,7 +582,7 @@ func TestAIMemoryWriteRecordsKindSourceAndDurable(t *testing.T) {
 		toolTurn("memory_write", map[string]any{"path": "progress/p.md", "kind": "practice", "durable": true, "content": "进行中"}),
 		toolTurn("memory_write", map[string]any{"path": "reported.md", "kind": "practice", "content": "已告知"}),
 		finishTurn())
-	want := map[string]storeai.MemoryMeta{
+	want := map[string]aimemory.MemoryMeta{
 		"notes/a.md":    {Kind: "correction", Source: "chat", Durable: true},
 		"notes/b.md":    {Kind: "preference", Source: "chat", Durable: false},
 		"progress/p.md": {Kind: "progress", Source: "chat", Durable: false},
@@ -679,7 +680,7 @@ func TestWriteAIMemoryNoteRejectsPathsKindsAndContent(t *testing.T) {
 		"index":        {note("index.md", "x"), notesOnly},
 		"bad name":     {note("notes/Bad Name.md", "x"), "路径只能是"},
 		"phone":        {note("notes/a.md", "电话 "+testPhone), "记忆里不写手机号，存顾客编号"},
-		"oversize":     {note("notes/a.md", strings.Repeat("a", storeai.MaxMemoryFileBytes+1)), "内容超过 16384 字节"},
+		"oversize":     {note("notes/a.md", strings.Repeat("a", aimemory.MaxMemoryFileBytes+1)), "内容超过 16384 字节"},
 	} {
 		r := memoryAdmin(t, shop, shop.Owner, "write_ai_memory_note", tc.args, 409)
 		if !strings.Contains(r.Detail(), tc.want) {
@@ -697,7 +698,7 @@ func TestWriteAIMemoryNoteRejectsPathsKindsAndContent(t *testing.T) {
 func TestWriteAIMemoryNoteStopsAtTheFileLimit(t *testing.T) {
 	shop := open(t)
 	store := storeInbox(t, shop)
-	for i := range storeai.MaxMemoryFiles {
+	for i := range aimemory.MaxMemoryFiles {
 		writeMemory(t, shop, store.ID, fmt.Sprintf("notes/n%03d.md", i), "x")
 	}
 	r := memoryAdmin(t, shop, shop.Owner, "write_ai_memory_note", map[string]any{"scope": "store", "path": "notes/over.md", "kind": "practice", "durable": true, "content": "x"}, 409)

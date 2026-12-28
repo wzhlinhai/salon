@@ -15,6 +15,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -268,7 +269,7 @@ func TestNightlyStopsAtTheNightlyCapAndCountsTheNightsBehind(t *testing.T) {
 // seedTopics 预置 n 份主题页。
 func (e *nightlyEnv) seedTopics(t *testing.T, n int) {
 	t.Helper()
-	meta := storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}
+	meta := aimemory.MemoryMeta{Source: aimemory.SourceAuto, Durable: true}
 	for i := range n {
 		e.mustWriteMeta(t, fmt.Sprintf("topics/t%d.md", i+1), fmt.Sprintf("# 主题%d\n- 2026-11-20 第%d条做法。\n", i+1, i+1), meta, e.day.AddDate(0, 0, -7))
 	}
@@ -277,7 +278,7 @@ func (e *nightlyEnv) seedTopics(t *testing.T, n int) {
 // 主题页已有 10 份：整理没合并时，这一晚新开的页整页不写并记日志；整理把两份并成一份时腾出位置，新页照写，并掉的页删掉。
 func TestNightlyKeepsTopicPagesUnderTheCap(t *testing.T) {
 	env := newNightlyEnv(t)
-	env.seedTopics(t, storeai.MaxTopicPages)
+	env.seedTopics(t, aimemory.MaxTopicPages)
 	env.addDayRecords(t, 1, 100)
 	env.mc.nightly = nightlyTopics(topicUpdate("topics/new.md", "新做法", topicEntry("R1", "预约排在下午三点以后")))
 	env.mc.organize = `{"remove":[],"merge":[]}`
@@ -309,20 +310,20 @@ func TestNightlyKeepsTopicPagesUnderTheCap(t *testing.T) {
 func TestNightlyDeletesNotesAbsorbedIntoTopics(t *testing.T) {
 	env := newNightlyEnv(t)
 	old := env.day.AddDate(0, 0, -7)
-	auto := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto}
+	auto := aimemory.MemoryMeta{Kind: aimemory.KindPractice, Source: aimemory.SourceAuto}
 	// 这一晚分析过的笔记：主题页引用它，整理可以删。
 	eventID := uuid.New()
 	if err := db.InTenant(t.Context(), env.shop.Pool, env.shop.Res.TenantID, func(q *dbgen.Queries) error {
-		return storeai.WriteMemory(t.Context(), q, env.day, env.inbox.ID, "notes/quote-auto.md", "报价抹零到十位", auto,
-			storeai.MemoryChange{Origin: storeai.OriginAuto, EventID: &eventID})
+		return aimemory.WriteMemory(t.Context(), q, env.day, env.inbox.ID, "notes/quote-auto.md", "报价抹零到十位", auto,
+			aimemory.MemoryChange{Origin: aimemory.OriginAuto, EventID: &eventID})
 	}); err != nil {
 		t.Fatal(err)
 	}
-	env.mustWriteMeta(t, "notes/quote-durable.md", "套餐价不抹零", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto, Durable: true}, old)
-	env.mustWriteMeta(t, "notes/quote-manual.md", "会员价另算", storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceManual}, old)
+	env.mustWriteMeta(t, "notes/quote-durable.md", "套餐价不抹零", aimemory.MemoryMeta{Kind: aimemory.KindPractice, Source: aimemory.SourceAuto, Durable: true}, old)
+	env.mustWriteMeta(t, "notes/quote-manual.md", "会员价另算", aimemory.MemoryMeta{Kind: aimemory.KindPractice, Source: aimemory.SourceManual}, old)
 	env.mustWriteMeta(t, "notes/uncited.md", "周一盘点", auto, old)
 	env.mustWriteMeta(t, "topics/quote.md", "# 报价\n- 2026-11-20 报价要抹零到十位。 [notes/quote-auto.md]\n- 2026-11-20 套餐价不抹零。 [notes/quote-durable.md]\n- 2026-11-20 会员价另算。 [notes/quote-manual.md]\n",
-		storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}, old)
+		aimemory.MemoryMeta{Source: aimemory.SourceAuto, Durable: true}, old)
 	env.addDayRecords(t, 1, 100)
 	env.mc.organize = `{"absorbed":["notes/quote-auto.md","notes/quote-durable.md","notes/quote-manual.md","notes/uncited.md"]}`
 	env.runNight(t)
@@ -335,7 +336,7 @@ func TestNightlyDeletesNotesAbsorbedIntoTopics(t *testing.T) {
 			t.Fatalf("%s was deleted", path)
 		}
 	}
-	if versions := env.versions(t, env.inbox.ID, "notes/quote-auto.md"); len(versions) != 1 || versions[0].content != "报价抹零到十位" || versions[0].origin != storeai.OriginConsolidate {
+	if versions := env.versions(t, env.inbox.ID, "notes/quote-auto.md"); len(versions) != 1 || versions[0].content != "报价抹零到十位" || versions[0].origin != aimemory.OriginConsolidate {
 		t.Fatalf("versions = %+v, want the deletion kept in the history", versions)
 	}
 }
@@ -385,9 +386,9 @@ func TestNightlyDoesNotReadAnAlreadyProcessedRunAgainWhenTheWatermarkIsHeld(t *t
 // 笔记在旧引用之后白天被重写：主题页里只有旧引用，这一晚没有新引用，整理说它已并入也不删。
 func TestNightlyKeepsANoteRewrittenAfterItsOldCitation(t *testing.T) {
 	env := newNightlyEnv(t)
-	auto := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceAuto}
+	auto := aimemory.MemoryMeta{Kind: aimemory.KindPractice, Source: aimemory.SourceAuto}
 	env.mustWriteMeta(t, "topics/quote.md", "# 报价\n- 2026-11-20 报价要抹零到十位。 [notes/quote-auto.md]\n",
-		storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}, env.day.AddDate(0, 0, -7))
+		aimemory.MemoryMeta{Source: aimemory.SourceAuto, Durable: true}, env.day.AddDate(0, 0, -7))
 	// 笔记在窗口之后、运行之前被重写（白天改的内容，这一晚没分析它）。
 	env.mustWriteMeta(t, "notes/quote-auto.md", "报价改成抹零到百位", auto, at("2026-11-28", 3, 10))
 	env.addDayRecords(t, 1, 100)

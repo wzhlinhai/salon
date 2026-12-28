@@ -44,6 +44,17 @@ const (
 // minQuoteRunes 是授权原话（去掉空白后）的最短长度：更短的话（“好”“嗯”）说明不了员工要做哪件事。
 const minQuoteRunes = 4
 
+// classifierModel 按分类器同款配置（没有时用主模型）构造经每日花费上限和去标识包装的模型。
+func (r *Runner) classifierModel(in RunInput) ai.Model {
+	if r.Classifier != nil {
+		return r.deidentify(r.gate(r.Classifier(), in), in)
+	}
+	if r.Model == nil {
+		return nil
+	}
+	return r.deidentify(r.gate(r.Model(), in), in)
+}
+
 // ClassifyTx 在一个租户事务里执行读或写；运行里的 in.Tx 和评测里的 db.InTenant 都符合它。
 type ClassifyTx func(ctx context.Context, fn func(q *dbgen.Queries) error) error
 
@@ -429,7 +440,7 @@ func parseClassifierReply(reply ai.Message) (string, string, string, bool) {
 		Reason   string `json:"reason"`
 		Quote    string `json:"quote"`
 	}
-	if !parseJSONReply(reply, &parsed) {
+	if !ai.ParseJSONReply(reply, &parsed) {
 		return "", "", "", false
 	}
 	reason := strings.TrimSpace(parsed.Reason)

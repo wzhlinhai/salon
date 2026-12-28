@@ -1,4 +1,4 @@
-package storeai
+package aimemory
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -20,8 +21,8 @@ const (
 	MemoryScopeMe = "me"
 )
 
-// RegisterMemory 声明人在后台读写 AI 记忆的五个操作（加上 RegisterMemoryVersions 的四个版本历史操作）；都不向 AI 开放。
-func RegisterMemory(r *ops.Registry) {
+// Register 声明人在后台读写 AI 记忆的五个操作（加上 RegisterMemoryVersions 的四个版本历史操作）；都不向 AI 开放。
+func Register(r *ops.Registry) {
 	RegisterMemoryVersions(r)
 	ops.Register(r, ops.Operation[ListAIMemoryInput, AIMemoryFileList]{
 		Name: "list_ai_memory", Summary: "列出一套 AI 记忆的文件：路径、字节数、更新时间", Kind: ops.Read,
@@ -87,10 +88,10 @@ type DeleteAIMemoryFileResult struct {
 	Path string `json:"path"`
 }
 
-// memoryInbox 返回调用者在这个范围能读写的收件箱：门店范围要老板，本人范围就是本人的员工收件箱，
+// ResolveInbox 返回调用者在这个范围能读写的收件箱：门店范围要老板，本人范围就是本人的员工收件箱，
 // 没有别的范围，所以谁也读不到别人的员工记忆；后台的 AI 运行记录（run_records.go）用同一条范围规则。create 为真时没有收件箱就建一个；读操作在只读事务里，
 // 没有收件箱时返回 false，由调用方当作没有任何文件。
-func memoryInbox(ctx context.Context, env ops.Env, scope string, create bool) (uuid.UUID, bool, error) {
+func ResolveInbox(ctx context.Context, env ops.Env, scope string, create bool) (uuid.UUID, bool, error) {
 	var staffID *uuid.UUID
 	switch scope {
 	case MemoryScopeStore:
@@ -104,7 +105,7 @@ func memoryInbox(ctx context.Context, env ops.Env, scope string, create bool) (u
 		return uuid.Nil, false, ops.Rule("范围只能是 store 或 me")
 	}
 	if create {
-		inbox, err := EnsureInbox(ctx, env.Q, env.Caller.StoreID, staffID)
+		inbox, err := inboxevent.EnsureInbox(ctx, env.Q, env.Caller.StoreID, staffID)
 		return inbox.ID, true, err
 	}
 	var inbox dbgen.AiInbox
@@ -121,7 +122,7 @@ func memoryInbox(ctx context.Context, env ops.Env, scope string, create bool) (u
 }
 
 func listAIMemory(ctx context.Context, env ops.Env, in *ListAIMemoryInput) (*AIMemoryFileList, error) {
-	inboxID, ok, err := memoryInbox(ctx, env, in.Scope, false)
+	inboxID, ok, err := ResolveInbox(ctx, env, in.Scope, false)
 	if err != nil {
 		return nil, err
 	}
@@ -136,7 +137,7 @@ func listAIMemory(ctx context.Context, env ops.Env, in *ListAIMemoryInput) (*AIM
 }
 
 func getAIMemoryFile(ctx context.Context, env ops.Env, in *GetAIMemoryFileInput) (*MemoryFileContent, error) {
-	inboxID, ok, err := memoryInbox(ctx, env, in.Scope, false)
+	inboxID, ok, err := ResolveInbox(ctx, env, in.Scope, false)
 	if err != nil {
 		return nil, err
 	}
@@ -154,7 +155,7 @@ func getAIMemoryFile(ctx context.Context, env ops.Env, in *GetAIMemoryFileInput)
 }
 
 func setAIInstructions(ctx context.Context, env ops.Env, in *SetAIInstructionsInput) (*MemoryFileContent, error) {
-	inboxID, _, err := memoryInbox(ctx, env, in.Scope, true)
+	inboxID, _, err := ResolveInbox(ctx, env, in.Scope, true)
 	if err != nil {
 		return nil, err
 	}
@@ -172,7 +173,7 @@ func setAIInstructions(ctx context.Context, env ops.Env, in *SetAIInstructionsIn
 }
 
 func deleteAIMemoryFile(ctx context.Context, env ops.Env, in *DeleteAIMemoryFileInput) (*DeleteAIMemoryFileResult, error) {
-	inboxID, _, err := memoryInbox(ctx, env, in.Scope, true)
+	inboxID, _, err := ResolveInbox(ctx, env, in.Scope, true)
 	if err != nil {
 		return nil, err
 	}
@@ -186,7 +187,7 @@ func deleteAIMemoryFile(ctx context.Context, env ops.Env, in *DeleteAIMemoryFile
 }
 
 func writeAIMemoryNote(ctx context.Context, env ops.Env, in *WriteAIMemoryNoteInput) (*MemoryFileContent, error) {
-	inboxID, _, err := memoryInbox(ctx, env, in.Scope, true)
+	inboxID, _, err := ResolveInbox(ctx, env, in.Scope, true)
 	if err != nil {
 		return nil, err
 	}

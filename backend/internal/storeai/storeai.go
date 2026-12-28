@@ -88,12 +88,6 @@ var (
 	ErrInvalidEvent = inboxevent.ErrInvalidEvent
 	// ErrInvalidPayload：payload 不是 JSON 对象。
 	ErrInvalidPayload = inboxevent.ErrInvalidPayload
-	// ErrInvalidMemoryPath：AI 记忆的路径不在允许的几种里。
-	ErrInvalidMemoryPath = errors.New("invalid memory path")
-	// ErrMemoryTooLarge：AI 记忆文件超过 16384 字节。
-	ErrMemoryTooLarge = errors.New("memory content exceeds 16384 bytes")
-	// ErrMemoryLimit：一个收件箱的 AI 记忆文件已有 200 个。
-	ErrMemoryLimit = errors.New("memory file limit reached")
 	// ErrFollowUpDue：跟进时间不晚于现在。
 	ErrFollowUpDue = errors.New("follow-up time must be after now")
 	// ErrInvalidPeriodic：周期定时器的 key 或 repeat 不合法。
@@ -123,6 +117,8 @@ var (
 	// ErrInvalidRunResult：RunFunc 返回了不认识的会话状态。
 	ErrInvalidRunResult = errors.New("invalid run result")
 )
+
+const maskedPhone = "[手机号]"
 
 // Subject 是收件箱事件接缝的结构化对象标识。
 type Subject = inboxevent.Subject

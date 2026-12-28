@@ -18,6 +18,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysis"
 	"github.com/wzhlinhai/salon/backend/internal/db"
@@ -226,7 +227,7 @@ func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case
 		if err != nil {
 			return err
 		}
-		memory, err := storeai.LoadAlwaysMemory(ctx, q, inbox.ID)
+		memory, err := aimemory.LoadAlwaysMemory(ctx, q, inbox.ID)
 		if err != nil {
 			return err
 		}
@@ -237,11 +238,11 @@ func conversationChat(ctx context.Context, f *Fixture, caller ops.Caller, c Case
 		return nil, err
 	}
 	if len(c.Memory) > 0 {
-		files := make([]storeai.MemoryFileContent, len(c.Memory))
+		files := make([]aimemory.MemoryFileContent, len(c.Memory))
 		for i, m := range c.Memory {
-			files[i] = storeai.MemoryFileContent{Path: m.Path, Exists: true, Kind: m.Kind, Source: storeai.SourceAuto, Durable: true, Content: m.Content}
+			files[i] = aimemory.MemoryFileContent{Path: m.Path, Exists: true, Kind: m.Kind, Source: aimemory.SourceAuto, Durable: true, Content: m.Content}
 		}
-		deps.Recalled = storeai.RecalledMemory(files)
+		deps.Recalled = aimemory.RecalledMemory(files)
 	}
 	return storeai.NewConversationChat(deps), nil
 }

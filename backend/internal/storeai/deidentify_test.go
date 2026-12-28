@@ -11,6 +11,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -210,7 +211,7 @@ func TestNoDeidentifyOwnerSendsNothing(t *testing.T) {
 // 记忆里存的是真名（没有顾客编号）。另一个对话召回或检索它时，请求里只能有代号。
 func TestRecalledMemoryWithARealNameSendsOnlyTheCode(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{
-		toolTurn(storeai.SearchKnowledgeName, map[string]any{"query": "冷棕色"}),
+		toolTurn(aimemory.SearchKnowledgeName, map[string]any{"query": "冷棕色"}),
 		toolTurn("memory_read", map[string]any{"path": "notes/pref.md"}),
 		finalTurn("好的，顾客A喜欢冷棕色"),
 	}}

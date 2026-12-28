@@ -10,7 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 // 常驻规则 core.md（#605）：每次运行加载，白天只读，夜间整理把主题页里多天反复出现的规则提升进来、被推翻的降回去。
@@ -28,7 +28,7 @@ const (
 // seedAuto 以整理写的来源写一个文件（主题页或 core.md），先于夜间整理存在。
 func (e *nightlyEnv) seedAuto(t *testing.T, path, content string) {
 	t.Helper()
-	e.mustWriteMeta(t, path, content, storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}, e.day)
+	e.mustWriteMeta(t, path, content, aimemory.MemoryMeta{Source: aimemory.SourceAuto, Durable: true}, e.day)
 }
 
 // triggerModel 让这一晚有新写入的笔记，夜间整理才会调模型。
@@ -82,7 +82,7 @@ func TestAIMemoryWriteAndDeleteRejectCore(t *testing.T) {
 func TestManualMemoryEditsRejectCoreButRestoreKeepsItsSource(t *testing.T) {
 	shop := open(t)
 	store := storeInbox(t, shop)
-	auto := storeai.MemoryMeta{Source: storeai.SourceAuto, Durable: true}
+	auto := aimemory.MemoryMeta{Source: aimemory.SourceAuto, Durable: true}
 	if err := writeMemoryMeta(shop, store.ID, "core.md", quoteLine+"\n", auto, at("2026-11-27", 9, 0)); err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +105,7 @@ func TestManualMemoryEditsRejectCoreButRestoreKeepsItsSource(t *testing.T) {
 	shop.SetNow(at("2026-11-27", 11, 0))
 	old := memoryVersions(t, shop, shop.Owner, "store", "core.md")[0]
 	restored := memoryAdmin(t, shop, shop.Owner, "restore_ai_memory_version", map[string]any{"scope": "store", "id": old["id"]}, 200)
-	if restored.Body["content"] != quoteLine+"\n" || restored.Body["source"] != storeai.SourceAuto {
+	if restored.Body["content"] != quoteLine+"\n" || restored.Body["source"] != aimemory.SourceAuto {
 		t.Fatalf("restore result = %v, want the old content with the original source", restored.Body)
 	}
 	if got := readMemory(t, shop, store.ID, "core.md"); got != quoteLine+"\n" {
@@ -136,11 +136,11 @@ func TestNightlyPromotesARuleRepeatedOnThreeDays(t *testing.T) {
 	env.runNight(t)
 
 	got := env.file(t, env.inbox.ID, "core.md")
-	if want := voucherRow + "\n" + quoteLine + "\n"; got.content != want || got.source != storeai.SourceAuto {
+	if want := voucherRow + "\n" + quoteLine + "\n"; got.content != want || got.source != aimemory.SourceAuto {
 		t.Fatalf("core.md = %+v, want %q", got, want)
 	}
 	versions := env.versions(t, env.inbox.ID, "core.md")
-	if len(versions) != 1 || versions[0].origin != storeai.OriginConsolidate || versions[0].action != storeai.ActionConsolidate || versions[0].content != voucherRow+"\n" {
+	if len(versions) != 1 || versions[0].origin != aimemory.OriginConsolidate || versions[0].action != aimemory.ActionConsolidate || versions[0].content != voucherRow+"\n" {
 		t.Fatalf("core.md versions = %+v", versions)
 	}
 	if topic := env.file(t, env.inbox.ID, quoteTopic); topic.content != quoteThreeDays {
@@ -156,7 +156,7 @@ func TestNightlyPromotionCreatesCoreMdAndSkipsRulesAlreadyThere(t *testing.T) {
 		promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2, quoteDay3),
 		promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2, quoteDay3))
 	env.runNight(t)
-	if got := env.file(t, env.inbox.ID, "core.md"); got.content != quoteLine+"\n" || got.source != storeai.SourceAuto {
+	if got := env.file(t, env.inbox.ID, "core.md"); got.content != quoteLine+"\n" || got.source != aimemory.SourceAuto {
 		t.Fatalf("core.md = %+v, want one line", got)
 	}
 	if versions := env.versions(t, env.inbox.ID, "core.md"); len(versions) != 0 {
@@ -182,22 +182,22 @@ func TestNightlyDropsPromotionsThatAreNotProven(t *testing.T) {
 		source string
 		reply  map[string]any
 	}{
-		{"two business days only", "# 报价\n" + quoteDay1 + "\n" + quoteDay2 + "\n", storeai.SourceAuto, promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2)},
-		{"one day cited three times", "# 报价\n" + quoteDay1 + "\n" + quoteDay1 + " 再说一次\n", storeai.SourceAuto, promotion(quoteRule, quoteTopic, quoteDay1, quoteDay1+" 再说一次")},
-		{"replaced entry does not count", "# 报价\n" + quoteDay1 + "\n" + quoteDay2 + "\n" + replacedDay3 + "\n", storeai.SourceAuto, promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2, replacedDay3)},
-		{"entry not quoted verbatim", quoteThreeDays, storeai.SourceAuto, promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2, "- 2026-11-26 报价抹零到十位")},
-		{"no entries", quoteThreeDays, storeai.SourceAuto, promotion(quoteRule, quoteTopic)},
-		{"hand-written topic", quoteThreeDays, storeai.SourceManual, promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2, quoteDay3)},
-		{"topic does not exist", quoteThreeDays, storeai.SourceAuto, promotion(quoteRule, "topics/ghost.md", quoteDay1, quoteDay2, quoteDay3)},
-		{"not a topic path", quoteThreeDays, storeai.SourceAuto, promotion(quoteRule, "notes/quote.md", quoteDay1, quoteDay2, quoteDay3)},
-		{"rule with a phone number", quoteThreeDays, storeai.SourceAuto, promotion("报价问 13812345678", quoteTopic, quoteDay1, quoteDay2, quoteDay3)},
-		{"rule over two lines", quoteThreeDays, storeai.SourceAuto, promotion("报价抹零\n到十位", quoteTopic, quoteDay1, quoteDay2, quoteDay3)},
-		{"empty rule", quoteThreeDays, storeai.SourceAuto, promotion("  ", quoteTopic, quoteDay1, quoteDay2, quoteDay3)},
+		{"two business days only", "# 报价\n" + quoteDay1 + "\n" + quoteDay2 + "\n", aimemory.SourceAuto, promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2)},
+		{"one day cited three times", "# 报价\n" + quoteDay1 + "\n" + quoteDay1 + " 再说一次\n", aimemory.SourceAuto, promotion(quoteRule, quoteTopic, quoteDay1, quoteDay1+" 再说一次")},
+		{"replaced entry does not count", "# 报价\n" + quoteDay1 + "\n" + quoteDay2 + "\n" + replacedDay3 + "\n", aimemory.SourceAuto, promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2, replacedDay3)},
+		{"entry not quoted verbatim", quoteThreeDays, aimemory.SourceAuto, promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2, "- 2026-11-26 报价抹零到十位")},
+		{"no entries", quoteThreeDays, aimemory.SourceAuto, promotion(quoteRule, quoteTopic)},
+		{"hand-written topic", quoteThreeDays, aimemory.SourceManual, promotion(quoteRule, quoteTopic, quoteDay1, quoteDay2, quoteDay3)},
+		{"topic does not exist", quoteThreeDays, aimemory.SourceAuto, promotion(quoteRule, "topics/ghost.md", quoteDay1, quoteDay2, quoteDay3)},
+		{"not a topic path", quoteThreeDays, aimemory.SourceAuto, promotion(quoteRule, "notes/quote.md", quoteDay1, quoteDay2, quoteDay3)},
+		{"rule with a phone number", quoteThreeDays, aimemory.SourceAuto, promotion("报价问 13812345678", quoteTopic, quoteDay1, quoteDay2, quoteDay3)},
+		{"rule over two lines", quoteThreeDays, aimemory.SourceAuto, promotion("报价抹零\n到十位", quoteTopic, quoteDay1, quoteDay2, quoteDay3)},
+		{"empty rule", quoteThreeDays, aimemory.SourceAuto, promotion("  ", quoteTopic, quoteDay1, quoteDay2, quoteDay3)},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
 			env := newNightlyEnv(t)
-			env.mustWriteMeta(t, quoteTopic, c.topic, storeai.MemoryMeta{Source: c.source, Durable: true}, env.day)
+			env.mustWriteMeta(t, quoteTopic, c.topic, aimemory.MemoryMeta{Source: c.source, Durable: true}, env.day)
 			env.triggerModel(t)
 			env.mc.nightly = promoteReply(c.reply)
 			env.runNight(t)
@@ -231,7 +231,7 @@ func TestNightlyDemotesAnOverturnedRuleBackToItsTopic(t *testing.T) {
 	env.mc.nightly = replyWith("demote", []map[string]any{demotion(quoteLine, "R1")})
 	env.runNight(t)
 
-	if got := env.file(t, env.inbox.ID, "core.md"); got.content != voucherRow+"\n" || got.source != storeai.SourceAuto {
+	if got := env.file(t, env.inbox.ID, "core.md"); got.content != voucherRow+"\n" || got.source != aimemory.SourceAuto {
 		t.Fatalf("core.md = %+v, want the overturned line gone", got)
 	}
 	want := quoteThreeDays + "- 已替代（2026-11-27）" + quoteRule + "（自 core.md 降回）\n"
@@ -239,10 +239,10 @@ func TestNightlyDemotesAnOverturnedRuleBackToItsTopic(t *testing.T) {
 	if topic.content != want {
 		t.Fatalf("topic = %q, want %q", topic.content, want)
 	}
-	if versions := env.versions(t, env.inbox.ID, "core.md"); len(versions) != 1 || versions[0].origin != storeai.OriginConsolidate {
+	if versions := env.versions(t, env.inbox.ID, "core.md"); len(versions) != 1 || versions[0].origin != aimemory.OriginConsolidate {
 		t.Fatalf("core.md versions = %+v", versions)
 	}
-	if recalled := storeai.RecalledMemory([]storeai.MemoryFileContent{{Path: quoteTopic, Content: topic.content}}); strings.Contains(recalled, "自 core.md 降回") {
+	if recalled := aimemory.RecalledMemory([]aimemory.MemoryFileContent{{Path: quoteTopic, Content: topic.content}}); strings.Contains(recalled, "自 core.md 降回") {
 		t.Fatalf("the demoted rule is still recalled as active: %s", recalled)
 	}
 }
@@ -257,7 +257,7 @@ func TestNightlyDemotionCanBeTheLastRuleAndDeletesCoreMd(t *testing.T) {
 	if got := env.file(t, env.inbox.ID, "core.md"); got.exists {
 		t.Fatalf("core.md = %+v, want it deleted once empty", got)
 	}
-	if versions := env.versions(t, env.inbox.ID, "core.md"); len(versions) != 1 || versions[0].action != storeai.ActionConsolidate || versions[0].content != quoteLine+"\n" {
+	if versions := env.versions(t, env.inbox.ID, "core.md"); len(versions) != 1 || versions[0].action != aimemory.ActionConsolidate || versions[0].content != quoteLine+"\n" {
 		t.Fatalf("core.md versions = %+v", versions)
 	}
 }
@@ -293,12 +293,12 @@ func TestNightlyDropsDemotionsWithoutAProvenLineOrSource(t *testing.T) {
 }
 
 func TestNightlyDemotionWithoutAWritableTopicOnlyRemovesTheLine(t *testing.T) {
-	for _, source := range []string{"", storeai.SourceManual} {
+	for _, source := range []string{"", aimemory.SourceManual} {
 		t.Run("topic source "+source, func(t *testing.T) {
 			env := newNightlyEnv(t)
 			env.seedAuto(t, "core.md", quoteLine+"\n"+voucherRow+"\n")
 			if source != "" {
-				env.mustWriteMeta(t, quoteTopic, quoteThreeDays, storeai.MemoryMeta{Source: source, Durable: true}, env.day)
+				env.mustWriteMeta(t, quoteTopic, quoteThreeDays, aimemory.MemoryMeta{Source: source, Durable: true}, env.day)
 			}
 			env.addTraceAt(t, env.staffID, uuid.New(), correctionTrace("报价不用抹零了", "好的"), env.day)
 			env.mc.nightly = replyWith("demote", []map[string]any{demotion(quoteLine, "R1")})
@@ -320,7 +320,7 @@ func TestNightlyDemotionWithoutAWritableTopicOnlyRemovesTheLine(t *testing.T) {
 func (e *nightlyEnv) seedNearLimitCore(t *testing.T) (first, rest string) {
 	t.Helper()
 	var core strings.Builder
-	for lines := 0; core.Len() < storeai.MaxCoreMemoryBytes-60; lines++ {
+	for lines := 0; core.Len() < aimemory.MaxCoreMemoryBytes-60; lines++ {
 		fmt.Fprintf(&core, "- 规则%03d：%s（topics/other.md）\n", lines, strings.Repeat("规", 20))
 	}
 	parts := strings.SplitN(core.String(), "\n", 2)
@@ -355,12 +355,12 @@ func TestNightlySkipsPromotionsThatWouldPutCoreMdOverTheLimit(t *testing.T) {
 func TestNightlyLeavesAManuallyRestoredCoreMdAlone(t *testing.T) {
 	env := newNightlyEnv(t)
 	env.seedAuto(t, quoteTopic, quoteThreeDays)
-	env.mustWriteMeta(t, "core.md", quoteLine+"\n"+voucherRow+"\n", storeai.MemoryMeta{Source: storeai.SourceManual, Durable: true}, env.day)
+	env.mustWriteMeta(t, "core.md", quoteLine+"\n"+voucherRow+"\n", aimemory.MemoryMeta{Source: aimemory.SourceManual, Durable: true}, env.day)
 	env.addTraceAt(t, env.staffID, uuid.New(), correctionTrace("报价不用抹零了", "好的"), env.day)
 	env.mc.nightly = fmt.Sprintf(`{"promote":[{"rule":"另一条规则","topic":%q,"entries":[%q,%q,%q]}],"demote":[{"line":%q,"note":"R1"}]}`,
 		quoteTopic, quoteDay1, quoteDay2, quoteDay3, quoteLine)
 	env.runNight(t)
-	if got := env.file(t, env.inbox.ID, "core.md"); got.content != quoteLine+"\n"+voucherRow+"\n" || got.source != storeai.SourceManual {
+	if got := env.file(t, env.inbox.ID, "core.md"); got.content != quoteLine+"\n"+voucherRow+"\n" || got.source != aimemory.SourceManual {
 		t.Fatalf("core.md = %+v, want it untouched", got)
 	}
 	if topic := env.file(t, env.inbox.ID, quoteTopic); topic.content != quoteThreeDays {
@@ -383,7 +383,7 @@ func TestNightlyCoreSkipsWhenItChangesDuringTheModelCall(t *testing.T) {
 			return err
 		}, "- 人改的\n"},
 		{"core.md created", false, func(env *nightlyEnv) error {
-			return writeMemoryMeta(env.shop, env.inbox.ID, "core.md", "- 人写的\n", storeai.MemoryMeta{Source: storeai.SourceManual, Durable: true}, env.day)
+			return writeMemoryMeta(env.shop, env.inbox.ID, "core.md", "- 人写的\n", aimemory.MemoryMeta{Source: aimemory.SourceManual, Durable: true}, env.day)
 		}, "- 人写的\n"},
 	}
 	for _, c := range cases {

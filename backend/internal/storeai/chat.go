@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -17,6 +16,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
 
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
@@ -263,7 +263,7 @@ func recordFailures(ctx context.Context, q *dbgen.Queries, now time.Time, failed
 	var others []dbgen.AiInboxEvent
 	seen := map[uuid.UUID]bool{}
 	for _, event := range failed {
-		if memoryNightlyEvent(event) || aiAlertEvent(event) {
+		if aimemory.IsNightlyEvent(event) || aiAlertEvent(event) {
 			// 夜间整理和 AI 告警检查失败只在 AI 运行记录里看（事件失败原因和结束原因），不打扰老板。
 			continue
 		}
@@ -331,7 +331,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		draftID  *uuid.UUID
 		notes    []string
 		history  aiconversations.History
-		memory   AlwaysMemory
+		memory   aimemory.AlwaysMemory
 		skip     bool
 		latestAt time.Time
 		hasChat  bool
@@ -354,7 +354,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 			return nil
 		}
 		caller = c
-		if memory, err = LoadAlwaysMemory(ctx, q, in.Inbox.ID); err != nil {
+		if memory, err = aimemory.LoadAlwaysMemory(ctx, q, in.Inbox.ID); err != nil {
 			return err
 		}
 		for _, event := range in.Events {
@@ -436,9 +436,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		return RunResult{}, nil
 	}
 	recalled := ""
-	mem, memOK := r.memoryRunFor(in)
-	if memOK {
-		recalled = mem.recall(ctx, requestText(asked))
+	if r.classifierModel(in) != nil {
+		recalled = aimemory.Recall(ctx, aimemory.RecallConfig{Tx: in.Tx, InboxID: in.Inbox.ID, Now: in.Now, Logger: r.logger()}, requestText(asked))
 	}
 	var rules settings.Rules
 	var approvedSkills []ai.Skill
@@ -463,7 +462,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	chat := NewConversationChat(ConversationChatDeps{
 		Registry: r.Registry, Model: model,
 		Now: func() time.Time { return in.Now }, Tx: in.Tx, TenantID: in.TenantID, StoreID: in.StoreID,
-		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events), EventID: runEventID(in.Events),
+		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events), EventID: aimemory.RunEventID(in.Events),
 		Rules: rules, Cost: r.Limit.Cost, Clock: r.Clock,
 		Record: record, ToolRecord: ai.NewTxToolCallRecorder(in.Tx, r.logger()), Stream: meter.Stream(stream.Event),
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis, Off: r.ConstraintsOff,
@@ -489,7 +488,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	}
 	result := RunResult{DraftIDs: draftIDs, ActionIDs: actionIDs, Commit: func(ctx context.Context, q *dbgen.Queries) error {
 		_, err := turn.CommitAnswer(ctx, q, aiconversations.CommitAnswerInput{
-			Caller: caller, RunID: *runEventID(in.Events), Answer: answer,
+			Caller: caller, RunID: *aimemory.RunEventID(in.Events), Answer: answer,
 			MessageIDs: messages, HasChat: hasChat, Notes: notes,
 			AfterSave: func(ctx context.Context, q *dbgen.Queries, message dbgen.AiConversationMessage) error {
 				return recordSkillLoads(ctx, q, message, answer.Skills)
@@ -501,7 +500,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 }
 
 // conversationExtraTools 是员工对话在记忆工具之后多给模型的工具：计划清单。
-var conversationExtraTools = append(slices.Clone(memoryTools), planUpdateTool)
+var conversationExtraTools = append(aimemory.Tools(), planUpdateTool)
 
 // conversationToolCall 执行员工对话的扩展工具：plan_update 成功后把整份清单发到流里（出错的那次不发），其余交给记忆工具。
 func conversationToolCall(conversationID uuid.UUID, runID string, memory func(ctx context.Context, name, args string) (json.RawMessage, error)) func(ctx context.Context, name, args string) (json.RawMessage, error) {

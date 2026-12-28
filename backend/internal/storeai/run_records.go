@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -215,7 +216,7 @@ func maskJSON(mask func(string) string, raw json.RawMessage) json.RawMessage {
 // runSession 取调用者在这个范围能看到的一次运行：范围规则和 AI 记忆一样（memoryInbox）；
 // 收件箱不存在、或编号不在这个收件箱里（别人的、门店的、员工对话的）一律 ErrNotFound，不区分「不存在」和「没权限」。
 func runSession(ctx context.Context, env ops.Env, scope string, id uuid.UUID) (dbgen.ListAIRunSessionsRow, uuid.UUID, error) {
-	inboxID, ok, err := memoryInbox(ctx, env, scope, false)
+	inboxID, ok, err := aimemory.ResolveInbox(ctx, env, scope, false)
 	if err != nil {
 		return dbgen.ListAIRunSessionsRow{}, uuid.Nil, err
 	}
@@ -277,7 +278,7 @@ func listAIRuns(ctx context.Context, env ops.Env, in *ListAIRunsInput, prices ai
 	if (in.BeforeUpdatedAt == nil) != (in.BeforeID == nil) {
 		return nil, ops.Rule("翻页要同时给 before_updated_at 和 before_id")
 	}
-	inboxID, ok, err := memoryInbox(ctx, env, in.Scope, false)
+	inboxID, ok, err := aimemory.ResolveInbox(ctx, env, in.Scope, false)
 	if err != nil {
 		return nil, err
 	}
@@ -485,7 +486,7 @@ type AIRunEndSummary struct {
 
 // aiRunEndSummary 按营业日统计运行的结束原因。
 func aiRunEndSummary(ctx context.Context, env ops.Env, in *AIRunEndSummaryInput) (*AIRunEndSummary, error) {
-	inboxID, ok, err := memoryInbox(ctx, env, in.Scope, false)
+	inboxID, ok, err := aimemory.ResolveInbox(ctx, env, in.Scope, false)
 	if err != nil {
 		return nil, err
 	}

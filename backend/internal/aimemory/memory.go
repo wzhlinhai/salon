@@ -1,4 +1,6 @@
-package storeai
+// Package aimemory 管理门店与员工 AI 的分层长期记忆：常驻文件（instructions.md、core.md、index.md、reported.md）、
+// 笔记与进度（notes/、progress/）、主题页（topics/）、版本历史、BM25 召回与夜间三角色整理（ADR-0018）。
+package aimemory
 
 import (
 	"context"
@@ -9,9 +11,33 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 )
+
+// TxFunc 在本租户事务里执行数据库读写回调。
+type TxFunc func(ctx context.Context, fn func(q *dbgen.Queries) error) error
+
+// 记忆存储哨兵错误。运行和操作把这些错误映射成自己的响应，不把内部文字直接暴露给模型。
+var (
+	// ErrInvalidMemoryPath：AI 记忆的路径不在允许的几种里。
+	ErrInvalidMemoryPath = errors.New("invalid memory path")
+	// ErrMemoryTooLarge：AI 记忆文件超过 16384 字节。
+	ErrMemoryTooLarge = errors.New("memory content exceeds 16384 bytes")
+	// ErrMemoryLimit：一个收件箱的 AI 记忆文件已有 200 个。
+	ErrMemoryLimit = errors.New("memory file limit reached")
+)
+
+func timestamp(t time.Time) pgtype.Timestamptz { return db.Timestamptz(t) }
+
+func truncateRunes(text string, limit int) string {
+	return aiconversations.TruncateRunes(text, limit)
+}
+
+func byteLen(text string) int { return len([]byte(text)) }
 
 const (
 	// MaxMemoryFileBytes 是一个 AI 记忆文件允许的最大字节数。

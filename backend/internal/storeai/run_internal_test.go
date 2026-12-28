@@ -45,12 +45,6 @@ func TestToolErrorMessages(t *testing.T) {
 	}
 }
 
-func TestMemoryRuleErrorPathDenied(t *testing.T) {
-	if err := memoryRuleError(ErrMemoryPathDenied); err == nil || err.Error() != "当前写入方式不允许修改这个记忆路径" {
-		t.Fatalf("path denied = %v", err)
-	}
-}
-
 func TestToolSubjectValidation(t *testing.T) {
 	if _, err := toolSubject("", uuid.Nil); err == nil || err.Error() != "对象要同时给出类别和编号" {
 		t.Fatalf("empty subject = %v", err)

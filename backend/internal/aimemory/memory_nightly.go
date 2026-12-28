@@ -1,10 +1,11 @@
-package storeai
+package aimemory
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"slices"
 	"sort"
 	"strings"
@@ -52,24 +53,44 @@ const (
 	nightlyTimeout = 3 * time.Minute
 	// organizeReserve 是留给整理那一次调用的时间：分析做到离期限只剩这么多就停在当前批，算没整理完。
 	organizeReserve = time.Minute
+	// MaxNightlyBatchBytes / MaxNightlyOrganizeBytes / MaxNightlyBytes / MaxEvidenceBytes 供测试和外层读取默认夜间整理预算上限。
+	MaxNightlyBatchBytes    = maxBatchBytes
+	MaxNightlyOrganizeBytes = maxOrganizeBytes
+	MaxNightlyBytes         = maxNightlyBytes
+	MaxEvidenceBytes        = maxEvidenceBytes
+	MaxRecordBytes          = maxRecordBytes
 )
 
-// memoryNightlyEvent 报告事件是不是夜间整理的周期事件。
-func memoryNightlyEvent(event dbgen.AiInboxEvent) bool {
+// IsNightlyEvent 报告事件是不是夜间整理的周期事件。
+func IsNightlyEvent(event dbgen.AiInboxEvent) bool {
 	return inboxevent.PeriodicKeyOf(event) == MemoryNightly
 }
 
-func allMemoryNightlyEvents(events []dbgen.AiInboxEvent) bool {
-	return inboxevent.AllEventsMatch(events, memoryNightlyEvent)
+// AllNightlyEvents 报告一批事件是否全部为夜间整理事件。
+func AllNightlyEvents(events []dbgen.AiInboxEvent) bool {
+	return inboxevent.AllEventsMatch(events, IsNightlyEvent)
 }
 
-// alignMemoryNightlyTimers 每轮把本店门店收件箱和每位在职员工收件箱的夜间整理定时器对齐到每天 memoryNightlyAt。
-func alignMemoryNightlyTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
+func nextDailyClockDue(now time.Time, clock string) (time.Time, error) {
+	local := now.In(settings.Location)
+	at, err := time.ParseInLocation("15:04", clock, settings.Location)
+	if err != nil {
+		return time.Time{}, err
+	}
+	due := time.Date(local.Year(), local.Month(), local.Day(), at.Hour(), at.Minute(), 0, 0, settings.Location)
+	if !due.After(now) {
+		due = due.AddDate(0, 0, 1)
+	}
+	return due, nil
+}
+
+// AlignNightlyTimers 每轮把本店门店收件箱和每位在职员工收件箱的夜间整理定时器对齐到每天 memoryNightlyAt。
+func AlignNightlyTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
 	tenantID, err := q.StoreTenant(ctx, storeID)
 	if err != nil {
 		return 0, err
 	}
-	due, err := nextDailyDigestDue(now, memoryNightlyAt, false)
+	due, err := nextDailyClockDue(now, memoryNightlyAt)
 	if err != nil {
 		return 0, err
 	}
@@ -86,7 +107,7 @@ func alignMemoryNightlyTimers(ctx context.Context, q *dbgen.Queries, storeID uui
 	}
 	var writes int64
 	for _, owner := range owners {
-		inbox, err := EnsureInbox(ctx, q, storeID, owner)
+		inbox, err := inboxevent.EnsureInbox(ctx, q, storeID, owner)
 		if err != nil {
 			return writes, err
 		}
@@ -147,7 +168,7 @@ type nightlyLoad struct {
 }
 
 // loadNightly 在一个事务里读夜间整理要用的一切；只读本收件箱：调用过程按收件箱（员工收件箱还要对话属于这位员工）取。
-func loadNightly(ctx context.Context, q *dbgen.Queries, in RunInput) (nightlyLoad, error) {
+func loadNightly(ctx context.Context, q *dbgen.Queries, in NightlyInput) (nightlyLoad, error) {
 	inbox, err := q.LockInbox(ctx, in.Inbox.ID)
 	if err != nil {
 		return nightlyLoad{}, err
@@ -588,33 +609,57 @@ func (m memoryRun) write(ctx context.Context, q *dbgen.Queries, path, content st
 	return StoreWriteMemory(ctx, q, m.now, m.store, m.inbox, WriterNightly, path, content, meta, by)
 }
 
-// nightlyResult 是夜间整理运行留在会话里的一句话：运行记录里点开能看到这晚做了什么或为什么没做。
-func nightlyResult(summary string) (RunResult, error) {
-	raw, err := json.Marshal([]ai.Message{{Role: ai.RoleAssistant, Content: summary}})
-	if err != nil {
-		return RunResult{}, err
-	}
-	return RunResult{Messages: raw, Status: "closed"}, nil
+// NightlyInput 是一次夜间记忆整理运行所需的全部输入与外部依赖注入。
+type NightlyInput struct {
+	TenantID    uuid.UUID
+	StoreID     uuid.UUID
+	Inbox       dbgen.AiInbox
+	Events      []dbgen.AiInboxEvent
+	Now         time.Time
+	Tx          TxFunc
+	Model       ai.Model
+	MaxAttempts int
+	Limits      NightlyLimits
+	Logger      *slog.Logger
 }
 
-// runMemoryNightly 是夜间整理事件的运行：没有新写入就直接结束（不调模型）；有就分批分析、再整理一次（见 consolidateNight），
+// NightlyResult 是夜间记忆整理运行产生的会话摘要结果。
+type NightlyResult struct {
+	Messages json.RawMessage
+	Status   string
+}
+
+// nightlyResult 是夜间整理运行留在会话里的一句话：运行记录里点开能看到这晚做了什么或为什么没做。
+func nightlyResult(summary string) (NightlyResult, error) {
+	raw, err := json.Marshal([]ai.Message{{Role: ai.RoleAssistant, Content: summary}})
+	if err != nil {
+		return NightlyResult{}, err
+	}
+	return NightlyResult{Messages: raw, Status: "closed"}, nil
+}
+
+// RunNightly 执行夜间记忆整理：没有新写入就直接结束（不调模型）；有就分批分析、再整理一次（见 consolidateNight），
 // 处理完的部分落盘、水位线推到已处理的地方。当天花费在第一批之前就用完时跳过（水位线不推，下次补）；
 // 一批都没成、又有模型出错或回复解不出时按失败返回，运行记录里看得到。
-func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, error) {
-	if !allMemoryNightlyEvents(in.Events) {
-		return RunResult{}, fmt.Errorf("store ai: memory nightly and other events must run separately")
+func RunNightly(ctx context.Context, in NightlyInput) (NightlyResult, error) {
+	if !AllNightlyEvents(in.Events) {
+		return NightlyResult{}, fmt.Errorf("store ai: memory nightly and other events must run separately")
 	}
-	log := r.logger().With("inbox_id", in.Inbox.ID)
+	baseLog := in.Logger
+	if baseLog == nil {
+		baseLog = slog.Default()
+	}
+	log := baseLog.With("inbox_id", in.Inbox.ID)
 	var load nightlyLoad
 	if err := in.Tx(ctx, func(q *dbgen.Queries) error {
 		var err error
 		load, err = loadNightly(ctx, q, in)
 		return err
 	}); err != nil {
-		return RunResult{}, err
+		return NightlyResult{}, err
 	}
 	mem := memoryRun{
-		tx: in.Tx, tenant: in.TenantID, store: in.StoreID, inbox: in.Inbox.ID, now: in.Now, eventID: runEventID(in.Events), logger: log,
+		tx: in.Tx, tenant: in.TenantID, store: in.StoreID, inbox: in.Inbox.ID, now: in.Now, eventID: RunEventID(in.Events), logger: log,
 		recordC: aiusage.TxRecorder(aiusage.Tx(in.Tx), log),
 	}
 	report := RunMemoryHygiene(knowledgeDocsFromEntries(load.entries), load.index, load.core.Content, in.Now, HygieneConfig{StaffNames: load.staffNames})
@@ -630,20 +675,19 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 	if len(dupSet) > 0 {
 		load.notes = slices.DeleteFunc(load.notes, func(n nightlyNote) bool { return dupSet[n.Path] })
 	}
-	limits := r.nightly.orDefault()
+	limits := in.Limits.orDefault()
 	if len(load.notes) == 0 && len(load.records) == 0 {
 		out := consolidateNight(ctx, load, expired, limits, nil, log)
 		applyHygieneDuplicates(&out.plan, load.entries, report.DuplicateNotes)
 		if err := mem.applyNightly(ctx, out.plan, &nightlyProgress{until: load.to}); err != nil {
-			return RunResult{}, err
+			return NightlyResult{}, err
 		}
 		return nightlyResult(fmt.Sprintf("夜间整理：没有新写入的记忆，也没有有料的当天记录，没有调用模型；清掉过期 progress/ %d 份，去重重复笔记 %d 份", len(out.plan.removed), len(report.DuplicateNotes)))
 	}
-	model := r.classifierModel(in)
-	if model == nil {
-		return RunResult{}, ai.ErrNotConfigured
+	if in.Model == nil {
+		return NightlyResult{}, ai.ErrNotConfigured
 	}
-	mem.model = model
+	mem.model = in.Model
 	callCtx, cancel := context.WithTimeout(ctx, nightlyTimeout)
 	defer cancel()
 	out := consolidateNight(callCtx, load, expired, limits, mem.ask, log)
@@ -651,20 +695,24 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 	if len(out.processed) == 0 && out.quota != nil {
 		log.Info("store ai: memory nightly skipped, daily spend limit reached", "limit_yuan", out.quota.LimitYuan)
 		if err := mem.applyNightly(ctx, out.plan, nil); err != nil && !errors.Is(err, errMemoryChanged) {
-			return RunResult{}, err
+			return NightlyResult{}, err
 		}
 		return nightlyResult(fmt.Sprintf("夜间整理：今天的 AI 花费已用完，今晚跳过；清掉过期 progress/ %d 份", len(out.plan.removed)))
 	}
 	if len(out.processed) == 0 && out.modelErr != nil {
+		maxAttempts := in.MaxAttempts
+		if maxAttempts <= 0 {
+			maxAttempts = 3
+		}
 		// 事件会按 MaxAttempts 重试，最后一次仍然一批都没成才算这一晚没整理完：连续晚数加一（重试的几次不重复加），否则一直失败的记录永远不会告警。
-		if slices.ContainsFunc(in.Events, func(e dbgen.AiInboxEvent) bool { return int(e.Attempts) >= MaxAttempts }) {
+		if slices.ContainsFunc(in.Events, func(e dbgen.AiInboxEvent) bool { return int(e.Attempts) >= maxAttempts }) {
 			out.behind = true
 			progress := out.progress(load)
 			if err := mem.applyNightly(ctx, out.plan, &progress); err != nil && !errors.Is(err, errMemoryChanged) {
-				return RunResult{}, err
+				return NightlyResult{}, err
 			}
 		}
-		return RunResult{}, fmt.Errorf("store ai: memory nightly model: %w", out.modelErr)
+		return NightlyResult{}, fmt.Errorf("store ai: memory nightly model: %w", out.modelErr)
 	}
 	plan := out.plan
 	if len(plan.dropped) > 0 {
@@ -682,7 +730,7 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 			log.Info("store ai: memory nightly skipped, memory changed meanwhile")
 			return nightlyResult("夜间整理：整理期间记忆被改动，今晚跳过")
 		}
-		return RunResult{}, err
+		return NightlyResult{}, err
 	}
 	if out.quota != nil {
 		out.notes = append(out.notes, "今天的 AI 花费用完，余下的留到下次")

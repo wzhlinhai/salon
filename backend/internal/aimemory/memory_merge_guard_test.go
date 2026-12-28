@@ -1,4 +1,4 @@
-package storeai
+package aimemory
 
 import (
 	"encoding/json"

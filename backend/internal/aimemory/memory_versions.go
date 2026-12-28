@@ -1,4 +1,4 @@
-package storeai
+package aimemory
 
 import (
 	"context"
@@ -110,7 +110,7 @@ func newAIMemoryVersion(id uuid.UUID, path string, createdAt time.Time, kind *st
 }
 
 func listAIMemoryVersions(ctx context.Context, env ops.Env, in *ListAIMemoryVersionsInput) (*AIMemoryVersionList, error) {
-	inboxID, ok, err := memoryInbox(ctx, env, in.Scope, false)
+	inboxID, ok, err := ResolveInbox(ctx, env, in.Scope, false)
 	if err != nil {
 		return nil, err
 	}
@@ -133,7 +133,7 @@ func listAIMemoryVersions(ctx context.Context, env ops.Env, in *ListAIMemoryVers
 
 // memoryVersionInScope 取这个范围里的一个版本；没有收件箱或编号不属于这个收件箱（别人的、门店的、不存在的）一律 ErrNotFound。
 func memoryVersionInScope(ctx context.Context, env ops.Env, scope string, id uuid.UUID) (dbgen.GetMemoryVersionRow, uuid.UUID, error) {
-	inboxID, ok, err := memoryInbox(ctx, env, scope, false)
+	inboxID, ok, err := ResolveInbox(ctx, env, scope, false)
 	if err != nil {
 		return dbgen.GetMemoryVersionRow{}, uuid.Nil, err
 	}
@@ -159,7 +159,7 @@ func getAIMemoryVersion(ctx context.Context, env ops.Env, in *GetAIMemoryVersion
 }
 
 func listDeletedAIMemoryFiles(ctx context.Context, env ops.Env, in *ListDeletedAIMemoryFilesInput) (*DeletedAIMemoryFileList, error) {
-	inboxID, ok, err := memoryInbox(ctx, env, in.Scope, false)
+	inboxID, ok, err := ResolveInbox(ctx, env, in.Scope, false)
 	if err != nil {
 		return nil, err
 	}

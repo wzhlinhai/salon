@@ -1,4 +1,4 @@
-package storeai
+package aimemory
 
 import (
 	"context"
@@ -66,19 +66,26 @@ var memoryNightlyOrganizePrompt = "你是门店 AI 的记忆整理员。当天�
 	"没有要做的就把列表留空。\n" +
 	"安全合并红线：卫生预检里的「相似候选」仅作候选提示，不能仅凭相似度合并；正文完全相同的可直接合并，其余必须确认语义完全一致，否定词、金额、日期或人员有任何不同一律不得合并。"
 
+// NightlyPlanPrompt / NightlyPrompt / NightlyOrganizePrompt 供外层测试识别三角色调用。
+var (
+	NightlyPlanPrompt     = memoryNightlyPlanPrompt
+	NightlyPrompt         = memoryNightlyPrompt
+	NightlyOrganizePrompt = memoryNightlyOrganizePrompt
+)
+
 // topicLimit 是提示里写的主题页份数上限，和代码校验用的 MaxTopicPages 同一个数。
 var topicLimit = strconv.Itoa(MaxTopicPages)
 
-// nightlyLimits 是一晚整理的字节上限；Runner 上的零值用默认值，测试经 export_test 调小。
-type nightlyLimits struct {
-	batch    int // 分析一批的输入上限
-	organize int // 整理一次的输入上限
-	total    int // 一晚送模型的总字节上限
+// NightlyLimits 是一晚整理的字节上限；零值用默认值，测试可按需调小。
+type NightlyLimits struct {
+	Batch    int // 分析一批的输入上限
+	Organize int // 整理一次的输入上限
+	Total    int // 一晚送模型的总字节上限
 }
 
-func (l nightlyLimits) orDefault() nightlyLimits {
-	if l == (nightlyLimits{}) {
-		return nightlyLimits{batch: maxBatchBytes, organize: maxOrganizeBytes, total: maxNightlyBytes}
+func (l NightlyLimits) orDefault() NightlyLimits {
+	if l == (NightlyLimits{}) {
+		return NightlyLimits{Batch: maxBatchBytes, Organize: maxOrganizeBytes, Total: maxNightlyBytes}
 	}
 	return l
 }
@@ -314,7 +321,7 @@ func (o nightlyOutcome) analyzed() int {
 // consolidateNight 跑一晚的三个角色：先分批（全部放得进一批就不调编排），再逐批分析，最后整理一次。
 // 一晚送模型的总字节到上限就停在当前批；当天花费用完就停；某一批的模型出错或回复解不出，这一批不算处理过，其余照常。
 // expired 是代码判定过期的 progress/，不调模型也清。
-func consolidateNight(ctx context.Context, load nightlyLoad, expired []string, limits nightlyLimits, ask nightlyAsk, log *slog.Logger) nightlyOutcome {
+func consolidateNight(ctx context.Context, load nightlyLoad, expired []string, limits NightlyLimits, ask nightlyAsk, log *slog.Logger) nightlyOutcome {
 	byPath := map[string]memoryEntry{}
 	for _, e := range load.entries {
 		byPath[e.Path] = e
@@ -342,17 +349,17 @@ func consolidateNight(ctx context.Context, load nightlyLoad, expired []string, l
 }
 
 // analyze 分批并逐批分析；编排遇到当天花费用完时返回 false（这一晚什么都不做）。
-func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath map[string]memoryEntry, limits nightlyLimits, ask nightlyAsk, log *slog.Logger, drop func(string, ...any)) bool {
+func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath map[string]memoryEntry, limits NightlyLimits, ask nightlyAsk, log *slog.Logger, drop func(string, ...any)) bool {
 	pieces := out.pieces
 	size := func(b nightlyBatch) int { return len(analyzeInput(load, pieces, b, nightlyPlan{}, byPath, b.topics)) }
 	base := size(nightlyBatch{})
 	var todo []int
 	for i := range pieces {
 		// 单条本身就超过每批上限（照现有的单条上限不会出现）：这一条留到下次（别的条目照常分批），算没整理完。
-		if size(nightlyBatch{items: []int{i}}) > limits.batch {
-			log.Info("store ai: memory nightly item over the batch limit", "item", pieces[i].id, "bytes", len(pieces[i].text), "limit", limits.batch)
+		if size(nightlyBatch{items: []int{i}}) > limits.Batch {
+			log.Info("store ai: memory nightly item over the batch limit", "item", pieces[i].id, "bytes", len(pieces[i].text), "limit", limits.Batch)
 			out.behind = true
-			out.notes = append(out.notes, fmt.Sprintf("%s 单条超过每批上限 %d 字节，留到下次", pieces[i].id, limits.batch))
+			out.notes = append(out.notes, fmt.Sprintf("%s 单条超过每批上限 %d 字节，留到下次", pieces[i].id, limits.Batch))
 			continue
 		}
 		todo = append(todo, i)
@@ -362,10 +369,10 @@ func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath
 	all := nightlyBatch{items: todo, topics: (nightlyPlan{}).topicPaths(byPath)}
 	switch {
 	case len(todo) == 0:
-	case size(all) <= limits.batch:
+	case size(all) <= limits.Batch:
 		batches = []nightlyBatch{all}
 	default:
-		input := planInput(load, pieces, todo, byPath, limits.batch, base)
+		input := planInput(load, pieces, todo, byPath, limits.Batch, base)
 		used += len(input)
 		reply, err := ask(ctx, memoryNightlyPlanPrompt, input)
 		var parsed nightlyPlanReply
@@ -377,16 +384,16 @@ func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath
 		case err != nil:
 			out.modelErr = err
 			log.Info("store ai: memory nightly plan failed, batching by time", "error", err)
-		case !parseJSONReply(reply, &parsed):
+		case !ai.ParseJSONReply(reply, &parsed):
 			log.Info("store ai: memory nightly plan reply is not valid JSON, batching by time")
 		default:
-			batches, err = checkBatches(parsed, pieces, todo, byPath, size, limits.batch)
+			batches, err = checkBatches(parsed, pieces, todo, byPath, size, limits.Batch)
 			if err != nil {
 				log.Info("store ai: memory nightly plan rejected, batching by time", "error", err)
 			}
 		}
 		if batches == nil {
-			batches = greedyBatches(todo, byPath, size, limits.batch)
+			batches = greedyBatches(todo, byPath, size, limits.Batch)
 		}
 	}
 	// 按每批最早的条目排先后：一晚的上限到了停下时，处理到的都在前面，水位线推得最远。
@@ -394,11 +401,11 @@ func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath
 	slices.SortStableFunc(batches, func(a, b nightlyBatch) int { return earliest(a).Compare(earliest(b)) })
 	out.batches = len(batches)
 	for n, b := range batches {
-		input := fitAnalyzeInput(load, pieces, b, out.plan, byPath, limits.batch)
-		if used+len(input) > limits.total-limits.organize {
-			log.Info("store ai: memory nightly stopped at the nightly byte limit", "batch", n+1, "batches", len(batches), "used", used, "limit", limits.total)
+		input := fitAnalyzeInput(load, pieces, b, out.plan, byPath, limits.Batch)
+		if used+len(input) > limits.Total-limits.Organize {
+			log.Info("store ai: memory nightly stopped at the nightly byte limit", "batch", n+1, "batches", len(batches), "used", used, "limit", limits.Total)
 			out.behind = true
-			out.notes = append(out.notes, fmt.Sprintf("到了一晚 %d 字节的上限，停在第 %d 批（共 %d 批）", limits.total, n+1, len(batches)))
+			out.notes = append(out.notes, fmt.Sprintf("到了一晚 %d 字节的上限，停在第 %d 批（共 %d 批）", limits.Total, n+1, len(batches)))
 			break
 		}
 		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) < organizeReserve { //nolint:forbidigo // 比较的是 ctx 期限，不是业务时刻。
@@ -415,7 +422,7 @@ func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath
 			break
 		}
 		var parsed nightlyReply
-		if err == nil && !parseJSONReply(reply, &parsed) {
+		if err == nil && !ai.ParseJSONReply(reply, &parsed) {
 			err = errors.New("reply is not valid JSON")
 		}
 		if err != nil {
@@ -437,15 +444,15 @@ func (out *nightlyOutcome) analyze(ctx context.Context, load nightlyLoad, byPath
 
 // organize 在分析之后调一次整理；输入超上限时先舍掉最旧的其他记忆，再把最大的主题页换成只列标题和字数（正文不附，整理照样能并掉它），
 // 还超就不整理（算没整理完）。整理失败只记日志，分析的结果照常落盘。
-func (out *nightlyOutcome) organize(ctx context.Context, load nightlyLoad, byPath map[string]memoryEntry, limits nightlyLimits, ask nightlyAsk, log *slog.Logger, drop func(string, ...any)) {
+func (out *nightlyOutcome) organize(ctx context.Context, load nightlyLoad, byPath map[string]memoryEntry, limits NightlyLimits, ask nightlyAsk, log *slog.Logger, drop func(string, ...any)) {
 	others := organizeOthers(load, out.plan)
 	titleOnly := map[string]bool{}
 	input := organizeInput(load, out, byPath, others, titleOnly)
-	for len(input) > limits.organize && len(others) > 0 {
+	for len(input) > limits.Organize && len(others) > 0 {
 		others = others[1:]
 		input = organizeInput(load, out, byPath, others, titleOnly)
 	}
-	for len(input) > limits.organize {
+	for len(input) > limits.Organize {
 		largest := ""
 		for _, path := range out.plan.topicPaths(byPath) {
 			if !titleOnly[path] && (largest == "" || len(out.plan.topicNow(path, byPath)) > len(out.plan.topicNow(largest, byPath))) {
@@ -458,10 +465,10 @@ func (out *nightlyOutcome) organize(ctx context.Context, load nightlyLoad, byPat
 		titleOnly[largest] = true
 		input = organizeInput(load, out, byPath, others, titleOnly)
 	}
-	if len(input) > limits.organize {
-		log.Info("store ai: memory nightly skipped organizing, input too large", "bytes", len(input), "limit", limits.organize)
+	if len(input) > limits.Organize {
+		log.Info("store ai: memory nightly skipped organizing, input too large", "bytes", len(input), "limit", limits.Organize)
 		out.behind = true
-		out.notes = append(out.notes, fmt.Sprintf("整理要看的内容 %d 字节超过上限 %d，今晚没整理", len(input), limits.organize))
+		out.notes = append(out.notes, fmt.Sprintf("整理要看的内容 %d 字节超过上限 %d，今晚没整理", len(input), limits.Organize))
 		return
 	}
 	if skipped := len(organizeOthers(load, out.plan)) - len(others); skipped > 0 {
@@ -477,7 +484,7 @@ func (out *nightlyOutcome) organize(ctx context.Context, load nightlyLoad, byPat
 		return
 	}
 	var parsed nightlyOrganizeReply
-	if err == nil && !parseJSONReply(reply, &parsed) {
+	if err == nil && !ai.ParseJSONReply(reply, &parsed) {
 		err = errors.New("reply is not valid JSON")
 	}
 	if err != nil {

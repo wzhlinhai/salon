@@ -91,6 +91,11 @@ type Model interface {
 	Chat(ctx context.Context, messages []Message, tools []ops.Tool) (Message, error)
 }
 
+// ParseJSONReply 把 JSON 模式下模型的回复严格解成 v：被长度截断的回复、带前置解释或代码围栏的回复都解不出，返回 false。
+func ParseJSONReply(reply Message, v any) bool {
+	return !reply.Truncated && json.Unmarshal([]byte(reply.Content), v) == nil
+}
+
 // ModelError 是模型访问失败的类型化错误。Status 是上游 HTTP 状态码，拿不到时为 0。
 type ModelError struct {
 	Status int

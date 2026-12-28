@@ -8,7 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 func TestNightlyTopicsRetainOldEntriesAndRecallNewOnes(t *testing.T) {
@@ -24,7 +24,7 @@ func TestNightlyTopicsRetainOldEntriesAndRecallNewOnes(t *testing.T) {
 	env.runNight(t)
 
 	first := env.file(t, env.inbox.ID, path)
-	if !first.exists || first.source != storeai.SourceAuto || first.content != "# 券的交办\n"+oldLine+source+"\n" {
+	if !first.exists || first.source != aimemory.SourceAuto || first.content != "# 券的交办\n"+oldLine+source+"\n" {
 		t.Fatalf("first topic = %+v", first)
 	}
 	if index := env.file(t, env.inbox.ID, "index.md"); !strings.Contains(index.content, "topics/coupon.md [topic] — 券的交办") {
@@ -43,8 +43,8 @@ func TestNightlyTopicsRetainOldEntriesAndRecallNewOnes(t *testing.T) {
 		t.Fatalf("second topic = %q, want %q", got, want)
 	}
 	versions := memoryVersions(t, env.shop, env.token, "me", path)
-	history := versionWith(t, versions, storeai.ActionConsolidate)
-	if history["origin"] != storeai.OriginConsolidate || history["event_id"] == nil {
+	history := versionWith(t, versions, aimemory.ActionConsolidate)
+	if history["origin"] != aimemory.OriginConsolidate || history["event_id"] == nil {
 		t.Fatalf("topic version = %+v", history)
 	}
 	if old := memoryVersionContent(t, env.shop, env.token, "me", history); old != first.content {
@@ -61,7 +61,7 @@ func TestNightlyTopicsRetainOldEntriesAndRecallNewOnes(t *testing.T) {
 	}
 
 	memoryAdmin(t, env.shop, env.token, "restore_ai_memory_version", map[string]any{"scope": "me", "id": history["id"]}, 200)
-	if restored := env.file(t, env.inbox.ID, path); restored.content != first.content || restored.source != storeai.SourceAuto {
+	if restored := env.file(t, env.inbox.ID, path); restored.content != first.content || restored.source != aimemory.SourceAuto {
 		t.Fatalf("restored topic = %+v", restored)
 	}
 }

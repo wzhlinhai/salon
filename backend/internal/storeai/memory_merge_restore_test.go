@@ -11,13 +11,13 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 // 端到端测试：夜间整理拒绝反义/金额冲突合并；合法合并保留原文留痕与版本快照，合错后经 RestoreMergedNotes 完整恢复双方原文。
 func TestNightlySafeMergeRejectsConflictsAndRestoresOriginals(t *testing.T) {
 	env := newNightlyEnv(t)
-	meta := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceChat}
+	meta := aimemory.MemoryMeta{Kind: aimemory.KindPractice, Source: aimemory.SourceChat}
 	env.mustWriteMeta(t, "notes/disc-yes.md", "会员卡可以打折", meta, env.day)
 	env.mustWriteMeta(t, "notes/disc-no.md", "会员卡不可以打折", meta, env.day.Add(time.Minute))
 	env.mustWriteMeta(t, "notes/allergy-a.md", "染发前先问过敏", meta, env.day)
@@ -72,7 +72,7 @@ func TestNightlySafeMergeRejectsConflictsAndRestoresOriginals(t *testing.T) {
 	ctx := context.Background()
 	restoreAt := env.night.Add(time.Hour)
 	if err := db.InTenant(ctx, env.shop.Pool, env.shop.Res.TenantID, func(q *dbgen.Queries) error {
-		return storeai.RestoreMergedNotes(ctx, q, restoreAt, env.shop.Res.StoreID, env.inbox.ID, &env.staffID, "notes/allergy-merged.md", []string{"notes/allergy-a.md", "notes/allergy-b.md"})
+		return aimemory.RestoreMergedNotes(ctx, q, restoreAt, env.shop.Res.StoreID, env.inbox.ID, &env.staffID, "notes/allergy-merged.md", []string{"notes/allergy-a.md", "notes/allergy-b.md"})
 	}); err != nil {
 		t.Fatalf("RestoreMergedNotes failed: %v", err)
 	}

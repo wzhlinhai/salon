@@ -17,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -143,7 +144,7 @@ func allText(model *scriptedModel, call int) string {
 	return strings.Join(parts, "\n")
 }
 
-func memoryFile(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path string) (storeai.MemoryFile, bool) {
+func memoryFile(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path string) (aimemory.MemoryFile, bool) {
 	t.Helper()
 	files, err := listMemory(shop, inboxID)
 	if err != nil {
@@ -154,7 +155,7 @@ func memoryFile(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path string)
 			return f, true
 		}
 	}
-	return storeai.MemoryFile{}, false
+	return aimemory.MemoryFile{}, false
 }
 
 // seedNotes 给收件箱写几份 practice 笔记（路径 notes/<名>.md）。
@@ -195,7 +196,7 @@ func TestRecallReturnsCompactXMLMetadataCardWithoutLLMCall(t *testing.T) {
 	if strings.Contains(prompt, "排班换休要提前三天") || strings.Contains(prompt, "zz-filler") {
 		t.Fatalf("irrelevant notes were stuffed into prompt: %s", prompt)
 	}
-	if !strings.Contains(prompt, storeai.SearchKnowledgeName) {
+	if !strings.Contains(prompt, aimemory.SearchKnowledgeName) {
 		t.Fatalf("passive recall hint should direct agent to search_knowledge: %s", prompt)
 	}
 }
@@ -256,7 +257,7 @@ func TestSearchKnowledgeToolFiltersAndEmitsRetrievalSpan(t *testing.T) {
 	rec := installTestTracer(t, false)
 
 	model := &scriptedModel{turns: []ai.Message{
-		toolTurn(storeai.SearchKnowledgeName, map[string]any{
+		toolTurn(aimemory.SearchKnowledgeName, map[string]any{
 			"query":    "储值卡折扣 13812345678",
 			"category": "policy",
 			"limit":    5,
@@ -301,7 +302,7 @@ func TestRetrievalSpansNeverLeakCustomerNameWhenCaptureEnabled(t *testing.T) {
 	rec := installTestTracer(t, true)
 
 	model := &scriptedModel{turns: []ai.Message{
-		toolTurn(storeai.SearchKnowledgeName, map[string]any{
+		toolTurn(aimemory.SearchKnowledgeName, map[string]any{
 			"query":    "独孤求败 储值卡折扣 13812345678",
 			"category": "policy",
 			"limit":    5,

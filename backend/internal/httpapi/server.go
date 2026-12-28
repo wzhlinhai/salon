@@ -22,6 +22,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/attendance"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
@@ -184,7 +185,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	debts.Register(reg)
 	redpackets.Register(reg)
 	storeai.Register(reg)
-	storeai.RegisterMemory(reg)
+	aimemory.Register(reg)
 	storeai.RegisterRuns(reg, cfg.AIPrices)
 	storeobs.RegisterOps(reg)
 	storeai.RegisterChat(reg, func() bool { return cfg.AIAgent && model() != nil })

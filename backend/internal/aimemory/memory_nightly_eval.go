@@ -1,4 +1,4 @@
-package storeai
+package aimemory
 
 import (
 	"context"
@@ -143,9 +143,9 @@ func EvalMemoryNightly(ctx context.Context, c MemoryNightlyCase, model ai.Model)
 		load.records = append(load.records, nightlyRecord{id: r.ID, date: r.Date, kind: kind, at: at, key: "record:" + r.ID, text: r.Text})
 		at = at.Add(time.Minute)
 	}
-	limits := nightlyLimits{}.orDefault()
+	limits := NightlyLimits{}.orDefault()
 	if c.BatchBytes > 0 {
-		limits.batch = c.BatchBytes
+		limits.Batch = c.BatchBytes
 	}
 	var replyErr error
 	ask := func(ctx context.Context, system, user string) (ai.Message, error) {

@@ -6,7 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 // 记忆工具写进去的内容：顾客姓名换成编号，同名的换成「某位顾客」，和员工同名的不动，打了码的手机号和尾号删掉；目录里也没有姓名。
@@ -55,15 +55,15 @@ func TestNightlyTopicsKeepNoCustomerNamesOrPhones(t *testing.T) {
 func TestNightlyRemovesCustomerNamesLeftInMemory(t *testing.T) {
 	env := newNightlyEnv(t)
 	id1 := addFakeCustomer(t, env.shop, fakeName1, fakePhone1, "")
-	meta := storeai.MemoryMeta{Kind: storeai.KindProgress, Source: storeai.SourceChat}
+	meta := aimemory.MemoryMeta{Kind: aimemory.KindProgress, Source: aimemory.SourceChat}
 	if err := writeMemoryMeta(env.shop, env.inbox.ID, "progress/old.md", fakeName1+"的备注，尾号0001", meta, env.day); err != nil {
 		t.Fatal(err)
 	}
-	manual := storeai.MemoryMeta{Kind: storeai.KindPractice, Source: storeai.SourceManual, Durable: true}
+	manual := aimemory.MemoryMeta{Kind: aimemory.KindPractice, Source: aimemory.SourceManual, Durable: true}
 	if err := writeMemoryMeta(env.shop, env.inbox.ID, "notes/manual.md", fakeName1+"是老顾客", manual, env.day); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeMemoryMeta(env.shop, env.inbox.ID, "reported.md", "已告诉前台"+fakeName1+"到了", storeai.MemoryMeta{Source: storeai.SourceChat, Durable: true}, env.day); err != nil {
+	if err := writeMemoryMeta(env.shop, env.inbox.ID, "reported.md", "已告诉前台"+fakeName1+"到了", aimemory.MemoryMeta{Source: aimemory.SourceChat, Durable: true}, env.day); err != nil {
 		t.Fatal(err)
 	}
 	env.runNight(t)
@@ -81,7 +81,7 @@ func TestNightlyRemovesCustomerNamesLeftInMemory(t *testing.T) {
 		t.Fatalf("index.md = %q", index)
 	}
 	versions := env.versions(t, env.inbox.ID, "progress/old.md")
-	if len(versions) == 0 || versions[len(versions)-1].origin != storeai.OriginConsolidate {
+	if len(versions) == 0 || versions[len(versions)-1].origin != aimemory.OriginConsolidate {
 		t.Fatalf("versions = %+v, want the cleanup recorded as consolidate", versions)
 	}
 }

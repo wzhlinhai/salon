@@ -1,4 +1,4 @@
-package storeai
+package aimemory
 
 import (
 	"context"
@@ -62,7 +62,7 @@ func (m *rolesModel) ask(_ context.Context, system, user string) (ai.Message, er
 	return ai.Message{Role: ai.RoleAssistant, Content: reply}, err
 }
 
-func runRoles(ctx context.Context, load nightlyLoad, limits nightlyLimits, m *rolesModel) nightlyOutcome {
+func runRoles(ctx context.Context, load nightlyLoad, limits NightlyLimits, m *rolesModel) nightlyOutcome {
 	return consolidateNight(ctx, load, nil, limits, m.ask, slog.New(slog.DiscardHandler))
 }
 
@@ -145,21 +145,21 @@ func TestCheckBatchesRejectsAnyPlanThatIsNotExactlyOnce(t *testing.T) {
 // 全部放得进一批时不调编排；放不下时调一次，编排出错按时间顺序分批，每批不超过上限、每条恰好一次。
 func TestConsolidateNightCallsTheOrchestratorOnlyWhenNeeded(t *testing.T) {
 	m := &rolesModel{}
-	out := runRoles(t.Context(), rolesLoad(3, 30), nightlyLimits{}.orDefault(), m)
+	out := runRoles(t.Context(), rolesLoad(3, 30), NightlyLimits{}.orDefault(), m)
 	if len(m.calls["plan"]) != 0 || len(m.calls["analyze"]) != 1 || out.batches != 1 {
 		t.Fatalf("calls = %v, batches = %d, want one batch without the orchestrator", m.calls, out.batches)
 	}
 
 	m = &rolesModel{plan: "not json"}
-	limits := nightlyLimits{batch: 700, organize: 100000, total: 200000}
+	limits := NightlyLimits{Batch: 700, Organize: 100000, Total: 200000}
 	out = runRoles(t.Context(), rolesLoad(5, 300), limits, m)
 	if len(m.calls["plan"]) != 1 || out.batches < 2 || out.analyzed() != 5 {
 		t.Fatalf("calls = %d plan, batches = %d, analyzed = %d", len(m.calls["plan"]), out.batches, out.analyzed())
 	}
 	seen := map[string]int{}
 	for _, user := range m.calls["analyze"] {
-		if len(user) > limits.batch {
-			t.Fatalf("a batch is %d bytes, over %d", len(user), limits.batch)
+		if len(user) > limits.Batch {
+			t.Fatalf("a batch is %d bytes, over %d", len(user), limits.Batch)
 		}
 		for i := 1; i <= 5; i++ {
 			if strings.Contains(user, fmt.Sprintf("=== R%d ", i)) {
@@ -191,7 +191,7 @@ func TestAnalysisOnlyActsOnItsOwnBatch(t *testing.T) {
 			return `{"topics":[{"path":"topics/a.md","title":"A","entries":[{"note":"R2","text":"第二条"}]}]}`, nil
 		},
 	}
-	out := runRoles(t.Context(), rolesLoad(2, 300), nightlyLimits{batch: 500, organize: 100000, total: 200000}, m)
+	out := runRoles(t.Context(), rolesLoad(2, 300), NightlyLimits{Batch: 500, Organize: 100000, Total: 200000}, m)
 	if len(m.calls["analyze"]) != 2 {
 		t.Fatalf("analyze calls = %d", len(m.calls["analyze"]))
 	}
@@ -212,7 +212,7 @@ func TestFailedBatchHoldsTheWatermarkAtItsItems(t *testing.T) {
 			return "{}", nil
 		},
 	}
-	out := runRoles(t.Context(), load, nightlyLimits{batch: 500, organize: 100000, total: 200000}, m)
+	out := runRoles(t.Context(), load, NightlyLimits{Batch: 500, Organize: 100000, Total: 200000}, m)
 	if out.failed != 1 || out.analyzed() != 2 || !out.behind {
 		t.Fatalf("failed = %d, analyzed = %d, behind = %v", out.failed, out.analyzed(), out.behind)
 	}
@@ -226,7 +226,7 @@ func TestFailedBatchHoldsTheWatermarkAtItsItems(t *testing.T) {
 func TestAnalysisStopsAtTheNightlyCapAndNearTheDeadline(t *testing.T) {
 	plan := `{"batches":[{"items":["R1"],"topics":[]},{"items":["R2"],"topics":[]}]}`
 	m := &rolesModel{plan: plan}
-	out := runRoles(t.Context(), rolesLoad(2, 300), nightlyLimits{batch: 500, organize: 1000, total: 1900}, m)
+	out := runRoles(t.Context(), rolesLoad(2, 300), NightlyLimits{Batch: 500, Organize: 1000, Total: 1900}, m)
 	if len(m.calls["analyze"]) != 1 || !out.behind || out.analyzed() != 1 {
 		t.Fatalf("analyze calls = %d, behind = %v, analyzed = %d, want stopped after one batch", len(m.calls["analyze"]), out.behind, out.analyzed())
 	}
@@ -234,7 +234,7 @@ func TestAnalysisStopsAtTheNightlyCapAndNearTheDeadline(t *testing.T) {
 	m = &rolesModel{plan: plan}
 	ctx, cancel := context.WithTimeout(t.Context(), organizeReserve/2)
 	defer cancel()
-	out = runRoles(ctx, rolesLoad(2, 300), nightlyLimits{batch: 500, organize: 100000, total: 200000}, m)
+	out = runRoles(ctx, rolesLoad(2, 300), NightlyLimits{Batch: 500, Organize: 100000, Total: 200000}, m)
 	if len(m.calls["analyze"]) != 0 || !out.behind {
 		t.Fatalf("analyze calls = %d, behind = %v, want stopped near the deadline", len(m.calls["analyze"]), out.behind)
 	}
@@ -250,7 +250,7 @@ func TestRolesStopWhenTheDailySpendIsUsedUp(t *testing.T) {
 		}
 		return m.ask(ctx, system, user)
 	}
-	out := consolidateNight(t.Context(), rolesLoad(3, 300), nil, nightlyLimits{batch: 500, organize: 100000, total: 200000}, ask, slog.New(slog.DiscardHandler))
+	out := consolidateNight(t.Context(), rolesLoad(3, 300), nil, NightlyLimits{Batch: 500, Organize: 100000, Total: 200000}, ask, slog.New(slog.DiscardHandler))
 	if out.quota == nil || len(m.calls["analyze"])+len(m.calls["organize"]) != 0 {
 		t.Fatalf("quota = %v, calls = %v", out.quota, m.calls)
 	}
@@ -265,7 +265,7 @@ func TestRolesStopWhenTheDailySpendIsUsedUp(t *testing.T) {
 			return "{}", nil
 		},
 	}
-	out = runRoles(t.Context(), rolesLoad(2, 300), nightlyLimits{batch: 500, organize: 100000, total: 200000}, m)
+	out = runRoles(t.Context(), rolesLoad(2, 300), NightlyLimits{Batch: 500, Organize: 100000, Total: 200000}, m)
 	if out.quota == nil || out.analyzed() != 1 || len(m.calls["organize"]) != 0 {
 		t.Fatalf("quota = %v, analyzed = %d, organize calls = %d, want no organize after the spend ran out", out.quota, out.analyzed(), len(m.calls["organize"]))
 	}
@@ -285,7 +285,7 @@ func TestTopicCapIsReportedWhenOrganizingSucceeds(t *testing.T) {
 		organize: `{"remove":[]}`,
 	}
 	var logs strings.Builder
-	out := consolidateNight(t.Context(), rolesLoad(1, 30, topics...), nil, nightlyLimits{}.orDefault(), m.ask, slog.New(slog.NewTextHandler(&logs, nil)))
+	out := consolidateNight(t.Context(), rolesLoad(1, 30, topics...), nil, NightlyLimits{}.orDefault(), m.ask, slog.New(slog.NewTextHandler(&logs, nil)))
 	if len(m.calls["organize"]) != 1 || len(out.plan.topics) != 0 {
 		t.Fatalf("organize calls = %d, topics = %+v", len(m.calls["organize"]), out.plan.topics)
 	}
@@ -476,7 +476,7 @@ func TestNightlyProgress(t *testing.T) {
 func TestAFailedBatchOrAFailedOrganizeCountsTheNightAsNotFinished(t *testing.T) {
 	load := rolesLoad(2, 30)
 	load.skips = 1
-	limits := nightlyLimits{batch: 5000, organize: 100000, total: 400000}
+	limits := NightlyLimits{Batch: 5000, Organize: 100000, Total: 400000}
 	cases := []struct {
 		name   string
 		model  *rolesModel
@@ -507,7 +507,7 @@ func TestAFailedBatchOrAFailedOrganizeCountsTheNightAsNotFinished(t *testing.T) 
 // 编排把批倒着排：一晚的上限只够一批时，先分析最早那条所在的批，水位线才推得远。
 func TestAnalysisRunsTheBatchWithTheEarliestItemFirst(t *testing.T) {
 	m := &rolesModel{plan: `{"batches":[{"items":["R2"],"topics":[]},{"items":["R1"],"topics":[]}]}`}
-	out := runRoles(t.Context(), rolesLoad(2, 300), nightlyLimits{batch: 500, organize: 1000, total: 1900}, m)
+	out := runRoles(t.Context(), rolesLoad(2, 300), NightlyLimits{Batch: 500, Organize: 1000, Total: 1900}, m)
 	if len(m.calls["analyze"]) != 1 || !strings.Contains(m.calls["analyze"][0], "第R1条") || !out.processed["record:R1"] || out.processed["record:R2"] {
 		t.Fatalf("analyze calls = %d, processed = %v, want only R1 analyzed under the cap", len(m.calls["analyze"]), out.processed)
 	}
@@ -518,7 +518,7 @@ func TestAnItemOverTheBatchLimitWaitsForTheNextNight(t *testing.T) {
 	load := rolesLoad(3, 30)
 	load.records[1].text = "员工：第R2条" + strings.Repeat("做", 3000) + "\n"
 	m := &rolesModel{}
-	out := runRoles(t.Context(), load, nightlyLimits{batch: 1000, organize: 100000, total: 200000}, m)
+	out := runRoles(t.Context(), load, NightlyLimits{Batch: 1000, Organize: 100000, Total: 200000}, m)
 	for _, user := range m.calls["analyze"] {
 		if strings.Contains(user, "第R2条") {
 			t.Fatalf("the oversized item was sent: %d bytes", len(user))
@@ -535,7 +535,7 @@ func TestAnItemOverTheBatchLimitWaitsForTheNextNight(t *testing.T) {
 // 前一批往主题页追加了条目，后一批带上它的全文就超过每批上限：这一批只给主题页清单，不给全文。
 func TestAnalysisDropsTopicTextWhenAnEarlierBatchGrewItOverTheLimit(t *testing.T) {
 	m := growTopicModel(`{"batches":[{"items":["R1"],"topics":["topics/a.md"]},{"items":["R2"],"topics":["topics/a.md"]}]}`)
-	limits := nightlyLimits{batch: 700, organize: 100000, total: 400000}
+	limits := NightlyLimits{Batch: 700, Organize: 100000, Total: 400000}
 	runRoles(t.Context(), rolesLoad(2, 300, topicFile("topics/a.md", "# A\n")), limits, m)
 	if len(m.calls["analyze"]) != 2 {
 		t.Fatalf("analyze calls = %d, plan calls = %d", len(m.calls["analyze"]), len(m.calls["plan"]))
@@ -544,23 +544,23 @@ func TestAnalysisDropsTopicTextWhenAnEarlierBatchGrewItOverTheLimit(t *testing.T
 	if !strings.Contains(first, "=== topics/a.md") {
 		t.Fatalf("the first batch should carry the topic text: %s", first)
 	}
-	if strings.Contains(second, "=== topics/a.md") || !strings.Contains(second, "topics/a.md A") || len(second) > limits.batch {
-		t.Fatalf("the second batch is %d bytes, want the topic listed without its text under %d: %s", len(second), limits.batch, second)
+	if strings.Contains(second, "=== topics/a.md") || !strings.Contains(second, "topics/a.md A") || len(second) > limits.Batch {
+		t.Fatalf("the second batch is %d bytes, want the topic listed without its text under %d: %s", len(second), limits.Batch, second)
 	}
 }
 
 // 一批相关的主题页放不下：一页一页往里带，放不下的那一页不带、其余照带，按执行到这一批时的实际大小算。
 func TestAnalysisKeepsEachRelatedTopicPageThatStillFits(t *testing.T) {
 	m := growTopicModel(`{"batches":[{"items":["R1"],"topics":["topics/a.md","topics/b.md","topics/c.md"]},{"items":["R2"],"topics":["topics/a.md","topics/b.md","topics/c.md"]}]}`)
-	limits := nightlyLimits{batch: 760, organize: 100000, total: 400000}
+	limits := NightlyLimits{Batch: 760, Organize: 100000, Total: 400000}
 	load := rolesLoad(2, 300, topicFile("topics/a.md", "# A\n"), topicFile("topics/b.md", "# B\n- 2026-11-20 小页\n"), topicFile("topics/c.md", "# C\n- 2026-11-20 又一个小页\n"))
 	runRoles(t.Context(), load, limits, m)
 	if len(m.calls["analyze"]) != 2 {
 		t.Fatalf("analyze calls = %d, plan calls = %d", len(m.calls["analyze"]), len(m.calls["plan"]))
 	}
 	second := m.calls["analyze"][1]
-	if strings.Contains(second, "=== topics/a.md") || !strings.Contains(second, "=== topics/b.md") || !strings.Contains(second, "=== topics/c.md") || len(second) > limits.batch {
-		t.Fatalf("the second batch is %d bytes, want the grown page a left out and the small pages b and c kept under %d: %s", len(second), limits.batch, second)
+	if strings.Contains(second, "=== topics/a.md") || !strings.Contains(second, "=== topics/b.md") || !strings.Contains(second, "=== topics/c.md") || len(second) > limits.Batch {
+		t.Fatalf("the second batch is %d bytes, want the grown page a left out and the small pages b and c kept under %d: %s", len(second), limits.Batch, second)
 	}
 }
 
@@ -572,14 +572,14 @@ func TestOrganizeDropsTheOldestMemoriesThenSkipsTheNight(t *testing.T) {
 		e.Updated = rolesDay.AddDate(0, 0, -10+i)
 		others = append(others, e)
 	}
-	limits := nightlyLimits{batch: 5000, organize: 100000, total: 400000}
+	limits := NightlyLimits{Batch: 5000, Organize: 100000, Total: 400000}
 	full := &rolesModel{}
 	runRoles(t.Context(), rolesLoad(1, 30, others...), limits, full)
 	if len(full.calls["organize"]) != 1 {
 		t.Fatalf("organize calls = %d", len(full.calls["organize"]))
 	}
 
-	limits.organize = len(full.calls["organize"][0]) - 1
+	limits.Organize = len(full.calls["organize"][0]) - 1
 	m := &rolesModel{}
 	out := runRoles(t.Context(), rolesLoad(1, 30, others...), limits, m)
 	if len(m.calls["organize"]) != 1 || strings.Contains(m.calls["organize"][0], "内容o1") || !strings.Contains(m.calls["organize"][0], "内容o2") || !strings.Contains(m.calls["organize"][0], "内容o3") {
@@ -589,7 +589,7 @@ func TestOrganizeDropsTheOldestMemoriesThenSkipsTheNight(t *testing.T) {
 		t.Fatalf("organized = %v, behind = %v, notes = %v", out.organized, out.behind, out.notes)
 	}
 
-	limits.organize = 100
+	limits.Organize = 100
 	m = &rolesModel{}
 	out = runRoles(t.Context(), rolesLoad(1, 30, others...), limits, m)
 	if len(m.calls["organize"]) != 0 || out.organized || !out.behind || out.analyzed() != 1 {
@@ -693,16 +693,16 @@ func TestOrganizeListsTitlesWhenTheTopicPagesAreTooBigAndMergesThemDown(t *testi
 		}
 		topics = append(topics, topicFile(fmt.Sprintf("topics/t%02d.md", i), body.String()))
 	}
-	limits := nightlyLimits{batch: 5000, organize: 100000, total: 400000}
+	limits := NightlyLimits{Batch: 5000, Organize: 100000, Total: 400000}
 	full := &rolesModel{}
 	runRoles(t.Context(), rolesLoad(1, 30, topics...), limits, full)
 	fullSize := len(full.calls["organize"][0])
 
-	limits.organize = fullSize / 2
+	limits.Organize = fullSize / 2
 	m := &rolesModel{organize: `{"topic_merges":[{"from":["topics/t01.md","topics/t02.md"],"into":"topics/t01.md"},{"from":["topics/t03.md","topics/t04.md"],"into":"topics/t03.md"}]}`}
 	out := runRoles(t.Context(), rolesLoad(1, 30, topics...), limits, m)
-	if len(m.calls["organize"]) != 1 || len(m.calls["organize"][0]) > limits.organize {
-		t.Fatalf("organize calls = %d, want one call under %d bytes", len(m.calls["organize"]), limits.organize)
+	if len(m.calls["organize"]) != 1 || len(m.calls["organize"][0]) > limits.Organize {
+		t.Fatalf("organize calls = %d, want one call under %d bytes", len(m.calls["organize"]), limits.Organize)
 	}
 	sent := m.calls["organize"][0]
 	for i := 1; i <= MaxTopicPages+2; i++ {

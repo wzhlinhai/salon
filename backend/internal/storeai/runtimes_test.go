@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
@@ -33,7 +34,7 @@ func TestRuntimeHandlersMatchInOrder(t *testing.T) {
 			in:   RunInput{Inbox: dbgen.AiInbox{StaffID: &staff}, Events: []dbgen.AiInboxEvent{{Kind: EventChatMessage, SubjectKind: &convKind, SubjectID: &convID}}},
 			want: "staff_conversation",
 		},
-		{name: "memory nightly", in: RunInput{Events: []dbgen.AiInboxEvent{periodicEvent(t, MemoryNightly)}}, want: "memory_nightly"},
+		{name: "memory nightly", in: RunInput{Events: []dbgen.AiInboxEvent{periodicEvent(t, aimemory.MemoryNightly)}}, want: "memory_nightly"},
 		{name: "ai alerts", in: RunInput{Events: []dbgen.AiInboxEvent{periodicEvent(t, storeobs.AIAlertCheck)}}, want: "ai_alerts"},
 		{name: "proactive scanner", in: RunInput{Events: []dbgen.AiInboxEvent{{Kind: EventAppointmentSelfBooked}}}, want: "proactive_scanners"},
 		{name: "staff fallback", in: RunInput{Inbox: dbgen.AiInbox{StaffID: &staff}, Events: []dbgen.AiInboxEvent{{Kind: EventRequest}}}, want: "staff_run"},

@@ -14,35 +14,35 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 func TestRunMemoryHygieneDetectsStaleConflictsBrokenTablesAndOversizedBlobs(t *testing.T) {
 	now := time.Date(2026, 11, 27, 3, 0, 0, 0, time.UTC)
-	docs := []storeai.KnowledgeDoc{
+	docs := []aimemory.KnowledgeDoc{
 		// 过期 progress/（超过 14 天）
-		{Path: "progress/old-task.md", Source: storeai.SourceChat, Content: "# 跟进\n等待回复", UpdatedAt: now.AddDate(0, 0, -20)},
+		{Path: "progress/old-task.md", Source: aimemory.SourceChat, Content: "# 跟进\n等待回复", UpdatedAt: now.AddDate(0, 0, -20)},
 		// 人手写 progress/ 不标过期
-		{Path: "progress/manual.md", Source: storeai.SourceManual, Content: "# 手动任务", UpdatedAt: now.AddDate(0, 0, -40)},
+		{Path: "progress/manual.md", Source: aimemory.SourceManual, Content: "# 手动任务", UpdatedAt: now.AddDate(0, 0, -40)},
 		// 过期非永久 note 且无主题页引用
-		{Path: "notes/stale-temp.md", Source: storeai.SourceChat, Durable: false, Content: "# 临时笔记\n过时信息", UpdatedAt: now.AddDate(0, 0, -90)},
+		{Path: "notes/stale-temp.md", Source: aimemory.SourceChat, Durable: false, Content: "# 临时笔记\n过时信息", UpdatedAt: now.AddDate(0, 0, -90)},
 		// 过期但被主题页引用的 note 不应误判为陈旧
-		{Path: "notes/cited.md", Source: storeai.SourceChat, Durable: false, Content: "# 被引用笔记\n已吸收", UpdatedAt: now.AddDate(0, 0, -90)},
+		{Path: "notes/cited.md", Source: aimemory.SourceChat, Durable: false, Content: "# 被引用笔记\n已吸收", UpdatedAt: now.AddDate(0, 0, -90)},
 		// 过期且未被 core.md 引用的 topic
-		{Path: "topics/stale-topic.md", Source: storeai.SourceAuto, Durable: true, Content: "# 旧主题\n- 2026-01-01 旧条目 [notes/cited.md]", UpdatedAt: now.AddDate(0, 0, -200)},
+		{Path: "topics/stale-topic.md", Source: aimemory.SourceAuto, Durable: true, Content: "# 旧主题\n- 2026-01-01 旧条目 [notes/cited.md]", UpdatedAt: now.AddDate(0, 0, -200)},
 		// 同正文重复的 notes/（保留较新 dup-new，删掉较旧 dup-old）
-		{Path: "notes/dup-new.md", Source: storeai.SourceChat, Content: "# 抹零\n剪发抹零到十位", UpdatedAt: now.AddDate(0, 0, -1)},
-		{Path: "notes/dup-old.md", Source: storeai.SourceChat, Content: "  # 抹零\n剪发抹零到十位  ", UpdatedAt: now.AddDate(0, 0, -5)},
+		{Path: "notes/dup-new.md", Source: aimemory.SourceChat, Content: "# 抹零\n剪发抹零到十位", UpdatedAt: now.AddDate(0, 0, -1)},
+		{Path: "notes/dup-old.md", Source: aimemory.SourceChat, Content: "  # 抹零\n剪发抹零到十位  ", UpdatedAt: now.AddDate(0, 0, -5)},
 		// 跨 topics/ 和 notes/ 的同名标题冲突定义
-		{Path: "topics/vip-rules.md", Source: storeai.SourceAuto, Durable: true, Content: "# 会员规则\n\n## 储值卡折扣\n- 2026-11-20 金卡打8.5折", UpdatedAt: now.AddDate(0, 0, -5)},
-		{Path: "notes/vip-override.md", Source: storeai.SourceChat, Durable: true, Content: "## 储值卡折扣\n- 金卡打8折", UpdatedAt: now.AddDate(0, 0, -2)},
+		{Path: "topics/vip-rules.md", Source: aimemory.SourceAuto, Durable: true, Content: "# 会员规则\n\n## 储值卡折扣\n- 2026-11-20 金卡打8.5折", UpdatedAt: now.AddDate(0, 0, -5)},
+		{Path: "notes/vip-override.md", Source: aimemory.SourceChat, Durable: true, Content: "## 储值卡折扣\n- 金卡打8折", UpdatedAt: now.AddDate(0, 0, -2)},
 		// 损坏的 Markdown 表格（列数不匹配）
-		{Path: "notes/bad-table.md", Source: storeai.SourceChat, Content: "# 价目表\n| 项目 | 价格 |\n| --- | --- |\n| 剪发 | 100 | 多出一列 |", UpdatedAt: now.AddDate(0, 0, -1)},
+		{Path: "notes/bad-table.md", Source: aimemory.SourceChat, Content: "# 价目表\n| 项目 | 价格 |\n| --- | --- |\n| 剪发 | 100 | 多出一列 |", UpdatedAt: now.AddDate(0, 0, -1)},
 		// 超大未索引无标题文本块
-		{Path: "notes/giant-blob.md", Source: storeai.SourceChat, Content: strings.Repeat("无结构大块正文", 600), UpdatedAt: now.AddDate(0, 0, -1)},
+		{Path: "notes/giant-blob.md", Source: aimemory.SourceChat, Content: strings.Repeat("无结构大块正文", 600), UpdatedAt: now.AddDate(0, 0, -1)},
 	}
 	indexContent := "notes/dup-new.md [practice] — 抹零\ntopics/vip-rules.md [topic] — 会员规则\n"
-	report := storeai.RunMemoryHygiene(docs, indexContent, "", now, storeai.HygieneConfig{})
+	report := aimemory.RunMemoryHygiene(docs, indexContent, "", now, aimemory.HygieneConfig{})
 
 	if !slices.Equal(report.ExpiredProgress, []string{"progress/old-task.md"}) {
 		t.Fatalf("ExpiredProgress = %v, want [progress/old-task.md]", report.ExpiredProgress)

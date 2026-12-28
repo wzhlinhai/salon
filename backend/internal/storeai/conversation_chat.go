@@ -11,6 +11,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -42,7 +43,7 @@ type ConversationChatDeps struct {
 	Sleep      func(ctx context.Context, d time.Duration) error
 	// MCP 为 nil 表示没配外部工具（线上没配置时也是 nil；评测不配）。
 	MCP      *ai.MCP
-	Memory   AlwaysMemory
+	Memory   aimemory.AlwaysMemory
 	Recalled string
 	// Analysis 是数据分析执行器（#556，ADR-0016）；nil 表示没配执行器，对话里没有 analyze_data 工具。
 	Analysis analysisdata.Executor
@@ -77,7 +78,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		Margin: time.Duration(d.Rules.AIWrapUpMarginSeconds()) * time.Second,
 		Budget: int64(d.Rules.AIBudgetConversationCents()) * aiusage.CostPerCent, Cost: d.Cost, Clock: d.Clock,
 		ReadOnly: func(name string) bool {
-			return name == "memory_list" || name == "memory_read" || name == SearchKnowledgeName
+			return name == "memory_list" || name == "memory_read" || name == aimemory.SearchKnowledgeName
 		},
 		Mutates: func(name string) bool {
 			return name == "memory_write" || name == "memory_delete" || name == ProposeStoreSkillToolName
@@ -89,9 +90,9 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	if d.EventID != nil {
 		runID = *d.EventID
 	}
-	toolCall := conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call)
+	toolCall := conversationToolCall(conversationID, d.RunID, aimemory.NewTool(d.Tx, d.InboxID, d.Now(), d.EventID).Call)
 	if d.EnableKnowledgeSearch && d.Tx != nil {
-		tools = append(append([]ops.Tool(nil), tools...), searchKnowledgeTool)
+		tools = append(append([]ops.Tool(nil), tools...), aimemory.SearchKnowledgeTool())
 	}
 	if d.EscalateStaffID != uuid.Nil && d.Tx != nil {
 		tools = append(append([]ops.Tool(nil), tools...), escalateToStoreTool)
@@ -122,7 +123,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		}
 	}
 	extension := ai.Extension{
-		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
+		Tools: tools, Guide: guide, Memory: aimemory.FormatMemory(d.Memory), Recalled: d.Recalled,
 		Call: toolCall, ExtraSkills: d.ExtraSkills,
 	}
 	if d.Classifier != nil {
@@ -167,7 +168,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 // conversationTools 是员工对话的扩展工具：记忆工具，加上计划清单（plan 约束被关时没有）。
 func conversationTools(off ai.ConstraintsOff) []ops.Tool {
 	if off.Has(ai.ConstraintPlan) {
-		return memoryTools
+		return aimemory.Tools()
 	}
 	return conversationExtraTools
 }
@@ -175,7 +176,7 @@ func conversationTools(off ai.ConstraintsOff) []ops.Tool {
 // conversationGuide 是员工对话系统提示里跟在固定说明后的附加说明：计划说明（plan 约束被关时没有）加记忆说明。
 func conversationGuide(off ai.ConstraintsOff) string {
 	if off.Has(ai.ConstraintPlan) {
-		return memoryGuidePrompt
+		return aimemory.GuidePrompt
 	}
-	return planGuidePrompt + memoryGuidePrompt
+	return planGuidePrompt + aimemory.GuidePrompt
 }

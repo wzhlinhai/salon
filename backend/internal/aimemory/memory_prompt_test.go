@@ -1,29 +1,27 @@
-package storeai_test
+package aimemory_test
 
 import (
 	"strings"
 	"testing"
 
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 )
 
 // 记忆提示词讲用途，但这些硬规则必须逐字留在提示里（ADR-0018）；提示里拿掉任何一条，这里就红。
 func TestMemoryGuideKeepsTheHardRules(t *testing.T) {
-	for _, fixed := range []string{storeai.StoreRunFixedPrompt, storeai.EmployeeRunFixedPrompt} {
-		for _, want := range []string{
-			"常驻记忆（instructions.md、core.md、reported.md）和目录（index.md）有内容时已直接放在本提示末尾：有相关要求就照着办",
-			"不要在每次对话开头主动调用 memory_list",
-			"挑出的记忆只作参考，与员工这次说的冲突以这次为准",
-			"不写顾客姓名和手机号，顾客只记编号",
-			"业务库里查得到的（顾客喜好、发质、价格、余额等）不抄进记忆，只存编号",
-			"instructions.md（人写的门店要求）和 core.md（夜间整理提升的常驻规则）只读、照着办",
-			"做完删掉",
-			"标 kind（preference、correction、practice）",
-			"topics/ 是夜间整理的主题页，白天只读",
-		} {
-			if !strings.Contains(fixed, want) {
-				t.Fatalf("fixed prompt lacks %q", want)
-			}
+	for _, want := range []string{
+		"常驻记忆（instructions.md、core.md、reported.md）和目录（index.md）有内容时已直接放在本提示末尾：有相关要求就照着办",
+		"不要在每次对话开头主动调用 memory_list",
+		"挑出的记忆只作参考，与员工这次说的冲突以这次为准",
+		"不写顾客姓名和手机号，顾客只记编号",
+		"业务库里查得到的（顾客喜好、发质、价格、余额等）不抄进记忆，只存编号",
+		"instructions.md（人写的门店要求）和 core.md（夜间整理提升的常驻规则）只读、照着办",
+		"做完删掉",
+		"标 kind（preference、correction、practice）",
+		"topics/ 是夜间整理的主题页，白天只读",
+	} {
+		if !strings.Contains(aimemory.GuidePrompt, want) {
+			t.Fatalf("memory guide prompt lacks %q", want)
 		}
 	}
 }
@@ -34,7 +32,7 @@ func TestMemoryNightlyPromptsKeepTheFormatAndHardRules(t *testing.T) {
 		prompt string
 		wants  []string
 	}{
-		{"analyze", storeai.MemoryNightlyPromptForTest, []string{
+		{"analyze", aimemory.NightlyPrompt, []string{
 			`{"corrections":`, `"topics":`, `"note":`, `"text":`, `"entries":[{`, `"replaces":`,
 			"每个条目必须注明来源：本批的笔记路径，或当天记录的编号",
 			"在 replaces 逐字填写主题页里被替代的整行",
@@ -51,7 +49,7 @@ func TestMemoryNightlyPromptsKeepTheFormatAndHardRules(t *testing.T) {
 			"拿不准是不是长期有用就不记",
 			"让白天的 AI 第二天更懂这家店",
 		}},
-		{"organize", storeai.MemoryNightlyOrganizePromptForTest, []string{
+		{"organize", aimemory.NightlyOrganizePrompt, []string{
 			`{"remove":`, `"merge":`, `"absorbed":`, `"topic_merges":`, `"promote":`, `"demote":`,
 			`"entries":["主题页里仍有效的条目整行"]`, `"rule":`, `"topic":`, `"line":`, `"into":`,
 			"kind 只能是 preference、correction、practice",
@@ -67,7 +65,7 @@ func TestMemoryNightlyPromptsKeepTheFormatAndHardRules(t *testing.T) {
 			"输出一个 JSON 对象：",
 			"让白天的 AI 第二天更懂这家店",
 		}},
-		{"plan", storeai.MemoryNightlyPlanPromptForTest, []string{
+		{"plan", aimemory.NightlyPlanPrompt, []string{
 			`{"batches":[{"items":`, `"topics":`, "不看原文", "每条恰好分到一批", "输出一个 JSON 对象：",
 		}},
 	} {

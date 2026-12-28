@@ -1,4 +1,4 @@
-package storeai
+package aimemory
 
 import (
 	"bytes"
@@ -16,6 +16,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
 
 const (
@@ -24,6 +25,9 @@ const (
 	// indexTailReserveBytes 给 index.md 末尾的「另有 N 个未列出」留的字节数。
 	indexTailReserveBytes = 120
 )
+
+// GuidePrompt 是后台运行和员工对话的系统提示里逐字不变的记忆说明。
+const GuidePrompt = memoryGuidePrompt
 
 // memoryGuidePrompt 是后台运行和员工对话的系统提示里逐字不变的记忆说明。
 const memoryGuidePrompt = "记忆（memory_write 等工具）：免得重复犯错。" +
@@ -98,15 +102,27 @@ var searchKnowledgeTool = ops.Tool{
 	},
 }
 
-// memoryTool 是一次运行里记忆工具的执行环境：每个工具各自一个短事务，作用于 inboxID 这一个收件箱。
-type memoryTool struct {
-	tx      func(context.Context, func(*dbgen.Queries) error) error
+// Tools 返回后台运行和员工对话给模型的四个记忆工具定义副本（顺序固定，405b）。
+func Tools() []ops.Tool { return append([]ops.Tool(nil), memoryTools...) }
+
+// SearchKnowledgeTool 返回按需检索知识库与记忆的只读工具定义。
+func SearchKnowledgeTool() ops.Tool { return searchKnowledgeTool }
+
+// Tool 是一次运行里记忆工具的执行环境：每个工具各自一个短事务，作用于 inboxID 这一个收件箱。
+type Tool struct {
+	tx      TxFunc
 	inboxID uuid.UUID
 	now     time.Time
 	eventID *uuid.UUID // 本次运行处理的收件箱事件，记进记忆版本的来源；没有事件时为空
 }
 
-func (m memoryTool) call(ctx context.Context, name, args string) (json.RawMessage, error) {
+// NewTool 构造一次运行使用的记忆工具执行器。
+func NewTool(tx TxFunc, inboxID uuid.UUID, now time.Time, eventID *uuid.UUID) Tool {
+	return Tool{tx: tx, inboxID: inboxID, now: now, eventID: eventID}
+}
+
+// Call 执行一次记忆读写或知识检索工具调用。
+func (m Tool) Call(ctx context.Context, name, args string) (json.RawMessage, error) {
 	if name == SearchKnowledgeName {
 		return m.searchKnowledge(ctx, args)
 	}
@@ -189,7 +205,7 @@ type MemoryFileContent struct {
 	Durable bool   `json:"durable"`
 }
 
-func (m memoryTool) read(ctx context.Context, path string) (MemoryFileContent, error) {
+func (m Tool) read(ctx context.Context, path string) (MemoryFileContent, error) {
 	var out MemoryFileContent
 	err := m.tx(ctx, func(q *dbgen.Queries) error {
 		var err error
@@ -199,7 +215,7 @@ func (m memoryTool) read(ctx context.Context, path string) (MemoryFileContent, e
 	return out, memoryRuleError(err)
 }
 
-func (m memoryTool) searchKnowledge(ctx context.Context, args string) (json.RawMessage, error) {
+func (m Tool) searchKnowledge(ctx context.Context, args string) (json.RawMessage, error) {
 	var in struct {
 		Query     string `json:"query"`
 		Category  string `json:"category"`
@@ -391,9 +407,19 @@ func memoryMetaFor(path, kind string, durable *bool, source string) (MemoryMeta,
 // ErrMemoryPhone：记忆内容里有手机号。
 var ErrMemoryPhone = errors.New("memory content has a phone number")
 
+func decodeArgs(raw string, dst any) error {
+	if strings.TrimSpace(raw) == "" {
+		raw = "{}"
+	}
+	if err := json.Unmarshal([]byte(raw), dst); err != nil {
+		return &ops.ToolError{Messages: []string{err.Error()}}
+	}
+	return nil
+}
+
 // checkMemoryContent 拒绝含手机号的记忆内容；字节数上限由 WriteMemory 检查。
 func checkMemoryContent(content string) error {
-	if containsMobilePhone(content) {
+	if privacy.ContainsPhone(content) {
 		return ErrMemoryPhone
 	}
 	return nil
@@ -438,13 +464,13 @@ func indexTitle(firstLine string) string {
 	return truncateRunes(title, maxIndexLineRunes)
 }
 
-// formatMemory 是放进系统提示的四个常驻文件；后台运行和员工对话共用这一种格式。
-func formatMemory(m AlwaysMemory) string {
+// FormatMemory 是放进系统提示的四个常驻文件；后台运行和员工对话共用这一种格式。
+func FormatMemory(m AlwaysMemory) string {
 	return fmt.Sprintf("instructions.md:\n%s\n\ncore.md:\n%s\n\nindex.md:\n%s\n\nreported.md:\n%s", m.Instructions, m.Core, m.Index, m.Reported)
 }
 
-// runEventID 是一次运行处理的第一个收件箱事件的编号，记进记忆版本的来源；没有事件时为空。
-func runEventID(events []dbgen.AiInboxEvent) *uuid.UUID {
+// RunEventID 是一次运行处理的第一个收件箱事件的编号，记进记忆版本的来源；没有事件时为空。
+func RunEventID(events []dbgen.AiInboxEvent) *uuid.UUID {
 	if len(events) == 0 {
 		return nil
 	}
