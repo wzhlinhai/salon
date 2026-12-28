@@ -111,7 +111,7 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
     <template v-if="handled" #aside>已处理 {{ handled }}</template>
     <EmptyState v-if="!open.length" class="mt-3" :title="items.length ? '今日回访已全部处理' : '暂无回访'" />
     <ul v-else class="mt-1">
-      <li v-for="item in open" :key="item.id" class="border-b border-line py-3.5 last:border-0" :data-revisit="item.id">
+      <li v-for="item in open" :key="item.id" class="border-b border-line py-3 last:border-0" :data-revisit="item.id">
         <div class="flex items-start gap-4">
           <div class="min-w-0 flex-1">
             <NuxtLink :to="`/customers/${item.customer_id}`" class="tap-area text-base font-medium underline-offset-4 hover:underline">{{ item.customer_name }}</NuxtLink>

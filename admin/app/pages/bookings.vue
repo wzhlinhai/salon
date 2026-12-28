@@ -1019,8 +1019,8 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 
 <template>
   <div class="w-full">
-    <div class="px-(--gutter) pt-4 pb-16 sm:pt-7">
-      <header class="flex flex-wrap items-center gap-x-2 gap-y-3 sm:gap-x-4">
+    <div class="px-(--gutter) pt-4 pb-16 sm:pt-6">
+      <header class="flex min-h-8 flex-wrap items-center gap-x-2 gap-y-3 sm:gap-x-4">
         <h1 class="sr-only">预约</h1>
         <!-- 营业日还没读到（或读不到）时先写今天，标题的位置不空着。 -->
         <p v-if="!day" class="text-title font-semibold whitespace-nowrap tabular-nums" aria-hidden="true">{{ shortDate(calendarDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(calendarDay) }}</span></p>
@@ -1070,7 +1070,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               v-for="person in [{ id: '', name: '全店' }, ...staffColumns]"
               :key="person.id"
               type="button"
-              class="flex shrink-0 min-h-8 items-center gap-1.5 rounded-full px-3.5 text-sm font-medium"
+              class="flex shrink-0 min-h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium"
               :class="person.id === (agendaStaff?.id ?? '') ? 'bg-fill text-default' : 'text-dimmed'"
               :aria-pressed="person.id === (agendaStaff?.id ?? '')"
               @click="onlyStaff = person.id"
@@ -1083,7 +1083,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
           <ol v-if="agenda.length" class="mt-4 space-y-1.5" role="list" data-testid="booking-agenda">
             <li v-for="row in agenda" :key="row.key" class="flex gap-3">
               <span class="w-11 shrink-0 pt-3 text-meta text-dimmed tabular-nums">{{ clockText(row.start) }}</span>
-              <button v-if="row.kind === 'gap'" type="button" class="flex min-h-11 min-w-0 flex-1 items-center rounded-card bg-working px-3.5 text-start text-sm text-dimmed" :data-gap="clockText(row.start)" :aria-label="`${agendaStaff!.name} ${clockText(row.start)} 到 ${clockText(row.end)} 空闲，新增`" @click="openBooking(agendaStaff!.id, clockText(row.start))">
+              <button v-if="row.kind === 'gap'" type="button" class="flex min-h-11 min-w-0 flex-1 items-center rounded-card bg-working px-4 text-start text-sm text-dimmed" :data-gap="clockText(row.start)" :aria-label="`${agendaStaff!.name} ${clockText(row.start)} 到 ${clockText(row.end)} 空闲，新增`" @click="openBooking(agendaStaff!.id, clockText(row.start))">
                 空闲至 {{ clockText(row.end) }}
                 <UIcon name="i-lucide-plus" class="ms-auto size-5 shrink-0" aria-hidden="true" />
               </button>
@@ -1091,7 +1091,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
                 :is="row.item.entry ? 'button' : can('order.create') ? NuxtLink : 'div'"
                 v-else
                 v-bind="agendaAttrs(row.item)"
-                class="flex min-h-16 min-w-0 flex-1 items-center gap-3 rounded-card px-3.5 py-2.5 text-start"
+                class="flex min-h-16 min-w-0 flex-1 items-center gap-3 rounded-card px-4 py-2.5 text-start"
                 :class="row.item.tone"
                 @click="row.item.entry && openDetail(row.item.entry.id)"
               >
@@ -1114,7 +1114,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
           <BookingBoard class="mt-4" :rows="rows" :from="openMinutes" :to="closeMinutes" :now="nowMinutes" :bookable-from="bookableFrom" :can-order="can('order.create')" @slot="openBooking" @entry="openDetail" />
         </template>
 
-        <div class="mt-4.5 flex flex-wrap items-center gap-x-5 gap-y-2 text-meta text-dimmed">
+        <div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-meta text-dimmed">
           <span v-for="item in legend" :key="item.tone" class="flex items-center gap-2 max-sm:hidden"><i class="size-3.5 rounded-tick" :class="item.tone" aria-hidden="true" />{{ item.label }}</span>
           <span v-if="appointments" class="tabular-nums sm:ms-auto" data-testid="booking-day-summary">{{ daySummary }}</span>
           <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="shrink-0" />
@@ -1170,10 +1170,10 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 
     <UModal v-model:open="detailOpen" title="预约详情" :ui="{ content: 'sm:max-w-[480px]' }">
       <template #content>
-        <div class="flex min-h-0 flex-col p-7 pb-6">
+        <div class="flex min-h-0 flex-col p-6">
           <ListSkeleton v-if="detailLoading" :rows="4" />
           <div v-else-if="detail" class="-mx-2 min-h-0 overflow-y-auto px-2" data-appointment-detail :data-detail-id="detail.id" :data-detail-status="detail.status">
-            <header class="flex items-baseline gap-3 pe-7">
+            <header class="flex items-baseline gap-3 pe-6">
               <h2 class="min-w-0 truncate text-title font-semibold" data-detail-customer>{{ entryTitle(detail) }}</h2>
               <span class="ms-auto shrink-0 text-sm tabular-nums" :class="toneOf(detail) === 'late' || (serving(detail) && overText(detail)) ? 'text-error' : 'text-muted'" :data-testid="serving(detail) ? 'detail-serving' : undefined">{{ stateText(detail) }}</span>
             </header>
@@ -1226,7 +1226,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               </ol>
             </section>
           </div>
-          <LoadError v-else title="预约加载失败" class="pe-7" @retry="loadDetail(detailID)" />
+          <LoadError v-else title="预约加载失败" class="pe-6" @retry="loadDetail(detailID)" />
           <footer v-if="detail && !detailLoading && detailActionable" class="mt-5 flex shrink-0 flex-wrap items-center gap-2">
             <UButton v-if="detail.kind === 'block' && detail.status === 'confirmed'" color="neutral" variant="ghost" :loading="detailSaving" @click="cancelBlock">取消占位</UButton>
             <template v-if="detail.kind === 'appointment'">

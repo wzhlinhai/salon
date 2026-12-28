@@ -16,10 +16,10 @@ const rowClass = (on: boolean) => [ROW, on ? 'bg-page font-medium text-highlight
 
 <template>
   <aside class="flex w-(--side) shrink-0 flex-col bg-side px-3 pt-6 pb-4">
-    <p class="mb-4 min-h-6 truncate px-3 text-lead font-semibold max-[1150px]:hidden" :title="storeName || lastName">{{ storeName || lastName }}</p>
+    <p class="mb-4 h-8 truncate px-3 text-lead leading-8 font-semibold max-[1150px]:hidden" data-testid="store-name" :title="storeName || lastName">{{ storeName || lastName }}</p>
     <nav class="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-2" aria-label="主导航" data-testid="side-nav">
       <NuxtLink v-for="item in items" :key="item.to" :to="item.to" :title="item.label" :class="rowClass(onNavItem(item.to, route.path))" :aria-current="onNavItem(item.to, route.path) ? 'page' : undefined">
-        <UIcon :name="item.icon" class="size-4.5 shrink-0" aria-hidden="true" /><span data-nav-label class="max-[1150px]:sr-only">{{ item.label }}</span>
+        <span class="grid w-5 shrink-0 place-items-center" data-nav-icon aria-hidden="true"><UIcon :name="item.icon" class="size-4.5" /></span><span data-nav-label class="max-[1150px]:sr-only">{{ item.label }}</span>
         <span v-if="item.to === '/' && count" data-testid="inbox-count" title="待处理" class="ms-auto text-meta font-medium text-default tabular-nums max-[1150px]:absolute max-[1150px]:top-0.5 max-[1150px]:right-1 max-[1150px]:text-xs">{{ count }}<span class="sr-only"> 件待处理</span></span>
       </NuxtLink>
     </nav>

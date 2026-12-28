@@ -221,7 +221,7 @@ function onReread(fresh: Schema['Payroll']) {
           <tbody>
             <tr v-for="r in rows" :key="r.id" class="person" data-testid="staff-row" @click="navigateTo(link(r.id))">
               <td>
-                <span class="flex min-w-0 items-center gap-3.5">
+                <span class="flex min-w-0 items-center gap-3">
                   <StaffFace :name="r.name" class="size-13 rounded-photo text-lead" />
                   <span class="min-w-0">
                     <NuxtLink :to="link(r.id)" class="block truncate font-medium" data-staff-name @click.stop>{{ r.name }}</NuxtLink>

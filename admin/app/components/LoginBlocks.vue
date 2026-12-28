@@ -30,7 +30,7 @@ const open = computed(() => now.value.minutes > OPEN && now.value.minutes < CLOS
 </script>
 
 <template>
-  <div class="flex flex-col justify-between gap-12 bg-side px-(--gutter) py-10 lg:p-16 min-[1700px]:p-24!">
+  <div class="flex flex-col justify-between gap-12 bg-side px-(--gutter) py-10 lg:p-16 min-[1700px]:p-18!">
     <div>
       <p class="text-lead text-muted">{{ shortDate(now.day) }} {{ weekdayOf(now.day) }}</p>
       <p class="clock" data-testid="login-clock">{{ now.time }}</p>

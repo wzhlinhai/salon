@@ -24,7 +24,7 @@ watch(flash, (key) => {
 <template>
   <div>
     <SettingsHead title="AI 助理" />
-    <div class="space-y-11">
+    <div class="space-y-12">
       <section v-for="group in groups" :key="group.key" :data-ai-subgroup="group.key">
         <h3 class="mb-1 text-lead font-semibold">{{ group.label }}</h3>
         <SettingRow v-for="s in group.items" :key="s.key" :setting="s" :open="opened === s.key" @toggle="toggle(s.key)" />

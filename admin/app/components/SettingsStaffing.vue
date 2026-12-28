@@ -86,7 +86,7 @@ function shown(key: string) {
 <template>
   <div>
     <SettingsHead title="岗位与级别" />
-    <div class="grid items-start gap-x-14 gap-y-11 lg:grid-cols-2">
+    <div class="grid items-start gap-12 lg:grid-cols-2">
       <section v-for="k in kinds" :key="k.key" :data-kind="k.key">
         <h3 class="mb-1 text-lead font-semibold">{{ k.title }}</h3>
         <div v-for="o in shown(k.key)" :key="o.id" class="flex min-h-13 items-center gap-6 border-b border-line">

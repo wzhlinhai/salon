@@ -42,7 +42,7 @@ const visibleNav = computed(() => navFor(can, onlySelf.value))
 const showPageHeader = computed(() => !route.meta.canvas && !route.meta.bare)
 const pageFrame = computed(() => {
   if (route.meta.canvas) return 'h-full'
-  const top = phone.value ? (titleInBar.value ? 'pt-2' : 'pt-4') : 'pt-7'
+  const top = phone.value ? (titleInBar.value ? 'pt-2' : 'pt-4') : 'pt-6'
   const bottom = phone.value ? 'pb-6' : 'pb-16'
   return `w-full px-(--gutter) ${top} ${bottom}`
 })
@@ -253,7 +253,7 @@ onBeforeUnmount(() => {
               :class="titleInBar ? 'mb-0 has-[#title-actions:not(:empty)]:mb-3' : 'mb-6'"
               data-testid="page-header"
             >
-              <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
+              <div class="flex min-h-8 flex-wrap items-center gap-x-6 gap-y-3">
                 <h1 v-if="showPageHeader && titleInBar" class="sr-only">{{ pageTitle }}</h1>
                 <div v-else-if="showPageHeader" class="flex min-w-0 flex-1 basis-80 items-center gap-2">
                   <h1 class="text-title text-balance">{{ pageTitle }}</h1>

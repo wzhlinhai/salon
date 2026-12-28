@@ -82,7 +82,7 @@ async function save() {
       <PrimaryAction v-if="canManage"><UButton @click="openEditor(null)">新建团购商品</UButton></PrimaryAction>
     </SettingsHead>
     <ListView v-if="canManage" :loading="loading" :error="loadError" :empty="!deals.length" :rows="3" error-title="团购商品加载失败" empty-title="暂无团购商品" @retry="load()">
-      <div class="space-y-11">
+      <div class="space-y-12">
         <section v-for="group in groups" :key="group.title">
           <h3 class="flex min-h-9 items-center gap-2 text-lead font-semibold">{{ group.title }}<span class="text-sm font-normal text-dimmed">{{ group.rows.length }} 个</span></h3>
           <table class="roster lines">
@@ -99,7 +99,7 @@ async function save() {
         </section>
       </div>
     </ListView>
-    <PlatformConnections v-if="can('platform.browse')" :class="canManage && 'mt-11'" />
+    <PlatformConnections v-if="can('platform.browse')" :class="canManage && 'mt-12'" />
 
     <FormModal v-model:open="open" :title="editing ? '编辑团购商品' : '新建团购商品'" submit-label="保存" :loading="saving" @submit="save">
       <div class="grid grid-cols-2 gap-4">

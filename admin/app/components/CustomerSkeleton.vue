@@ -7,8 +7,8 @@
     <div class="animate-pulse motion-reduce:animate-none" aria-hidden="true">
       <div class="flex h-12 items-center gap-3"><span class="h-9 w-36 rounded-md bg-fill" /><span class="h-4 w-28 rounded-md bg-fill" /></div>
       <div class="mt-3 flex h-8 items-center"><span class="h-4 w-60 rounded-md bg-fill" /></div>
-      <div class="mt-9 grid gap-x-18 gap-y-11 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] max-xl:gap-x-10">
-        <div class="space-y-11">
+      <div class="mt-8 grid gap-x-18 gap-y-12 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] max-xl:gap-x-10">
+        <div class="space-y-12">
           <div>
             <div class="h-5 w-20 rounded-md bg-fill" />
             <div class="mt-5 h-7.5 w-3/5 rounded-md bg-fill" />
@@ -19,7 +19,7 @@
             <div v-for="i in 4" :key="i" class="flex h-8 items-center gap-6"><span class="h-4 w-8 rounded-md bg-fill" /><span class="h-4 rounded-md bg-fill" :style="{ width: `${52 - i * 8}%` }" /></div>
           </div>
         </div>
-        <div class="space-y-11">
+        <div class="space-y-12">
           <div>
             <div class="h-5 w-16 rounded-md bg-fill" />
             <div class="mt-3 h-10 w-32 rounded-md bg-fill" />

@@ -92,8 +92,8 @@ const menuItems = computed(() => {
       class="group flex h-11 w-full shrink-0 items-center gap-2 rounded-md px-2 text-start text-sm hover:bg-fill-hover max-[1150px]:justify-center"
       :aria-label="`${me?.staff.name ?? ''}，个人菜单`"
     >
-      <StaffFace :name="me?.staff.name ?? ''" class="size-7 rounded-full bg-fill-hover text-meta" />
-      <span class="min-w-0 flex-1 truncate font-medium max-[1150px]:sr-only">{{ me?.staff.name }}<span class="ms-2 text-xs font-normal text-muted">{{ roleLine }}</span></span>
+      <StaffFace :name="me?.staff.name ?? ''" data-personal-avatar class="size-7 rounded-full bg-fill-hover text-meta" />
+      <span data-personal-name class="min-w-0 flex-1 truncate font-medium max-[1150px]:sr-only">{{ me?.staff.name }}<span class="ms-2 text-xs font-normal text-muted">{{ roleLine }}</span></span>
       <UIcon name="i-lucide-chevron-up" class="size-4 shrink-0 text-dimmed group-hover:text-default max-[1150px]:hidden" aria-hidden="true" />
     </button>
     <button

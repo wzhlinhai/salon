@@ -327,7 +327,7 @@ function changeSource(o: OverrideForm) {
       @submit="save"
     >
       <ListSkeleton v-if="loading" :rows="2" />
-      <div v-if="ready" class="space-y-9">
+      <div v-if="ready" class="space-y-8">
         <UFormField label="生效日期" class="w-44"><DateInput v-model="effectiveFrom" :min="minDate" class="w-full" /></UFormField>
         <section v-for="rule in editRules" :key="rule.source" :data-rule="rule.source">
           <div class="flex min-h-9 flex-wrap items-center gap-x-6 gap-y-2">

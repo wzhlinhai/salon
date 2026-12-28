@@ -126,7 +126,7 @@ usePageContext(() => ({
 
 <template>
   <section ref="root" role="dialog" :aria-label="block.title" data-testid="customer-stage" class="fixed top-0 right-0 bottom-(--dock) left-(--side) z-30 flex min-w-0 flex-col bg-page">
-    <div class="min-h-0 flex-1 overflow-y-auto px-(--gutter) pt-5 pb-10 sm:pt-7">
+    <div class="min-h-0 flex-1 overflow-y-auto px-(--gutter) pt-5 pb-10 sm:pt-6">
       <button ref="closeButton" type="button" class="tap-area -ms-1 mb-5 inline-flex items-center gap-1 text-meta text-dimmed hover:text-default" data-testid="stage-close" :disabled="busy" @click="close()">
         <UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />今天
       </button>
@@ -146,7 +146,7 @@ usePageContext(() => ({
         </div>
       </header>
 
-      <div class="mt-9 grid items-start gap-x-18 gap-y-10 max-xl:gap-x-10" :class="aside && 'xl:grid-cols-[15rem_minmax(0,1fr)] xl:gap-x-12'">
+      <div class="mt-8 grid items-start gap-x-18 gap-y-10 max-xl:gap-x-10" :class="aside && 'xl:grid-cols-[15rem_minmax(0,1fr)] xl:gap-x-12'">
         <dl v-if="!collecting || aside" class="grid text-base" :class="collecting ? 'stacked' : 'max-w-160'">
           <!-- 收款时项目和员工在右边的单子上改，这里不重复。 -->
           <template v-if="!collecting">

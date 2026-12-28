@@ -18,7 +18,7 @@ const shown = computed(() => {
 
 <template>
   <div v-if="total > 0" data-testid="report-mix">
-    <div class="mt-4 flex h-3 gap-0.75" aria-hidden="true">
+    <div class="mt-4 flex h-3 gap-0.5" aria-hidden="true">
       <i v-for="(p, i) in shown" :key="i" class="min-w-1 rounded-tick" :style="{ flex: `${p.value} 1 0`, background: p.color }" />
     </div>
     <ul class="mt-4 flex flex-wrap gap-x-8 gap-y-3 tabular-nums">

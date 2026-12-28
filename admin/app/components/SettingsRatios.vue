@@ -55,7 +55,7 @@ async function save() {
         <UButton type="submit" size="sm" :loading="saving" :disabled="!changes.length || !from">保存</UButton>
       </div>
     </form>
-    <dl v-else class="grid grid-cols-2 gap-x-14 sm:grid-cols-2" data-testid="ratio-table">
+    <dl v-else class="grid grid-cols-2 gap-x-12 sm:grid-cols-2" data-testid="ratio-table">
       <div v-for="s in ratios" :key="s.key" :data-setting="s.key" class="flex min-h-13 items-center justify-between gap-6 border-b border-line py-2.5 text-base" :class="flash === s.key && 'bg-row-hover'">
         <dt class="font-medium">{{ ratioName(s.label) }}</dt>
         <dd class="text-end tabular-nums">{{ s.value }}%<span v-for="u in s.upcoming" :key="u.effective_from" class="block text-meta text-dimmed">{{ u.effective_from }} 起改为 {{ u.value }}%</span></dd>

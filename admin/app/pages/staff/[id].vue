@@ -120,12 +120,12 @@ const right = computed(() => can('attendance.manage') || !!staff.value)
           </div>
         </header>
 
-        <div class="mt-11" :class="right ? 'home-two items-start' : 'max-w-170'">
-          <div class="min-w-0 space-y-14">
+        <div class="mt-12" :class="right ? 'home-two items-start' : 'max-w-170'">
+          <div class="min-w-0 space-y-12">
             <StaffPay v-if="can('payroll.manage')" :month="month" :staff-id="id" />
             <StaffPerformance v-if="can('performance.view')" :month="month" :today="today" :staff-id="id" :lead="!can('payroll.manage')" />
           </div>
-          <div v-if="right" class="min-w-0 space-y-14">
+          <div v-if="right" class="min-w-0 space-y-12">
             <StaffAttendance v-if="can('attendance.manage')" :month="month" :today="today" :staff-id="id" :active="active" />
             <section v-if="staff">
               <h2 class="text-lead font-semibold">资料</h2>

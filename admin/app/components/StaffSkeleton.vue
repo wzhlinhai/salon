@@ -9,7 +9,7 @@
         <span class="h-25 w-20 rounded-photo bg-fill" />
         <span><span class="block h-9 w-32 rounded-md bg-fill" /><span class="mt-3 block h-4 w-24 rounded-md bg-fill" /></span>
       </div>
-      <div class="home-two mt-11 items-start">
+      <div class="home-two mt-12 items-start">
         <div>
           <div class="h-5 w-24 rounded-md bg-fill" />
           <div class="mt-3 h-11 w-56 max-w-full rounded-md bg-fill" />

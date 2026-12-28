@@ -87,6 +87,16 @@ describe('原有档位', () => {
   it('档外字号照旧拦', () => {
     expect(why('components/A.vue', '<p class="text-lg">x</p>')).toContain('字号不在档位里（xs meta sm base lead figure title section item name amount）')
   })
+
+  it('间距只放行固定档位，档外数字、大半档和任意像素都拦', () => {
+    const msg = '间距不在固定档位里（微调 0/0.5/1/1.5/2/2.5/3，组内 4/5/6，区块 8/10/12/16/18）'
+    expect(why('components/A.vue', '<div class="mt-0.5 gap-1.5 px-3 py-6 space-y-12 gap-x-18 -mx-3 px-(--gutter)">x</div>')).toEqual([])
+    expect(why('components/A.vue', '<div class="pt-7">x</div>')).toContain(msg)
+    expect(why('components/A.vue', '<div class="space-y-11">x</div>')).toContain(msg)
+    expect(why('components/A.vue', '<div class="gap-y-20!">x</div>')).toContain(msg)
+    expect(why('components/A.vue', '<div class="py-3.5">x</div>')).toContain(msg)
+    expect(why('components/A.vue', '<div class="mt-[13px]">x</div>')).toContain(msg)
+  })
 })
 
 describe('颜色令牌守门', () => {

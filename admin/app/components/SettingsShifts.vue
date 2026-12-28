@@ -67,7 +67,7 @@ function deactivateShift() {
     <SettingsHead title="班次">
       <PrimaryAction><UButton @click="openCreateShift">新建班次</UButton></PrimaryAction>
     </SettingsHead>
-    <div class="space-y-11">
+    <div class="space-y-12">
       <section data-testid="shifts-table" :aria-busy="loading">
         <ListView :loading="loading" :error="error" :empty="!shifts.length" :rows="3" error-title="班次加载失败" empty-title="暂无班次" @retry="load()">
           <ul>

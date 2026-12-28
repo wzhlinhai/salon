@@ -231,8 +231,8 @@ onMounted(loadQueues)
 
 <template>
   <div ref="root" class="w-full">
-    <div class="px-(--gutter) pt-4 pb-16 sm:pt-7" :inert="!!picked">
-      <header class="mb-7 flex flex-wrap items-center gap-x-3 gap-y-2">
+    <div class="px-(--gutter) pt-4 pb-16 sm:pt-6" :inert="!!picked">
+      <header class="mb-6 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
         <h1 data-testid="home-greeting" class="text-title font-semibold whitespace-nowrap">{{ shortDate(titleDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(titleDay) }}</span></h1>
         <NuxtLink v-if="can('report.view') && totals && !moneyFirst" to="/reports" class="tap-area text-base text-dimmed tabular-nums hover:text-default" data-testid="home-sum">实收 <b class="font-medium text-default">{{ yuanFixed(totals.service_revenue) }}</b></NuxtLink>
         <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
@@ -249,7 +249,7 @@ onMounted(loadQueues)
       <ErrorGroup>
         <LoadError v-if="pageFailed" class="mb-8" whole title="今日安排加载失败" :hint="pageFailed" @retry="settingsError ? retrySettings() : day.load()" />
 
-        <section v-if="people.length || !pageFailed" aria-label="店里现在" data-testid="home-floor" :data-quiet="quiet || undefined" class="mb-11">
+        <section v-if="people.length || !pageFailed" aria-label="店里现在" data-testid="home-floor" :data-quiet="quiet || undefined" class="mb-12">
           <header v-if="quiet" class="mb-4 flex min-h-7 items-baseline gap-x-4">
             <h2 class="text-lead font-semibold tabular-nums">{{ people.length }} 人空闲</h2>
             <p v-if="noQueue" class="ms-auto flex items-baseline gap-3 text-meta text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>

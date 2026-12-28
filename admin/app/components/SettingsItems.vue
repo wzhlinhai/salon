@@ -294,7 +294,7 @@ const moreItems = computed<MoreAction[]>(() => [
     </form>
     <ListView :loading="loading" :error="loadError" :empty="!items.length && !categories.length" error-title="项目加载失败" empty-title="暂无项目" @retry="load()">
       <EmptyState v-if="!groups.length && search.trim()" title="未找到项目" />
-      <div class="space-y-11">
+      <div class="space-y-12">
         <section v-for="group in groups" :key="group.key" :data-category="group.name" :class="!group.items.length && 'not-first:mt-2'">
           <button v-if="group.category" type="button" class="-mx-3 flex min-h-9 items-center gap-2 rounded-md px-3 text-start hover:bg-row-hover" :aria-expanded="categoryOpen && categoryEditing?.id === group.key" :aria-label="`修改类别 ${group.name}`" @click="editCategory(group.category)">
             <h3 class="text-lead font-semibold">{{ group.name }}</h3>
