@@ -369,11 +369,11 @@ export function createAiChatSession(
     else if (s.reloadWanted) void reload()
   }
 
-  // 打开面板并说一句话；没有话时只打开面板。AI 还在回上一句、或旧对话还在打开时，这句话放进输入框等人再发。
+  // 打开面板并说一句话；没有话时只打开面板。AI 还在回上一句、同步、撤回或旧对话还在打开时，这句话放进输入框等人再发。
   function ask(text = '') {
     s.open = true
     if (!text.trim()) return
-    if (s.sending || s.syncing || s.loadingConversation) {
+    if (isBusy()) {
       s.input = text
       return
     }
@@ -440,11 +440,12 @@ export function createAiChatSession(
     if (!entry?.id || entry.role !== 'user' || !id || isBusy()) return false
     const messageId = entry.id
     const current = s.generation
-    const result = await withFlag('rewinding', current, () => adapter.rewindConversation(id, messageId))
+    const result = await withFlag('rewinding', current, () => adapter.rewindConversation(id, messageId), { thenCatchUp: false })
     if (current !== s.generation) return false
     const { data, error } = result
     if (!data) {
       adapter.toast(adapter.describeError(error), 'error')
+      catchUp(current)
       return false
     }
     // 正在改的草稿不受影响：撤回不删草稿，「修改：…」照旧留着。
@@ -452,6 +453,10 @@ export function createAiChatSession(
     if (data.emptied) {
       s.conversationId = null
       s.title = ''
+      s.refreshWanted = false
+      s.reloadWanted = false
+    } else {
+      catchUp(current)
     }
     return true
   }
