@@ -327,6 +327,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/approve_store_skill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 老板批准一条待审批的门店 SOP 技能建议卡并使其立即生效 */
+        post: operations["approve_store_skill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/archive_ai_conversation": {
         parameters: {
             query?: never;
@@ -3217,6 +3234,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/list_store_skill_proposals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出本店的门店 SOP 技能建议卡，可按状态筛选 */
+        post: operations["list_store_skill_proposals"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/list_trend_accounts": {
         parameters: {
             query?: never;
@@ -3659,6 +3693,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/propose_store_skill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 提交一条待审批的门店 SOP 技能建议卡（经老板批准后才生效） */
+        post: operations["propose_store_skill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/quote_item_price": {
         parameters: {
             query?: never;
@@ -3857,6 +3908,23 @@ export interface paths {
         put?: never;
         /** 拒绝草稿并保存原因 */
         post: operations["reject_draft"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/reject_store_skill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 老板驳回一条待审批的门店 SOP 技能建议卡（永不生效） */
+        post: operations["reject_store_skill"];
         delete?: never;
         options?: never;
         head?: never;
@@ -4900,6 +4968,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/withdraw_store_skill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 提议人或老板撤回一条待审批的门店 SOP 技能建议卡 */
+        post: operations["withdraw_store_skill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/write_ai_memory_note": {
         parameters: {
             query?: never;
@@ -5910,6 +5995,15 @@ export interface components {
             business_date: string;
             reason: string;
             staff_id: string;
+        };
+        ApproveStoreSkillInput: {
+            /**
+             * Format: uuid
+             * @description 待审批建议卡的 ID
+             */
+            id: string;
+            /** @description 可选审批备注，最多 200 字 */
+            reason?: string;
         };
         AssignCustomerResponsibleInput: {
             customer_ids: string[];
@@ -8939,6 +9033,13 @@ export interface components {
             /** Format: date */
             date: string;
         };
+        ListStoreSkillProposalsInput: {
+            /**
+             * @description 按状态筛选；不填返回全部状态
+             * @enum {string}
+             */
+            status?: "pending" | "approved" | "rejected" | "withdrawn" | "superseded";
+        };
         List_my_remindersRequest: Record<string, never>;
         List_my_revisitsRequest: Record<string, never>;
         List_revisit_candidatesRequest: Record<string, never>;
@@ -10013,6 +10114,47 @@ export interface components {
             card_id: string;
             order_item_id: string;
         };
+        Proposal: {
+            body: string;
+            id: string;
+            /** Format: date-time */
+            proposed_at: string;
+            proposed_by: string;
+            proposer_name?: string;
+            review_reason: string;
+            /** Format: date-time */
+            reviewed_at?: string;
+            reviewed_by?: string;
+            reviewer_name?: string;
+            runs: string[];
+            slug: string;
+            /** @enum {string} */
+            source_kind: "manual" | "ai_proposal";
+            source_note: string;
+            /** @enum {string} */
+            status: "pending" | "approved" | "rejected" | "withdrawn" | "superseded";
+            summary: string;
+            title: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        ProposalList: {
+            proposals: components["schemas"]["Proposal"][];
+        };
+        ProposeStoreSkillInput: {
+            /** @description 门店 SOP 正文，1-1500 字，不能含顾客姓名、别名或手机号 */
+            body: string;
+            /** @description 适用的 AI 运行范围：chat、staff、store 至少选一项 */
+            runs: string[];
+            /** @description 技能英文标识（小写字母开头，可含数字和下划线，2-64 位，不能与系统内置技能重名） */
+            slug: string;
+            /** @description 可选来源说明，最多 200 字 */
+            source_note?: string;
+            /** @description 一句话用途，进 AI 技能目录，1-120 字，不能含顾客姓名或手机号 */
+            summary: string;
+            /** @description 技能标题，1-80 字，不能含顾客姓名或手机号 */
+            title: string;
+        };
         Punch: {
             /** Format: date-time */
             at: string;
@@ -10318,6 +10460,15 @@ export interface components {
         };
         RejectInput: {
             id: string;
+            reason: string;
+        };
+        RejectStoreSkillInput: {
+            /**
+             * Format: uuid
+             * @description 待审批建议卡的 ID
+             */
+            id: string;
+            /** @description 驳回理由，1-200 字 */
             reason: string;
         };
         ReleaseTurnInput: {
@@ -11840,6 +11991,13 @@ export interface components {
             /** Format: date-time */
             starts_at: string;
         };
+        WithdrawStoreSkillInput: {
+            /**
+             * Format: uuid
+             * @description 待审批建议卡的 ID
+             */
+            id: string;
+        };
         WriteAIMemoryNoteInput: {
             /** @description 最多 16384 字节，不能含手机号 */
             content: string;
@@ -12481,6 +12639,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AttendanceApproval"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    approve_store_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApproveStoreSkillInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
                 };
             };
             /** @description Error */
@@ -18104,6 +18295,39 @@ export interface operations {
             };
         };
     };
+    list_store_skill_proposals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListStoreSkillProposalsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProposalList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     list_trend_accounts: {
         parameters: {
             query?: never;
@@ -18962,6 +19186,39 @@ export interface operations {
             };
         };
     };
+    propose_store_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ProposeStoreSkillInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     quote_item_price: {
         parameters: {
             query?: never;
@@ -19345,6 +19602,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Draft"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    reject_store_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RejectStoreSkillInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
                 };
             };
             /** @description Error */
@@ -21358,6 +21648,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Punch"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    withdraw_store_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WithdrawStoreSkillInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
                 };
             };
             /** @description Error */

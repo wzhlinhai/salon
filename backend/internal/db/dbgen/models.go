@@ -1654,6 +1654,26 @@ type StoreSealing struct {
 	UpdatedAt     pgtype.Timestamptz
 }
 
+type StoreSkillProposal struct {
+	ID           uuid.UUID
+	TenantID     uuid.UUID
+	StoreID      uuid.UUID
+	Slug         string
+	Title        string
+	Summary      string
+	Runs         []string
+	Body         string
+	SourceKind   string
+	SourceNote   string
+	Status       string
+	ProposedBy   uuid.UUID
+	ProposedAt   pgtype.Timestamptz
+	ReviewedBy   *uuid.UUID
+	ReviewedAt   pgtype.Timestamptz
+	ReviewReason string
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type Tenant struct {
 	ID        uuid.UUID
 	Name      string

@@ -55,6 +55,11 @@ func DayCloseTarget(id uuid.UUID) Target { return Target{kind: "day_close", id: 
 // ClosingTarget 创建封账或撤销封账事件日志目标。
 func ClosingTarget(id uuid.UUID) Target { return Target{kind: "closing", id: id} }
 
+// StoreSkillProposalTarget 创建门店 SOP 技能建议卡日志目标。
+func StoreSkillProposalTarget(id uuid.UUID) Target {
+	return Target{kind: "store_skill_proposal", id: id}
+}
+
 // Record 在业务操作的同一事务中追加日志；nil 表示新建前或删除后不存在；手机号必须用键名 phone 或以 _phone 结尾。
 func Record(ctx context.Context, env ops.Env, action string, target Target, before, after any) error {
 	params, err := prepare(env, action, target, before, after)

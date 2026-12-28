@@ -64,6 +64,16 @@ func Skills() []Skill {
 	return slices.Clone(skills)
 }
 
+// HasBuiltinSkill 报告给定名字是否已被系统内置技能占用。
+func HasBuiltinSkill(name string) bool {
+	for _, skill := range skills {
+		if skill.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
 // SkillsFor 返回适用于某类运行的技能，按名字排序；汇总等没有技能的运行返回空。
 func SkillsFor(run string) []Skill {
 	var out []Skill
