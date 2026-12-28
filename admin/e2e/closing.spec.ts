@@ -244,4 +244,6 @@ test('没日结的日子写明还有几天并列出来，点一天跳过去', as
   await expect(page).toHaveURL(new RegExp(`date=${days[1]}`))
   await page.getByTestId('day-today').click()
   await expect(pending).toContainText('4 天')
+  // 「4 天」先照上次的摆出来，重新读的那次可能还在路上。
+  await page.unrouteAll({ behavior: 'ignoreErrors' })
 })
