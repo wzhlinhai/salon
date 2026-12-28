@@ -298,7 +298,7 @@ func (l *Loop) subLoop(sr *subRun) *Loop {
 	child := &Loop{
 		Model: d.Model, Tools: d.Tools, System: Message{Role: RoleSystem, Content: d.System},
 		// RunKind 沿用父运行的种类：load_skill 按它取本类运行的技能；记账时由 record 改成 delegate。
-		Meta: l.Meta, Record: record, Compaction: l.Compaction, Archive: l.Archive, Sleep: l.Sleep,
+		Meta: l.Meta, Record: record, Compaction: l.Compaction, CompactionRules: l.CompactionRules, Archive: l.Archive, Sleep: l.Sleep,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
 			for _, tool := range d.Tools {
 				if tool.Name == call.Name {

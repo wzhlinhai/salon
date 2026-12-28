@@ -61,7 +61,7 @@ type CardRefund struct {
 
 func registerRefunds(r *ops.Registry) {
 	ops.Register(r, ops.Operation[PreviewCardRefundInput, CardRefundQuote]{Name: "preview_card_refund", Summary: "试算整卡退款", Kind: ops.Read, Permission: perm.CardAdjust, AI: ops.AIDirect, Deferred: true, Handle: previewCardRefund})
-	ops.Register(r, ops.Operation[RefundCardInput, CardRefund]{Name: "refund_card", Summary: "登记整卡退款", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, HighRisk: true, Preview: previewRefundCard, Handle: refundCard})
+	ops.Register(r, ops.Operation[RefundCardInput, CardRefund]{Name: "refund_card", Summary: "登记整卡退款", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, HighRisk: true, Preview: previewRefundCard, Compaction: ops.CompactionMeta{Entity: "card", Invalidates: []string{"card_id", "id"}}, Handle: refundCard})
 }
 
 func previewCardRefund(ctx context.Context, env ops.Env, in *PreviewCardRefundInput) (*CardRefundQuote, error) {

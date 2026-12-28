@@ -14,7 +14,7 @@ import (
 )
 
 func registerMerge(r *ops.Registry) {
-	ops.Register(r, ops.Operation[MergeOrdersInput, Order]{Name: "merge_orders", Summary: "合并同一顾客同一营业日的挂单", Kind: ops.Write, Permission: perm.OrderEdit, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: mergeOrders})
+	ops.Register(r, ops.Operation[MergeOrdersInput, Order]{Name: "merge_orders", Summary: "合并同一顾客同一营业日的挂单", Kind: ops.Write, Permission: perm.OrderEdit, AI: ops.AIDraft, RiskTier: ops.TierStandard, Compaction: ops.CompactionMeta{Entity: "order", MergeKeepKeys: []string{"order_id", "target_order_id", "keep_order_id"}, MergeDropKeys: []string{"merged_order_ids", "source_order_ids", "order_ids"}}, Handle: mergeOrders})
 }
 
 func mergeOrders(ctx context.Context, env ops.Env, in *MergeOrdersInput) (*Order, error) {

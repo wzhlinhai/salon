@@ -545,7 +545,8 @@ func requestText(asked []ai.Message) string {
 func (r *Runner) compactConversation(ctx context.Context, in RunInput, turn aiconversations.Turn, caller ops.Caller, model ai.Model, record ai.CallRecorder, history aiconversations.History) ([]ai.Message, error) {
 	compactor := ai.Compactor{
 		Config: r.Compaction, Model: model, Record: record, Request: conversationRequest,
-		Meta: ai.ModelCall{TenantID: in.TenantID, StoreID: in.StoreID, InboxID: &in.Inbox.ID, CalledAt: in.Now},
+		CompactionRules: r.Registry.CompactionRules(),
+		Meta:            ai.ModelCall{TenantID: in.TenantID, StoreID: in.StoreID, InboxID: &in.Inbox.ID, CalledAt: in.Now},
 	}
 	loaded, _ := ai.SplitChatTools(r.Registry, caller, r.ConstraintsOff)
 	tools := append(loaded, conversationTools(r.ConstraintsOff)...)

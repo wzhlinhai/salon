@@ -17,7 +17,7 @@ import (
 
 func registerVoid(r *ops.Registry) {
 	registerVoidWindow(r)
-	ops.Register(r, ops.Operation[VoidOrderInput, Order]{Name: "void_order", Summary: "撤已结账的单并退回卡余额、次数和红包", Kind: ops.Write, Permission: perm.OrderVoid, AI: ops.AIDraft, HighRisk: true, Preview: previewVoidOrder, Handle: voidOrder})
+	ops.Register(r, ops.Operation[VoidOrderInput, Order]{Name: "void_order", Summary: "撤已结账的单并退回卡余额、次数和红包", Kind: ops.Write, Permission: perm.OrderVoid, AI: ops.AIDraft, HighRisk: true, Preview: previewVoidOrder, Compaction: ops.CompactionMeta{Entity: "order", Invalidates: []string{"order_id", "id"}}, Handle: voidOrder})
 }
 
 func voidOrder(ctx context.Context, env ops.Env, in *VoidOrderInput) (*Order, error) {

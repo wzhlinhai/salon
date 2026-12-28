@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
 
@@ -92,48 +93,6 @@ var nestedObjectToKind = map[string]string{
 	"customer":    "customer",
 }
 
-var toolResultPrimaryKind = map[string]string{
-	"open_order":              "order",
-	"get_order":               "order",
-	"add_order_item":          "order",
-	"remove_order_item":       "order",
-	"restore_order_item":      "order",
-	"reprice_order_item":      "order",
-	"checkout_orders":         "order",
-	"void_order":              "order",
-	"merge_orders":            "order",
-	"create_appointment":      "appointment",
-	"reschedule_appointment":  "appointment",
-	"confirm_appointment":     "appointment",
-	"complete_appointment":    "appointment",
-	"cancel_appointment":      "appointment",
-	"cancel_my_appointment":   "appointment",
-	"create_draft":            "draft",
-	"compose_draft":           "draft",
-	"update_draft_params":     "draft",
-	"confirm_draft":           "draft",
-	"reject_draft":            "draft",
-	"get_draft":               "draft",
-	"open_card":               "card",
-	"get_card":                "card",
-	"recharge_card":           "card",
-	"adjust_card":             "card",
-	"refund_card":             "card",
-	"create_aftersale":        "aftersale",
-	"approve_aftersale":       "aftersale",
-	"reject_aftersale":        "aftersale",
-	"get_aftersale":           "aftersale",
-	"issue_red_packet":        "red_packet",
-	"revoke_red_packet":       "red_packet",
-	"get_collection":          "collection",
-	"cancel_collection":       "collection",
-	"refund_collection":       "collection",
-	"undo_ai_action":          "action",
-	"create_customer":         "customer",
-	"get_customer":            "customer",
-	"update_customer_profile": "customer",
-}
-
 // terminalStatuses 表示该句柄已作废、取消、拒绝、合并、退卡或撤回：绝不能继续留在摘要句柄区里。
 var terminalStatuses = map[string]bool{
 	"voided":     true,
@@ -148,38 +107,6 @@ var terminalStatuses = map[string]bool{
 	"no_show":    true,
 	"failed":     true,
 	"superseded": true,
-}
-
-// invalidatingTools 调用成功后会把参数中指定句柄标记为失效并从活跃句柄区清除。
-var invalidatingTools = map[string]struct {
-	kind string
-	keys []string
-}{
-	"void_order":            {kind: "order", keys: []string{"order_id", "id"}},
-	"cancel_appointment":    {kind: "appointment", keys: []string{"appointment_id", "id"}},
-	"cancel_my_appointment": {kind: "appointment", keys: []string{"appointment_id", "id"}},
-	"cancel_block":          {kind: "appointment", keys: []string{"block_id", "appointment_id", "id"}},
-	"reject_draft":          {kind: "draft", keys: []string{"draft_id", "id"}},
-	"refund_card":           {kind: "card", keys: []string{"card_id", "id"}},
-	"revoke_red_packet":     {kind: "red_packet", keys: []string{"red_packet_id", "id"}},
-	"cancel_collection":     {kind: "collection", keys: []string{"collection_id", "id"}},
-	"reject_aftersale":      {kind: "aftersale", keys: []string{"aftersale_id", "id"}},
-	"undo_ai_action":        {kind: "action", keys: []string{"action_id", "id"}},
-}
-
-// amountMutatingTools 会改变目标实体的金额：结果若未给出新金额，则必须清空缓存旧金额，绝不回填旧金额。
-var amountMutatingTools = map[string]struct {
-	kind string
-	keys []string
-}{
-	"reprice_order_item":  {kind: "order", keys: []string{"order_id"}},
-	"add_order_item":      {kind: "order", keys: []string{"order_id"}},
-	"remove_order_item":   {kind: "order", keys: []string{"order_id"}},
-	"restore_order_item":  {kind: "order", keys: []string{"order_id"}},
-	"checkout_orders":     {kind: "order", keys: []string{"order_id", "order_ids"}},
-	"update_draft_params": {kind: "draft", keys: []string{"draft_id", "id"}},
-	"recharge_card":       {kind: "card", keys: []string{"card_id", "id"}},
-	"adjust_card":         {kind: "card", keys: []string{"card_id", "id"}},
 }
 
 // amountKeysByPriority 按权威性从高到低挑选同一实体的最新有效金额。
@@ -401,7 +328,7 @@ type recordedToolCall struct {
 }
 
 // buildCompactFidelity 按时间顺序从历史消息中提取并维护仍活跃的业务句柄，并结合保留段（kept）淘汰跨切点已取消/作废/合并/改价的旧值，强制去除顾客姓名与手机号。
-func buildCompactFidelity(prevFacts []compactFact, older, kept []Message, customerNames []string) string {
+func buildCompactFidelity(prevFacts []compactFact, older, kept []Message, customerNames []string, rules map[string]ops.CompactionMeta) string {
 	tr := newFidelityTracker(prevFacts)
 	callsByID := map[string]recordedToolCall{}
 
@@ -420,7 +347,7 @@ func buildCompactFidelity(prevFacts []compactFact, older, kept []Message, custom
 					continue
 				}
 				call := callsByID[m.ToolCallID]
-				applyToolResult(tr, call, m.Content)
+				applyToolResult(tr, rules, call, m.Content)
 			case RoleUser:
 				applyTextStateUpdates(tr, m.Content)
 			}
@@ -472,41 +399,35 @@ func formatFidelityLine(f compactFact) string {
 	return fmt.Sprintf("- %s: %s（%s）", f.Kind, f.ID, strings.Join(parts, "，"))
 }
 
-func applyToolResult(tr *fidelityTracker, call recordedToolCall, raw string) {
+func applyToolResult(tr *fidelityTracker, rules map[string]ops.CompactionMeta, call recordedToolCall, raw string) {
+	meta := rules[call.name]
 	// 1) 先处理明确作废/取消/拒绝/退卡/撤回类工具，把目标句柄标为失效。
-	if inv, ok := invalidatingTools[call.name]; ok {
-		for _, k := range inv.keys {
+	if meta.Entity != "" && len(meta.Invalidates) > 0 {
+		for _, k := range meta.Invalidates {
 			for _, id := range stringSliceFromMap(call.args, k) {
-				tr.deactivate(inv.kind, id)
+				tr.deactivate(meta.Entity, id)
 			}
 		}
 	}
-	// 2) 合并类工具：淘汰被并入的旧单/旧顾客。
-	if call.name == "merge_orders" {
-		keep := firstUUIDFromMap(call.args, "target_order_id", "keep_order_id")
-		for _, k := range []string{"source_order_ids", "merged_order_ids", "order_ids"} {
+	// 2) 合并类工具：淘汰被并入的旧实体，保留目标若有缓存金额则清空以待结果刷新。
+	if meta.Entity != "" && len(meta.MergeDropKeys) > 0 {
+		keep := firstUUIDFromMap(call.args, meta.MergeKeepKeys...)
+		for _, k := range meta.MergeDropKeys {
 			for _, id := range stringSliceFromMap(call.args, k) {
 				if id != keep {
-					tr.deactivate("order", id)
+					tr.deactivate(meta.Entity, id)
 				}
 			}
 		}
 		if keep != "" {
-			tr.clearAmount("order", keep)
-		}
-	}
-	if call.name == "merge_customers" {
-		for _, k := range []string{"source_customer_id", "merge_customer_id"} {
-			for _, id := range stringSliceFromMap(call.args, k) {
-				tr.deactivate("customer", id)
-			}
+			tr.clearAmount(meta.Entity, keep)
 		}
 	}
 	// 3) 金额变更类工具：先清空对应实体旧金额，避免工具返回未带总额时继续沿用过时旧金额。
-	if mut, ok := amountMutatingTools[call.name]; ok {
-		for _, k := range mut.keys {
+	if meta.Entity != "" && len(meta.MutatesAmount) > 0 {
+		for _, k := range meta.MutatesAmount {
 			for _, id := range stringSliceFromMap(call.args, k) {
-				tr.clearAmount(mut.kind, id)
+				tr.clearAmount(meta.Entity, id)
 			}
 		}
 	}
@@ -516,18 +437,17 @@ func applyToolResult(tr *fidelityTracker, call recordedToolCall, raw string) {
 		applyTextStateUpdates(tr, raw)
 		return
 	}
-	primaryKind := toolResultPrimaryKind[call.name]
-	extractHandlesFromJSON(tr, parsed, primaryKind, 0)
+	extractHandlesFromJSON(tr, parsed, meta.Entity, 0)
 	// 若是作废工具本身在结果里带回了原 ID（即使没有显式 status 字段），再次确保处于失效状态。
-	if inv, ok := invalidatingTools[call.name]; ok {
-		for _, k := range inv.keys {
+	if meta.Entity != "" && len(meta.Invalidates) > 0 {
+		for _, k := range meta.Invalidates {
 			for _, id := range stringSliceFromMap(call.args, k) {
-				tr.deactivate(inv.kind, id)
+				tr.deactivate(meta.Entity, id)
 			}
 		}
 		if obj, ok := parsed.(map[string]any); ok {
-			if id := firstUUIDFromMap(obj, append(slices.Clone(inv.keys), "id")...); id != "" {
-				tr.deactivate(inv.kind, id)
+			if id := firstUUIDFromMap(obj, append(slices.Clone(meta.Invalidates), "id")...); id != "" {
+				tr.deactivate(meta.Entity, id)
 			}
 		}
 	}

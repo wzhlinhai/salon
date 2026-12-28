@@ -139,6 +139,8 @@ type Loop struct {
 	MaxRounds int
 	// ExtraSkills 是本店已由老板批准生效的门店自定义 SOP 技能，供 load_skill 按需读取；内置技能始终优先。
 	ExtraSkills []Skill
+	// CompactionRules 是从 ops.Registry 注入的声明式压缩句柄保真规则。
+	CompactionRules map[string]ops.CompactionMeta
 	Hooks
 
 	stats LoopStats
@@ -158,7 +160,7 @@ func (l *Loop) Stats() LoopStats { return l.stats }
 // 每条 assistant 工具调用后面都已补齐工具结果，调用方可以照常保存（检查点出错时除外：这一批可能只补了一部分）。
 func (l *Loop) Run(ctx context.Context, history []Message) ([]Message, error) {
 	l.stats = LoopStats{}
-	compactor := Compactor{Config: l.Compaction, Model: l.Model, Record: l.Record, Meta: l.Meta, Request: l.Request}
+	compactor := Compactor{Config: l.Compaction, Model: l.Model, Record: l.Record, Meta: l.Meta, Request: l.Request, CompactionRules: l.CompactionRules}
 	continues := 0
 	// 续跑：取过定义的外部工具和按需起草工具从 history 里的 tool_search 调用恢复。
 	l.addTools(l.restoreSearched(history))

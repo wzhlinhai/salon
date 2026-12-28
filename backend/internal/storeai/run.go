@@ -390,7 +390,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 			direct := !draft && !rc.readOnly(call.Name)
 			return ai.ClassifyToolCall(ai.ToolCallInput{Tool: call.Name, Raw: result.Raw, Err: result.Err, Blocked: result.Blocked, Direct: direct, Draft: draft})
 		},
-		Compaction: r.Compaction, Sleep: r.Sleep,
+		Compaction: r.Compaction, CompactionRules: r.Registry.CompactionRules(), Sleep: r.Sleep,
 		Context: modelContext, OnCompact: rc.recordCompaction,
 		Execute: func(ctx context.Context, call ai.ToolCall) (json.RawMessage, error) {
 			return rc.execute(ctx, call.Name, call.Arguments)

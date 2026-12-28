@@ -54,7 +54,7 @@ func Register(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[CancelMyAppointmentInput, MyAppointment]{
 		Name: "cancel_my_appointment", Summary: "取消本人尚未开始的预约", Kind: ops.Write,
-		Permission: ops.CustomerSelf, AI: ops.AINone, Handle: cancelMyAppointment,
+		Permission: ops.CustomerSelf, AI: ops.AINone, Compaction: ops.CompactionMeta{Entity: "appointment", Invalidates: []string{"appointment_id", "id"}}, Handle: cancelMyAppointment,
 	})
 }
 

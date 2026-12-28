@@ -38,6 +38,7 @@ type entry struct {
 	draftViewRequires []Permission
 	ai                AIMode
 	deferred          bool
+	compaction        CompactionMeta
 	riskTier          RiskTier
 	highRisk          bool
 	phased            bool
@@ -102,6 +103,9 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 	if op.Deferred && (op.Kind != Read || op.AI != AIDirect) {
 		panic(fmt.Sprintf("ops: invalid operation %q: only AI direct reads can be marked Deferred", op.Name))
 	}
+	if err := validateCompactionMeta(op.Compaction); err != nil {
+		panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
+	}
 	if err := validateInputDefaults(reflect.TypeFor[I]()); err != nil {
 		panic(fmt.Sprintf("ops: invalid operation %q: %v", op.Name, err))
 	}
@@ -132,6 +136,7 @@ func Register[I, O any](r *Registry, op Operation[I, O]) {
 		draftViewRequires: append([]Permission{}, op.DraftViewRequires...),
 		ai:                op.AI,
 		deferred:          op.Deferred,
+		compaction:        op.Compaction.clone(),
 		riskTier:          op.RiskTier,
 		highRisk:          op.HighRisk,
 		phased:            op.Phased,
@@ -199,6 +204,43 @@ func decodeArgs[I any](name string, args []byte) (*I, error) {
 		return nil, &ToolError{Messages: []string{msg}}
 	}
 	return in, nil
+}
+
+// CompactionRules 返回全部已注册操作声明的上下文压缩句柄保真元数据副本，供 ai 压缩器按操作名查询。
+func (r *Registry) CompactionRules() map[string]CompactionMeta {
+	if r == nil {
+		return nil
+	}
+	out := make(map[string]CompactionMeta)
+	for name, e := range r.ops {
+		if !e.compaction.Empty() {
+			out[name] = e.compaction.clone()
+		}
+	}
+	return out
+}
+
+var validCompactionEntities = map[string]bool{
+	"order":       true,
+	"appointment": true,
+	"draft":       true,
+	"card":        true,
+	"aftersale":   true,
+	"debt":        true,
+	"red_packet":  true,
+	"collection":  true,
+	"action":      true,
+	"customer":    true,
+}
+
+func validateCompactionMeta(m CompactionMeta) error {
+	if m.Empty() {
+		return nil
+	}
+	if !validCompactionEntities[m.Entity] {
+		return fmt.Errorf("unknown compaction entity %q", m.Entity)
+	}
+	return nil
 }
 
 // validateRiskTier 校验 AIDraft 操作的风险档恰好显式声明一种：高风险（HighRisk）、低风险（LowRisk）或普通档（TierStandard）。

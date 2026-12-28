@@ -156,6 +156,8 @@ type Compactor struct {
 	Meta   ModelCall
 	// Request 判断一条 user 消息算不算「当前请求」的候选（摘要消息永远不算）；nil 表示所有 user 消息都算。
 	Request func(Message) bool
+	// CompactionRules 是从 ops.Registry 注入的声明式压缩保真规则（实体种类/作废键/改金额键/合并键），避免 ai 包硬编码业务操作名。
+	CompactionRules map[string]ops.CompactionMeta
 }
 
 // Compact 在每次调模型前调用，分两步，便宜的先做：
@@ -453,7 +455,7 @@ func (c Compactor) summarize(ctx context.Context, previous string, older, kept [
 		return "", errors.New("empty summary")
 	}
 	customerNames := collectCustomerNames(older, kept)
-	fidelity := buildCompactFidelity(prevFacts, older, kept, customerNames)
+	fidelity := buildCompactFidelity(prevFacts, older, kept, customerNames, c.CompactionRules)
 	summary = mergeSummaryWithFidelity(summary, fidelity, customerNames)
 	if utf8.RuneCountInString(summary) > summaryMaxRunes {
 		summary = string([]rune(summary)[:summaryMaxRunes])

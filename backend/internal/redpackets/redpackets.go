@@ -23,8 +23,8 @@ import (
 
 // Register 声明红包发放、撤回及列表操作。
 func Register(r *ops.Registry) {
-	ops.Register(r, ops.Operation[IssueRedPacketInput, RedPacket]{Name: "issue_red_packet", Summary: "卖或送红包给顾客", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, HighRisk: true, Preview: previewIssueRedPacket, Handle: issueRedPacket})
-	ops.Register(r, ops.Operation[RevokeRedPacketInput, RedPacket]{Name: "revoke_red_packet", Summary: "撤回未用的红包", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, HighRisk: true, Preview: previewRevokeRedPacket, Handle: revokeRedPacket})
+	ops.Register(r, ops.Operation[IssueRedPacketInput, RedPacket]{Name: "issue_red_packet", Summary: "卖或送红包给顾客", Kind: ops.Write, Permission: perm.CardSell, AI: ops.AIDraft, HighRisk: true, Preview: previewIssueRedPacket, Compaction: ops.CompactionMeta{Entity: "red_packet"}, Handle: issueRedPacket})
+	ops.Register(r, ops.Operation[RevokeRedPacketInput, RedPacket]{Name: "revoke_red_packet", Summary: "撤回未用的红包", Kind: ops.Write, Permission: perm.CardAdjust, AI: ops.AIDraft, HighRisk: true, Preview: previewRevokeRedPacket, Compaction: ops.CompactionMeta{Entity: "red_packet", Invalidates: []string{"red_packet_id", "id"}}, Handle: revokeRedPacket})
 	ops.Register(r, ops.Operation[ListCustomerRedPacketsInput, RedPacketList]{Name: "list_customer_red_packets", Summary: "查看顾客红包", Kind: ops.Read, Permission: perm.CustomerView, AI: ops.AIDirect, Handle: listCustomerRedPackets})
 }
 

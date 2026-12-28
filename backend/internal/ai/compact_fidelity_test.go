@@ -34,12 +34,27 @@ func trailingTurns() []ai.Message {
 	}
 }
 
+func testCompactionRules() map[string]ops.CompactionMeta {
+	return map[string]ops.CompactionMeta{
+		"open_order":         {Entity: "order"},
+		"get_order":          {Entity: "order"},
+		"void_order":         {Entity: "order", Invalidates: []string{"order_id", "id"}},
+		"merge_orders":       {Entity: "order", MergeKeepKeys: []string{"order_id", "target_order_id", "keep_order_id"}, MergeDropKeys: []string{"merged_order_ids", "source_order_ids", "order_ids"}},
+		"reprice_order_item": {Entity: "order", MutatesAmount: []string{"order_id"}},
+		"create_appointment": {Entity: "appointment"},
+		"cancel_appointment": {Entity: "appointment", Invalidates: []string{"appointment_id", "id"}},
+		"create_draft":       {Entity: "draft"},
+		"reject_draft":       {Entity: "draft", Invalidates: []string{"draft_id", "id"}},
+		"undo_ai_action":     {Entity: "action", Invalidates: []string{"action_id", "id"}},
+	}
+}
+
 // 即使模型在自然语言摘要里遗漏了关键业务编号和金额，代码级句柄区仍能保真留住当前有效单号/草稿号/金额。
 func TestCompactFidelityPreservesActiveHandlesWhenSummaryDropsThem(t *testing.T) {
 	orderID := uuid.NewString()
 	draftID := uuid.NewString()
 	model := &fixedSummaryModel{reply: "## 目标\n帮顾客继续结账\n## 关键上下文\n无"}
-	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model}
+	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model, CompactionRules: testCompactionRules()}
 
 	messages := append([]ai.Message{
 		{Role: ai.RoleUser, Content: "先帮顾客开一张剪发单"},
@@ -73,7 +88,7 @@ func TestCompactFidelityStripsCustomerNamesAliasesAndPhones(t *testing.T) {
 	model := &fixedSummaryModel{
 		reply: fmt.Sprintf("## 目标\n为%s（%s，手机 %s / %s）处理单据", secretName, secretAlias, secretPhone, spacedPhone),
 	}
-	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model}
+	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model, CompactionRules: testCompactionRules()}
 
 	messages := append([]ai.Message{
 		{Role: ai.RoleUser, Content: "查一下 " + secretName + " " + secretPhone},
@@ -109,7 +124,7 @@ func TestCompactFidelityNeverRestoresCanceledMergedOrRepricedOldValues(t *testin
 	undoneActionID := uuid.NewString()
 
 	model := &fixedSummaryModel{reply: "## 目标\n处理单据更新"}
-	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model}
+	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model, CompactionRules: testCompactionRules()}
 
 	// 同段内撤单/合并/改价/取消预约/拒绝草稿/撤回直接执行，另含只读查询返回的已撤单记录。
 	messages := append([]ai.Message{
@@ -203,7 +218,7 @@ func TestCompactFidelityEvictsStaleAmountAndCrossRoundCanceledHandle(t *testing.
 	orderID := uuid.NewString()
 	order2ID := uuid.NewString()
 	model := &fixedSummaryModel{reply: "## 目标\n继续跟进"}
-	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model}
+	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model, CompactionRules: testCompactionRules()}
 
 	round1 := append([]ai.Message{
 		{Role: ai.RoleUser, Content: "开两张单"},
@@ -252,7 +267,7 @@ func TestCompactFidelityEvictsStaleAmountAndCrossRoundCanceledHandle(t *testing.
 // 多轮膨胀上限护栏：超过 12 条句柄时只留最近 12 条，防止句柄区随轮次无限增长。
 func TestCompactFidelityBoundsHandleCountAcrossManyTurns(t *testing.T) {
 	model := &fixedSummaryModel{reply: "## 目标\n批量处理"}
-	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model}
+	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model, CompactionRules: testCompactionRules()}
 
 	var ids []string
 	messages := []ai.Message{{Role: ai.RoleUser, Content: "批量开单"}}
@@ -299,7 +314,7 @@ func TestCompactFidelityDoesNotKillActiveHandleOnHypotheticalOrPoliteText(t *tes
 	politeID := uuid.NewString()
 	canceledID := uuid.NewString()
 	model := &fixedSummaryModel{reply: "## 目标\n继续结账"}
-	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model}
+	c := &ai.Compactor{Config: ai.CompactConfig{Window: 1, Reserve: 0, KeepRecent: 1}, Model: model, CompactionRules: testCompactionRules()}
 
 	messages := append([]ai.Message{
 		{Role: ai.RoleUser, Content: "先开三张单"},
