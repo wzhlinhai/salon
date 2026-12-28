@@ -15,6 +15,8 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/airetention"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
@@ -67,14 +69,14 @@ type sampleCandidate struct {
 
 // chatSignal 返回一轮员工对话的信号类型，没有料返回空串：有料与否用夜间提炼的判定；有料的里面，工具报错 > 草稿被拒 > 员工说了话。
 func chatSignal(messages []ai.Message) string {
-	if !chatRecordHasSubstance(messages) {
+	if !aiconversations.ChatRecordHasSubstance(messages) {
 		return ""
 	}
 	if slices.ContainsFunc(messages, func(m ai.Message) bool { return m.Role == ai.RoleTool && m.Failed }) {
 		return SampleSignalToolError
 	}
 	if slices.ContainsFunc(messages, func(m ai.Message) bool {
-		return m.Role == ai.RoleUser && strings.HasPrefix(m.Content, aiconversations.EventPrefix) && strings.Contains(m.Content, draftRejectedMark)
+		return m.Role == ai.RoleUser && strings.HasPrefix(m.Content, aiconversations.EventPrefix) && strings.Contains(m.Content, aiconversations.DraftRejectedMark)
 	}) {
 		return SampleSignalDraftRejected
 	}
@@ -83,7 +85,7 @@ func chatSignal(messages []ai.Message) string {
 
 // runSignal 返回一次运行的信号类型，没有料返回空串：工具报错 > 草稿被拒（运行里没有员工本人的话）。
 func runSignal(messages []ai.Message) string {
-	if !runRecordHasSubstance(messages) {
+	if !aiconversations.RunRecordHasSubstance(messages) {
 		return ""
 	}
 	if slices.ContainsFunc(messages, func(m ai.Message) bool { return m.Role == ai.RoleTool && m.Failed }) {
@@ -153,7 +155,7 @@ func SampleEvalCases(ctx context.Context, tx sampleTx, tenantID, storeID uuid.UU
 			return err
 		}
 		// 每小时都来：先用一次查询看最近一个日历日的营业日是不是已经抽过（中间也没有缺口），是就立即返回，不去读设置历史。
-		window := settings.Date(now).AddDate(0, 0, -(int(ChatTraceRetention/(24*time.Hour)) + 1))
+		window := settings.Date(now).AddDate(0, 0, -(int(airetention.DefaultChatTraceRetention/(24*time.Hour)) + 1))
 		marked, err := q.ListEvalSampleDays(ctx, dbgen.ListEvalSampleDaysParams{StoreID: storeID, Since: pgtype.Date{Time: window, Valid: true}})
 		if err != nil {
 			return err
@@ -165,7 +167,7 @@ func SampleEvalCases(ctx context.Context, tx sampleTx, tenantID, storeID uuid.UU
 		if err != nil {
 			return err
 		}
-		days := int(ChatTraceRetention / (24 * time.Hour))
+		days := int(airetention.DefaultChatTraceRetention / (24 * time.Hour))
 		// 要算 today-days-1 到 today-1 共 days+1 个营业日的结束点：每天的窗口从前一天的结束点起。
 		all := make([]time.Time, 0, days+1)
 		for i := days + 1; i >= 1; i-- {
@@ -293,7 +295,7 @@ func sampleOneDay(ctx context.Context, tx sampleTx, tenantID, storeID uuid.UUID,
 // loadSampleCandidates 读窗口内本店有料的员工对话轮次和运行会话，信号类型已判好。「本轮」「窗口内」的截取和夜间提炼一样。
 func loadSampleCandidates(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, day sampleDay) ([]sampleCandidate, error) {
 	var out []sampleCandidate
-	traces, err := q.ListSampleChatTraces(ctx, dbgen.ListSampleChatTracesParams{StoreID: storeID, FromAt: timestamp(day.from), ToAt: timestamp(day.to)})
+	traces, err := q.ListSampleChatTraces(ctx, dbgen.ListSampleChatTracesParams{StoreID: storeID, FromAt: db.Timestamptz(day.from), ToAt: db.Timestamptz(day.to)})
 	if err != nil {
 		return nil, err
 	}
@@ -302,13 +304,13 @@ func loadSampleCandidates(ctx context.Context, q *dbgen.Queries, storeID uuid.UU
 		if json.Unmarshal(t.Messages, &messages) != nil {
 			continue
 		}
-		messages = chatThisRound(messages)
+		messages = aiconversations.ChatThisRound(messages)
 		if signal := chatSignal(messages); signal != "" {
 			staff := t.StaffID
 			out = append(out, sampleCandidate{kind: SampleSourceChatTurn, sourceID: t.ID, owner: t.ConversationID, at: t.CreatedAt.Time, signal: signal, staffID: &staff, messages: messages})
 		}
 	}
-	sessions, err := q.ListSampleRunSessions(ctx, dbgen.ListSampleRunSessionsParams{StoreID: storeID, FromAt: timestamp(day.from), ToAt: timestamp(day.to)})
+	sessions, err := q.ListSampleRunSessions(ctx, dbgen.ListSampleRunSessionsParams{StoreID: storeID, FromAt: db.Timestamptz(day.from), ToAt: db.Timestamptz(day.to)})
 	if err != nil {
 		return nil, err
 	}
@@ -317,7 +319,7 @@ func loadSampleCandidates(ctx context.Context, q *dbgen.Queries, storeID uuid.UU
 		if json.Unmarshal(s.Messages, &messages) != nil {
 			continue
 		}
-		messages = runThisWindow(messages, int(s.RunsEnded))
+		messages = aiconversations.RunThisWindow(messages, int(s.RunsEnded))
 		if signal := runSignal(messages); signal != "" {
 			out = append(out, sampleCandidate{kind: SampleSourceRun, sourceID: runSourceID(s.ID, day.day), owner: s.ID, at: s.UpdatedAt.Time, signal: signal, messages: messages})
 		}
@@ -359,7 +361,7 @@ func buildEvalSample(ctx context.Context, q *dbgen.Queries, tenantID, storeID uu
 	return dbgen.InsertEvalSampleParams{
 		TenantID: tenantID, StoreID: storeID, SourceKind: c.kind, SourceID: c.sourceID, Signal: c.signal,
 		SampledOn: pgtype.Date{Time: day.day, Valid: true}, Question: question, Role: role,
-		ActualCalls: rawCalls, ActualAnswer: answer, CreatedAt: timestamp(now),
+		ActualCalls: rawCalls, ActualAnswer: answer, CreatedAt: db.Timestamptz(now),
 	}, nil
 }
 
@@ -391,7 +393,7 @@ func (b *sampleCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text stri
 		have[c.ID] = true
 	}
 	if len(ids) > 0 {
-		known, err := loadCustomerNamesByIDs(ctx, b.q, b.storeID, ids)
+		known, err := ai.LoadCustomerNamesByIDs(ctx, b.q, b.storeID, ids)
 		if err != nil {
 			return nil, err
 		}
@@ -402,11 +404,11 @@ func (b *sampleCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text stri
 			}
 		}
 	}
-	staff, err := loadStaffNameSet(ctx, b.q, b.storeID)
+	staff, err := ai.LoadStaffNameSet(ctx, b.q, b.storeID)
 	if err != nil {
 		return nil, err
 	}
-	mentioned, err := findCustomersMentionedInText(ctx, b.q, b.storeID, text, staff, have)
+	mentioned, err := ai.FindCustomersMentionedInText(ctx, b.q, b.storeID, text, staff, have)
 	if err != nil {
 		return nil, err
 	}
@@ -420,11 +422,11 @@ func (b *sampleCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text stri
 	for i, c := range b.assigned {
 		known[i] = c.ID
 	}
-	namesByID, err := loadCustomerNamesByIDs(ctx, b.q, b.storeID, known)
+	namesByID, err := ai.LoadCustomerNamesByIDs(ctx, b.q, b.storeID, known)
 	if err != nil {
 		return nil, err
 	}
-	aliasesByID, err := loadCustomerAliasesByIDs(ctx, b.q, b.storeID, known, staff)
+	aliasesByID, err := ai.LoadCustomerAliasesByIDs(ctx, b.q, b.storeID, known, staff)
 	if err != nil {
 		return nil, err
 	}
@@ -474,19 +476,21 @@ func (b staffNameBook) Resolve(ctx context.Context, ids []uuid.UUID, text string
 // summarizeSample 从去标识后的消息里取问题、实际工具调用和最终回答，全部截短，再把残留的手机号打码
 // （去标识只给非 assistant 的消息打码，模型自己写的回答和工具参数里的号码也要处理）。
 func summarizeSample(kind string, messages []ai.Message) (question string, calls []sampleCall, answer string) {
-	mask := func(text string, limit int) string { return truncateRunes(privacy.MaskPhonesInText(text), limit) }
+	mask := func(text string, limit int) string {
+		return aiconversations.TruncateRunes(privacy.MaskPhonesInText(text), limit)
+	}
 	switch kind {
 	case SampleSourceRun:
 		var batches []string
 		for _, m := range messages {
-			if eventBatchMessage(m) {
+			if aiconversations.EventBatchMessage(m) {
 				batches = append(batches, m.Content)
 			}
 		}
 		question = strings.Join(batches, "\n")
 	default:
 		for i := len(messages) - 1; i >= 0 && question == ""; i-- {
-			if staffSpoke(messages[i]) {
+			if aiconversations.StaffSpoke(messages[i]) {
 				question = messages[i].Content
 			}
 		}

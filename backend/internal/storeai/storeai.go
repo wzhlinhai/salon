@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -185,28 +184,4 @@ func pgDate(day time.Time) pgtype.Date { return pgtype.Date{Time: day, Valid: tr
 func dayBounds(day time.Time) (time.Time, time.Time) {
 	start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, settings.Location)
 	return start, start.AddDate(0, 0, 1)
-}
-
-func periodicKeyOf(event dbgen.AiInboxEvent) string {
-	if event.Kind != EventPeriodicDue {
-		return ""
-	}
-	payload, err := inboxevent.DecodePayload[inboxevent.PeriodicDuePayload](event.Payload)
-	if err != nil {
-		slog.Error("invalid periodic_due event payload", "event_id", event.ID, "err", err)
-		return ""
-	}
-	return payload.PeriodicKey
-}
-
-func allEventsMatch(events []dbgen.AiInboxEvent, pred func(dbgen.AiInboxEvent) bool) bool {
-	if len(events) == 0 {
-		return false
-	}
-	for _, e := range events {
-		if !pred(e) {
-			return false
-		}
-	}
-	return true
 }

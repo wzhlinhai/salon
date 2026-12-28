@@ -12,7 +12,7 @@
 //
 // 环境变量：DATABASE_URL（必填）；serve 还需要 JWT_SECRET（至少 32 字节），
 // 可选 HTTP_ADDR（默认 :8080）、METRICS_ADDR（内部 Prometheus /metrics 地址，例如 127.0.0.1:9090，绝不挂在公网端口）、TOKEN_TTL（默认 12h）、LOG_FORMAT（text/json，默认 text）、LOG_LEVEL（debug/info/warn/error，默认 info）、
-// SHUTDOWN_TIMEOUT（默认 45s）、SHUTDOWN_DRAIN_DELAY（生产默认 2s，DEV_MODE=1 默认 0s）、
+// SHUTDOWN_TIMEOUT（默认 20s）、SHUTDOWN_DRAIN_DELAY（生产默认 2s，DEV_MODE=1 默认 0s）、
 // LOGIN_RATE_LIMIT_MAX（默认 60）、LOGIN_RATE_LIMIT_WINDOW（默认 1m）、
 // DB_MAX_CONNS、DB_MIN_CONNS、DB_MAX_CONN_LIFETIME、DB_MAX_CONN_IDLE_TIME、DB_HEALTH_CHECK_PERIOD。
 // AI 对话可选 AI_API_KEY（设置后启用）、AI_BASE_URL（默认 https://api.deepseek.com）、
@@ -734,7 +734,7 @@ func newStoreRunner(getenv func(string) string, registry *ops.Registry, model fu
 	if names := constraintsOff.Names(); len(names) > 0 {
 		slog.Info("ai constraints turned off for this model", "constraints", names)
 	}
-	alertWebhook, err := storeai.NewAlertWebhookFromEnv(getenv, slog.Default())
+	alertWebhook, err := storeobs.NewAlertWebhookFromEnv(getenv, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -785,15 +785,15 @@ func wrapModelWithCircuitBreaker(name string, inner ai.Model, cfg ai.CircuitBrea
 }
 
 // newOnlineEvaluator 按环境变量装配可选的异步在线抽样评测器与 Langfuse 评分推送器；采样率为 0 时返回 (nil, nil)。
-func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai.OpenAIConfig, cbCfg ai.CircuitBreakerConfig, mainModel func() ai.Model, limit *aiusage.Limiter, logger *slog.Logger) (*storeai.OnlineEvaluator, error) {
-	evalCfg, err := storeai.OnlineEvalConfigFromEnv(getenv)
+func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai.OpenAIConfig, cbCfg ai.CircuitBreakerConfig, mainModel func() ai.Model, limit *aiusage.Limiter, logger *slog.Logger) (*storeobs.OnlineEvaluator, error) {
+	evalCfg, err := storeobs.OnlineEvalConfigFromEnv(getenv)
 	if err != nil {
 		return nil, err
 	}
 	if !evalCfg.Enabled() {
 		return nil, nil
 	}
-	sink, err := storeai.NewLangfuseScoreSinkFromEnv(getenv, logger)
+	sink, err := storeobs.NewLangfuseScoreSinkFromEnv(getenv, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -804,11 +804,11 @@ func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai
 		jm := wrapModelWithCircuitBreaker("judge", ai.NewOpenAIModel(overrideCfg), cbCfg, metrics.Default(), logger)
 		judgeModel = func() ai.Model { return jm }
 	}
-	var scoreSink storeai.OnlineScoreSink
+	var scoreSink storeobs.OnlineScoreSink
 	if sink != nil {
 		scoreSink = sink
 	}
-	evaluator := storeai.NewOnlineEvaluator(evalCfg, pool, judgeModel, scoreSink, logger)
+	evaluator := storeobs.NewOnlineEvaluator(evalCfg, pool, judgeModel, scoreSink, logger)
 	if evaluator != nil {
 		evaluator.SetLimiter(limit)
 	}

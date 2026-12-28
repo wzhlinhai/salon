@@ -161,6 +161,20 @@ SET status = 'failed', last_error = sqlc.arg(last_error), session_id = COALESCE(
 WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token)
 RETURNING *;
 
+-- DeferEventsOnCircuitOpen 在上游熔断开启期间把后台事件退回 pending、回滚本次 attempts 消耗并推迟 not_before，
+-- 避免短暂上游停服耗尽 MaxAttempts 导致批量永久 failed 与告警轰炸。
+-- name: DeferEventsOnCircuitOpen :execrows
+UPDATE ai_inbox_events
+SET status = 'pending',
+    attempts = GREATEST(attempts - 1, 0),
+    attempt_started = false,
+    not_before = sqlc.arg(not_before),
+    last_error = sqlc.arg(last_error),
+    session_id = COALESCE(sqlc.narg(session_id), session_id),
+    lease_token = NULL
+WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND store_id = sqlc.arg(store_id) AND lease_token = sqlc.arg(lease_token)
+  AND status = 'running';
+
 -- name: ListOwnerIDs :many
 SELECT DISTINCT s.id FROM staff s
 JOIN staff_roles sr ON sr.staff_id = s.id AND sr.store_id = s.store_id

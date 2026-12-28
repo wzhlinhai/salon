@@ -8,10 +8,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/closing"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -147,7 +147,7 @@ func closingDayBySubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUI
 	if err != nil {
 		return time.Time{}, false, false, err
 	}
-	sealed, err := closingguard.SealedThrough(ctx, q, storeID)
+	sealed, err := postingguard.SealedThrough(ctx, q, storeID)
 	if err != nil {
 		return time.Time{}, false, false, err
 	}

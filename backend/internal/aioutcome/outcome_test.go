@@ -1,4 +1,4 @@
-package outcome_test
+package aioutcome_test
 
 import (
 	"context"
@@ -11,10 +11,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+	"github.com/wzhlinhai/salon/backend/internal/aioutcome"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
-	"github.com/wzhlinhai/salon/backend/internal/storeai/outcome"
 )
 
 type fakeDirect struct {
@@ -38,10 +38,10 @@ func TestResolveTargetTable(t *testing.T) {
 
 	cases := []struct {
 		name           string
-		target         outcome.Target
+		target         aioutcome.Target
 		staffWords     []string
-		direct         outcome.DirectExecutor
-		wantKind       outcome.Kind
+		direct         aioutcome.DirectExecutor
+		wantKind       aioutcome.Kind
 		wantDirectCall bool
 		wantDraftCall  bool
 		wantUtterance  string
@@ -51,7 +51,7 @@ func TestResolveTargetTable(t *testing.T) {
 	}{
 		{
 			name:       "低风险直办成功",
-			target:     outcome.Target{Operation: "rest_staff", Params: json.RawMessage(`{"minutes":20}`), Summary: "小王休息20分钟", Utterance: "小王休息20分钟"},
+			target:     aioutcome.Target{Operation: "rest_staff", Params: json.RawMessage(`{"minutes":20}`), Summary: "小王休息20分钟", Utterance: "小王休息20分钟"},
 			staffWords: []string{"小王休息20分钟"},
 			direct: &fakeDirect{
 				handles: map[string]bool{"rest_staff": true},
@@ -61,20 +61,20 @@ func TestResolveTargetTable(t *testing.T) {
 					Action:   &aidirect.ActionView{ID: actionID, Operation: "rest_staff", Summary: "已改：小王休息20分钟", Undoable: true},
 				},
 			},
-			wantKind:       outcome.KindExecuted,
+			wantKind:       aioutcome.KindExecuted,
 			wantDirectCall: true,
 			wantDraftCall:  false,
 			wantStatusJSON: `"status":"direct"`,
 		},
 		{
 			name:       "直办失败退回起草并保留员工原话",
-			target:     outcome.Target{Operation: "rest_staff", Params: json.RawMessage(`{"minutes":20}`), Summary: "小王休息20分钟", Utterance: "小王要不要休息20分钟"},
+			target:     aioutcome.Target{Operation: "rest_staff", Params: json.RawMessage(`{"minutes":20}`), Summary: "小王休息20分钟", Utterance: "小王要不要休息20分钟"},
 			staffWords: []string{"小王要不要休息20分钟"},
 			direct: &fakeDirect{
 				handles: map[string]bool{"rest_staff": true},
 				res:     aidirect.Result{Executed: false, Note: "不能直接办，已改为起草：这是在问话"},
 			},
-			wantKind:       outcome.KindDrafted,
+			wantKind:       aioutcome.KindDrafted,
 			wantDirectCall: true,
 			wantDraftCall:  true,
 			wantUtterance:  "小王要不要休息20分钟",
@@ -83,10 +83,10 @@ func TestResolveTargetTable(t *testing.T) {
 		},
 		{
 			name:           "高风险或非直办操作只起草不调直办",
-			target:         outcome.Target{Operation: "open_order", Params: json.RawMessage(`{}`), Summary: "开单：王姐", Utterance: "给王姐开单"},
+			target:         aioutcome.Target{Operation: "open_order", Params: json.RawMessage(`{}`), Summary: "开单：王姐", Utterance: "给王姐开单"},
 			staffWords:     []string{"给王姐开单"},
 			direct:         &fakeDirect{handles: map[string]bool{"rest_staff": true}},
-			wantKind:       outcome.KindDrafted,
+			wantKind:       aioutcome.KindDrafted,
 			wantDirectCall: false,
 			wantDraftCall:  true,
 			wantUtterance:  "给王姐开单",
@@ -94,10 +94,10 @@ func TestResolveTargetTable(t *testing.T) {
 		},
 		{
 			name:           "无直办执行器时直接起草",
-			target:         outcome.Target{Operation: "rest_staff", Params: json.RawMessage(`{"minutes":20}`), Summary: "小王休息20分钟", Utterance: "小王休息20分钟"},
+			target:         aioutcome.Target{Operation: "rest_staff", Params: json.RawMessage(`{"minutes":20}`), Summary: "小王休息20分钟", Utterance: "小王休息20分钟"},
 			staffWords:     []string{"小王休息20分钟"},
 			direct:         nil,
-			wantKind:       outcome.KindDrafted,
+			wantKind:       aioutcome.KindDrafted,
 			wantDirectCall: false,
 			wantDraftCall:  true,
 			wantUtterance:  "小王休息20分钟",
@@ -105,13 +105,13 @@ func TestResolveTargetTable(t *testing.T) {
 		},
 		{
 			name:       "门店关闭直办开关退回起草",
-			target:     outcome.Target{Operation: "rest_staff", Params: json.RawMessage(`{"minutes":20}`), Summary: "小王休息20分钟", Utterance: "小王休息20分钟"},
+			target:     aioutcome.Target{Operation: "rest_staff", Params: json.RawMessage(`{"minutes":20}`), Summary: "小王休息20分钟", Utterance: "小王休息20分钟"},
 			staffWords: []string{"小王休息20分钟"},
 			direct: &fakeDirect{
 				handles: map[string]bool{"rest_staff": true},
 				res:     aidirect.Result{Executed: false, Note: "店里把这项操作设成了需要人确认，已改为起草"},
 			},
-			wantKind:       outcome.KindDrafted,
+			wantKind:       aioutcome.KindDrafted,
 			wantDirectCall: true,
 			wantDraftCall:  true,
 			wantUtterance:  "小王休息20分钟",
@@ -120,7 +120,7 @@ func TestResolveTargetTable(t *testing.T) {
 		},
 		{
 			name:   "直办返回业务规则错误时透传",
-			target: outcome.Target{Operation: "rest_staff", Params: json.RawMessage(`{"minutes":20}`)},
+			target: aioutcome.Target{Operation: "rest_staff", Params: json.RawMessage(`{"minutes":20}`)},
 			direct: &fakeDirect{
 				handles: map[string]bool{"rest_staff": true},
 				err:     errors.New("员工不在轮牌里"),
@@ -132,10 +132,10 @@ func TestResolveTargetTable(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			var draftCalled bool
-			var gotDraftTarget outcome.Target
-			resolver := outcome.Resolver{
+			var gotDraftTarget aioutcome.Target
+			resolver := aioutcome.Resolver{
 				Direct: tc.direct,
-				CreateDraft: func(_ context.Context, _ ops.Caller, _ time.Time, target outcome.Target) (*drafts.Draft, error) {
+				CreateDraft: func(_ context.Context, _ ops.Caller, _ time.Time, target aioutcome.Target) (*drafts.Draft, error) {
 					draftCalled = true
 					gotDraftTarget = target
 					return &drafts.Draft{ID: draftID, Operation: target.Operation, Summary: target.Summary}, nil
@@ -171,10 +171,10 @@ func TestResolveTargetTable(t *testing.T) {
 			if tc.wantStatusJSON != "" && !strings.Contains(string(got.Result), tc.wantStatusJSON) {
 				t.Fatalf("result = %s, want substring %s", got.Result, tc.wantStatusJSON)
 			}
-			if tc.wantKind == outcome.KindExecuted && (got.Action == nil || got.Action.ID != actionID) {
+			if tc.wantKind == aioutcome.KindExecuted && (got.Action == nil || got.Action.ID != actionID) {
 				t.Fatalf("executed outcome missing action: %+v", got.Action)
 			}
-			if tc.wantKind == outcome.KindDrafted && (got.Draft == nil || got.Draft.ID != draftID) {
+			if tc.wantKind == aioutcome.KindDrafted && (got.Draft == nil || got.Draft.ID != draftID) {
 				t.Fatalf("drafted outcome missing draft: %+v", got.Draft)
 			}
 		})
@@ -208,7 +208,7 @@ func TestResolveDirectFallback(t *testing.T) {
 		handles: map[string]bool{"rest_staff": true},
 		res:     aidirect.Result{Executed: false, Note: "不能直接办，已改为起草：这是在问话"},
 	}
-	resolver := outcome.Resolver{
+	resolver := aioutcome.Resolver{
 		Direct: direct,
 		FallbackCall: func(_ context.Context, _ ops.Caller, name string, _ json.RawMessage) (json.RawMessage, error) {
 			return json.Marshal(drafts.Draft{ID: draftID, Operation: name})
@@ -218,7 +218,7 @@ func TestResolveDirectFallback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if got.Kind != outcome.KindDrafted || got.Draft == nil || got.Draft.ID != draftID {
+	if got.Kind != aioutcome.KindDrafted || got.Draft == nil || got.Draft.ID != draftID {
 		t.Fatalf("got = %+v", got)
 	}
 	if !strings.Contains(string(got.Result), `"note":"不能直接办，已改为起草：这是在问话"`) {
@@ -232,16 +232,16 @@ func TestDecodeFillResultTable(t *testing.T) {
 
 	t.Run("缺项", func(t *testing.T) {
 		raw := json.RawMessage(`{"status":"missing","fields":["customer","items"],"ask":"哪位顾客、做什么项目？"}`)
-		got, ok := outcome.DecodeFillResult(raw, "c1")
-		if !ok || got.Kind != outcome.KindMissing || len(got.Fields) != 2 || got.Ask != "哪位顾客、做什么项目？" {
+		got, ok := aioutcome.DecodeFillResult(raw, "c1")
+		if !ok || got.Kind != aioutcome.KindMissing || len(got.Fields) != 2 || got.Ask != "哪位顾客、做什么项目？" {
 			t.Fatalf("got = %+v, ok = %v", got, ok)
 		}
 	})
 
 	t.Run("要点选", func(t *testing.T) {
 		raw := json.RawMessage(`{"status":"choose","fields":["customer"],"note":"请点选","choices":{"op":"fill_order","fields":[{"path":"customer","text":"王姐","candidates":[{"id":"1","label":"王姐"}]}],"payload":{"customer":{"text":"王姐"}}}}`)
-		got, ok := outcome.DecodeFillResult(raw, "call_42")
-		if !ok || got.Kind != outcome.KindChoose {
+		got, ok := aioutcome.DecodeFillResult(raw, "call_42")
+		if !ok || got.Kind != aioutcome.KindChoose {
 			t.Fatalf("got = %+v, ok = %v", got, ok)
 		}
 		if strings.Contains(string(got.Result), `"choices"`) {
@@ -257,34 +257,34 @@ func TestDecodeFillResultTable(t *testing.T) {
 
 	t.Run("冲突", func(t *testing.T) {
 		raw := json.RawMessage(`{"status":"conflict","fields":["starts_at","staff"],"detail":"阿峰 15:00 已有预约","ask":"阿峰 15:00 已有预约，换个时间还是换人？"}`)
-		got, ok := outcome.DecodeFillResult(raw, "c3")
-		if !ok || got.Kind != outcome.KindConflict || got.Detail != "阿峰 15:00 已有预约" || len(got.Fields) != 2 {
+		got, ok := aioutcome.DecodeFillResult(raw, "c3")
+		if !ok || got.Kind != aioutcome.KindConflict || got.Detail != "阿峰 15:00 已有预约" || len(got.Fields) != 2 {
 			t.Fatalf("got = %+v, ok = %v", got, ok)
 		}
 	})
 
 	t.Run("已起草", func(t *testing.T) {
 		raw := json.RawMessage(`{"status":"drafted","draft":` + string(draftJSON) + `}`)
-		got, ok := outcome.DecodeFillResult(raw, "c4")
-		if !ok || got.Kind != outcome.KindDrafted || got.Draft == nil || got.Draft.ID != draftID {
+		got, ok := aioutcome.DecodeFillResult(raw, "c4")
+		if !ok || got.Kind != aioutcome.KindDrafted || got.Draft == nil || got.Draft.ID != draftID {
 			t.Fatalf("got = %+v, ok = %v", got, ok)
 		}
 	})
 
 	t.Run("待直办目标", func(t *testing.T) {
 		raw := json.RawMessage(`{"status":"direct","direct_target":{"operation":"rest_staff","params":{"minutes":20},"summary":"小王休息","utterance":"小王休息20分钟"}}`)
-		got, ok := outcome.DecodeFillResult(raw, "c5")
-		if !ok || got.Kind != outcome.KindDirect || got.Target.Operation != "rest_staff" || got.Target.Utterance != "小王休息20分钟" {
+		got, ok := aioutcome.DecodeFillResult(raw, "c5")
+		if !ok || got.Kind != aioutcome.KindDirect || got.Target.Operation != "rest_staff" || got.Target.Utterance != "小王休息20分钟" {
 			t.Fatalf("got = %+v, ok = %v", got, ok)
 		}
 	})
 }
 
 func TestChatDirectContextFlag(t *testing.T) {
-	if outcome.IsChatDirect(context.Background()) {
+	if aioutcome.IsChatDirect(context.Background()) {
 		t.Fatal("default context must not allow chat direct")
 	}
-	if !outcome.IsChatDirect(outcome.WithChatDirect(context.Background())) {
+	if !aioutcome.IsChatDirect(aioutcome.WithChatDirect(context.Background())) {
 		t.Fatal("WithChatDirect context must allow chat direct")
 	}
 }
@@ -292,14 +292,14 @@ func TestChatDirectContextFlag(t *testing.T) {
 func TestExtractDraft(t *testing.T) {
 	id := uuid.New()
 	top, _ := json.Marshal(drafts.Draft{ID: id, Operation: "open_order"})
-	if d, ok := outcome.ExtractDraft(top); !ok || d.ID != id {
+	if d, ok := aioutcome.ExtractDraft(top); !ok || d.ID != id {
 		t.Fatalf("top-level ExtractDraft = %+v, %v", d, ok)
 	}
 	wrapped := json.RawMessage(`{"status":"drafted","draft":` + string(top) + `}`)
-	if d, ok := outcome.ExtractDraft(wrapped); !ok || d.ID != id {
+	if d, ok := aioutcome.ExtractDraft(wrapped); !ok || d.ID != id {
 		t.Fatalf("wrapped ExtractDraft = %+v, %v", d, ok)
 	}
-	if _, ok := outcome.ExtractDraft(json.RawMessage(`{"status":"missing"}`)); ok {
+	if _, ok := aioutcome.ExtractDraft(json.RawMessage(`{"status":"missing"}`)); ok {
 		t.Fatal("missing status must not extract a draft")
 	}
 }

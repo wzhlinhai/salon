@@ -16,7 +16,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // 线上抽样评测用例（#637）：营业日结束后从有料的员工对话轮次和运行会话里抽样，去标识后存成待审用例。用假时钟，不调模型。
@@ -34,7 +34,7 @@ func (e *sampleEnv) tx(ctx context.Context, fn func(q *dbgen.Queries) error) err
 
 func (e *sampleEnv) sample(t *testing.T, now time.Time) int {
 	t.Helper()
-	n, err := storeai.SampleEvalCases(t.Context(), e.tx, e.shop.Res.TenantID, e.shop.Res.StoreID, now)
+	n, err := storeobs.SampleEvalCases(t.Context(), e.tx, e.shop.Res.TenantID, e.shop.Res.StoreID, now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,8 +242,8 @@ func TestSamplingHonoursTheDailyCapRoundRobinAndOnePerConversation(t *testing.T)
 	env.addTraceIn(t, conversation, env.staffID, failedToolTrace("同一对话第一轮"), env.day.Add(30*time.Minute))
 	env.addTraceIn(t, conversation, env.staffID, failedToolTrace("同一对话第二轮"), env.day.Add(31*time.Minute))
 
-	if n := env.sample(t, afterDay); n != storeai.EvalSampleDailyMax {
-		t.Fatalf("sampled %d, want the daily cap %d", n, storeai.EvalSampleDailyMax)
+	if n := env.sample(t, afterDay); n != storeobs.EvalSampleDailyMax {
+		t.Fatalf("sampled %d, want the daily cap %d", n, storeobs.EvalSampleDailyMax)
 	}
 	counts := map[string]int{}
 	same := 0
@@ -254,20 +254,20 @@ func TestSamplingHonoursTheDailyCapRoundRobinAndOnePerConversation(t *testing.T)
 		}
 	}
 	// 轮流取：第一圈每类一条（3 条），第二圈工具报错和员工发言各一条（草稿被拒已取完），第三圈只剩名额给工具报错：工具报错 3、草稿被拒 1、员工发言 2；同一个对话的两轮只取一条。
-	if counts[storeai.SampleSignalToolError] != 3 || counts[storeai.SampleSignalDraftRejected] != 1 || counts[storeai.SampleSignalStaffWords] != 2 || same != 1 {
+	if counts[storeobs.SampleSignalToolError] != 3 || counts[storeobs.SampleSignalDraftRejected] != 1 || counts[storeobs.SampleSignalStaffWords] != 2 || same != 1 {
 		t.Fatalf("by signal = %v, same-conversation samples = %d", counts, same)
 	}
 	// 已抽满的那天，再有新的有料记录也不会超上限（日标记被清也一样）。
 	env.addTraceAt(t, env.staffID, uuid.New(), correctionTrace("晚到的纠正", "好的"), env.day.Add(40*time.Minute))
 	env.clearSampleDays(t)
-	if n := env.sample(t, afterDay); n != 0 || len(env.rows(t)) != storeai.EvalSampleDailyMax {
+	if n := env.sample(t, afterDay); n != 0 || len(env.rows(t)) != storeobs.EvalSampleDailyMax {
 		t.Fatalf("sampled %d more past the cap, rows = %d", n, len(env.rows(t)))
 	}
 	// 名额只给没抽过的来源：删掉非工具报错的 3 条，还剩 3 个名额；已抽过的 3 条工具报错不占名额，新抽的正好补满。
 	env.exec(t, `DELETE FROM ai_eval_samples WHERE signal <> 'tool_error'`)
 	env.clearSampleDays(t)
-	if n := env.sample(t, afterDay); n != 3 || len(env.rows(t)) != storeai.EvalSampleDailyMax {
-		t.Fatalf("sampled %d into the free slots, rows = %d, want 3 and %d", n, len(env.rows(t)), storeai.EvalSampleDailyMax)
+	if n := env.sample(t, afterDay); n != 3 || len(env.rows(t)) != storeobs.EvalSampleDailyMax {
+		t.Fatalf("sampled %d into the free slots, rows = %d, want 3 and %d", n, len(env.rows(t)), storeobs.EvalSampleDailyMax)
 	}
 }
 
@@ -326,7 +326,7 @@ func TestSamplingIsTenantAndStoreIsolated(t *testing.T) {
 	env.addTrace(t, env.staffID, uuid.New(), correctionTrace("本店的纠正", "好的"))
 
 	// 本租户的事务采别家门店：行级安全下什么都读不到，也写不进去。
-	n, err := storeai.SampleEvalCases(t.Context(), env.tx, env.shop.Res.TenantID, other.shop.Res.StoreID, afterDay)
+	n, err := storeobs.SampleEvalCases(t.Context(), env.tx, env.shop.Res.TenantID, other.shop.Res.StoreID, afterDay)
 	if err != nil || n != 0 {
 		t.Fatalf("sampling another tenant's store from this tenant = %d, %v; want 0", n, err)
 	}
@@ -404,7 +404,7 @@ func TestOneFailingDayDoesNotBlockTheOthers(t *testing.T) {
 		}
 		return env.tx(ctx, fn)
 	}
-	n, err := storeai.SampleEvalCases(t.Context(), failing, env.shop.Res.TenantID, env.shop.Res.StoreID, at("2026-11-29", 12, 0))
+	n, err := storeobs.SampleEvalCases(t.Context(), failing, env.shop.Res.TenantID, env.shop.Res.StoreID, at("2026-11-29", 12, 0))
 	if err == nil || !strings.Contains(err.Error(), "2026-11-27") || n != 1 {
 		t.Fatalf("n = %d, err = %v, want 1 sample from 11-28 and an error naming 11-27", n, err)
 	}
@@ -430,7 +430,7 @@ func TestDailyCapHoldsWhileAnotherSamplerIsMidTransaction(t *testing.T) {
 	if _, err := holder.Exec(t.Context(), `SELECT pg_advisory_xact_lock(hashtextextended('ai_eval_samples:' || $1::uuid::text || ':' || $2::date::text, 0))`, store, "2026-11-27"); err != nil {
 		t.Fatal(err)
 	}
-	for range storeai.EvalSampleDailyMax {
+	for range storeobs.EvalSampleDailyMax {
 		if _, err := holder.Exec(t.Context(), `INSERT INTO ai_eval_samples (tenant_id, store_id, source_kind, source_id, signal, sampled_on, question, created_at) VALUES ($1,$2,'chat_turn',$3,'staff_words','2026-11-27','别路抽的',now())`,
 			env.shop.Res.TenantID, store, uuid.New()); err != nil {
 			t.Fatal(err)
@@ -442,7 +442,7 @@ func TestDailyCapHoldsWhileAnotherSamplerIsMidTransaction(t *testing.T) {
 	}
 	done := make(chan result, 1)
 	go func() {
-		n, err := storeai.SampleEvalCases(t.Context(), env.tx, env.shop.Res.TenantID, store, afterDay)
+		n, err := storeobs.SampleEvalCases(t.Context(), env.tx, env.shop.Res.TenantID, store, afterDay)
 		done <- result{n, err}
 	}()
 	select {
@@ -456,7 +456,7 @@ func TestDailyCapHoldsWhileAnotherSamplerIsMidTransaction(t *testing.T) {
 	if r := <-done; r.err != nil || r.n != 0 {
 		t.Fatalf("sampled %+v after the other sampler filled the day", r)
 	}
-	if rows := env.rows(t); len(rows) != storeai.EvalSampleDailyMax {
-		t.Fatalf("rows = %d, want the cap %d", len(rows), storeai.EvalSampleDailyMax)
+	if rows := env.rows(t); len(rows) != storeobs.EvalSampleDailyMax {
+		t.Fatalf("rows = %d, want the cap %d", len(rows), storeobs.EvalSampleDailyMax)
 	}
 }

@@ -52,9 +52,10 @@ const (
 // ErrCircuitOpen 表示上游模型熔断器处于开启或半开探测占用状态，本次调用未发出。
 var ErrCircuitOpen = errors.New("AI 暂时不可用，请稍后再试")
 
-// CircuitOpenError 是 ErrCircuitOpen 的具体说明，携带预计可探测时刻。
+// CircuitOpenError 是 ErrCircuitOpen 的具体说明，携带预计可探测时刻与剩余冷却时长。
 type CircuitOpenError struct {
-	RetryAt time.Time
+	RetryAt    time.Time
+	RetryAfter time.Duration
 }
 
 func (e *CircuitOpenError) Error() string { return ErrCircuitOpen.Error() }
@@ -213,6 +214,7 @@ func (b *CircuitBreaker) allow() (isProbe bool, err error) {
 		from, to   CircuitState
 		trips      int
 		retryAt    time.Time
+		retryAfter time.Duration
 	)
 
 	b.mu.Lock()
@@ -224,6 +226,7 @@ func (b *CircuitBreaker) allow() (isProbe bool, err error) {
 			rejected = true
 			rejectFrom = CircuitOpen
 			retryAt = b.openUntil
+			retryAfter = b.openUntil.Sub(now)
 		} else {
 			from = CircuitOpen
 			to = CircuitHalfOpen
@@ -252,7 +255,7 @@ func (b *CircuitBreaker) allow() (isProbe bool, err error) {
 		if b.cfg.OnReject != nil {
 			b.cfg.OnReject(rejectFrom)
 		}
-		return false, &CircuitOpenError{RetryAt: retryAt}
+		return false, &CircuitOpenError{RetryAt: retryAt, RetryAfter: retryAfter}
 	}
 	return isProbe, nil
 }

@@ -27,7 +27,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
-func shutdownOnlineEval(t *testing.T, ev *storeai.OnlineEvaluator) {
+func shutdownOnlineEval(t *testing.T, ev *storeobs.OnlineEvaluator) {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -40,7 +40,7 @@ func shutdownOnlineEval(t *testing.T, ev *storeai.OnlineEvaluator) {
 func TestOnlineEvalNonBlockingDropAndGracefulDrain(t *testing.T) {
 	shop := open(t)
 	now := at(alertDay1, 14, 0)
-	cfg := storeai.OnlineEvalConfig{
+	cfg := storeobs.OnlineEvalConfig{
 		SampleRate:   1.0,
 		DailyCap:     10,
 		JudgeEnabled: false,
@@ -49,12 +49,12 @@ func TestOnlineEvalNonBlockingDropAndGracefulDrain(t *testing.T) {
 	}
 
 	// 不启动 worker，先验证有界队列满时严格非阻塞丢弃并计数。
-	ev := storeai.NewOnlineEvaluator(cfg, shop.Pool, nil, nil, discardLogger())
-	job := storeai.OnlineEvalJob{
+	ev := storeobs.NewOnlineEvaluator(cfg, shop.Pool, nil, nil, discardLogger())
+	job := storeobs.OnlineEvalJob{
 		TenantID: shop.Res.TenantID,
 		StoreID:  shop.Res.StoreID,
 		Now:      now,
-		Source:   storeai.OnlineEvalSourceChat,
+		Source:   storeobs.OnlineEvalSourceChat,
 		Messages: []ai.Message{{Role: ai.RoleUser, Content: "你好"}, {Role: ai.RoleAssistant, Content: "您好"}},
 	}
 	if !ev.SampleAndEnqueue(job) {
@@ -139,7 +139,7 @@ func TestOnlineEvalDeidentificationHardGuardBeforeJudgeHTTP(t *testing.T) {
 	}))
 	defer lfSrv.Close()
 
-	sink, err := storeai.NewLangfuseScoreSink(lfSrv.URL+"?token=secret-lf-query", "pk-lf-test", "sk-lf-test", discardLogger())
+	sink, err := storeobs.NewLangfuseScoreSink(lfSrv.URL+"?token=secret-lf-query", "pk-lf-test", "sk-lf-test", discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +152,7 @@ func TestOnlineEvalDeidentificationHardGuardBeforeJudgeHTTP(t *testing.T) {
 		APIKey:  "test-judge-key",
 		Model:   "judge-test-model",
 	})
-	cfg := storeai.OnlineEvalConfig{
+	cfg := storeobs.OnlineEvalConfig{
 		SampleRate:   1.0,
 		DailyCap:     10,
 		JudgeEnabled: true,
@@ -160,16 +160,16 @@ func TestOnlineEvalDeidentificationHardGuardBeforeJudgeHTTP(t *testing.T) {
 		QueueSize:    16,
 		Workers:      1,
 	}
-	ev := storeai.NewOnlineEvaluator(cfg, shop.Pool, func() ai.Model { return judgeModel }, sink, discardLogger())
+	ev := storeobs.NewOnlineEvaluator(cfg, shop.Pool, func() ai.Model { return judgeModel }, sink, discardLogger())
 	ev.Start()
 
 	const traceID = "0123456789abcdef0123456789abcdef"
-	ev.SampleAndEnqueue(storeai.OnlineEvalJob{
+	ev.SampleAndEnqueue(storeobs.OnlineEvalJob{
 		TenantID: shop.Res.TenantID,
 		StoreID:  shop.Res.StoreID,
 		Now:      now,
 		TraceID:  traceID,
-		Source:   storeai.OnlineEvalSourceChat,
+		Source:   storeobs.OnlineEvalSourceChat,
 		Messages: []ai.Message{
 			{Role: ai.RoleUser, Content: "帮我查一下王小红（王大姐），手机号 13912349876 今天的预约"},
 			{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "t1", Name: "get_customer", Arguments: `{"id":"` + custID + `"}`}}},
@@ -209,8 +209,8 @@ func TestOnlineEvalDeidentificationHardGuardBeforeJudgeHTTP(t *testing.T) {
 	).Scan(&gotTrace, &gotSource, &gotModel, &gotStatus, &gotFaith, &gotRel); err != nil {
 		t.Fatal(err)
 	}
-	if gotTrace != traceID || gotSource != storeai.OnlineEvalSourceChat || gotModel != "judge-test-model" ||
-		gotStatus != storeai.OnlineEvalJudgeOK || math.Abs(gotFaith-0.92) > 1e-4 || math.Abs(gotRel-0.88) > 1e-4 {
+	if gotTrace != traceID || gotSource != storeobs.OnlineEvalSourceChat || gotModel != "judge-test-model" ||
+		gotStatus != storeobs.OnlineEvalJudgeOK || math.Abs(gotFaith-0.92) > 1e-4 || math.Abs(gotRel-0.88) > 1e-4 {
 		t.Fatalf("db row = trace=%q source=%q model=%q status=%q faith=%v rel=%v", gotTrace, gotSource, gotModel, gotStatus, gotFaith, gotRel)
 	}
 
@@ -253,7 +253,7 @@ func TestOnlineEvalDailyCapEnforced(t *testing.T) {
 	defer judgeSrv.Close()
 
 	judgeModel := ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: judgeSrv.URL, APIKey: "k", Model: "judge-cap-model"})
-	ev := storeai.NewOnlineEvaluator(storeai.OnlineEvalConfig{
+	ev := storeobs.NewOnlineEvaluator(storeobs.OnlineEvalConfig{
 		SampleRate:   1.0,
 		DailyCap:     1,
 		JudgeEnabled: true,
@@ -263,11 +263,11 @@ func TestOnlineEvalDailyCapEnforced(t *testing.T) {
 	ev.Start()
 
 	for range 3 {
-		ev.SampleAndEnqueue(storeai.OnlineEvalJob{
+		ev.SampleAndEnqueue(storeobs.OnlineEvalJob{
 			TenantID: shop.Res.TenantID,
 			StoreID:  shop.Res.StoreID,
 			Now:      now,
-			Source:   storeai.OnlineEvalSourceStoreRun,
+			Source:   storeobs.OnlineEvalSourceStoreRun,
 			Messages: []ai.Message{{Role: ai.RoleUser, Content: "汇总今日数据"}, {Role: ai.RoleAssistant, Content: "已完成汇总。"}},
 		})
 	}
@@ -307,7 +307,7 @@ func TestOnlineEvalEndToEndRunnerChatHook(t *testing.T) {
 	}
 	shop.SetAIModel(model)
 
-	ev := storeai.NewOnlineEvaluator(storeai.OnlineEvalConfig{
+	ev := storeobs.NewOnlineEvaluator(storeobs.OnlineEvalConfig{
 		SampleRate:   1.0,
 		DailyCap:     10,
 		JudgeEnabled: false,
@@ -335,7 +335,7 @@ func TestOnlineEvalEndToEndRunnerChatHook(t *testing.T) {
 	).Scan(&traceID, &source, &judgeStatus, &stepCount); err != nil {
 		t.Fatal(err)
 	}
-	if traceID == "" || source != storeai.OnlineEvalSourceChat || judgeStatus != storeai.OnlineEvalJudgeSkipped || stepCount != 1 {
+	if traceID == "" || source != storeobs.OnlineEvalSourceChat || judgeStatus != storeobs.OnlineEvalJudgeSkipped || stepCount != 1 {
 		t.Fatalf("row = trace=%q source=%q status=%q step=%d", traceID, source, judgeStatus, stepCount)
 	}
 	if _, err := uuid.Parse(shop.Res.StoreID.String()); err != nil {
@@ -346,10 +346,10 @@ func TestOnlineEvalEndToEndRunnerChatHook(t *testing.T) {
 func TestAlertOnlineQualityDegradationThresholdsAndWebhook(t *testing.T) {
 	const secret = "online-quality-webhook-secret"
 	var mu sync.Mutex
-	var transitions []storeai.AlertWebhookPayload
+	var transitions []storeobs.AlertWebhookPayload
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		var p storeai.AlertWebhookPayload
+		var p storeobs.AlertWebhookPayload
 		if json.Unmarshal(body, &p) == nil {
 			mu.Lock()
 			transitions = append(transitions, p)
@@ -359,13 +359,13 @@ func TestAlertOnlineQualityDegradationThresholdsAndWebhook(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	wh, err := storeai.NewAlertWebhook(srv.URL, secret, discardLogger())
+	wh, err := storeobs.NewAlertWebhook(srv.URL, secret, discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
 	env := newAlertEnv(t)
 	if env.runner.Observer == nil {
-		env.runner.Observer = &storeai.Observer{}
+		env.runner.Observer = &storeobs.Observer{}
 	}
 	env.runner.Observer.AlertWebhook = wh
 	storeID := env.shop.Res.StoreID
@@ -417,7 +417,7 @@ func TestAlertOnlineQualityDegradationThresholdsAndWebhook(t *testing.T) {
 	}
 
 	mu.Lock()
-	got := append([]storeai.AlertWebhookPayload(nil), transitions...)
+	got := append([]storeobs.AlertWebhookPayload(nil), transitions...)
 	mu.Unlock()
 	seen := map[string]bool{}
 	for _, p := range got {
@@ -451,14 +451,14 @@ func newOnlineJudgeModel() *aitest.Model {
 func runLimitedOnlineJudge(t *testing.T, shop *optest.Shop, now time.Time) *aitest.Model {
 	t.Helper()
 	judge := newOnlineJudgeModel()
-	ev := storeai.NewOnlineEvaluator(storeai.OnlineEvalConfig{
+	ev := storeobs.NewOnlineEvaluator(storeobs.OnlineEvalConfig{
 		SampleRate: 1, DailyCap: 10, JudgeEnabled: true, QueueSize: 4, Workers: 1,
 	}, shop.Pool, func() ai.Model { return judge }, nil, discardLogger())
 	ev.SetLimiter(aiusage.NewLimiter(limitPrices(t), func() time.Time { return now }))
 	ev.Start()
-	ev.SampleAndEnqueue(storeai.OnlineEvalJob{
+	ev.SampleAndEnqueue(storeobs.OnlineEvalJob{
 		TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, Now: now,
-		Source: storeai.OnlineEvalSourceChat,
+		Source: storeobs.OnlineEvalSourceChat,
 		Messages: []ai.Message{
 			{Role: ai.RoleUser, Content: "查一下今天的预约"},
 			{Role: ai.RoleAssistant, Content: "今天没有预约。"},
@@ -503,7 +503,7 @@ func TestOnlineEvalJudgeStopsAtDailyAILimit(t *testing.T) {
 	if err := shop.Pool.QueryRow(context.Background(), `SELECT judge_status FROM ai_online_evals WHERE store_id=$1`, shop.Res.StoreID).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
-	if status != storeai.OnlineEvalJudgeSkipped {
+	if status != storeobs.OnlineEvalJudgeSkipped {
 		t.Fatalf("judge_status = %q, want skipped", status)
 	}
 	var n int
@@ -523,13 +523,13 @@ func TestOnlineEvalJudgeSkipsWhenCircuitOpen(t *testing.T) {
 	judge := &aitest.Model{Handler: func(context.Context, int, []ai.Message, []ops.Tool) (ai.Message, error) {
 		return ai.Message{}, &ai.CircuitOpenError{RetryAt: now.Add(30 * time.Second)}
 	}}
-	ev := storeai.NewOnlineEvaluator(storeai.OnlineEvalConfig{
+	ev := storeobs.NewOnlineEvaluator(storeobs.OnlineEvalConfig{
 		SampleRate: 1, DailyCap: 10, JudgeEnabled: true, QueueSize: 4, Workers: 1,
 	}, shop.Pool, func() ai.Model { return judge }, nil, discardLogger())
 	ev.Start()
-	ev.SampleAndEnqueue(storeai.OnlineEvalJob{
+	ev.SampleAndEnqueue(storeobs.OnlineEvalJob{
 		TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, Now: now,
-		Source: storeai.OnlineEvalSourceChat,
+		Source: storeobs.OnlineEvalSourceChat,
 		Messages: []ai.Message{
 			{Role: ai.RoleUser, Content: "今天营业额多少"},
 			{Role: ai.RoleAssistant, Content: "今天暂时没有结账单。"},
@@ -540,7 +540,7 @@ func TestOnlineEvalJudgeSkipsWhenCircuitOpen(t *testing.T) {
 	if err := shop.Pool.QueryRow(context.Background(), `SELECT judge_status FROM ai_online_evals WHERE store_id=$1`, shop.Res.StoreID).Scan(&status); err != nil {
 		t.Fatal(err)
 	}
-	if status != storeai.OnlineEvalJudgeSkipped {
+	if status != storeobs.OnlineEvalJudgeSkipped {
 		t.Fatalf("judge_status = %q, want skipped", status)
 	}
 	var n int

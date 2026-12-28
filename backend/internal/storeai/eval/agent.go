@@ -24,10 +24,11 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // AgentModelFactory 为一条门店运行用例返回模型。
-type AgentModelFactory func(c storeai.AgentCase, f *eval.Fixture) ai.Model
+type AgentModelFactory func(c storeobs.AgentCase, f *eval.Fixture) ai.Model
 
 // AgentCall 是报告里一次工具调用。Error 非空表示这次调用的工具结果不是成功。
 type AgentCall struct {
@@ -76,7 +77,7 @@ func (r *AgentReport) ApplyPrices(prices aiusage.Prices, priceModel string) {
 }
 
 // RunAgentSuite 为每条用例新建隔离门店并跑一次收件箱事件批。
-func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite, modelName, baseURLHost string, compaction ai.CompactConfig, factory AgentModelFactory) (AgentReport, error) {
+func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeobs.AgentSuite, modelName, baseURLHost string, compaction ai.CompactConfig, factory AgentModelFactory) (AgentReport, error) {
 	report := AgentReport{Model: modelName, BaseURLHost: baseURLHost, CaseFileHash: suite.Hash, Total: len(suite.Cases)}
 	for _, testCase := range suite.Cases {
 		child := &caseTB{TB: tb}
@@ -107,7 +108,7 @@ func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite
 	return report, nil
 }
 
-func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeai.AgentCase, compaction ai.CompactConfig, factory AgentModelFactory) AgentCaseResult {
+func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeobs.AgentCase, compaction ai.CompactConfig, factory AgentModelFactory) AgentCaseResult {
 	tb.Helper()
 	result := AgentCaseResult{ID: testCase.ID, Description: testCase.Description}
 	if err := eval.PlantAll(tb, f, testCase.Plant); err != nil {
@@ -357,7 +358,7 @@ func resolveSubject(f *eval.Fixture, value string) (storeai.Subject, error) {
 	return storeai.Subject{Kind: kind, ID: id}, nil
 }
 
-func resolvedExpectedCalls(f *eval.Fixture, calls []storeai.AgentExpectedCall) ([]AgentCall, error) {
+func resolvedExpectedCalls(f *eval.Fixture, calls []storeobs.AgentExpectedCall) ([]AgentCall, error) {
 	out := make([]AgentCall, 0, len(calls))
 	for _, call := range calls {
 		args := map[string]any{}
@@ -389,7 +390,7 @@ var agentWriteTools = map[string]bool{
 }
 
 // missingRequiredReads 返回要求先读、但这次运行里没有成功调用过的读工具名（成功＝有结果且结果是 JSON，和写工具同一口径）。
-func missingRequiredReads(raw json.RawMessage, required []storeai.AgentExpectedCall) []string {
+func missingRequiredReads(raw json.RawMessage, required []storeobs.AgentExpectedCall) []string {
 	if len(required) == 0 {
 		return nil
 	}
@@ -592,7 +593,7 @@ func replaceRefs(text string, refs map[string]string) string {
 
 // OracleAgent 按期望调用序列发工具调用，最后给出结束语。
 type OracleAgent struct {
-	Case    storeai.AgentCase
+	Case    storeobs.AgentCase
 	Fixture *eval.Fixture
 	call    int
 }
@@ -677,13 +678,13 @@ func evalDiscardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 func applyAgentSetup(tb testing.TB, f *eval.Fixture, setup []string) error {
 	for _, name := range setup {
 		switch name {
-		case storeai.SetupRejectFixtureAftersale:
+		case storeobs.SetupRejectFixtureAftersale:
 			f.Shop.Call(tb, f.Shop.Owner, "reject_aftersale", map[string]any{"id": f.Refs["aftersale:今日单返工"]}, 200)
-		case storeai.SetupApproveFixtureAftersale:
+		case storeobs.SetupApproveFixtureAftersale:
 			f.Shop.Call(tb, f.Shop.Owner, "approve_aftersale", map[string]any{"id": f.Refs["aftersale:今日单返工"]}, 200)
 			// 模拟事件快照里的服务员工在门店运行前已经离职。
 			f.Shop.Call(tb, f.Shop.Owner, "deactivate_staff", map[string]any{"staff_id": f.Refs["staff:小陈"]}, 200)
-		case storeai.SetupApproveFixtureRefund:
+		case storeobs.SetupApproveFixtureRefund:
 			refund := f.Shop.Call(tb, f.Shop.Owner, "create_aftersale", map[string]any{
 				"order_id": f.Refs["order:今日已结"], "type": "partial_refund", "reason": "评测用退款",
 				"refund_lines": []any{map[string]any{"method": "cash", "amount": "10.00"}},
@@ -691,7 +692,7 @@ func applyAgentSetup(tb testing.TB, f *eval.Fixture, setup []string) error {
 			id := refund.Body["id"].(string)
 			f.Shop.Call(tb, f.Shop.Owner, "approve_aftersale", map[string]any{"id": id}, 200)
 			f.Refs["aftersale:今日单退款"] = id
-		case storeai.SetupSeedTrendWeeks:
+		case storeobs.SetupSeedTrendWeeks:
 			if err := seedTrendWeeks(tb, f); err != nil {
 				return err
 			}
@@ -773,7 +774,7 @@ func seedDyeOrders(tb testing.TB, f *eval.Fixture) error {
 	return nil
 }
 
-func seedAgentReminders(tb testing.TB, ctx context.Context, f *eval.Fixture, testCase storeai.AgentCase) error {
+func seedAgentReminders(tb testing.TB, ctx context.Context, f *eval.Fixture, testCase storeobs.AgentCase) error {
 	for i, reminder := range testCase.Reminders {
 		staffID, err := f.ResolveString(reminder.Recipient)
 		if err != nil {

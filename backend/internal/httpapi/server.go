@@ -53,6 +53,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/slotfill/filler"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 	"github.com/wzhlinhai/salon/backend/internal/stores"
 	"github.com/wzhlinhai/salon/backend/internal/trends"
 )
@@ -184,6 +185,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	storeai.Register(reg)
 	storeai.RegisterMemory(reg)
 	storeai.RegisterRuns(reg, cfg.AIPrices)
+	storeobs.RegisterOps(reg)
 	storeai.RegisterChat(reg, func() bool { return cfg.AIAgent && model() != nil })
 	storeai.RegisterInboxStream(e)
 	aiusage.Register(reg, cfg.AIPrices)

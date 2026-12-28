@@ -8,6 +8,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	storeaieval "github.com/wzhlinhai/salon/backend/internal/storeai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 var (
@@ -16,12 +17,12 @@ var (
 )
 
 func TestClassifierOracleScoresPerfect(t *testing.T) {
-	suite, err := storeai.LoadClassifierSuite()
+	suite, err := storeobs.LoadClassifierSuite()
 	if err != nil {
 		t.Fatal(err)
 	}
 	recorder := storeai.NewEvalRecorder()
-	factory := func(c storeai.ClassifierCase, refs map[string]string) ai.Model {
+	factory := func(c storeobs.ClassifierCase, refs map[string]string) ai.Model {
 		return recorder.Model(c.ID, refs, &storeaieval.OracleClassifier{Case: c})
 	}
 	report, err := storeaieval.RunClassifierSuite(context.Background(), t, suite, "oracle", "offline", factory)
@@ -52,7 +53,7 @@ func TestClassifierOracleScoresPerfect(t *testing.T) {
 }
 
 func TestClassifierCassetteReplays(t *testing.T) {
-	suite, err := storeai.LoadClassifierSuite()
+	suite, err := storeobs.LoadClassifierSuite()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +66,7 @@ func TestClassifierCassetteReplays(t *testing.T) {
 	}
 	replay := storeai.NewEvalReplay(cassette)
 	models := map[string]ai.Model{}
-	factory := func(c storeai.ClassifierCase, refs map[string]string) ai.Model {
+	factory := func(c storeobs.ClassifierCase, refs map[string]string) ai.Model {
 		model := replay.Model(c.ID, refs)
 		models[c.ID] = model
 		return model

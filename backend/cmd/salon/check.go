@@ -20,7 +20,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/httpapi"
 	"github.com/wzhlinhai/salon/backend/internal/logging"
 	"github.com/wzhlinhai/salon/backend/internal/platformconn"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 	"github.com/wzhlinhai/salon/backend/internal/trends"
 )
 
@@ -376,7 +376,7 @@ func shannonEntropy(counts map[rune]int, total float64) float64 {
 }
 
 func checkAlertWebhook(getenv func(string) string) (status, detail string) {
-	wh, err := storeai.NewAlertWebhookFromEnv(getenv, nil)
+	wh, err := storeobs.NewAlertWebhookFromEnv(getenv, nil)
 	if err != nil {
 		return "FAIL", err.Error()
 	}
@@ -387,11 +387,11 @@ func checkAlertWebhook(getenv func(string) string) (status, detail string) {
 }
 
 func checkOnlineEval(getenv func(string) string) (status, detail string) {
-	cfg, err := storeai.OnlineEvalConfigFromEnv(getenv)
+	cfg, err := storeobs.OnlineEvalConfigFromEnv(getenv)
 	if err != nil {
 		return "FAIL", err.Error()
 	}
-	sink, err := storeai.NewLangfuseScoreSinkFromEnv(getenv, nil)
+	sink, err := storeobs.NewLangfuseScoreSinkFromEnv(getenv, nil)
 	if err != nil {
 		return "FAIL", err.Error()
 	}

@@ -131,6 +131,14 @@ func MaskPhonesInText(text string) string {
 	return out.String()
 }
 
+// PhoneMasker 返回自由文字里的手机号遮掩函数：allowFullPhone 为真时原样返回，否则用 MaskPhonesInText 打码。
+func PhoneMasker(allowFullPhone bool) func(string) string {
+	if allowFullPhone {
+		return func(text string) string { return text }
+	}
+	return MaskPhonesInText
+}
+
 // MaskName 保留姓名第一个字，其余每个字替换为 *；空姓名返回空串。
 func MaskName(name string) string {
 	name = strings.TrimSpace(name)

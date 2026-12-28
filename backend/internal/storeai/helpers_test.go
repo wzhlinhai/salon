@@ -17,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 func open(t *testing.T) *optest.Shop {
@@ -82,7 +83,7 @@ func allEvents(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiInb
 	t.Helper()
 	var events []dbgen.AiInboxEvent
 	for _, event := range allEventsWithAlerts(t, shop, inboxID) {
-		if !strings.Contains(string(event.Payload), storeai.AIAlertCheck) {
+		if !strings.Contains(string(event.Payload), storeobs.AIAlertCheck) {
 			events = append(events, event)
 		}
 	}
@@ -101,7 +102,7 @@ func allTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTim
 	t.Helper()
 	timers := []dbgen.AiTimer{}
 	for _, timer := range rawTimers(t, shop, inboxID) {
-		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != storeai.PayrollPrecheck && *timer.PeriodicKey != storeai.MemoryNightly && *timer.PeriodicKey != storeai.AIAlertCheck && *timer.PeriodicKey != storeai.TrendBrief && *timer.PeriodicKey != storeai.LateArrivalScan && *timer.PeriodicKey != storeai.EndOfDaySweep) {
+		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != storeai.PayrollPrecheck && *timer.PeriodicKey != storeai.MemoryNightly && *timer.PeriodicKey != storeobs.AIAlertCheck && *timer.PeriodicKey != storeai.TrendBrief && *timer.PeriodicKey != storeai.LateArrivalScan && *timer.PeriodicKey != storeai.EndOfDaySweep) {
 			timers = append(timers, timer)
 		}
 	}
@@ -121,7 +122,7 @@ func allSessions(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiS
 	var sessions []dbgen.AiSession
 	alertSessions := map[uuid.UUID]bool{}
 	for _, event := range allEventsWithAlerts(t, shop, inboxID) {
-		if event.SessionID != nil && strings.Contains(string(event.Payload), storeai.AIAlertCheck) {
+		if event.SessionID != nil && strings.Contains(string(event.Payload), storeobs.AIAlertCheck) {
 			alertSessions[*event.SessionID] = true
 		}
 	}
@@ -216,7 +217,7 @@ func skipAlertChecks(run storeai.RunFunc) storeai.RunFunc {
 		return nil
 	}
 	return func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
-		if len(in.Events) > 0 && !slices.ContainsFunc(in.Events, func(e dbgen.AiInboxEvent) bool { return !strings.Contains(string(e.Payload), storeai.AIAlertCheck) }) {
+		if len(in.Events) > 0 && !slices.ContainsFunc(in.Events, func(e dbgen.AiInboxEvent) bool { return !strings.Contains(string(e.Payload), storeobs.AIAlertCheck) }) {
 			return storeai.RunResult{Status: "closed"}, nil
 		}
 		return run(ctx, in)

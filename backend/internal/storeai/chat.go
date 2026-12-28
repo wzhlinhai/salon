@@ -622,9 +622,9 @@ func draftNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, draftID
 		return summary + "已过期，没人处理", nil
 	}
 	if reason = strings.TrimSpace(reason); reason != "" {
-		return summary + draftRejectedMark + "，原因：" + reason, nil
+		return summary + aiconversations.DraftRejectedMark + "，原因：" + reason, nil
 	}
-	return summary + draftRejectedMark, nil
+	return summary + aiconversations.DraftRejectedMark, nil
 }
 
 // resultFacts 是确认后各步的执行结果说明：「。执行结果：第 1 步 open_order 结果编号 … 状态 …；…」；单张草稿不写步号。

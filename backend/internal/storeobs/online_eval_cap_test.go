@@ -47,3 +47,37 @@ func TestOnlineEvalReserveJudgeSlotConcurrencyAndInsertFailure(t *testing.T) {
 		t.Fatal("expected slot to be available once previous reservation was released")
 	}
 }
+
+func TestOnlineEvalReserveJudgeSlotPrunesOldDayKeys(t *testing.T) {
+	storeID := uuid.New()
+	dayOld := time.Date(2026, 12, 19, 0, 0, 0, 0, time.UTC)
+	dayYesterday := time.Date(2026, 12, 20, 0, 0, 0, 0, time.UTC)
+	dayToday := time.Date(2026, 12, 21, 0, 0, 0, 0, time.UTC)
+	ev := &OnlineEvaluator{
+		cfg: OnlineEvalConfig{JudgeEnabled: true, DailyCap: 2},
+	}
+
+	if !ev.reserveJudgeSlot(storeID, dayOld, 0) {
+		t.Fatal("expected reservation on old day")
+	}
+	ev.finishJudgeSlot(storeID, dayOld, false) // 模拟落库失败滞留
+
+	if !ev.reserveJudgeSlot(storeID, dayYesterday, 0) {
+		t.Fatal("expected reservation on yesterday")
+	}
+	ev.finishJudgeSlot(storeID, dayYesterday, false) // 模拟落库失败滞留
+
+	// 推进到今天：早于昨天的历史键应被清理，昨天与今天的键保留。
+	if !ev.reserveJudgeSlot(storeID, dayToday, 0) {
+		t.Fatal("expected reservation on today")
+	}
+	if _, exists := ev.judgeReserved[judgeDayKey{storeID: storeID, day: "2026-12-19"}]; exists {
+		t.Fatal("expected stale judgeReserved key older than yesterday to be pruned")
+	}
+	if got := ev.judgeReserved[judgeDayKey{storeID: storeID, day: "2026-12-20"}]; got != 1 {
+		t.Fatalf("yesterday key = %d, want 1", got)
+	}
+	if got := ev.judgeReserved[judgeDayKey{storeID: storeID, day: "2026-12-21"}]; got != 1 {
+		t.Fatalf("today key = %d, want 1", got)
+	}
+}

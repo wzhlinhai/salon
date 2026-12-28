@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/db"
@@ -50,6 +52,8 @@ const (
 	EventStaffEscalation = "staff_escalation"
 	// EventEscalationResolved 是门店处理完升级请求后发回原员工对话的结构化回调。
 	EventEscalationResolved = "escalation_resolved"
+	// EventDraftFeedback 是放进员工收件箱运行模型输入的草稿处理结果 kind（存在 ai_draft_feedback，不是收件箱事件表行）。
+	EventDraftFeedback = "draft_feedback"
 )
 
 // SubjectCouponRedemption 是团购核销记录的对象类别。
@@ -267,4 +271,79 @@ func EmitCouponUnlinked(ctx context.Context, q *dbgen.Queries, tenantID, storeID
 		OrderID:      orderID,
 		UnlinkedAt:   now,
 	})
+}
+
+// NotifyOwner 给一位在职老板写一条 tier=now 的提醒；该老板在这个对象上已有待发或已发的提醒就跳过。
+// 调用前由调用方按对象拿咨询锁（LockOutboxSubject）。
+func NotifyOwner(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID, storeID uuid.UUID, subject Subject, owner uuid.UUID, body string) error {
+	// 锁住收件人行再写，写的时候老板刚被停用就不发。
+	if _, err := q.GetActiveStaffForShare(ctx, dbgen.GetActiveStaffForShareParams{
+		TenantID: tenantID, StoreID: storeID, StaffID: owner,
+	}); errors.Is(err, pgx.ErrNoRows) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	exists, err := q.HasOutboxForSubject(ctx, dbgen.HasOutboxForSubjectParams{
+		StoreID: storeID, RecipientID: owner, SubjectKind: subject.Kind, SubjectID: subject.ID,
+	})
+	if err != nil || exists {
+		return err
+	}
+	_, err = q.InsertOutbox(ctx, dbgen.InsertOutboxParams{
+		TenantID: tenantID, StoreID: storeID, RecipientID: owner, Tier: "now",
+		SubjectKind: subject.Kind, SubjectID: subject.ID, Body: body, QueuedAt: timestamp(now),
+	})
+	return err
+}
+
+// EnsurePeriodicTimer 对齐指定收件箱里某个周期定时器的到期时间。
+func EnsurePeriodicTimer(ctx context.Context, q *dbgen.Queries, tenantID, storeID, inboxID uuid.UUID, key, repeat string, due, now time.Time) (int64, error) {
+	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
+		TenantID: tenantID, StoreID: storeID, InboxID: inboxID,
+		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
+	})
+}
+
+// EnsureStorePeriodicTimer 每轮把门店级周期定时器对齐到 dueFn 返回的时刻。
+func EnsureStorePeriodicTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, key, repeat string, dueFn func() (time.Time, error)) (int64, error) {
+	tenantID, err := q.StoreTenant(ctx, storeID)
+	if err != nil {
+		return 0, err
+	}
+	inbox, err := EnsureInbox(ctx, q, storeID, nil)
+	if err != nil {
+		return 0, err
+	}
+	due, err := dueFn()
+	if err != nil {
+		return 0, err
+	}
+	return EnsurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, key, repeat, due, now)
+}
+
+// PeriodicKeyOf 读周期事件载荷里的 periodic_key；不是周期事件或载荷非法时返回空串。
+func PeriodicKeyOf(event dbgen.AiInboxEvent) string {
+	if event.Kind != EventPeriodicDue {
+		return ""
+	}
+	payload, err := DecodePayload[PeriodicDuePayload](event.Payload)
+	if err != nil {
+		slog.Error("invalid periodic_due event payload", "event_id", event.ID, "err", err)
+		return ""
+	}
+	return payload.PeriodicKey
+}
+
+// AllEventsMatch 报告非空事件列表是否全部满足 pred。
+func AllEventsMatch(events []dbgen.AiInboxEvent, pred func(dbgen.AiInboxEvent) bool) bool {
+	if len(events) == 0 {
+		return false
+	}
+	for _, e := range events {
+		if !pred(e) {
+			return false
+		}
+	}
+	return true
 }

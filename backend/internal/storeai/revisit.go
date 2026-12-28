@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -44,12 +45,12 @@ var elevenDigits = regexp.MustCompile(`[0-9]{11}`)
 
 // revisitPeriodicEvent 报告这是不是回访清单的周期事件。
 func revisitPeriodicEvent(event dbgen.AiInboxEvent) bool {
-	return periodicKeyOf(event) == RevisitList
+	return inboxevent.PeriodicKeyOf(event) == RevisitList
 }
 
 // onlyRevisitEvents 报告这批事件非空且全是回访清单的周期事件。
 func onlyRevisitEvents(events []dbgen.AiInboxEvent) bool {
-	return allEventsMatch(events, revisitPeriodicEvent)
+	return inboxevent.AllEventsMatch(events, revisitPeriodicEvent)
 }
 
 func registerRevisitOps(r *ops.Registry) {

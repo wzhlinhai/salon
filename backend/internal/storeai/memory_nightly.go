@@ -15,10 +15,13 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/airetention"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // 夜间整理（工单 #600，ADR-0018 第一步；#604 起还从当天记录里提炼，见 memory_records.go；#646 起分编排、分析、整理三个角色，见 memory_nightly_roles.go）：
@@ -52,10 +55,12 @@ const (
 )
 
 // memoryNightlyEvent 报告事件是不是夜间整理的周期事件。
-func memoryNightlyEvent(event dbgen.AiInboxEvent) bool { return periodicKeyOf(event) == MemoryNightly }
+func memoryNightlyEvent(event dbgen.AiInboxEvent) bool {
+	return inboxevent.PeriodicKeyOf(event) == MemoryNightly
+}
 
 func allMemoryNightlyEvents(events []dbgen.AiInboxEvent) bool {
-	return allEventsMatch(events, memoryNightlyEvent)
+	return inboxevent.AllEventsMatch(events, memoryNightlyEvent)
 }
 
 // alignMemoryNightlyTimers 每轮把本店门店收件箱和每位在职员工收件箱的夜间整理定时器对齐到每天 memoryNightlyAt。
@@ -85,7 +90,7 @@ func alignMemoryNightlyTimers(ctx context.Context, q *dbgen.Queries, storeID uui
 		if err != nil {
 			return writes, err
 		}
-		n, err := ensurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, MemoryNightly, "daily", due, now)
+		n, err := inboxevent.EnsurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, MemoryNightly, "daily", due, now)
 		if err != nil {
 			return writes, err
 		}
@@ -96,7 +101,7 @@ func alignMemoryNightlyTimers(ctx context.Context, q *dbgen.Queries, storeID uui
 
 // nightlyWindow 是这次夜间整理要看的时间窗口 [from, to)：to 是 now 之前最近的一个营业日结束点；
 // from 是这个收件箱上次整理处理到的时间，漏跑的日子并在一个窗口里补；从没整理过的收件箱从保留期的起点开始。
-// from 最早到 ChatTraceRetention 之前：更早的调用过程已经清掉，核对不了。
+// from 最早到 DefaultChatTraceRetention 之前：更早的调用过程已经清掉，核对不了。
 func nightlyWindow(now time.Time, until *time.Time) (from, to time.Time) {
 	local := now.In(settings.Location)
 	at, err := time.ParseInLocation("15:04", memoryNightlyAt, settings.Location)
@@ -107,7 +112,7 @@ func nightlyWindow(now time.Time, until *time.Time) (from, to time.Time) {
 	if to.After(now) {
 		to = to.AddDate(0, 0, -1)
 	}
-	from = now.Add(-ChatTraceRetention)
+	from = now.Add(-airetention.DefaultChatTraceRetention)
 	if until != nil && until.After(from) {
 		from = *until
 	}
@@ -268,10 +273,10 @@ func renderMessages(messages []ai.Message, limit int, labelStaff, keepUrgent boo
 	for _, m := range messages {
 		switch m.Role {
 		case ai.RoleUser:
-			if labelStaff && staffSpoke(m) {
+			if labelStaff && aiconversations.StaffSpoke(m) {
 				line("员工：", m.Content, true)
 			} else {
-				line("输入：", m.Content, urgentInput(m))
+				line("输入：", m.Content, aiconversations.HasRejectedDraft(m))
 			}
 		case ai.RoleAssistant:
 			line("AI：", m.Content, false)
@@ -300,20 +305,6 @@ func renderMessages(messages []ai.Message, limit int, labelStaff, keepUrgent boo
 		b.WriteString(l + "\n")
 	}
 	return b.String()
-}
-
-// urgentInput 判断一条非员工本人的 user 消息是不是要紧的：被拒绝的草稿结果，或运行里带着被拒草稿的事件批次。
-func urgentInput(m ai.Message) bool {
-	if strings.HasPrefix(m.Content, aiconversations.EventPrefix) {
-		return strings.Contains(m.Content, draftRejectedMark)
-	}
-	var events []recordedEvent
-	if json.Unmarshal([]byte(m.Content), &events) != nil {
-		return false
-	}
-	return slices.ContainsFunc(events, func(e recordedEvent) bool {
-		return e.Kind == EventDraftFeedback && e.Payload.Outcome == "rejected"
-	})
 }
 
 // renderKeepingUrgent 从前往后丢不要紧的行，直到放得下；要紧的行本身超限时再从最旧的要紧行丢起。
@@ -679,7 +670,7 @@ func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, 
 	if out.quota != nil {
 		out.notes = append(out.notes, "今天的 AI 花费用完，余下的留到下次")
 	}
-	if progress.skips >= nightlyBehindAlertNights {
+	if progress.skips >= storeobs.NightlyBehindAlertNights {
 		log.Info("store ai: memory nightly behind for consecutive nights", "nights", progress.skips)
 	}
 	paths := func(list []string) string { sort.Strings(list); return strings.Join(list, "、") }

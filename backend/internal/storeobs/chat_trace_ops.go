@@ -14,6 +14,8 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
 
 // 调用过程里一步（AIChatTraceStep）的种类。
@@ -122,7 +124,7 @@ func listAIChatTurns(ctx context.Context, env ops.Env, in *ListAIChatTurnsInput)
 	if err != nil {
 		return nil, err
 	}
-	mask := phoneMasker(env)
+	mask := privacy.PhoneMasker(env.Caller.Has(perm.CustomerFullPhone))
 	out := &AIChatTurnList{Turns: []AIChatTurn{}}
 	for _, row := range rows {
 		turn := AIChatTurn{ID: row.ID, StartedAt: row.StartedAt.Time, OK: row.Ok, Expired: row.Expired, FirstReplyMs: row.FirstReplyMs}
@@ -136,7 +138,7 @@ func listAIChatTurns(ctx context.Context, env ops.Env, in *ListAIChatTurnsInput)
 			if err != nil {
 				return nil, err
 			}
-			steps := chatTraceSteps(chatThisRound(messages), mask)
+			steps := chatTraceSteps(aiconversations.ChatThisRound(messages), mask)
 			calls, failed := countToolCalls(steps)
 			turn.ToolCalls, turn.FailedToolCalls = &calls, &failed
 		}
@@ -162,7 +164,7 @@ func getAIChatTurn(ctx context.Context, env ops.Env, in *GetAIChatTurnInput) (*A
 		return nil, err
 	}
 	storeID := env.Caller.StoreID
-	mask := phoneMasker(env)
+	mask := privacy.PhoneMasker(env.Caller.Has(perm.CustomerFullPhone))
 	trace, err := env.Q.GetAIChatTrace(ctx, dbgen.GetAIChatTraceParams{StoreID: storeID, ConversationID: in.ConversationID, ID: in.ID})
 	if errors.Is(err, pgx.ErrNoRows) {
 		// 调用过程没了：编号若是这段对话的延迟记录，就是已过期；否则没有这一轮。
@@ -188,7 +190,7 @@ func getAIChatTurn(ctx context.Context, env ops.Env, in *GetAIChatTurnInput) (*A
 	if err != nil {
 		return nil, err
 	}
-	steps := chatTraceSteps(chatThisRound(messages), mask)
+	steps := chatTraceSteps(aiconversations.ChatThisRound(messages), mask)
 	calls, failed := countToolCalls(steps)
 	turn.ToolCalls, turn.FailedToolCalls = &calls, &failed
 	return &AIChatTurnDetail{Turn: turn, Steps: steps}, nil
@@ -234,7 +236,7 @@ func chatTraceSteps(messages []ai.Message, mask func(string) string) []AIChatTra
 		case ai.RoleUser:
 			kind := traceStepNotice
 			switch {
-			case staffSpoke(message):
+			case aiconversations.StaffSpoke(message):
 				kind = traceStepUser
 			case strings.HasPrefix(message.Content, aiconversations.EventPrefix):
 				kind = traceStepEvent
@@ -270,8 +272,7 @@ func countToolCalls(steps []AIChatTraceStep) (calls, failed int) {
 	return calls, failed
 }
 
-// RegisterOps 声明原 storeai 的两个可观测只读操作：技能使用统计（ai_skill_stats）与员工对话调用过程（list_ai_chat_turns/get_ai_chat_turn）；
-// 操作名、权限、AI 可见性、行为均与搬运前一致（#716），由 storeai.RegisterRuns 调用。
+// RegisterOps 声明可观测只读操作：技能使用统计（ai_skill_stats）与员工对话调用过程（list_ai_chat_turns/get_ai_chat_turn）。
 func RegisterOps(r *ops.Registry) {
 	registerSkillStats(r)
 	registerChatTrace(r)

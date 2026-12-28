@@ -1,7 +1,7 @@
-// Package outcome 是 AI 写操作结局模块（#714）：
+// Package aioutcome 是 AI 写操作结局模块（#714）：
 // 把「员工一句话之后数据到底改没改」收在一处——直接执行、退回起草、点选、缺项、冲突
 // 都以有类型的 Outcome 表达；ctx 直办标记、JSON 状态常量、以及两份「失败退回起草」都归到本包。
-package outcome
+package aioutcome
 
 import (
 	"context"

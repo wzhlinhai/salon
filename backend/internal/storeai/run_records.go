@@ -32,9 +32,8 @@ const (
 	runStepNotice = "notice"
 )
 
-// RegisterRuns 声明后台看 AI 运行记录的四个只读操作、技能使用统计（ai_skill_stats）和员工对话每一轮的调用过程（两个只读操作，chat_trace_ops.go）；都不向 AI 开放。prices 是按模型配的单价，用来估算每次运行的花费。
+// RegisterRuns 声明后台看 AI 运行记录的四个只读操作；不向 AI 开放。prices 是按模型配的单价，用来估算每次运行的花费。
 func RegisterRuns(r *ops.Registry, prices aiusage.Prices) {
-	registerObservabilityOps(r)
 	ops.Register(r, ops.Operation[ListAIRunsInput, AIRunList]{
 		Name: "list_ai_runs", Summary: "列出一个收件箱里的 AI 运行（会话），最近更新的在前：状态、事件摘要、失败原因、结束原因、计划进度、模型调用次数 token 和估算花费", Kind: ops.Read,
 		Permission: ops.LoggedIn, AI: ops.AINone,
@@ -203,15 +202,6 @@ type runEvent struct {
 	createdAt time.Time
 }
 
-// phoneMasker 返回遮手机号的函数：调用者有完整手机号权限就原样返回，否则遮掉文字里的手机号。
-// 运行记录里的消息、参数、结果、事件载荷都是自由文字，可能带顾客手机号。
-func phoneMasker(env ops.Env) func(string) string {
-	if env.Caller.Has(perm.CustomerFullPhone) {
-		return func(text string) string { return text }
-	}
-	return privacy.MaskPhonesInText
-}
-
 // maskJSON 遮掉一段 JSON 里的手机号；遮完不再是合法 JSON（手机号是裸数字）时，退回成一个字符串。
 func maskJSON(mask func(string) string, raw json.RawMessage) json.RawMessage {
 	masked := mask(string(raw))
@@ -327,7 +317,7 @@ func listAIRuns(ctx context.Context, env ops.Env, in *ListAIRunsInput, prices ai
 	if err != nil {
 		return nil, err
 	}
-	mask := phoneMasker(env)
+	mask := privacy.PhoneMasker(env.Caller.Has(perm.CustomerFullPhone))
 	for _, row := range rows {
 		history, err := sessionMessages(row.Messages)
 		if err != nil {
@@ -359,7 +349,7 @@ func getAIRun(ctx context.Context, env ops.Env, in *GetAIRunInput, prices aiusag
 	if err != nil {
 		return nil, err
 	}
-	mask := phoneMasker(env)
+	mask := privacy.PhoneMasker(env.Caller.Has(perm.CustomerFullPhone))
 	events := make([]runEvent, len(rows))
 	detail := &AIRunDetail{Events: make([]AIRunEvent, len(rows)), Plan: []AIRunPlanStep{}, SubRuns: make([]AIRunSubRun, len(subRuns))}
 	for i, event := range rows {
@@ -471,7 +461,7 @@ func getAIRunToolResult(ctx context.Context, env ops.Env, in *GetAIRunToolResult
 	if err != nil {
 		return nil, err
 	}
-	return &AIRunToolResult{ToolCallID: in.ToolCallID, Content: phoneMasker(env)(content)}, nil
+	return &AIRunToolResult{ToolCallID: in.ToolCallID, Content: privacy.PhoneMasker(env.Caller.Has(perm.CustomerFullPhone))(content)}, nil
 }
 
 // endSummaryDays 是结束原因日统计看最近几个营业日。

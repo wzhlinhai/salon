@@ -11,11 +11,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/audit"
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/daterange"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -71,7 +71,7 @@ func closeDay(ctx context.Context, env ops.Env, in *CloseDayInput) (*DayClose, e
 	if !day.Before(today) {
 		return nil, ops.Rule("只能日结今天以前的营业日")
 	}
-	sealed, err := closingguard.SealedThrough(ctx, env.Q, env.Caller.StoreID)
+	sealed, err := postingguard.SealedThrough(ctx, env.Q, env.Caller.StoreID)
 	if err != nil {
 		return nil, err
 	}
@@ -208,7 +208,7 @@ func checkSeal(ctx context.Context, env ops.Env, in *DayInput, lock bool) (time.
 	if !day.Before(today) {
 		return day, nil, ops.Rule("只能封今天以前的营业日")
 	}
-	sealed, err := closingguard.SealedThrough(ctx, env.Q, env.Caller.StoreID)
+	sealed, err := postingguard.SealedThrough(ctx, env.Q, env.Caller.StoreID)
 	if err != nil {
 		return day, nil, err
 	}
@@ -305,7 +305,7 @@ func checkUnseal(ctx context.Context, env ops.Env, in *UnsealDayInput, lock bool
 			return reason, time.Time{}, pgtype.Date{}, err
 		}
 	}
-	sealed, err := closingguard.SealedThrough(ctx, env.Q, env.Caller.StoreID)
+	sealed, err := postingguard.SealedThrough(ctx, env.Q, env.Caller.StoreID)
 	if err != nil {
 		return reason, time.Time{}, pgtype.Date{}, err
 	}

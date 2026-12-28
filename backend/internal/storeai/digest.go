@@ -15,6 +15,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -60,7 +61,7 @@ func (c *DigestContent) Empty() bool {
 }
 
 func digestPeriodicKey(event dbgen.AiInboxEvent) string {
-	key := periodicKeyOf(event)
+	key := inboxevent.PeriodicKeyOf(event)
 	if key != DigestDaily && key != DigestWeekly {
 		return ""
 	}

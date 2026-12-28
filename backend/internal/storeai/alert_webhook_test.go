@@ -9,24 +9,24 @@ import (
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // #716：前两个纯输入测试（HMAC/零隐私/熔断）已搬到 internal/storeobs/alert_webhook_test.go；这里保留经 Runner 连库的告警集成测试。
 func TestAlertSlotfillHitRateAndDirectUndoTriggerAndDeliverWebhook(t *testing.T) {
 	const secret = "alert-integration-secret"
 	var mu sync.Mutex
-	var received []storeai.AlertWebhookPayload
+	var received []storeobs.AlertWebhookPayload
 	var badSig bool
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		if r.Header.Get(storeai.AlertWebhookSignatureHeader) != storeai.SignAlertWebhook(secret, body) {
+		if r.Header.Get(storeobs.AlertWebhookSignatureHeader) != storeobs.SignAlertWebhook(secret, body) {
 			mu.Lock()
 			badSig = true
 			mu.Unlock()
 		}
-		var p storeai.AlertWebhookPayload
+		var p storeobs.AlertWebhookPayload
 		if json.Unmarshal(body, &p) == nil {
 			mu.Lock()
 			received = append(received, p)
@@ -36,14 +36,14 @@ func TestAlertSlotfillHitRateAndDirectUndoTriggerAndDeliverWebhook(t *testing.T)
 	}))
 	defer srv.Close()
 
-	wh, err := storeai.NewAlertWebhook(srv.URL, secret, discardLogger())
+	wh, err := storeobs.NewAlertWebhook(srv.URL, secret, discardLogger())
 	if err != nil {
 		t.Fatal(err)
 	}
 
 	env := newAlertEnv(t)
 	if env.runner.Observer == nil {
-		env.runner.Observer = &storeai.Observer{}
+		env.runner.Observer = &storeobs.Observer{}
 	}
 	env.runner.Observer.AlertWebhook = wh
 
@@ -102,7 +102,7 @@ func TestAlertSlotfillHitRateAndDirectUndoTriggerAndDeliverWebhook(t *testing.T)
 	}
 
 	mu.Lock()
-	got := append([]storeai.AlertWebhookPayload(nil), received...)
+	got := append([]storeobs.AlertWebhookPayload(nil), received...)
 	sigErr := badSig
 	mu.Unlock()
 	if sigErr {

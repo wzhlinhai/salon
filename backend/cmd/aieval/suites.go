@@ -17,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	storeaieval "github.com/wzhlinhai/salon/backend/internal/storeai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 type suiteOptions struct {
@@ -336,21 +337,21 @@ func runClassifierSuite(args []string) error {
 	if err != nil {
 		return err
 	}
-	suite, err := storeai.LoadClassifierSuite()
+	suite, err := storeobs.LoadClassifierSuite()
 	if err != nil {
 		return err
 	}
-	return runStoreAISuite(opts, storeAISuiteRunner[storeai.ClassifierCase, classifierCaseEntry, classifierFullReport]{
+	return runStoreAISuite(opts, storeAISuiteRunner[storeobs.ClassifierCase, classifierCaseEntry, classifierFullReport]{
 		name:       "classifier",
 		cases:      suite.Cases,
 		hash:       suite.Hash,
-		caseID:     func(tc storeai.ClassifierCase) string { return tc.ID },
+		caseID:     func(tc storeobs.ClassifierCase) string { return tc.ID },
 		entryIDRun: func(e classifierCaseEntry) (string, int) { return e.ID, e.Run },
 		entryKinds: func(e classifierCaseEntry) []string { return e.FailureKinds },
-		runCase: func(tb *eval.CLITB, tc storeai.ClassifierCase, bind *suiteModelBinding, runNum int, measure bool) (classifierCaseEntry, error) {
-			single := &storeai.ClassifierSuite{Cases: []storeai.ClassifierCase{tc}, Hash: suite.Hash}
+		runCase: func(tb *eval.CLITB, tc storeobs.ClassifierCase, bind *suiteModelBinding, runNum int, measure bool) (classifierCaseEntry, error) {
+			single := &storeobs.ClassifierSuite{Cases: []storeobs.ClassifierCase{tc}, Hash: suite.Hash}
 			start := time.Now()
-			part, err := storeaieval.RunClassifierSuite(context.Background(), tb, single, bind.modelName, bind.host, func(c storeai.ClassifierCase, refs map[string]string) ai.Model {
+			part, err := storeaieval.RunClassifierSuite(context.Background(), tb, single, bind.modelName, bind.host, func(c storeobs.ClassifierCase, refs map[string]string) ai.Model {
 				return bind.modelFor(c.ID, refs)
 			})
 			elapsed := time.Since(start).Milliseconds()
@@ -378,7 +379,7 @@ func runAgentSuite(args []string) error {
 	if err != nil {
 		return err
 	}
-	suite, err := storeai.LoadAgentSuite()
+	suite, err := storeobs.LoadAgentSuite()
 	if err != nil {
 		return err
 	}
@@ -386,17 +387,17 @@ func runAgentSuite(args []string) error {
 	if err != nil {
 		return err
 	}
-	return runStoreAISuite(opts, storeAISuiteRunner[storeai.AgentCase, agentCaseEntry, agentFullReport]{
+	return runStoreAISuite(opts, storeAISuiteRunner[storeobs.AgentCase, agentCaseEntry, agentFullReport]{
 		name:       "agent",
 		cases:      suite.Cases,
 		hash:       suite.Hash,
-		caseID:     func(tc storeai.AgentCase) string { return tc.ID },
+		caseID:     func(tc storeobs.AgentCase) string { return tc.ID },
 		entryIDRun: func(e agentCaseEntry) (string, int) { return e.ID, e.Run },
 		entryKinds: func(e agentCaseEntry) []string { return e.FailureKinds },
-		runCase: func(tb *eval.CLITB, tc storeai.AgentCase, bind *suiteModelBinding, runNum int, measure bool) (agentCaseEntry, error) {
-			single := &storeai.AgentSuite{Cases: []storeai.AgentCase{tc}, Hash: suite.Hash}
+		runCase: func(tb *eval.CLITB, tc storeobs.AgentCase, bind *suiteModelBinding, runNum int, measure bool) (agentCaseEntry, error) {
+			single := &storeobs.AgentSuite{Cases: []storeobs.AgentCase{tc}, Hash: suite.Hash}
 			start := time.Now()
-			part, err := storeaieval.RunAgentSuite(context.Background(), tb, single, bind.modelName, bind.host, compaction, func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
+			part, err := storeaieval.RunAgentSuite(context.Background(), tb, single, bind.modelName, bind.host, compaction, func(c storeobs.AgentCase, f *eval.Fixture) ai.Model {
 				return bind.modelFor(c.ID, f.Refs)
 			})
 			elapsed := time.Since(start).Milliseconds()

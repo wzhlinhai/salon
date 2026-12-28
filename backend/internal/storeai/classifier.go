@@ -218,8 +218,12 @@ func Classify(ctx context.Context, tx ClassifyTx, model ai.Model, in ClassifyInp
 	}, aiusage.TxRecorder(aiusage.Tx(tx), nil))
 	if err != nil {
 		if in.DirectExecution && ctx.Err() == nil {
-			// 直接执行的失败不放行：模型出错就改为起草，不再让这批事件重试。
-			return recordDirectBlock(ctx, tx, in, args, reasonClassifierUnavailable, nil, 1)
+			// 直接执行的失败不放行：模型出错就改为起草，不再让这批事件重试；上游熔断拦截未发请求，计 0 次模型调用。
+			calls := 1
+			if errors.Is(err, ai.ErrCircuitOpen) {
+				calls = 0
+			}
+			return recordDirectBlock(ctx, tx, in, args, reasonClassifierUnavailable, nil, calls)
 		}
 		return ClassifyResult{}, err
 	}

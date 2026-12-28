@@ -59,7 +59,7 @@ const (
 
 // gate 是一类写入的两个闸门和锁模式。
 type gate struct {
-	closing bool // 查营业日封账（closingguard）
+	closing bool // 查营业日封账
 	payroll bool // 查结算月锁定（payrollmonth）
 	// 锁模式由执行/预览两列在 Guard/Check 选择：这里只声明查哪些闸门，加锁顺序固定：共享封账锁（若 closing）→ 共享锁月锁（若 payroll；补录用排他锁）。
 	// 缺省封账锁一律先取（有 closing 时 Guard 才取共享锁）；预览不加任何咨询锁。

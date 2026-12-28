@@ -16,6 +16,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy/fakeprovider"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // caseTB 让每条用例单独收尾，避免评测时堆积数据库资源。
@@ -169,7 +170,7 @@ func resolveValue(value any, f *eval.Fixture) (any, error) {
 	}
 }
 
-func insertClassifierReminders(t testing.TB, f *eval.Fixture, recipient, subject uuid.UUID, reminders []storeai.ClassifierCaseReminder) {
+func insertClassifierReminders(t testing.TB, f *eval.Fixture, recipient, subject uuid.UUID, reminders []storeobs.ClassifierCaseReminder) {
 	t.Helper()
 	if len(reminders) == 0 {
 		return

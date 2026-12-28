@@ -17,10 +17,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+	"github.com/wzhlinhai/salon/backend/internal/aioutcome"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
-	"github.com/wzhlinhai/salon/backend/internal/storeai/outcome"
 )
 
 // Role 是对话消息的角色。
@@ -455,13 +455,13 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)
 			}
-			resolver := outcome.Resolver{Registry: c.registry, Direct: c.extension.Direct}
+			resolver := aioutcome.Resolver{Registry: c.registry, Direct: c.extension.Direct}
 			if direct := c.extension.Direct; direct != nil && direct.Handles(call.Name) {
 				out, err := resolver.ResolveDirect(ctx, caller, call.Name, json.RawMessage(call.Arguments), staffWords)
 				if err != nil {
 					return nil, err
 				}
-				if out.Kind == outcome.KindExecuted {
+				if out.Kind == aioutcome.KindExecuted {
 					actionsMu.Lock()
 					executedCalls[call.ID] = true
 					answerActions = append(answerActions, *out.Action)
@@ -471,7 +471,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			}
 			fillCtx := ctx
 			if c.registry.FillTool(call.Name) && c.extension.Direct != nil {
-				fillCtx = outcome.WithChatDirect(ctx)
+				fillCtx = aioutcome.WithChatDirect(ctx)
 			}
 			raw, err := c.registry.CallChatTool(fillCtx, caller, call.Name, []byte(call.Arguments))
 			if err != nil {
@@ -494,25 +494,25 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			if !c.registry.FillTool(call.Name) {
 				return raw, nil
 			}
-			out, ok := outcome.DecodeFillResult(raw, call.ID)
+			out, ok := aioutcome.DecodeFillResult(raw, call.ID)
 			if !ok {
 				return raw, nil
 			}
-			if out.Kind == outcome.KindDirect {
+			if out.Kind == aioutcome.KindDirect {
 				res, err := resolver.ResolveTarget(ctx, caller, now, out.Target, staffWords)
 				if err != nil {
 					return nil, err
 				}
-				if res.Kind == outcome.KindExecuted {
+				if res.Kind == aioutcome.KindExecuted {
 					actionsMu.Lock()
 					executedCalls[call.ID] = true
 					answerActions = append(answerActions, *res.Action)
 					actionsMu.Unlock()
 					return res.Result, nil
 				}
-				return outcome.ModelJSON(res)
+				return aioutcome.ModelJSON(res)
 			}
-			if out.Kind == outcome.KindChoose && out.Choices != nil && out.Card != nil {
+			if out.Kind == aioutcome.KindChoose && out.Choices != nil && out.Card != nil {
 				if cardJSON, err := json.Marshal(out.Choices); err == nil {
 					actionsMu.Lock()
 					answerChoices = append(answerChoices, cardJSON)
@@ -831,7 +831,7 @@ func draftIDFromArguments(raw string) (uuid.UUID, bool) {
 // draftView 算对话里给人看的草稿卡。卡片只给人看、不发给模型，所以按人的通道算：
 // result.Raw 是 AI 通道执行的结果，里面的手机号已经打码，只用它认出是哪张草稿，参数和预览都重读、重算。
 func (c *Chat) draftView(ctx context.Context, caller ops.Caller, now time.Time, raw json.RawMessage) (DraftView, bool) {
-	d, ok := outcome.ExtractDraft(raw)
+	d, ok := aioutcome.ExtractDraft(raw)
 	if !ok {
 		return DraftView{}, false
 	}

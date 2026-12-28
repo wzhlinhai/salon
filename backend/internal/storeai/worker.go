@@ -15,10 +15,12 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/metrics"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 const (
@@ -26,6 +28,10 @@ const (
 	RunInterval = 5 * time.Second
 	// MaxAttempts 是一组事件最多尝试几次，之后置 failed。
 	MaxAttempts = 3
+	// CircuitDeferMinCooldown 是上游熔断开启期间后台事件最短延迟多久再认领。
+	CircuitDeferMinCooldown = ai.DefaultCircuitOpenTimeout
+	// CircuitDeferMaxAge 是单个后台事件因上游熔断最多容忍延后多久（按创建时间计）；超过后恢复正常重试计数与失败告警。
+	CircuitDeferMaxAge = 30 * time.Minute
 
 	storePhaseTimeout = 5 * time.Minute
 	inboxParallelism  = 4
@@ -171,7 +177,7 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 	err = db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
 		aligners := []func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) (int64, error){
 			alignDigestTimers, alignRevisitTimer, alignPayrollPrecheckTimer, alignTrendBriefTimer,
-			alignMemoryNightlyTimers, alignAIAlertTimerCompat, alignLateArrivalTimer, alignEndOfDaySweepTimer,
+			alignMemoryNightlyTimers, storeobs.AlignAIAlertTimer, alignLateArrivalTimer, alignEndOfDaySweepTimer,
 		}
 		for _, align := range aligners {
 			if _, err := align(ctx, q, storeID, now); err != nil {
@@ -198,23 +204,7 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 	if err == nil {
 		notifyInboxBatch(dispatched)
 	}
-	if err == nil && len(inboxes) > 0 {
-		purgeChatTracesAfter(ctx, pool, tenantID, storeID, now, logger)
-	}
 	return inboxes, err
-}
-
-// purgeChatTracesAfter 在门店主事务提交之后另开一个事务清本店超期的对话调用过程（#597）：出错只记日志，不影响本店本轮的调度和收件箱处理。
-func purgeChatTracesAfter(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, now time.Time, logger *slog.Logger) {
-	defer func() {
-		if r := recover(); r != nil {
-			logger.Error("store ai: purge chat traces", "tenant_id", tenantID, "store_id", storeID, "err", fmt.Errorf("panic: %v", r))
-		}
-	}()
-	err := db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error { return chatTracePurge(ctx, q, storeID, now) })
-	if err != nil && !errors.Is(err, context.Canceled) {
-		logger.Error("store ai: purge chat traces", "tenant_id", tenantID, "store_id", storeID, "err", err)
-	}
 }
 
 // inboxTracker 记着哪些收件箱正在被处理，让同一个收件箱同时只有一个在跑。
@@ -392,6 +382,14 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 		group.events = append(group.events[:len(group.events):len(group.events)], queued...)
 		if runErr != nil {
 			runErr = noRetryForConversation(group.subject, runErr)
+			if deferUntil, ok := circuitDeferUntil(group.events, clock(), runErr); ok {
+				if deferErr := deferGroupOnCircuitOpen(ctx, pool, storeID, token, session, group.events, deferUntil, runErr); deferErr != nil {
+					return false, deferErr
+				}
+				logger.Warn("store ai: deferred background run while AI circuit is open",
+					"tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "not_before", deferUntil, "err", runErr)
+				continue
+			}
 			failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), runErr, result)
 			announceConversationFailed(group, result, runErr, failErr)
 			if failErr != nil {
@@ -753,6 +751,60 @@ func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbox
 		return q.FinishEvents(ctx, dbgen.FinishEventsParams{
 			DoneAt: timestamp(now), SessionID: sessionID, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
 		})
+	})
+}
+
+// circuitDeferUntil 在上游熔断开启期间为非对话后台事件计算退回 pending 的下次认领时刻。
+// 交互式员工对话（noRetryError）或已超过最长滞留时长（CircuitDeferMaxAge）的事件不延后，走正常失败与老板告警路径。
+func circuitDeferUntil(events []dbgen.AiInboxEvent, now time.Time, runErr error) (time.Time, bool) {
+	if len(events) == 0 || !errors.Is(runErr, ai.ErrCircuitOpen) {
+		return time.Time{}, false
+	}
+	var fatal *noRetryError
+	if errors.As(runErr, &fatal) {
+		return time.Time{}, false
+	}
+	for _, e := range events {
+		if now.Sub(e.CreatedAt.Time) >= CircuitDeferMaxAge {
+			return time.Time{}, false
+		}
+	}
+	next := now.Add(CircuitDeferMinCooldown)
+	var cbErr *ai.CircuitOpenError
+	if errors.As(runErr, &cbErr) {
+		switch {
+		case cbErr.RetryAfter > 0:
+			if cand := now.Add(cbErr.RetryAfter); cand.After(next) {
+				next = cand
+			}
+		case !cbErr.RetryAt.IsZero() && cbErr.RetryAt.After(next):
+			cand := cbErr.RetryAt
+			if maxAt := now.Add(CircuitDeferMaxAge); cand.After(maxAt) {
+				cand = maxAt
+			}
+			next = cand
+		}
+	}
+	return next, true
+}
+
+// deferGroupOnCircuitOpen 把撞上上游熔断的后台事件退回 pending、回滚本次 attempts 消耗并推迟 not_before。
+func deferGroupOnCircuitOpen(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID, session dbgen.AiSession, events []dbgen.AiInboxEvent, notBefore time.Time, runErr error) error {
+	message := truncateRunes(runErr.Error(), 200)
+	var sessionID *uuid.UUID
+	if session.ID != uuid.Nil {
+		sessionID = &session.ID
+	}
+	return db.InTenant(ctx, pool, events[0].TenantID, func(q *dbgen.Queries) error {
+		_, err := q.DeferEventsOnCircuitOpen(ctx, dbgen.DeferEventsOnCircuitOpenParams{
+			NotBefore:  timestamp(notBefore),
+			LastError:  &message,
+			SessionID:  sessionID,
+			Ids:        eventIDs(events),
+			StoreID:    storeID,
+			LeaseToken: &token,
+		})
+		return err
 	})
 }
 

@@ -16,7 +16,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/logging"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 func poolDSN(t *testing.T, pool *pgxpool.Pool) string {
@@ -63,27 +63,27 @@ func TestRunCheckPassesAndRedactsSecrets(t *testing.T) {
 	t.Setenv("AI_EXTRA_HEADERS", `{"X-Secret":"hdr-secret-value"}`)
 
 	env := devEnv(map[string]string{
-		"DATABASE_URL":                dsn,
-		"JWT_SECRET":                  jwtSecret,
-		logging.FormatEnv:             "json",
-		logging.LevelEnv:              "info",
-		"AI_API_KEY":                  aiKey,
-		"AI_MODEL":                    "deepseek-flash",
-		"AI_MODEL_PRICES":             "deepseek-flash=1,0.02,2",
-		"WECHAT_APPID":                "wx-appid-123",
-		"WECHAT_SECRET":               wxSecret,
-		"PLATFORM_CONN_KEY":           platKey,
-		aitrace.EndpointEnv:           "https://otel-user:otel-secret@otel.example.com:4318/v1/traces?token=otel-q",
-		aitrace.LangfusePublicKeyEnv:  lfPublic,
-		aitrace.LangfuseSecretKeyEnv:  lfSecret,
-		storeai.AlertWebhookURLEnv:    "https://ops-user:ops-pass@hooks.example.com/alert?key=wh-query-secret",
-		storeai.AlertWebhookSecretEnv: whSecret,
-		analysisSocketEnv:             sockPath,
-		ai.ConstraintsOffEnv:          "plan",
-		shutdownTimeoutEnv:            "30s",
-		shutdownDrainDelayEnv:         "1s",
-		"DB_MAX_CONNS":                "20",
-		"DB_MIN_CONNS":                "2",
+		"DATABASE_URL":                 dsn,
+		"JWT_SECRET":                   jwtSecret,
+		logging.FormatEnv:              "json",
+		logging.LevelEnv:               "info",
+		"AI_API_KEY":                   aiKey,
+		"AI_MODEL":                     "deepseek-flash",
+		"AI_MODEL_PRICES":              "deepseek-flash=1,0.02,2",
+		"WECHAT_APPID":                 "wx-appid-123",
+		"WECHAT_SECRET":                wxSecret,
+		"PLATFORM_CONN_KEY":            platKey,
+		aitrace.EndpointEnv:            "https://otel-user:otel-secret@otel.example.com:4318/v1/traces?token=otel-q",
+		aitrace.LangfusePublicKeyEnv:   lfPublic,
+		aitrace.LangfuseSecretKeyEnv:   lfSecret,
+		storeobs.AlertWebhookURLEnv:    "https://ops-user:ops-pass@hooks.example.com/alert?key=wh-query-secret",
+		storeobs.AlertWebhookSecretEnv: whSecret,
+		analysisSocketEnv:              sockPath,
+		ai.ConstraintsOffEnv:           "plan",
+		shutdownTimeoutEnv:             "30s",
+		shutdownDrainDelayEnv:          "1s",
+		"DB_MAX_CONNS":                 "20",
+		"DB_MIN_CONNS":                 "2",
 	})
 
 	var buf bytes.Buffer
@@ -126,7 +126,7 @@ func TestRunCheckReportsFailuresWithoutLeakingSecrets(t *testing.T) {
 		ai.ConstraintsOffEnv:         "unknown_constraint",
 		aitrace.EndpointEnv:          "ftp://bad-otel.example.com",
 		aitrace.LangfusePublicKeyEnv: lonelyLFKey,
-		storeai.AlertWebhookURLEnv:   "ftp://bad-webhook.example.com",
+		storeobs.AlertWebhookURLEnv:  "ftp://bad-webhook.example.com",
 		analysisSocketEnv:            filepath.Join(t.TempDir(), "missing.sock"),
 	}), &buf)
 	if err == nil {

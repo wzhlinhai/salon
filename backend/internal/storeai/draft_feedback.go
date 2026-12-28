@@ -13,12 +13,13 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
 
 // EventDraftFeedback 是放进员工收件箱运行模型输入的草稿结果，不是收件箱事件：它存在 ai_draft_feedback，
 // 写它不会让 worker 认领运行，只在同一对象上有真正的事件要处理时跟着带进去。
-const EventDraftFeedback = "draft_feedback"
+const EventDraftFeedback = inboxevent.EventDraftFeedback
 
 // OutcomeExpired 是草稿到期没人处理的结果；它不是拒绝，没有原因。
 const OutcomeExpired = "expired"

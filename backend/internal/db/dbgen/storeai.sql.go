@@ -359,6 +359,45 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (A
 	return i, err
 }
 
+const deferEventsOnCircuitOpen = `-- name: DeferEventsOnCircuitOpen :execrows
+UPDATE ai_inbox_events
+SET status = 'pending',
+    attempts = GREATEST(attempts - 1, 0),
+    attempt_started = false,
+    not_before = $1,
+    last_error = $2,
+    session_id = COALESCE($3, session_id),
+    lease_token = NULL
+WHERE id = ANY($4::uuid[]) AND store_id = $5 AND lease_token = $6
+  AND status = 'running'
+`
+
+type DeferEventsOnCircuitOpenParams struct {
+	NotBefore  pgtype.Timestamptz
+	LastError  *string
+	SessionID  *uuid.UUID
+	Ids        []uuid.UUID
+	StoreID    uuid.UUID
+	LeaseToken *uuid.UUID
+}
+
+// DeferEventsOnCircuitOpen 在上游熔断开启期间把后台事件退回 pending、回滚本次 attempts 消耗并推迟 not_before，
+// 避免短暂上游停服耗尽 MaxAttempts 导致批量永久 failed 与告警轰炸。
+func (q *Queries) DeferEventsOnCircuitOpen(ctx context.Context, arg DeferEventsOnCircuitOpenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deferEventsOnCircuitOpen,
+		arg.NotBefore,
+		arg.LastError,
+		arg.SessionID,
+		arg.Ids,
+		arg.StoreID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteMemoryFile = `-- name: DeleteMemoryFile :exec
 DELETE FROM ai_memory_files WHERE inbox_id = $1 AND path = $2
 `

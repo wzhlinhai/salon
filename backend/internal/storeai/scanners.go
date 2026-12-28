@@ -109,7 +109,7 @@ func nextEndOfDaySweepDue(now time.Time, rules settings.Rules) (time.Time, error
 }
 
 func scannerPeriodicKey(event dbgen.AiInboxEvent) string {
-	key := periodicKeyOf(event)
+	key := inboxevent.PeriodicKeyOf(event)
 	if key == LateArrivalScan || key == EndOfDaySweep {
 		return key
 	}
@@ -124,7 +124,7 @@ func isProactiveScannerEvent(event dbgen.AiInboxEvent) bool {
 }
 
 func allProactiveScannerEvents(events []dbgen.AiInboxEvent) bool {
-	return allEventsMatch(events, isProactiveScannerEvent)
+	return inboxevent.AllEventsMatch(events, isProactiveScannerEvent)
 }
 
 // runProactiveScanners 零模型执行所有主动预扫描与自动预起草事件（迟到/爽约扫描、自助预约预起草、

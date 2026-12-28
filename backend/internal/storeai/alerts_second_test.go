@@ -16,12 +16,13 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // AI 告警检查（#638）二审补的测试：会话复用、不进各种统计和提醒、指标读数的口径（对话调用过程、去重、门店隔离）。
 
 func isAlertCheckEvent(event dbgen.AiInboxEvent) bool {
-	return event.Kind == storeai.EventPeriodicDue && len(event.Payload) > 0 && json.Valid(event.Payload) && payloadKey(event.Payload) == storeai.AIAlertCheck
+	return event.Kind == storeai.EventPeriodicDue && len(event.Payload) > 0 && json.Valid(event.Payload) && payloadKey(event.Payload) == storeobs.AIAlertCheck
 }
 
 func payloadKey(raw json.RawMessage) string {
@@ -37,7 +38,7 @@ func (e *alertEnv) alertSessions(t *testing.T) []dbgen.AiSession {
 	t.Helper()
 	var out []dbgen.AiSession
 	for _, session := range allSessionsWithAlerts(t, e.shop, storeInbox(t, e.shop).ID) {
-		if session.SubjectKind != nil && *session.SubjectKind == storeai.SubjectAIAlertCheck {
+		if session.SubjectKind != nil && *session.SubjectKind == storeobs.SubjectAIAlertCheck {
 			out = append(out, session)
 		}
 	}
@@ -110,22 +111,22 @@ func TestAlertCheckReusesOneSessionPerStore(t *testing.T) {
 
 // 告警检查只追加最近的结果：超过上限的老结果被挤掉，会话不会无限长。
 func TestAlertCheckKeepsOnlyRecentResults(t *testing.T) {
-	result, err := storeai.AlertCheckResultForTest(nil, "第一条")
+	raw, err := storeobs.AlertCheckMessages(nil, "第一条")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := range 60 {
-		result, err = storeai.AlertCheckResultForTest(result.Messages, fmt.Sprintf("第 %d 条", i+2))
+		raw, err = storeobs.AlertCheckMessages(raw, fmt.Sprintf("第 %d 条", i+2))
 		if err != nil {
 			t.Fatal(err)
 		}
 	}
 	var messages []ai.Message
-	if err := json.Unmarshal(result.Messages, &messages); err != nil {
+	if err := json.Unmarshal(raw, &messages); err != nil {
 		t.Fatal(err)
 	}
-	if len(messages) != 48 || messages[len(messages)-1].Content != "第 61 条" || messages[0].Content != "第 14 条" || result.Status != "active" {
-		t.Fatalf("messages = %d first %q last %q status %s", len(messages), messages[0].Content, messages[len(messages)-1].Content, result.Status)
+	if len(messages) != 48 || messages[len(messages)-1].Content != "第 61 条" || messages[0].Content != "第 14 条" {
+		t.Fatalf("messages = %d first %q last %q", len(messages), messages[0].Content, messages[len(messages)-1].Content)
 	}
 }
 

@@ -10,6 +10,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	storeaieval "github.com/wzhlinhai/salon/backend/internal/storeai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 func withEvalUsage(cassette *storeai.EvalCassette) int64 {
@@ -26,13 +27,13 @@ func withEvalUsage(cassette *storeai.EvalCassette) int64 {
 }
 
 func TestAgentReplayReportsCassetteUsage(t *testing.T) {
-	suite, err := storeai.LoadAgentSuite()
+	suite, err := storeobs.LoadAgentSuite()
 	if err != nil {
 		t.Fatal(err)
 	}
 	run := func(cassette *storeai.EvalCassette) storeaieval.AgentReport {
 		replay := storeai.NewEvalReplay(cassette)
-		factory := func(c storeai.AgentCase, f *eval.Fixture) ai.Model { return replay.Model(c.ID, f.Refs) }
+		factory := func(c storeobs.AgentCase, f *eval.Fixture) ai.Model { return replay.Model(c.ID, f.Refs) }
 		report, err := storeaieval.RunAgentSuite(context.Background(), t, suite, "replay", "offline", ai.CompactConfig{}, factory)
 		if err != nil {
 			t.Fatal(err)
@@ -82,7 +83,7 @@ func TestAgentReplayReportsCassetteUsage(t *testing.T) {
 }
 
 func TestClassifierReplayReportsCassetteUsage(t *testing.T) {
-	suite, err := storeai.LoadClassifierSuite()
+	suite, err := storeobs.LoadClassifierSuite()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestClassifierReplayReportsCassetteUsage(t *testing.T) {
 	}
 	calls := withEvalUsage(cassette)
 	replay := storeai.NewEvalReplay(cassette)
-	factory := func(c storeai.ClassifierCase, refs map[string]string) ai.Model { return replay.Model(c.ID, refs) }
+	factory := func(c storeobs.ClassifierCase, refs map[string]string) ai.Model { return replay.Model(c.ID, refs) }
 	report, err := storeaieval.RunClassifierSuite(context.Background(), t, suite, "replay", "offline", factory)
 	if err != nil {
 		t.Fatal(err)

@@ -11,10 +11,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/wzhlinhai/salon/backend/internal/closingguard"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -130,7 +130,7 @@ func loadAutoSeal(ctx context.Context, env ops.Env) (autoSealPlan, error) {
 		return autoSealPlan{}, err
 	}
 	plan := autoSealPlan{today: today, days: rules.AutoSealDays()}
-	if plan.sealed, err = closingguard.SealedThrough(ctx, env.Q, storeID); err != nil {
+	if plan.sealed, err = postingguard.SealedThrough(ctx, env.Q, storeID); err != nil {
 		return autoSealPlan{}, err
 	}
 	last, err := env.Q.LatestClosingEvent(ctx, storeID)

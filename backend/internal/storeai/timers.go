@@ -12,33 +12,11 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
-func ensurePeriodicTimer(ctx context.Context, q *dbgen.Queries, tenantID, storeID, inboxID uuid.UUID, key, repeat string, due, now time.Time) (int64, error) {
-	return q.EnsurePeriodicTimer(ctx, dbgen.EnsurePeriodicTimerParams{
-		TenantID: tenantID, StoreID: storeID, InboxID: inboxID,
-		PeriodicKey: &key, Repeat: &repeat, DueAt: timestamp(due), CreatedAt: timestamp(now), Now: timestamp(now),
-	})
-}
-
-func ensureStorePeriodicTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, key, repeat string, dueFn func() (time.Time, error)) (int64, error) {
-	tenantID, err := q.StoreTenant(ctx, storeID)
-	if err != nil {
-		return 0, err
-	}
-	inbox, err := EnsureInbox(ctx, q, storeID, nil)
-	if err != nil {
-		return 0, err
-	}
-	due, err := dueFn()
-	if err != nil {
-		return 0, err
-	}
-	return ensurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, key, repeat, due, now)
-}
-
 func ensureStoreRuleTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, key, repeat string, dueFn func(settings.Rules) (time.Time, error)) (int64, error) {
-	return ensureStorePeriodicTimer(ctx, q, storeID, now, key, repeat, func() (time.Time, error) {
+	return inboxevent.EnsureStorePeriodicTimer(ctx, q, storeID, now, key, repeat, func() (time.Time, error) {
 		_, rules, err := settings.CurrentRules(ctx, q, storeID, now)
 		if err != nil {
 			return time.Time{}, err
@@ -83,7 +61,7 @@ func alignDigestTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID,
 		if err != nil {
 			return writes, err
 		}
-		n, err := ensurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, DigestDaily, "daily", dailyDue, now)
+		n, err := inboxevent.EnsurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, DigestDaily, "daily", dailyDue, now)
 		if err != nil {
 			return writes, err
 		}
@@ -103,7 +81,7 @@ func alignDigestTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID,
 		if err != nil {
 			return writes, err
 		}
-		n, err = ensurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, DigestWeekly, "weekly", weeklyDue, now)
+		n, err = inboxevent.EnsurePeriodicTimer(ctx, q, tenantID, storeID, inbox.ID, DigestWeekly, "weekly", weeklyDue, now)
 		if err != nil {
 			return writes, err
 		}
@@ -362,9 +340,9 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 		if timer.SubjectKind != nil && timer.SubjectID != nil {
 			subject = Subject{Kind: *timer.SubjectKind, ID: *timer.SubjectID}
 		}
-		if kind == EventPeriodicDue && timer.PeriodicKey != nil && *timer.PeriodicKey == AIAlertCheck {
+		if kind == EventPeriodicDue && timer.PeriodicKey != nil && *timer.PeriodicKey == storeobs.AIAlertCheck {
 			// 告警检查事件带门店对象：每个门店固定一个会话，每小时的结果追加进去。
-			subject = Subject{Kind: SubjectAIAlertCheck, ID: storeID}
+			subject = Subject{Kind: storeobs.SubjectAIAlertCheck, ID: storeID}
 		}
 		if kind == EventPeriodicDue && timer.PeriodicKey != nil && (*timer.PeriodicKey == LateArrivalScan || *timer.PeriodicKey == EndOfDaySweep) {
 			// 确定性扫描固定落在门店对象的会话里，避免每 10 分钟或每天多出一条运行记录。

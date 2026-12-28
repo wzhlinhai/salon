@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
@@ -508,5 +509,94 @@ func TestTakePendingSkipsExhausted(t *testing.T) {
 	events := allEvents(t, shop, inbox.ID)
 	if len(events) != 1 || events[0].Status != "pending" || events[0].Attempts != storeai.MaxAttempts {
 		t.Fatalf("event = %+v", events)
+	}
+}
+
+func TestCircuitOpenDefersBackgroundEventsWithoutBurningAttempts(t *testing.T) {
+	shop := open(t)
+	inbox := storeInbox(t, shop)
+	t0 := at("2026-11-27", 10, 0)
+	emitEvent(t, shop, inbox, t0, storeai.EventRequest, source("cb-defer"), storeai.Subject{}, "{}")
+
+	circuitOpen := true
+	calls := 0
+	run := func(_ context.Context, in storeai.RunInput) (storeai.RunResult, error) {
+		calls++
+		if circuitOpen {
+			return storeai.RunResult{}, &ai.CircuitOpenError{RetryAt: in.Now.Add(2 * time.Minute), RetryAfter: 2 * time.Minute}
+		}
+		return storeai.RunResult{Status: "active"}, nil
+	}
+
+	// 连续 4 次撞上熔断（超过 MaxAttempts=3）：始终退回 pending、attempts 回滚为 0、not_before 延后至 RetryAt，且不给老板发失败提醒。
+	now := t0
+	for i := range 4 {
+		runOnce(t, shop, now, run)
+		events := allEvents(t, shop, inbox.ID)
+		wantNext := now.Add(2 * time.Minute)
+		if len(events) != 1 || events[0].Status != "pending" || events[0].Attempts != 0 || !events[0].NotBefore.Time.Equal(wantNext) {
+			t.Fatalf("round %d: event = %+v, want pending attempts=0 not_before=%v", i+1, events, wantNext)
+		}
+		if rows := outboxRows(t, shop, shop.Res.OwnerID); len(rows) != 0 {
+			t.Fatalf("round %d: unexpected failure alert during circuit open: %+v", i+1, rows)
+		}
+		// 未到 not_before 前不重复认领。
+		runOnce(t, shop, now.Add(time.Minute), run)
+		if calls != i+1 {
+			t.Fatalf("round %d: claimed early before not_before, calls = %d", i+1, calls)
+		}
+		now = wantNext
+	}
+
+	// 上游恢复后无损续跑并成功完成，最终仅消耗 1 次 attempts。
+	circuitOpen = false
+	runOnce(t, shop, now, run)
+	events := allEvents(t, shop, inbox.ID)
+	if len(events) != 1 || events[0].Status != "done" || events[0].Attempts != 1 {
+		t.Fatalf("after recovery: event = %+v, want done attempts=1", events)
+	}
+}
+
+func TestCircuitOpenDeferralExpiresAfterMaxAge(t *testing.T) {
+	shop := open(t)
+	inbox := storeInbox(t, shop)
+	t0 := at("2026-11-27", 10, 0)
+	emitEvent(t, shop, inbox, t0, storeai.EventRequest, source("cb-expired"), storeai.Subject{}, "{}")
+
+	run := func(_ context.Context, in storeai.RunInput) (storeai.RunResult, error) {
+		return storeai.RunResult{}, &ai.CircuitOpenError{RetryAt: in.Now.Add(time.Minute), RetryAfter: time.Minute}
+	}
+
+	// 超过 CircuitDeferMaxAge 后停止无限延后，恢复正常重试计数并最终置 failed + 通知老板。
+	now := t0.Add(storeai.CircuitDeferMaxAge)
+	runOnce(t, shop, now, run)
+	events := allEvents(t, shop, inbox.ID)
+	if len(events) != 1 || events[0].Status != "pending" || events[0].Attempts != 1 {
+		t.Fatalf("after max age first failure: event = %+v, want pending attempts=1", events)
+	}
+	runOnce(t, shop, now.Add(2*time.Minute), run)
+	runOnce(t, shop, now.Add(5*time.Minute), run)
+	events = allEvents(t, shop, inbox.ID)
+	if len(events) != 1 || events[0].Status != "failed" || events[0].Attempts != storeai.MaxAttempts {
+		t.Fatalf("after retries exhausted: event = %+v, want failed", events)
+	}
+	if rows := outboxRows(t, shop, shop.Res.OwnerID); len(rows) != 1 {
+		t.Fatalf("owner alerts = %+v, want 1 failure alert after max age", rows)
+	}
+}
+
+func TestCircuitOpenDoesNotDeferConversation(t *testing.T) {
+	shop := open(t)
+	inbox := storeInbox(t, shop)
+	t0 := at("2026-11-27", 10, 0)
+	convSubject := storeai.Subject{Kind: storeai.SubjectAIConversation, ID: uuid.New()}
+	emitEvent(t, shop, inbox, t0, storeai.EventRequest, source("cb-conv"), convSubject, "{}")
+
+	runOnce(t, shop, t0, func(_ context.Context, in storeai.RunInput) (storeai.RunResult, error) {
+		return storeai.RunResult{}, &ai.CircuitOpenError{RetryAt: in.Now.Add(time.Minute), RetryAfter: time.Minute}
+	})
+	events := allEvents(t, shop, inbox.ID)
+	if len(events) != 1 || events[0].Status != "failed" || events[0].Attempts != 1 {
+		t.Fatalf("conversation event = %+v, want immediate failed attempts=1", events)
 	}
 }

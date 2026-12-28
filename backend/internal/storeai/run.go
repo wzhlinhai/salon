@@ -1315,7 +1315,7 @@ func filterEmployeeRequestEvents(ctx context.Context, q *dbgen.Queries, storeID,
 }
 
 func allDigestEvents(events []dbgen.AiInboxEvent) bool {
-	return allEventsMatch(events, func(e dbgen.AiInboxEvent) bool { return digestPeriodicKey(e) != "" })
+	return inboxevent.AllEventsMatch(events, func(e dbgen.AiInboxEvent) bool { return digestPeriodicKey(e) != "" })
 }
 
 // mixedDigestEvents 报告一批事件里是否同时有汇总事件和其他事件。

@@ -2,7 +2,6 @@ package storeai
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
@@ -89,20 +88,12 @@ func ResolveConversationCodesForTest(ctx context.Context, pool *pgxpool.Pool, te
 	return book.Resolve(ctx, nil, text)
 }
 
-// SetChatTracePurgeForTest 换掉对话调用过程的清理函数，返回还原函数；测试用它注入清理失败。
-func SetChatTracePurgeForTest(f func(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) error) (restore func()) {
-	old := chatTracePurge
-	chatTracePurge = f
-	return func() { chatTracePurge = old }
-}
-
 // 夜间整理的字节上限（#646）。
 const (
-	MaxNightlyBatchBytesForTest     = maxBatchBytes
-	MaxNightlyOrganizeBytesForTest  = maxOrganizeBytes
-	MaxNightlyBytesForTest          = maxNightlyBytes
-	MaxEvidenceBytesForTest         = maxEvidenceBytes
-	NightlyBehindAlertNightsForTest = nightlyBehindAlertNights
+	MaxNightlyBatchBytesForTest    = maxBatchBytes
+	MaxNightlyOrganizeBytesForTest = maxOrganizeBytes
+	MaxNightlyBytesForTest         = maxNightlyBytes
+	MaxEvidenceBytesForTest        = maxEvidenceBytes
 )
 
 // SetNightlyLimitsForTest 调小一个 Runner 的夜间整理字节上限（每批、整理一次、一晚合计），让测试不用造几十万字节的记录。
@@ -111,11 +102,6 @@ func SetNightlyLimitsForTest(r *Runner, batch, organize, total int) {
 }
 
 const MaxRecordBytesForTest = maxRecordBytes
-
-// AlertCheckResultForTest 让外部测试包断言告警检查会话的追加和截断。
-func AlertCheckResultForTest(previous json.RawMessage, summary string) (RunResult, error) {
-	return alertCheckResult(previous, summary)
-}
 
 // StaffNamesForTest 读本店员工的姓名和别名（去标识放行用的名单），让外部测试包断言门店过滤。
 func StaffNamesForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID) ([]string, error) {
