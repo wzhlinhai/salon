@@ -20,8 +20,16 @@ function fromQuery(): ReportRange | null {
   return rangeProblem(asked, true) || asked.to > today.value ? null : asked
 }
 
+// 刚看过别的页面时营业日已经有了，先照它摆；重新读到的不是同一天、或没读到再改。
+const first = today.value
+if (first) range.value = fromQuery() ?? defaultRange('day', first)
+
 async function start() {
-  if (await load()) range.value = fromQuery() ?? defaultRange('day', today.value)
+  if (!await load()) {
+    if (!today.value) range.value = undefined
+  } else if (!range.value || today.value !== first) {
+    range.value = fromQuery() ?? defaultRange('day', today.value)
+  }
 }
 
 onMounted(start)

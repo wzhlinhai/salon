@@ -1,23 +1,26 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 一个人一个月做了什么：业绩、客数，下面是一笔一笔的记录。lead 为真时业绩就是这一屏的大数字（看不到工资的人）。
+// 一个人一个月做了什么：业绩、客数，下面是一笔一笔的记录。lead 为真时业绩用大数字（看不到工资的人）；wide 为真时占满一行，数字在左、记录在右。
 type Schema = components['schemas']
-const props = defineProps<{ month: string, today: string, staffId: string, lead?: boolean }>()
+const props = defineProps<{ month: string, today: string, staffId: string, lead?: boolean, wide?: boolean }>()
 const api = useApi()
 const report = ref<Schema['StaffReportRow'] | null>(null)
 const loadError = ref('')
 const action = useGuardedAction()
+const whose = () => [props.month, props.staffId]
+const kept = useKept('staff-performance', { report }, whose)
 const PAGE = 50
-const SHORT = 8
+// 旁边还有工资和考勤时先列 3 笔，两栏差不多高；独占一行时多列几笔。
+const short = computed(() => props.wide ? 8 : 3)
 
 const range = computed(() => monthRange(props.month, props.today))
 const records = useCursorList<Schema['PerformanceEntry']>(async (before) => {
   const { data, error } = await api.POST('/api/ops/list_performance', { body: { date_from: range.value.from, date_to: range.value.to, staff_id: props.staffId, limit: PAGE, before_id: before } })
   return { data: data?.entries, error }
-}, { pageSize: PAGE })
+}, { pageSize: PAGE, keep: { name: 'staff-records', params: whose } })
 const all = ref(false)
-const shown = computed(() => all.value ? records.items.value : records.items.value.slice(0, SHORT))
+const shown = computed(() => all.value ? records.items.value : records.items.value.slice(0, short.value))
 
 async function load() {
   loadError.value = ''
@@ -25,8 +28,11 @@ async function load() {
   await action.run(async (current) => {
     const { data, error } = await api.POST('/api/ops/get_staff_report', { body: { ...range.value, staff_id: props.staffId } })
     if (!current()) return
-    if (data) report.value = data.rows.find(row => row.staff?.id === props.staffId) ?? data.totals
-    else loadError.value = errorText(error)
+    if (!data) kept.drop()
+    if (data) {
+      report.value = data.rows.find(row => row.staff?.id === props.staffId) ?? data.totals
+      kept.save()
+    } else loadError.value = errorText(error)
   })
 }
 
@@ -54,10 +60,13 @@ const facts = computed(() => {
 
 // 一个人身兼几职时，同样的项目这次做的是大工还是助理，提成不一样，所以每笔写明岗位。
 const positions = ref(new Map<string, string>())
+const keptPositions = useKept('positions', { positions })
 
 onMounted(async () => {
   const { data } = await api.POST('/api/ops/list_positions', { body: {} })
-  if (data) positions.value = new Map(data.items.map(p => [p.id, p.name]))
+  if (!data) return keptPositions.drop()
+  positions.value = new Map(data.items.map(p => [p.id, p.name]))
+  keptPositions.save()
 })
 
 const PURCHASE = { first: '首购', repeat: '复购' } as const
@@ -71,18 +80,20 @@ function how(e: Schema['PerformanceEntry']) {
 </script>
 
 <template>
-  <section data-testid="staff-month">
-    <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月项目业绩</h2>
-    <LoadError v-if="loadError && !report" title="业绩加载失败" :hint="loadError" @retry="load()" />
-    <FigureSkeleton v-else-if="!report" :large="lead" :rows="0" />
-    <template v-else>
-      <p class="font-semibold tracking-tight tabular-nums" :class="lead ? 'mt-1 text-amount' : 'text-item'" data-testid="staff-performance">{{ yuanFixed(report.item_performance) }}</p>
-      <dl class="mt-3 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
-        <div v-for="fact in facts" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }}</dd></div>
-      </dl>
-    </template>
+  <section :class="wide && 'home-two items-start'" data-testid="staff-month">
+    <div class="min-w-0">
+      <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月项目业绩</h2>
+      <LoadError v-if="loadError && !report" title="业绩加载失败" :hint="loadError" @retry="load()" />
+      <FigureSkeleton v-else-if="!report" :large="lead" :rows="0" />
+      <template v-else>
+        <p class="font-semibold tracking-tight tabular-nums" :class="lead ? 'mt-1 text-amount' : 'text-item'" data-testid="staff-performance">{{ yuanFixed(report.item_performance) }}</p>
+        <dl class="mt-3 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
+          <div v-for="fact in facts" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }}</dd></div>
+        </dl>
+      </template>
+    </div>
 
-    <div class="mt-6" data-testid="staff-recent">
+    <div class="min-w-0" :class="!wide && 'mt-6'" data-testid="staff-recent">
       <ListSkeleton v-if="records.loading.value && !records.items.value.length" :rows="4" />
       <EmptyState v-else-if="!records.items.value.length" title="本月暂无业绩" />
       <ul v-else>
@@ -92,7 +103,7 @@ function how(e: Schema['PerformanceEntry']) {
           <span class="tabular-nums" :class="e.reversal && 'text-dimmed'">{{ e.reversal ? '−' : '' }}{{ yuanFixed(e.amount) }}</span>
         </li>
       </ul>
-      <button v-if="!all && records.items.value.length > SHORT" type="button" class="unfold mt-2" @click="all = true">展开全部</button>
+      <button v-if="!all && records.items.value.length > short" type="button" class="unfold mt-2" @click="all = true">展开全部</button>
       <UButton v-else-if="all && records.hasMore.value" :loading="records.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="records.loadMore">加载更多</UButton>
     </div>
   </section>

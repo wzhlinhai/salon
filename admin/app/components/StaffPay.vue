@@ -9,7 +9,10 @@ const api = useApi()
 const toast = useToast()
 
 const payroll = shallowRef<Schema['Payroll']>()
-const salary = ref<Schema['StaffBaseSalary']['base_salary']>()
+const salaries = shallowRef<Schema['StaffBaseSalary'][]>([])
+const salary = computed(() => salaries.value.find(e => e.staff.id === props.staffId)?.base_salary)
+// 工资表和底薪一读就是全店的，看过一位，再看同一个月的另一位也先有数。
+const kept = useKept('payroll', { payroll, salaries }, () => [props.month])
 const loadError = ref('')
 const action = useGuardedAction()
 const { busy } = action
@@ -24,11 +27,13 @@ async function load() {
     ])
     if (!current()) return
     if (!p.data || !s.data) {
+      kept.drop()
       loadError.value = errorText(p.error ?? s.error)
       return
     }
     payroll.value = p.data
-    salary.value = s.data.entries.find(e => e.staff.id === props.staffId)?.base_salary
+    salaries.value = s.data.entries
+    kept.save()
   })
 }
 
@@ -57,7 +62,7 @@ const parts = computed(() => {
 const adjustments = useCursorList(async (beforeId) => {
   const { data, error } = await api.POST('/api/ops/list_payroll_adjustments', { body: { month: props.month, staff_id: props.staffId, limit: LOG_PAGE_SIZE, before_id: beforeId } })
   return { data: data?.entries, error }
-})
+}, { keep: { name: 'payroll-adjustments', params: () => [props.month, props.staffId] } })
 const commissions = useCursorList(async (beforeId) => {
   const { data, error } = await api.POST('/api/ops/list_payroll_commissions', { body: { month: props.month, staff_id: props.staffId, limit: LOG_PAGE_SIZE, before_id: beforeId } })
   return { data: data?.entries, error }
@@ -78,7 +83,7 @@ function reload() {
 onMounted(reload)
 watch(() => [props.month, props.staffId], () => {
   payroll.value = undefined
-  salary.value = undefined
+  salaries.value = []
   showCommissions.value = false
   salaryForm.open.value = false
   adjustForm.open.value = false

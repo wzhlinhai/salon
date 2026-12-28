@@ -44,3 +44,11 @@ func Parse(caller ops.Caller, p ops.Permission, dateFrom, dateTo string, staffID
 	}
 	return q, nil
 }
+
+// CheckStaff 检查按人查询的权限范围：只有本人范围的调用人看别人时返回规则错误。
+func CheckStaff(caller ops.Caller, p ops.Permission, staffID uuid.UUID) error {
+	if _, self := caller.ScopeFilter(p); self != nil && staffID != *self {
+		return ops.Rule(ruleOthersRecords)
+	}
+	return nil
+}

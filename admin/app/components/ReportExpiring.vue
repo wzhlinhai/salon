@@ -13,6 +13,7 @@ const failed = ref('')
 const all = ref(false)
 const action = useGuardedAction()
 const { busy } = action
+const kept = useKept('report-expiring', { report }, () => [within.value])
 const SHORT = 3
 
 async function load() {
@@ -22,7 +23,8 @@ async function load() {
     if (!current()) return
     // 换了筛选没读出来，不留着上一个筛选的卡冒充这一个的。
     report.value = data
-    if (!data) failed.value = errorText(error)
+    if (data) kept.save()
+    else failed.value = errorText(error)
   })
 }
 

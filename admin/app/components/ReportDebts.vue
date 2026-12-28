@@ -12,6 +12,7 @@ const failed = ref('')
 const all = ref(false)
 const action = useGuardedAction()
 const { busy } = action
+const kept = useKept('report-debts', { summary, debts })
 const SHORT = 3
 
 async function load() {
@@ -23,11 +24,13 @@ async function load() {
     ])
     if (!current()) return
     if (!s.data || list?.error) {
+      kept.drop()
       failed.value = errorText(s.error ?? list?.error)
       return
     }
     summary.value = s.data
     debts.value = list?.data?.items
+    kept.save()
   })
 }
 

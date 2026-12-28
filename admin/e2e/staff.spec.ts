@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { createStaff, ownerToken } from './fixtures/seed'
+import { checkoutOrder, createStaff, openOrder, ownerToken, seedShop } from './fixtures/seed'
 import { abortOnce, deferred, holdOp, loginOwner, releaseStale } from './fixtures/ui'
-import { api, menuAction, uniqueSuffix } from './helpers'
+import { api, cash, login, menuAction, uniqueSuffix } from './helpers'
 
 // 员工名册的一行，按姓名精确找。
 function staffRow(page: Page, name: string) {
@@ -206,4 +206,122 @@ test('新建员工空着保存：写清哪格没填；编号重复也写在编�
   await save.click()
   await expect(dialog.locator('[data-field="number"]')).toContainText('员工编号已存在')
   await expect(dialog).toBeVisible()
+})
+
+test('员工详情列出做过的项目和服务过的顾客，点名字进顾客档案', async ({ page }) => {
+  const { token, staff: stylist, item, customer } = await seedShop('累计')
+  const order = await openOrder(token, { customerId: customer.id, designated: true, itemId: item.id, staffId: stylist.id })
+  await checkoutOrder(token, order.id, cash(order.net))
+
+  // 发型师本人看得到自己的累计；刚做一单，用时不画。
+  await login(page, stylist.account, stylist.password)
+  await page.goto(`/staff/${stylist.id}`)
+  const items = page.getByTestId('staff-items')
+  await expect(items.getByRole('listitem')).toHaveText([new RegExp(`${item.name}.*主做 1 次`)])
+  await expect(items).toContainText('满 20 单后显示用时')
+  await expect(items).not.toContainText('记录不足')
+  const customers = page.getByTestId('staff-customers')
+  await expect(customers.locator('dd')).toHaveText(['1 位', '1 位', '0 位'])
+
+  // 攒够单以后：写现在的用时，和全店、和自己之前比；没攒够的那项写记录不足。
+  const row = { item_id: item.id, item_name: item.name, lead_count: 60, assist_count: 0 }
+  await page.route('**/api/ops/get_staff_history', route => route.fulfill({ json: {
+    items: [
+      { ...row, timing: { samples: 30, minutes: 38, previous_minutes: 44, store_minutes: 42 } },
+      { ...row, item_id: customer.id, item_name: '烫发', lead_count: 3, timing: { samples: 3, minutes: null, previous_minutes: null, store_minutes: null } }
+    ],
+    customers: { served: 1, designated: 1, repeat: 1 },
+    regulars: [{ customer_id: customer.id, name: customer.name, visits: 2, last_visit: '2026-01-05' }]
+  } }))
+  await page.reload()
+  await expect(items.getByRole('listitem').first()).toContainText('38 分钟')
+  await expect(items.getByRole('listitem').first()).toContainText('全店 42 分钟，比之前快 6 分钟')
+  await expect(items.getByRole('listitem').last()).toContainText('记录不足')
+  await customers.getByRole('link', { name: new RegExp(customer.name) }).click()
+  await expect(page).toHaveURL(new RegExp(`/customers/${customer.id}`))
+  await expect(page.getByRole('heading', { level: 1, name: customer.name })).toBeVisible()
+})
+
+test('员工的项目和顾客记录读取失败时可以重试', async ({ page }) => {
+  const token = await ownerToken()
+  const suffix = uniqueSuffix()
+  const staff = await createStaff(token, `员工${suffix}`, `累${suffix}`)
+  await abortOnce(page, 'get_staff_history')
+  await loginOwner(page, `/staff/${staff.id}`)
+  const error = page.getByTestId('load-error').filter({ hasText: '项目和顾客记录加载失败' })
+  await error.getByRole('button', { name: '重试', exact: true }).click()
+  // 新来的人两边都是空的，读到以后整块不出现，直接看这个月。
+  await expect(error).toHaveCount(0)
+  await expect(page.getByTestId('staff-history')).toHaveCount(0)
+  await expect(page.getByTestId('pay-total')).toBeVisible()
+})
+
+test('看过的员工再点开先显示上次的，读到新的原地换；这次没读到就写加载失败', async ({ page }) => {
+  const { token, staff: stylist, item, customer } = await seedShop('回看')
+  const order = await openOrder(token, { customerId: customer.id, itemId: item.id, staffId: stylist.id })
+  await checkoutOrder(token, order.id, cash(order.net))
+  await loginOwner(page, '/staff')
+  const open = () => staffRow(page, stylist.name).getByRole('link', { name: stylist.name, exact: true }).click()
+  const back = () => page.getByTestId('parent-crumb').click()
+  const items = page.getByTestId('staff-items')
+  await open()
+  await expect(items).toContainText('主做 1 次')
+
+  const again = await openOrder(token, { customerId: customer.id, itemId: item.id, staffId: stylist.id })
+  await checkoutOrder(token, again.id, cash(again.net))
+  await back()
+  const gate = await holdOp(page, 'get_staff_history', { once: true })
+  await open()
+  // 新的还在路上：先看到上次的，不画占位。
+  await expect(items).toContainText('主做 1 次')
+  await expect(page.getByTestId('list-skeleton')).toHaveCount(0)
+  gate.release()
+  await expect(items).toContainText('主做 2 次')
+
+  await back()
+  await expect(staffRow(page, stylist.name)).toBeVisible()
+  await page.route('**/api/ops/get_staff_history', route => route.abort())
+  await open()
+  await expect(page.getByTestId('load-error').filter({ hasText: '项目和顾客记录加载失败' })).toBeVisible()
+  await expect(items).toHaveCount(0)
+})
+
+test('鼠标停在名册上就先读，点进去每样只读一次', async ({ page }) => {
+  const { staff: stylist, customer } = await seedShop('提前')
+  await loginOwner(page, '/staff')
+  const calls: string[] = []
+  page.on('request', (request) => {
+    const op = request.url().split('/api/ops/')[1]
+    if (op) calls.push(op)
+  })
+  const count = (op: string) => calls.filter(call => call === op).length
+
+  // 页面有常开的推送连接，等不到网络空闲：半秒内没有新请求就算读完。
+  async function settled() {
+    let before = -1
+    await expect.poll(() => {
+      const quiet = calls.length === before
+      before = calls.length
+      return quiet
+    }, { intervals: [500] }).toBe(true)
+  }
+
+  async function hoverThenOpen(row: ReturnType<typeof staffRow>, name: string, early: string[]) {
+    await expect(row).toBeVisible()
+    await settled()
+    calls.length = 0
+    await row.hover()
+    await expect.poll(() => early.filter(op => !count(op))).toEqual([])
+    await row.getByText(name, { exact: true }).click()
+    await expect(page.getByRole('heading', { level: 1, name })).toBeVisible()
+    await settled()
+    expect(early.filter(op => count(op) !== 1)).toEqual([])
+  }
+
+  await hoverThenOpen(staffRow(page, stylist.name), stylist.name, ['get_settings', 'list_staff', 'get_staff_history', 'get_payroll', 'list_base_salaries', 'list_payroll_adjustments'])
+
+  await page.goto('/customers')
+  await page.getByLabel('搜索顾客', { exact: true }).fill(customer.name)
+  const row = page.getByTestId('customer-row').filter({ hasText: customer.name })
+  await hoverThenOpen(row, customer.name, ['get_settings', 'get_customer', 'list_customer_overview', 'list_service_history', 'list_customer_cards'])
 })

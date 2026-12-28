@@ -8,14 +8,20 @@ const api = useApi()
 const figures = ref<Figures>()
 const failed = ref('')
 const action = useGuardedAction()
+const kept = useKept('cashier-money', { figures }, () => [props.today])
 
 async function load() {
   failed.value = ''
   await action.run(async (current) => {
     const { data, error } = await api.POST('/api/ops/preview_day_close', { body: { date: props.today } })
     if (!current()) return
-    if (data) figures.value = data
-    else failed.value = errorText(error)
+    if (data) {
+      figures.value = data
+      kept.save()
+      return
+    }
+    kept.drop()
+    failed.value = errorText(error)
   })
 }
 

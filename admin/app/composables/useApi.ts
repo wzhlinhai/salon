@@ -1,5 +1,6 @@
 import createClient, { type Middleware } from 'openapi-fetch'
 import type { paths } from '~/utils/api'
+import { isRead, warmStore } from '~/utils/warm'
 
 const TOKEN_KEY = 'salon_token'
 
@@ -10,7 +11,20 @@ export function getToken(): string | null {
 export function setToken(token: string | null) {
   if (token) localStorage.setItem(TOKEN_KEY, token)
   else localStorage.removeItem(TOKEN_KEY)
+  // 换了人：上一位看过的、提前读的都不留。
+  forgetKept()
+  warmed.clear()
 }
+
+const warmed = warmStore<Promise<{ error?: unknown }>>()
+let send: ReturnType<typeof createClient<paths>>['POST'] | undefined
+
+// 提前读一个接口，几秒内同样的读取接着用这一份（见 utils/warm.ts、composables/useWarm.ts）。
+export const warm = ((path: string, options: { body: unknown }) => {
+  useApi()
+  warmed.put(path, options.body, () => (send as unknown as (path: string, options: unknown) => Promise<{ error?: unknown }>)(path, options))
+}) as unknown as (...args: Parameters<ReturnType<typeof createClient<paths>>['POST']>) => void
+export const forgetWarm = warmed.clear
 
 // 所有请求都经过后端的业务操作接口层，权限以后端检查为准；页面只是按权限隐藏入口。
 const auth: Middleware = {
@@ -54,7 +68,19 @@ export function useApi() {
     client.use(auth)
     // 回来的正文损坏时 openapi-fetch 会抛错；一样转成普通错误，页面写「加载失败」给重试，不会一直转圈。
     const post = client.POST
-    client.POST = ((...args: Parameters<typeof post>) => post(...args).then(withStatus).catch((error: unknown) => ({ error, response: Response.error() }))) as typeof post
+    const plain = ((...args: Parameters<typeof post>) => post(...args).then(withStatus).catch((error: unknown) => ({ error, response: Response.error() }))) as typeof post
+    send = plain
+    client.POST = ((...args: Parameters<typeof post>) => {
+      const path = String(args[0])
+      if (!isRead(path)) {
+        // 写之前读的、写的途中读的都可能是改之前的数。
+        warmed.clear()
+        return plain(...args).finally(warmed.clear)
+      }
+      // 提前读的那次没成就重新读，不把那次的错误摆出来。
+      const early = warmed.take(path, (args[1] as { body?: unknown } | undefined)?.body)
+      return early ? early.then(result => result.error ? plain(...args) : result) : plain(...args)
+    }) as typeof post
   }
   return client
 }

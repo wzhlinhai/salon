@@ -9,14 +9,20 @@ const days = ref<string[]>([])
 const failed = ref('')
 const all = ref(false)
 const action = useGuardedAction()
+const kept = useKept('cashier-pending', { days }, () => [props.today])
 
 async function load() {
   failed.value = ''
   await action.run(async (current) => {
     const { data, error } = await fetchPendingDays(api, props.today)
     if (!current()) return
-    if (data) days.value = data
-    else failed.value = errorText(error)
+    if (data) {
+      days.value = data
+      kept.save()
+      return
+    }
+    kept.drop()
+    failed.value = errorText(error)
   })
 }
 

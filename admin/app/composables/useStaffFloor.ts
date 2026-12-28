@@ -11,6 +11,7 @@ export function useStaffFloor() {
   const failed = ref('')
   const guard = useRequestGuard()
   const roster = useCustomerRoster()
+  const kept = useKept('staff-floor', { floor, names: roster.entries })
 
   async function load() {
     if (!can('queue.view')) return
@@ -19,6 +20,7 @@ export function useStaffFloor() {
       const { data, error } = await api.POST('/api/ops/get_staff_floor', { body: {} })
       if (!current()) return
       if (!data) {
+        kept.drop()
         if (!floor.value) failed.value = errorText(error)
         return
       }
@@ -26,6 +28,7 @@ export function useStaffFloor() {
       await roster.resolve(data.staff.flatMap(s => s.open_orders.map(o => o.customer_id)))
       if (!current()) return
       floor.value = data
+      kept.save()
     } catch (error) {
       if (current() && !floor.value) failed.value = errorText(error)
       // 断网等：留着上一份，下次轮询或牌面变了再读。

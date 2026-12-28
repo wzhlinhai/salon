@@ -61,13 +61,17 @@ const floor = useStaffFloor()
 // 队列名单很少变，进来和别处改了轮牌时读。
 const queueRows = ref<components['schemas']['Queue'][]>([])
 const queueGuard = useRequestGuard()
+const keptQueues = useKept('queues', { queueRows })
 const wallFloor = computed(() => withAbsent(floor.floor.value, queueRows.value))
 
 async function loadQueues() {
   if (!can('queue.view')) return
   const current = queueGuard.next()
   const { data } = await api.POST('/api/ops/list_rotation_queues', { body: {} })
-  if (current() && data) queueRows.value = data.entries
+  if (!current()) return
+  if (!data) return keptQueues.drop()
+  queueRows.value = data.entries
+  keptQueues.save()
 }
 
 const { kinds: itemKinds } = useItemKinds()
@@ -145,7 +149,7 @@ async function refresh() {
   await Promise.all([can('booking.manage') || can('order.create') ? orders.load() : null, floor.load()])
 }
 
-watch([businessDate, day.now], () => void refresh())
+watch([businessDate, day.now], () => void refresh(), { immediate: true })
 onDataChanged(['orders', 'appointments', 'rotation'], () => {
   void day.load()
   void refresh()

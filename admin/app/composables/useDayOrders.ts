@@ -16,6 +16,9 @@ export function useDayOrders(date: () => string, staffId: () => string | undefin
   const roster = useCustomerRoster()
   const staff = useStaffRoster()
   const guard = useRequestGuard()
+  const kept = useKept('day-orders', { open, settled, items, names: roster.entries }, () => [date(), staffId()])
+  // 摆着上次的项目表时也要重读一次。
+  let itemsRead = false
 
   const durations = computed(() => Object.fromEntries(items.value.map(item => [item.id, item.duration_minutes])))
   const identified = computed(() => Object.fromEntries(Object.entries(roster.entries.value).map(([id, entry]) => [id, entry.identified])))
@@ -44,17 +47,22 @@ export function useDayOrders(date: () => string, staffId: () => string | undefin
     const [opened, paid, catalog] = await Promise.all([
       api.POST('/api/ops/list_open_orders', { body: { include_actions: true } }),
       loadSettled(day),
-      items.value.length ? null : api.POST('/api/ops/list_items', { body: {} }),
+      itemsRead ? null : api.POST('/api/ops/list_items', { body: {} }),
       staff.load()
     ])
     if (!current()) return
-    if (catalog?.data) items.value = catalog.data.items
+    if (!opened.data || !paid) kept.drop()
+    if (catalog?.data) {
+      items.value = catalog.data.items
+      itemsRead = true
+    }
     const mine = (order: Order) => !staffId() || order.items.some(item => item.positions.some(position => position.staff_id === staffId()))
     const paidOrders = paid?.filter(mine)
     await resolveNames([...(opened.data?.items ?? []), ...(paidOrders ?? [])])
     if (!current()) return
     if (opened.data) open.value = opened.data.items
     if (paidOrders) settled.value = paidOrders
+    if (opened.data && paidOrders) kept.save()
   }
 
   // 清单只要知道在做的单上是什么项目，不取已结的单、项目表和名册。

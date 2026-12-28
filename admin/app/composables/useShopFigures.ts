@@ -13,6 +13,7 @@ export function useShopFigures(date: () => string) {
   const failed = ref('')
   const monthFailed = ref('')
   const guard = useRequestGuard()
+  const kept = useKept('shop-figures', { days, month, lastMonth }, () => [date()])
 
   async function load() {
     const today = date()
@@ -22,9 +23,11 @@ export function useShopFigures(date: () => string) {
     const before = samePeriodLastMonth(today)
     const [daily, now, past] = await Promise.all([read(addDays(today, -30), today), read(monthStart(today), today), read(before.from, before.to)])
     if (!current()) return
+    if (!daily.data || !now.data) kept.drop()
     if (daily.data) days.value = daily.data.rows
     if (now.data) month.value = now.data.totals
     if (past.data) lastMonth.value = past.data.totals
+    if (daily.data && now.data) kept.save()
     failed.value = !days.value.length && !daily.data ? errorText(daily.error) : ''
     monthFailed.value = month.value ? '' : errorText(now.error)
   }

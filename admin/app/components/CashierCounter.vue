@@ -60,6 +60,7 @@ async function init() {
   ])
   if (!current()) return
   if (!i.data || !st.data) {
+    kept.drop()
     initError.value = errorText(i.error ?? st.error)
     return
   }
@@ -154,6 +155,9 @@ const checkoutSaving = ref(false)
 let reloadWanted = false
 // 顾客名在名册里批量取（没有 customer.view 就不取，只写「顾客」）。
 const roster = useCustomerRoster()
+// 刚看过收银页：先列上次在做的单，营业日读到前点不动。
+const listed = ref(false)
+const kept = useKept('cashier-open', { listed, openOrders, staffOptions, names: roster.entries })
 // 已识别顾客才能挂账，和结账规则一致；要靠名册得知，所以没有 customer.view 时不显示挂账。
 const identifiedCustomers = computed(() => Object.fromEntries(Object.entries(roster.entries.value).map(([id, entry]) => [id, entry.identified])))
 
@@ -214,6 +218,7 @@ async function loadOrders() {
     const { data, error } = await api.POST('/api/ops/list_open_orders', { body: { include_actions: true } })
     if (!current()) return
     if (!data) {
+      kept.drop()
       ordersError.value = errorText(error)
       if (openOrders.value.length && !pickedCustomer.value) toast.add({ title: ordersError.value, color: 'error' })
       return
@@ -224,6 +229,8 @@ async function loadOrders() {
     void staffFloor.load()
     await resolveNames(data.items)
     if (!current()) return
+    listed.value = true
+    kept.save()
     // 正在提交结账时不清右栏：正在结的单可能已经不在列表里了，清掉会丢掉结账的结果；结完 onCheckedOut 会再读列表。
     if (!checkoutSaving.value && selectedOrderID.value && !data.items.some(o => o.id === selectedOrderID.value)) panel.value?.clear()
   })
@@ -734,7 +741,7 @@ defineExpose({
       <h2 class="mb-1 text-lead font-semibold">进行中<span v-if="ordersReady || openOrders.length" class="ms-2 text-sm font-normal text-dimmed tabular-nums">{{ openOrders.length }}</span></h2>
       <div class="row-list [--row-inset:12px]" data-testid="open-orders">
         <!-- 营业日还没读到时也算加载中，不能先说「没有进行中的订单」。 -->
-        <ListSkeleton v-if="!openOrders.length && !ordersReady && !ordersError && !initError" :rows="3" />
+        <ListSkeleton v-if="!openOrders.length && !ordersReady && !listed && !ordersError && !initError" :rows="3" />
         <LoadError v-else-if="ordersError && !openOrders.length" whole title="进行中的订单加载失败" :hint="ordersError" @retry="loadOrders()" />
         <EmptyState v-else-if="!openOrders.length && !initError" title="暂无进行中的订单" />
         <!-- 一行一位，整行点了选这张单；顾客小窗在单据标题的姓名上打开。铺满时各项排成列，让出右边后折成两行。 -->
@@ -751,7 +758,7 @@ defineExpose({
             :aria-current="order.id === selectedOrderID ? 'true' : undefined"
             :data-order-id="order.id"
             data-testid="open-order"
-            :disabled="checkoutSaving"
+            :disabled="checkoutSaving || !businessDate"
             @click="selectOrder(order)"
           >
             <span class="who flex min-w-0 items-baseline gap-2">

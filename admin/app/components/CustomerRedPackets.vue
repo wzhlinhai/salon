@@ -8,6 +8,7 @@ type RedPacket = components['schemas']['RedPacket']
 type Payment = components['schemas']['Payment']
 const packets = ref<RedPacket[]>([])
 const listAction = useGuardedAction()
+const kept = useKept('customer-red-packets', { packets }, () => [props.id])
 const usable = computed(() => packets.value.filter(packet => packet.status === 'available'))
 const spent = computed(() => packets.value.filter(packet => packet.status !== 'available'))
 const showSpent = ref(false)
@@ -18,7 +19,9 @@ async function load() {
     () => api.POST('/api/ops/list_customer_red_packets', { body: { customer_id: props.id } }),
     (data) => {
       packets.value = data.items
-    }
+      kept.save()
+    },
+    { onError: kept.drop }
   )
 }
 

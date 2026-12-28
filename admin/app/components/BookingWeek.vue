@@ -6,12 +6,14 @@ const emit = defineEmits<{ pick: [day: string] }>()
 const api = useApi()
 const guard = useRequestGuard()
 const counts = ref<Record<string, number> | null>(null)
+const kept = useKept('booking-week', { counts }, () => [props.day])
 const days = computed(() => Array.from({ length: 7 }, (_, i) => addDays(props.day, i + 1)))
 
 async function load() {
   const current = guard.next()
   const { data } = await api.POST('/api/ops/list_appointments', { body: { from: days.value[0]!, to: days.value[6]! } })
-  if (!current() || !data) return
+  if (!current()) return
+  if (!data) return kept.drop()
   const out = Object.fromEntries(days.value.map(day => [day, 0]))
   for (const entry of data.entries) {
     if (entry.kind !== 'appointment' || entry.status === 'cancelled' || !props.inScope(entry.staff.id)) continue
@@ -19,12 +21,14 @@ async function load() {
     if (day in out) out[day]!++
   }
   counts.value = out
+  kept.save()
 }
 
 watch(() => props.day, () => {
   counts.value = null
   void load()
-}, { immediate: true })
+})
+void load()
 onDataChanged(['appointments'], () => void load())
 </script>
 

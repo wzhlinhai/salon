@@ -22,7 +22,8 @@ export function useStoreDay(date: () => string, staffId: () => string | undefine
   const failed = ref('')
   const now = ref(Date.now())
   const guard = useRequestGuard()
-  let totalsDay = ''
+  const kept = useKept('store-day', { entries, walkIns, overviews, totals, loaded }, () => [date(), staffId()])
+  let totalsDay = kept.restored ? date() : ''
 
   async function load() {
     const day = date()
@@ -35,6 +36,7 @@ export function useStoreDay(date: () => string, staffId: () => string | undefine
       !staff && can('report.view') ? api.POST('/api/ops/get_business_report', { body: { from: day, to: day, granularity: 'day' } }) : null
     ])
     if (!current()) return
+    if (!list.data) kept.drop()
     // 合计、顾客概况各算各的：读过一次就留着旧的，换了营业日不拿前一天的顶着。
     if (totalsDay !== day) totals.value = null
     if (report?.data) {
@@ -53,6 +55,7 @@ export function useStoreDay(date: () => string, staffId: () => string | undefine
     walkIns.value = list.data.walk_ins.filter(walk => !staff || walk.staff.id === staff)
     entries.value = list.data.entries.filter(entry => entry.status !== 'cancelled')
     loaded.value = true
+    kept.save()
   }
 
   // 正在做的单是哪位顾客，「在岗」写「做王女士」用。
