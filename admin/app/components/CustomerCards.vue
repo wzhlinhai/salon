@@ -14,6 +14,7 @@ type Payment = components['schemas']['Payment']
 const cardCards = ref<CustomerCard[]>([])
 const cardListAction = useGuardedAction()
 const { busy: cardLoading } = cardListAction
+const kept = useKept('customer-cards', { cardCards }, () => [props.id])
 
 async function cardLoad() {
   const id = props.id
@@ -21,7 +22,9 @@ async function cardLoad() {
     () => api.POST('/api/ops/list_customer_cards', { body: { customer_id: id } }),
     (data) => {
       cardCards.value = data.items
-    }
+      kept.save()
+    },
+    { onError: kept.drop }
   )
 }
 

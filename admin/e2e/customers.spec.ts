@@ -863,6 +863,35 @@ test('从列表点开整页档案：一句话写已结订单，修改记录从�
   await expect(page).toHaveURL(/[?&]tab=logs/)
 })
 
+test('点进档案名字先到；看完返回，名册的分组、搜索和名单都还在', async ({ page }) => {
+  const name = `返回顾客${Date.now().toString(36)}`
+  await phoneCustomer(await ownerToken(), name)
+  await loginOwner(page, '/customers')
+  await search(page, name)
+  const row = page.getByTestId('customer-row').filter({ hasText: name })
+  await expect(row).toHaveCount(1)
+
+  // 资料还没回来，名字已经写上了。
+  let release = () => {}
+  const gate = new Promise<void>(resolve => release = resolve)
+  await page.route('**/api/ops/get_customer', async (route) => {
+    await gate
+    await route.continue()
+  })
+  await row.click()
+  const detail = page.getByTestId('customer-profile')
+  await expect(detail.getByRole('heading', { level: 1, name, exact: true })).toBeVisible()
+  await expect(detail.getByTestId('list-skeleton')).toBeVisible()
+  release()
+  await expect(detail.getByTestId('customer-summary')).toBeVisible()
+
+  await detail.getByRole('link', { name: '顾客', exact: true }).click()
+  await expect(page).toHaveURL(/\/customers$/)
+  await expect(page.getByLabel('搜索顾客')).toHaveValue(name)
+  await expect(page.getByTestId('customer-row')).toHaveCount(1)
+  await expect(row).toBeVisible()
+})
+
 test('顾客档案只数已结订单：挂单不算，同日两单也不推断到店次数', async ({ page }) => {
   const { token, customer, item, staff, phone: number } = await seedShop('结单')
   const open = () => openOrder(token, { customerId: customer.id, itemId: item.id, staffId: staff.id })

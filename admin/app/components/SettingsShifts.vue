@@ -10,6 +10,7 @@ const showStopped = ref(false)
 const active = computed(() => shifts.value.filter(s => s.active))
 const stopped = computed(() => shifts.value.filter(s => !s.active))
 const { loading, error, load } = usePageLoad({
+  keep: { name: 'settings-shifts', refs: { shifts } },
   fetch: () => [api.POST('/api/ops/list_shifts', { body: {} })],
   apply: ([result]) => {
     shifts.value = result.data!.entries

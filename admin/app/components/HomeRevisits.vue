@@ -33,14 +33,17 @@ const choosing = ref<string | null>(null)
 const unfolded = ref('')
 const loaded = ref(false)
 const guard = useRequestGuard()
+const kept = useKept('my-revisits', { items, loaded }, () => [props.date])
 
 async function load() {
   const current = guard.next()
   const { data } = await api.POST('/api/ops/list_my_revisits', { body: {} })
   // 读不出来时留着已显示的；第一次就没读出来，这一块不出，不在首页上报错。
-  if (!current() || !data) return
+  if (!current()) return
+  if (!data) return kept.drop()
   items.value = data.items
   loaded.value = true
+  kept.save()
 }
 
 watch(() => props.date, load, { immediate: true })

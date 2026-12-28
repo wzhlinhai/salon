@@ -10,9 +10,11 @@ const isLogin = computed(() => router.currentRoute.value.path === '/login')
 // 详情页（顾客档案）用自己取到的名字做顶栏标题，换页时清掉，正文滚回顶上。
 const pageCrumbTitle = useState('page-crumb-title', () => '')
 const scroller = useTemplateRef<HTMLElement>('scroller')
+const scrollKept = useScrollKept()
 watch(() => route.path, () => {
   pageCrumbTitle.value = ''
-  scroller.value?.scrollTo({ top: 0 })
+  if (scrollKept.value) scrollKept.value = false
+  else scroller.value?.scrollTo({ top: 0 })
 })
 const pageTitle = computed(() => pageCrumbTitle.value || String(route.meta.title || '今天'))
 

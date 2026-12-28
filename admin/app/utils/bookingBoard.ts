@@ -11,6 +11,16 @@ export function boardSpan(span: { start: number, end: number }, open: number, cl
   return { start: Math.max(open, span.start), end: Math.min(close, span.end) }
 }
 
+// 能拖着改约的块：真实的开始时间和时长（分钟）。
+export interface BlockMove { start: number, minutes: number }
+
+// 拖到 wanted 分钟处松手，约到几点：对齐一刻钟，夹在营业时间里。
+// 没怎么左右动（只想换人）就保持原来的钟点，14:50 不会变成 14:45。
+export function dropStart(from: BlockMove, wanted: number, open: number, close: number, step = 15) {
+  if (Math.abs(wanted - from.start) < step / 2) return from.start
+  return Math.max(open, Math.min(Math.round(wanted / step) * step, close - from.minutes))
+}
+
 export interface BoardBlock {
   key: string
   start: number
@@ -29,6 +39,7 @@ export interface BoardBlock {
   over: boolean
   entry?: { id: string, status: string, kind: string }
   orderId?: string
+  move?: BlockMove
 }
 
 export interface BoardRow {

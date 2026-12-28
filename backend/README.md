@@ -253,12 +253,13 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 
 ## 报表
 
-`internal/reports` 提供营业日报/月报、员工业绩分析、项目分析、卡项分析和新客来源报表。五个操作都是 Read / AIDirect，SQL 在 `internal/db/queries/reports.sql` 一次聚合，查询数不随天数、员工数、项目数或卡类型数增长。金额使用 `internal/money`，所有列表按固定顺序返回，并另给合计行/对象。
+`internal/reports` 提供营业日报/月报、员工业绩分析、员工累计记录、项目分析、卡项分析和新客来源报表。五个操作都是 Read / AIDirect，SQL 在 `internal/db/queries/reports.sql` 一次聚合，查询数不随天数、员工数、项目数或卡类型数增长。金额使用 `internal/money`，所有列表按固定顺序返回，并另给合计行/对象。
 
 | 操作 | 权限 | AI | 范围与顺序 |
 | --- | --- | --- | --- |
 | get_business_report | report.view | AIDirect | 日报 from..to 最多 92 个营业日，逐日返回（无业务的日子为全零行）；月报 from/to 为 YYYY-MM，最多 12 个月，逐月返回；按期间升序 |
 | get_staff_report | performance.view | AIDirect | 营业日范围最多 92 天；本人范围只返回本人，传入别人的 staff_id 返回规则错误「只能查看自己的记录」；全店范围返回有业绩、客次或项目行的员工，最后是 staff 为空的未分配行；按员工姓名、ID 升序 |
+| get_staff_history | performance.view | AINone | 一位员工的累计记录，不按日期范围；本人范围看别人返回规则错误「只能查看自己的记录」；项目按主做加协助的次数降序，再按名称、ID；口径见「员工累计记录」 |
 | get_item_report | report.view | AIDirect | 营业日范围最多 92 天；按项目/商品返回；实收降序，再按名称、ID 升序 |
 | get_card_report | report.view | AIDirect | 营业日范围最多 92 天；返回范围内有活动或期末余额/剩余次数不为零的卡类型，按名称、ID 升序 |
 | get_customer_source_report | report.view | AIDirect | 营业日范围最多 92 天；每个本店来源一行（启用的来源始终返回，停用的只在有数据时返回），未填来源始终最后；来源按名称、ID 升序；另返回无法归属到顾客的单数 |
@@ -289,6 +290,13 @@ Reconcile 按 `collections.business_date`（补录单写入纸单日；为空的
 - 合计对象等于所有明细行逐项相加。
 
 员工业绩分析从 `performance_entries` 取 item、consume、labor、sale 四种业绩净额（原记录减冲回），item 的现金业绩含现金、银联、微信、支付宝、挂账，卡金业绩含本金、赠送金；客数从 `guest_visits` 取；服务项目行数是该员工在范围内已结账有效项目行去重后的净行数（撤单在撤单日扣回）。提成合计直接复用 `commission.Commissions` 对同一范围、同一员工范围的一次批量计算，按员工汇总，不按员工逐行再查。全店范围的 item 业绩合计与 `list_performance` 同范围 item 合计一致。
+
+员工累计记录（`get_staff_history`，后台员工详情用，不给 AI 当工具，SQL 在 `internal/db/queries/staff_history.sql`）：只算已结账的单，撤单和去掉的项目不算，商品不算。
+
+- `items`：每个服务项目主做（第一个岗位）和协助（其他岗位）各多少次，累计全部历史。
+- `items[].timing`：**项目用时**，要反映这个人现在的水平，所以按单数取最近一批，不按月份也不平均全部历史。可用的单：单上只有这一个服务项目、单独结账、非补录、结账营业日在近 180 天内、开单到结账 5 到 360 分钟；时间只算给主做的人。`minutes` 是最近 30 单的中位数，`previous_minutes` 是再往前 30 单的中位数，`store_minutes` 是全店每人最近 30 单合在一起的中位数。各自不满 20 单为空；全店不到 3 个人做过也为空，免得一个人从全店数推出另一个人的用时。
+- `customers`：主做过的顾客人数、其中指定过的、在两个以上营业日来过的，合并过的顾客归到保留的那位，未识别顾客不算。
+- `regulars`：来过两个以上营业日的顾客，按天数降序，最多 8 位；没有 customer.view 时为空，本人范围只列自己负责的顾客，人数不受影响。
 
 项目分析按项目/商品汇总有效结账行，撤单在撤单日扣回：次数、原价合计（结账行价格，折扣前）、实收合计（价格减持卡折扣）、其中卡余额支付、扣次支付、团购支付、指定行数，以及 `performance_entries` 的 item 业绩。实收合计与营业日报的服务实收一致（商品也是单据项目，扣次行也计入实收）。卡余额支付和团购支付列是实际收款，按每个项目行只取一份业绩记录计算；“每人各记全额”时也不会因为多个岗位重复相加。item 业绩列按每个员工实际记到的业绩求和，因此“每人各记全额”时会大于实收。`list_performance` 的 paid_amount 合计同样是个人的实收份额之和，同一项目多人各记全额时会大于实际收款；营业日报和日结不读取这些业绩金额。
 

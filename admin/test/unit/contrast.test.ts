@@ -80,7 +80,7 @@ describe('灰字对比度', () => {
     }
   })
 
-  it('输入框、勾选框和关着的开关的边 ≥ 3:1', () => {
+  it('勾选框和关着的开关的边 ≥ 3:1', () => {
     for (const surface of ['color-page', 'color-side', 'color-field']) expect(ratio(token('ui-border-field'), token(surface))).toBeGreaterThanOrEqual(3)
   })
 

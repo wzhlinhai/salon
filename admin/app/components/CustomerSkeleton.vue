@@ -1,11 +1,13 @@
 <script setup lang="ts">
 // 顾客详情第一次加载时的占位：大名字、过敏那一行、左右两栏，位置和高度照真内容，读到了原地换掉。
+// 从名册点进来时名字已经知道（named），就不占名字那一行。
+defineProps<{ named?: boolean }>()
 </script>
 
 <template>
   <div role="status" data-testid="list-skeleton">
     <div class="animate-pulse motion-reduce:animate-none" aria-hidden="true">
-      <div class="flex h-12 items-center gap-3"><span class="h-9 w-36 rounded-md bg-fill" /><span class="h-4 w-28 rounded-md bg-fill" /></div>
+      <div v-if="!named" class="flex h-12 items-center gap-3"><span class="h-9 w-36 rounded-md bg-fill" /><span class="h-4 w-28 rounded-md bg-fill" /></div>
       <div class="mt-3 flex h-8 items-center"><span class="h-4 w-60 rounded-md bg-fill" /></div>
       <div class="mt-8 grid gap-x-18 gap-y-12 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] max-xl:gap-x-10">
         <div class="space-y-12">

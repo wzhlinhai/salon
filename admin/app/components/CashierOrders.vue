@@ -25,6 +25,7 @@ const LOOK_BACK = 7
 const listedDay = ref(props.day)
 const action = useGuardedAction()
 const { busy } = action
+const kept = useKept('cashier-orders', { orders, total, listedDay, ready, names: roster.entries }, () => [props.day, status.value])
 const staffItems = computed(() => [...staffRoster.map.value].map(([value, s]) => ({ label: s.name, value })))
 
 async function load(more = false) {
@@ -45,6 +46,7 @@ async function load(more = false) {
     }
     if (!current()) return
     if (!list.data) {
+      kept.drop()
       failed.value = errorText(list.error)
       return
     }
@@ -56,6 +58,7 @@ async function load(more = false) {
     total.value = list.data.total
     listedDay.value = day
     ready.value = true
+    kept.save()
   })
 }
 

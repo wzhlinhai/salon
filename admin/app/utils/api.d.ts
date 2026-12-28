@@ -1959,6 +1959,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/get_staff_history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 查看员工做过的项目、项目用时和服务过的顾客 */
+        post: operations["get_staff_history"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/get_staff_report": {
         parameters: {
             query?: never;
@@ -10975,14 +10992,75 @@ export interface components {
             base_salary: components["schemas"]["BaseSalary"];
             staff: components["schemas"]["Ref"];
         };
+        StaffCustomerCounts: {
+            /**
+             * Format: int64
+             * @description 指定过这位员工的人数
+             */
+            designated: number;
+            /**
+             * Format: int64
+             * @description 在两个以上营业日找这位员工做过的人数
+             */
+            repeat: number;
+            /** Format: int64 */
+            served: number;
+        };
         StaffFloor: {
             /** @description 在用的轮牌队列 */
             queues: components["schemas"]["FloorQueue"][];
             /** @description 本店在职员工，按建档顺序 */
             staff: components["schemas"]["FloorStaff"][];
         };
+        StaffHistory: {
+            customers: components["schemas"]["StaffCustomerCounts"];
+            /** @description 做得多的在前，主做和协助都算 */
+            items: components["schemas"]["StaffItemHistory"][];
+            /** @description 来过两次以上的顾客，最多 8 位；只含调用者看得到的顾客 */
+            regulars: components["schemas"]["StaffRegular"][];
+        };
+        StaffHistoryInput: {
+            staff_id: string;
+        };
         StaffIDInput: {
             staff_id: string;
+        };
+        StaffItemHistory: {
+            /**
+             * Format: int64
+             * @description 在其他岗位协助的次数
+             */
+            assist_count: number;
+            item_id: string;
+            item_name: string;
+            /**
+             * Format: int64
+             * @description 主做（第一个岗位）的次数
+             */
+            lead_count: number;
+            timing: components["schemas"]["StaffItemTiming"];
+        };
+        StaffItemTiming: {
+            /**
+             * Format: int64
+             * @description 最近这些单的中位数；不到 20 单为空
+             */
+            minutes: number | null;
+            /**
+             * Format: int64
+             * @description 再往前 30 单的中位数；不到 20 单为空
+             */
+            previous_minutes: number | null;
+            /**
+             * Format: int64
+             * @description 近 180 天内能算用时的最近几单，最多 30
+             */
+            samples: number;
+            /**
+             * Format: int64
+             * @description 全店每人最近 30 单合在一起的中位数；不到 3 个人或 20 单为空
+             */
+            store_minutes: number | null;
         };
         StaffList: {
             staff: components["schemas"]["Staff"][];
@@ -10994,6 +11072,17 @@ export interface components {
         };
         StaffOptionList: {
             staff: components["schemas"]["StaffOption"][];
+        };
+        StaffRegular: {
+            customer_id: string;
+            /** Format: date */
+            last_visit: string;
+            name: string | null;
+            /**
+             * Format: int64
+             * @description 来过的营业日数
+             */
+            visits: number;
         };
         StaffReport: {
             rows: components["schemas"]["StaffReportRow"][];
@@ -15560,6 +15649,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["StaffFloor"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    get_staff_history: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffHistoryInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffHistory"];
                 };
             };
             /** @description Error */

@@ -19,10 +19,14 @@ const props = reactive({ id })
 const api = useApi()
 const toast = useToast()
 const { can } = useMe()
+const rosterMemo = useRosterMemo()
 const NONE = 'none'
 
 // 详情资料
 const customer = ref<Customer | null>(null)
+// 从名册点进来的：名字和手机号先写上，资料读到了原地换。
+const incoming = shallowRef(takeName(props.id))
+const nameEl = useTemplateRef<HTMLElement>('nameEl')
 const loadError = ref('')
 const { businessDate: today, error: todayError, load: loadToday } = useStoreToday()
 const profileEditor = useModalForm()
@@ -54,6 +58,9 @@ const sourceItems = computed(() => [
     .map(s => ({ label: s.name + (s.active ? '' : '（已停用）'), value: s.id }))
 ])
 const detailGuard = useRequestGuard()
+const kept = useKept('customer', { customer }, () => [props.id])
+// 刚看过这位：第一次读的时候留着上次的，读到了原地换。
+let revisit = kept.restored
 
 // withHistory=false：只改了顾客资料（记住的事、负责人），做过的头发不用重取，免得「上次」闪一下、前面点开的那次退回最近一次。
 // 做过的头发等读到顾客再取：已合并的顾客，记录都转到了保留的那位，后端按不存在回 404。
@@ -64,14 +71,19 @@ async function load(withHistory = true) {
   const id = props.id
   const request = detailGuard.next()
   loadError.value = ''
+  const keep = revisit
+  revisit = false
+  if (customer.value) crumbTitle.value = customerName(customer.value)
   // 修改记录收在侧滑里，开着才读；关着先清掉，下次打开重读，看到的总是最新的。
   if (can('audit_log.view') && logsOpen.value) logs.reload()
   else logs.clear()
-  loadOverview()
+  loadOverview(keep)
   if (withHistory) {
     historyAction.invalidate()
-    historyItems.value = []
-    historyHasMore.value = false
+    if (!keep) {
+      historyItems.value = []
+      historyHasMore.value = false
+    }
     historyPending.value = true
     historyOwed = true
   }
@@ -83,15 +95,20 @@ async function load(withHistory = true) {
     if (res.data) {
       customer.value = res.data
       crumbTitle.value = customerName(res.data)
+      kept.save()
     } else {
+      kept.drop()
       loadError.value = errorText(res.error)
       toast.add({ title: loadError.value, color: 'error' })
     }
   } finally {
     if (historyOwed && id === props.id && request()) {
       historyOwed = false
-      if (found && !found.merged_into) void fetchHistory(0)
-      else historyPending.value = false
+      if (found && !found.merged_into) void fetchHistory(0, keep)
+      else {
+        historyPending.value = false
+        historyItems.value = []
+      }
     }
   }
 }
@@ -207,34 +224,40 @@ async function assignResponsible(staffID: string | null) {
 // 与列表共用顾客概况：已结订单、消费间隔、下次预约。
 const overview = ref<Overview | null>(null)
 const overviewGuard = useRequestGuard()
+const keptOverview = useKept('customer-overview', { overview }, () => [props.id])
 
-async function loadOverview() {
+async function loadOverview(keep = false) {
   const current = overviewGuard.next()
-  overview.value = null
+  if (!keep) overview.value = null
   const { data } = await api.POST('/api/ops/list_customer_overview', { body: { customer_id: props.id, limit: 1 } })
-  if (current() && data) overview.value = data.items.find(row => row.customer.id === props.id) ?? null
+  if (!current()) return
+  if (!data) return keptOverview.drop()
+  overview.value = data.items.find(row => row.customer.id === props.id) ?? null
+  keptOverview.save()
 }
 
 // 做过的项目按单分组，新的在前：最近一次放在「上次到店」，更早的列在「历史到店」。
-const HISTORY_PAGE = 40
 const historyAction = useGuardedAction()
 const historyItems = ref<HistoryItem[]>([])
 const historyHasMore = ref(false)
 const historyPending = ref(false)
+const keptHistory = useKept('customer-history', { historyItems, historyHasMore }, () => [props.id])
 const historyLoading = computed(() => historyPending.value || historyAction.busy.value)
 
-async function fetchHistory(offset: number) {
-  if (!offset) {
+async function fetchHistory(offset: number, keep = false) {
+  if (!offset && !keep) {
     historyItems.value = []
     historyHasMore.value = false
   }
   historyPending.value = false
   await historyAction.post(
-    () => api.POST('/api/ops/list_service_history', { body: { customer_id: props.id, limit: HISTORY_PAGE, offset } }),
+    () => api.POST('/api/ops/list_service_history', { body: { customer_id: props.id, limit: SERVICE_HISTORY_PAGE, offset } }),
     (data) => {
       historyItems.value = offset ? [...historyItems.value, ...data.items] : data.items
       historyHasMore.value = historyItems.value.length < data.total
-    }
+      keptHistory.save()
+    },
+    { onError: keptHistory.drop }
   )
 }
 
@@ -560,6 +583,7 @@ watch(() => props.id, () => {
   showAll.value = false
   gapAt.value = null
   customer.value = null
+  incoming.value = null
   editing.value = false
   phoneOpen.value = false
   labelOpen.value = false
@@ -579,6 +603,16 @@ const businessDateGuard = useRequestGuard()
 onDataChanged(['customers', 'cards', 'appointments'], () => void load())
 // 告诉 AI 员工正在看这位顾客的档案（见 usePageContext.ts）；后端按员工权限重新查。
 usePageContext(() => ({ page: '顾客档案', kind: 'customer', id: id.value }))
+
+onMounted(() => {
+  if (incoming.value) flyName(nameEl.value, incoming.value)
+})
+const scrollKept = useScrollKept()
+onBeforeRouteLeave((to) => {
+  if (!customer.value || !nameEl.value || to.fullPath !== rosterMemo.value?.path) return
+  handOffName(props.id, customerName(customer.value), customer.value.phone ?? '', nameEl.value)
+  scrollKept.value = true
+})
 
 onMounted(async () => {
   const current = businessDateGuard.next()
@@ -605,23 +639,23 @@ onBeforeUnmount(() => {
 <template>
   <div class="w-full">
     <div class="px-(--gutter) pt-4 pb-16 sm:pt-6" data-testid="customer-profile">
-      <NuxtLink to="/customers" class="-ms-1 mb-1 inline-flex min-h-8 max-sm:hidden items-center gap-1 text-sm text-muted hover:text-default"><UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />顾客</NuxtLink>
-      <template v-if="customer">
-        <header class="flex flex-wrap items-center gap-x-2 gap-y-3">
-          <div class="me-auto flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-            <h1 class="text-name font-semibold wrap-anywhere">{{ customerName(customer) }}</h1>
-            <span v-if="customer.aliases.length" class="text-sm wrap-anywhere text-muted" data-testid="customer-aliases">别名：{{ customer.aliases.join('、') }}</span>
-            <span class="text-sm text-muted tabular-nums">{{ customer.phone || '未留手机号' }}</span>
-          </div>
-          <template v-if="!customer.merged_into">
-            <MoreMenu v-if="moreItems.length" label="更多" :items="moreItems" />
-            <UButton v-if="can('booking.manage')" :to="`/bookings?book=${customer.id}`" color="neutral" variant="ghost">新建预约</UButton>
-            <PrimaryAction>
-              <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`">开单</UButton>
-            </PrimaryAction>
-          </template>
-        </header>
+      <NuxtLink :to="rosterMemo?.path ?? '/customers'" class="-ms-1 mb-1 inline-flex min-h-8 max-sm:hidden items-center gap-1 text-sm text-muted hover:text-default"><UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />顾客</NuxtLink>
+      <header v-if="customer || incoming" class="flex flex-wrap items-center gap-x-2 gap-y-3">
+        <div class="me-auto flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
+          <h1 ref="nameEl" class="text-name font-semibold wrap-anywhere">{{ customer ? customerName(customer) : incoming?.name }}</h1>
+          <span v-if="customer?.aliases.length" class="text-sm wrap-anywhere text-muted" data-testid="customer-aliases">别名：{{ customer.aliases.join('、') }}</span>
+          <span class="text-sm text-muted tabular-nums">{{ (customer ?? incoming)?.phone || '未留手机号' }}</span>
+        </div>
+        <template v-if="customer && !customer.merged_into">
+          <MoreMenu v-if="moreItems.length" label="更多" :items="moreItems" />
+          <UButton v-if="can('booking.manage')" :to="`/bookings?book=${customer.id}`" color="neutral" variant="ghost">新建预约</UButton>
+          <PrimaryAction>
+            <UButton v-if="can('order.create')" :to="`/cashier?open=customer&customer=${customer.id}`">开单</UButton>
+          </PrimaryAction>
+        </template>
+      </header>
 
+      <template v-if="customer">
         <div v-if="customer.merged_into" class="mt-4 flex flex-wrap items-center gap-3 text-base">
           <span>已合并到其他顾客</span>
           <UButton size="sm" color="neutral" variant="ghost" :to="`/customers/${customer.merged_into}`">查看保留的顾客</UButton>
@@ -773,7 +807,7 @@ onBeforeUnmount(() => {
         </section>
       </template>
       <LoadError v-else-if="loadError" title="顾客档案加载失败" :hint="loadError" @retry="load()" />
-      <CustomerSkeleton v-else />
+      <CustomerSkeleton v-else :named="!!incoming" />
     </div>
     <USlideover v-model:open="logsOpen" title="修改记录">
       <template #body>

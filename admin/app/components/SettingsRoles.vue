@@ -17,6 +17,7 @@ const staffCount = ref<Record<string, number> | null>(null)
 // 一次都没读到过时原地给「重试」，别只弹提示留一片空白；已经有角色（刷新失败）时弹提示就够（usePageLoad）。
 // 员工人数是补充信息：没权限不取，取不到也不提示（当作这次不取）。
 const { loading, error: loadError, load } = usePageLoad({
+  keep: { name: 'settings-roles', refs: { roles, catalogue, staffCount } },
   fetch: () => [
     api.POST('/api/ops/list_roles', { body: {} }),
     api.POST('/api/ops/list_permissions', { body: {} }),

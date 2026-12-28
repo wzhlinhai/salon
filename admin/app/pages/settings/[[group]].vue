@@ -10,7 +10,7 @@ const { can } = useMe()
 const { businessDate: today, settings, error: todayError, load: loadToday } = useStoreToday()
 const settingsGuard = useRequestGuard()
 const loadError = ref('')
-const loaded = ref(false)
+const loaded = ref(settings.value.length > 0)
 
 async function load() {
   const request = settingsGuard.next()

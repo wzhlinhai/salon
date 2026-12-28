@@ -11,8 +11,8 @@ type Part = 'all' | 'principal' | 'bonus'
 const props = defineProps<{ range: ReportRange }>()
 const api = useApi()
 const body = (r: ReportRange) => ({ body: { from: r.from, to: r.to } })
-const { data: stored, loading, failed, load } = useRangeData<Stored>(() => props.range, r => api.POST('/api/ops/get_stored_value_report', body(r)))
-const { data: cards, failed: cardsFailed, load: loadCards } = useRangeData<CardReport>(() => props.range, r => api.POST('/api/ops/get_card_report', body(r)))
+const { data: stored, loading, failed, load } = useRangeData<Stored>('report-stored', () => props.range, r => api.POST('/api/ops/get_stored_value_report', body(r)))
+const { data: cards, failed: cardsFailed, load: loadCards } = useRangeData<CardReport>('report-cards', () => props.range, r => api.POST('/api/ops/get_card_report', body(r)))
 
 const add = (...values: string[]) => values.reduce((sum, v) => sum + cents(v), 0) / 100
 const closing = computed(() => stored.value ? add(stored.value.totals.closing_principal, stored.value.totals.closing_bonus) : 0)

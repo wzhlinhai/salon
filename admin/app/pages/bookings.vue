@@ -119,6 +119,10 @@ const appointments = ref<components['schemas']['AppointmentList'] | null>(null)
 const entries = computed(() => appointments.value?.entries.filter(entry => inBookingScope(entry.staff.id)) ?? [])
 // 没预约、直接到店开了单的：按单上项目算出的占用，只有今天有（后端按当前营业日算）。
 const walkIns = computed(() => appointments.value?.walk_ins.filter(walk => inBookingScope(walk.staff.id)) ?? [])
+// 刚看过预约页：先摆上次的今天，loadOptions 读到后再把这一天重读一遍。
+const keptOptions = useKept('booking-options', { businessDate, staffOptions, items })
+day.value = businessDate.value
+const keptDay = useKept('booking-day', { appointments, hours }, () => [day.value])
 const dayAction = useGuardedAction()
 const { busy: loading } = dayAction
 const showCancelled = ref(false)
@@ -146,6 +150,7 @@ function rangeText(start: string, end: string) {
 
 const openMinutes = computed(() => clockMinutes(hours.value.open))
 const closeMinutes = computed(() => clockMinutes(hours.value.close))
+const heldOrder = ref<string[]>([])
 const staffColumns = computed(() => {
   const byID = new Map<string, StaffOption>()
   for (const person of staff.value) {
@@ -160,7 +165,12 @@ const staffColumns = computed(() => {
   // 没设岗位也不排轮牌的（多半是老板）平时不接客，放最后；读不到岗位时不动。
   const serves = new Set(onWall(floor.value).map(person => person.staff.id))
   const rank = (person: StaffOption) => busy.has(person.id) ? 0 : !serves.size || serves.has(person.id) ? 1 : 2
-  return people.toSorted((a, b) => rank(a) - rank(b))
+  // 拖着改过约：这天的行照当时的次序留住，不因为谁从有约变成没约就整张表换位置。
+  const held = (person: StaffOption) => {
+    const at = heldOrder.value.indexOf(person.id)
+    return at < 0 ? Infinity : at
+  }
+  return people.toSorted((a, b) => (heldOrder.value.length && held(a) !== held(b) ? held(a) - held(b) : rank(a) - rank(b)))
 })
 const bookableItems = computed(() => items.value.filter(item => item.active && item.kind === 'service' && item.bookable))
 
@@ -345,7 +355,7 @@ const rows = computed(() => staffColumns.value.map((person): BoardRow => {
     urgent: duty === '未到岗' && upcoming,
     blocks: [
       ...mine.map(entry => ({
-        key: entry.id, ...drawn(entry), time: timeText(entry), title: entryTitle(entry), line: entryLine(entry), allergy: isAllergic(entry.customer, toneOf(entry)), tone: toneOf(entry), hint: stateText(entry), lane: lane(entry.id), over: serving(entry) && !!overText(entry), entry
+        key: entry.id, ...drawn(entry), time: timeText(entry), title: entryTitle(entry), line: entryLine(entry), allergy: isAllergic(entry.customer, toneOf(entry)), tone: toneOf(entry), hint: stateText(entry), lane: lane(entry.id), over: serving(entry) && !!overText(entry), entry, move: movable(entry) ? moveSpan(entry) : undefined
       })),
       ...walks.map(walk => ({
         key: walkInKey(walk), ...drawn(walk), time: timeText(walk), title: walkInTitle(walk), line: walkInItems.value[walk.order_id] ?? '直接到店', allergy: isAllergic(walk.customer, 'serving'), tone: 'serving' as const, hint: `到店，${servingText(walk)}`, lane: lane(walkInKey(walk)), over: !!overText(walk), orderId: walk.order_id
@@ -362,10 +372,75 @@ const bookableFrom = computed(() => {
 })
 
 // 这个时段手上没有约、没有占位、没有单的人；换了日期就看不出来，照名单给。
-function isFree(staffID: string, start: number, end: number) {
+function isFree(staffID: string, start: number, end: number, except?: string) {
   const hit = (span: { start: number, end: number }) => span.start < end && span.end > start
-  return !entries.value.some(entry => entry.staff.id === staffID && (entry.status === 'pending' || entry.status === 'confirmed') && hit(entrySpan(entry)))
+  return !entries.value.some(entry => entry.id !== except && entry.staff.id === staffID && (entry.status === 'pending' || entry.status === 'confirmed') && hit(entrySpan(entry)))
     && !walkIns.value.some(walk => walk.staff.id === staffID && hit(entrySpan(walk)))
+}
+
+// —— 拖着改约 ——
+// 还没做的预约才能拖；占位、挂了单的、过去日子的不行。一次只存一条，存完才能再拖。
+const moveAction = useGuardedAction()
+const movable = (entry: Appointment) => entry.kind === 'appointment' && !entry.order_id && (entry.status === 'pending' || entry.status === 'confirmed') && day.value >= businessDate.value && !moveAction.busy.value
+
+function moveSpan(entry: Appointment) {
+  const { start, end } = entrySpan(entry)
+  return { start, minutes: end - start }
+}
+
+// 不能落在这里的原因；能落就是空。最后以后端检查为准。
+function refuseMove(id: string, staffID: string, start: number) {
+  const entry = entries.value.find(row => row.id === id)
+  if (!entry) return '预约已变动'
+  const person = staffColumns.value.find(row => row.id === staffID)
+  if (!person?.active) return '已离职'
+  if (start < bookableFrom.value) return '时间已过'
+  return isFree(staffID, start, start + moveSpan(entry).minutes, id) ? '' : '已有安排'
+}
+
+type Place = Pick<Appointment, 'starts_at' | 'ends_at'> & { staff: { id: string, name: string } }
+
+// 先照新位置画出来再存，松手那一刻不等网络；没存上就重读，回到原处。
+async function putAppointment(id: string, place: Place) {
+  const list = appointments.value
+  dayAction.invalidate()
+  if (list) appointments.value = { ...list, entries: list.entries.map(row => row.id === id ? { ...row, ...place, staff: { ...row.staff, ...place.staff } } : row) }
+  return await moveAction.run(async () => {
+    const { data, error } = await api.POST('/api/ops/reschedule_appointment', { body: { id, staff_id: place.staff.id, starts_at: place.starts_at, ends_at: place.ends_at } })
+    if (!data) toast.add({ title: errorText(error), color: 'error' })
+    void loadDay()
+    return !!data
+  }, 'hold')
+}
+
+async function moveAppointment(id: string, staffID: string, start: number) {
+  const entry = entries.value.find(row => row.id === id)
+  const person = staffColumns.value.find(row => row.id === staffID)
+  if (!entry || !person || moveAction.busy.value) return
+  heldOrder.value = staffColumns.value.map(row => row.id)
+  const before: Place = { staff: { id: entry.staff.id, name: entry.staff.name }, starts_at: entry.starts_at, ends_at: entry.ends_at }
+  const saved = await putAppointment(id, {
+    staff: { id: person.id, name: person.name },
+    starts_at: storeInstant(day.value, clockText(start)),
+    ends_at: storeInstant(day.value, clockText(start + moveSpan(entry).minutes))
+  })
+  if (!saved) return
+  // 原来的时间已经过了就改不回去，不给「撤销」。
+  const undoable = Date.parse(before.starts_at) > Date.now()
+  toast.add({
+    title: `${entryTitle(entry)}已改到 ${clockText(start)}${person.id === before.staff.id ? '' : `，${person.name}`}`,
+    color: 'neutral',
+    ...(undoable && {
+      duration: 8000,
+      orientation: 'horizontal' as const,
+      actions: [{ label: '撤销', color: 'neutral' as const, variant: 'link' as const, onClick: () => void undoMove(id, before) }]
+    })
+  })
+}
+
+async function undoMove(id: string, before: Place) {
+  if (moveAction.busy.value) return
+  if (await putAppointment(id, before)) toast.add({ title: '已改回原来的时间', color: 'neutral' })
 }
 
 // 要处理的排成一行：没来的、超时的、发型师没到岗的（红点），再是会被拖晚的、待确认的。
@@ -408,6 +483,8 @@ const optionsError = ref('')
 const staffRoster = useStaffRoster()
 const dayError = ref('')
 
+let optionsRead = false
+
 async function loadOptions() {
   const current = initGuard.next()
   const [todayResult, staffResult, itemsResult] = await Promise.all([
@@ -417,16 +494,25 @@ async function loadOptions() {
   ])
   if (!current()) return
   if (!todayResult || !staffResult.data || !itemsResult.data) {
+    if (keptOptions.restored && !optionsRead) {
+      keptDay.drop()
+      day.value = ''
+    }
+    keptOptions.drop()
     optionsError.value = todayResult ? errorText(staffResult.error ?? itemsResult.error) : storeToday.error.value
     return
   }
   optionsError.value = ''
+  const before = businessDate.value
   businessDate.value = todayResult.business_date
   staffOptions.value = staffResult.data.staff
   items.value = itemsResult.data.items
+  keptOptions.save()
   void loadItemTimes()
   // 读的时候人已经换了日期就不拉回今天。
-  if (!day.value) day.value = businessDate.value
+  if (!day.value || (!optionsRead && day.value === before && before !== businessDate.value)) day.value = businessDate.value
+  else if (!optionsRead) void loadDay()
+  optionsRead = true
   await bookFromQuery()
   await showFromQuery()
   openFromQuery()
@@ -482,6 +568,7 @@ async function loadDay() {
     if (!current()) return
     const settings = todaySettings ?? settingsResult?.data?.settings
     if (!appointmentResult.data || !settings) {
+      keptDay.drop()
       dayError.value = errorText(appointmentResult.error ?? settingsResult?.error)
       return
     }
@@ -489,6 +576,7 @@ async function loadDay() {
     appointments.value = appointmentResult.data
     const hoursSetting = settings.find(setting => setting.key === 'business_hours')
     if (hoursSetting?.value) hours.value = hoursSetting.value as { open: string, close: string }
+    keptDay.save()
   })
 }
 
@@ -506,6 +594,7 @@ async function goToday() {
 
 watch(day, () => {
   appointments.value = null
+  heldOrder.value = []
   void loadDay()
 })
 
@@ -677,6 +766,13 @@ async function newBooking(staffID?: string) {
   if (!floor.value) await loadFloor()
   const slot = nextSlot(30, staffID)
   if (slot) openBooking(slot.staff, slot.time, slot.staff !== staffID)
+}
+
+// 从「待回访」点一位：和「新建预约」同一个弹窗，顾客先填好，项目和发型师照上次。
+async function bookDue(customer: Customer) {
+  bookingOpen.value = false
+  await newBooking()
+  if (bookingOpen.value) pickCustomer(customer)
 }
 
 async function newBlock() {
@@ -1108,10 +1204,11 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
           </ol>
         </template>
         <template v-else>
+          <BookingDue v-if="dayEmpty && day >= businessDate && can('customer.view')" @pick="bookDue" />
           <!-- empty-state-exempt: 下面的表还要能点，这里只说一句 -->
-          <p v-if="dayEmpty" class="mt-5 text-sm text-dimmed" data-testid="booking-day-empty">暂无预约</p>
+          <p v-else-if="dayEmpty" class="mt-5 text-sm text-dimmed" data-testid="booking-day-empty">暂无预约</p>
           <LoadError v-if="allergyFailed" class="mt-3" title="顾客资料加载失败" hint="过敏提醒未显示" data-testid="allergy-error" @retry="loadAllergies" />
-          <BookingBoard class="mt-4" :rows="rows" :from="openMinutes" :to="closeMinutes" :now="nowMinutes" :bookable-from="bookableFrom" :can-order="can('order.create')" @slot="openBooking" @entry="openDetail" />
+          <BookingBoard class="mt-4" :rows="rows" :from="openMinutes" :to="closeMinutes" :now="nowMinutes" :bookable-from="bookableFrom" :can-order="can('order.create')" :refuse="refuseMove" @slot="openBooking" @entry="openDetail" @move="moveAppointment" />
         </template>
 
         <div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-meta text-dimmed">

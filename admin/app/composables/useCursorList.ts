@@ -5,7 +5,7 @@ import { LOG_PAGE_SIZE } from '~/utils/paging'
 // 第一页读失败记在 error 里；inlineError 的页面自己原地放「重试」，这时不再弹提示。
 export function useCursorList<T extends { id: string }>(
   fetchPage: (beforeId?: string) => Promise<{ data?: T[], error?: unknown }>,
-  options: { inlineError?: boolean, pageSize?: number } = {}
+  options: { inlineError?: boolean, pageSize?: number, keep?: { name: string, params: () => unknown[] } } = {}
 ): { items: Ref<T[]>, hasMore: Ref<boolean>, loading: Ref<boolean>, error: Ref<string>, reload: () => Promise<void>, loadMore: () => Promise<void>, clear: () => void } {
   const pageSize = options.pageSize ?? LOG_PAGE_SIZE
   const items: Ref<T[]> = ref([])
@@ -14,8 +14,12 @@ export function useCursorList<T extends { id: string }>(
   const loading = ref(false)
   const toast = useToast()
   const pageGuard = useRequestGuard()
+  // keep：再打开时先摆上次的第一页，读到了原地换（见 utils/kept.ts）。
+  const kept = options.keep ? useKept(options.keep.name, { items, hasMore }, options.keep.params) : null
+  let old = !!kept?.restored
 
   function clear() {
+    old = false
     pageGuard.invalidate()
     items.value = []
     hasMore.value = false
@@ -24,19 +28,22 @@ export function useCursorList<T extends { id: string }>(
   }
 
   async function reload() {
-    clear()
+    if (!old) clear()
+    old = false
     const current = pageGuard.next()
     loading.value = true
     try {
       const res = await fetchPage()
       if (!current()) return
       if (res.error) {
+        kept?.drop()
         error.value = errorText(res.error)
         if (!options.inlineError) toast.add({ title: error.value, color: 'error' })
         return
       }
       items.value = res.data ?? []
       hasMore.value = items.value.length === pageSize
+      kept?.save()
     } finally {
       if (current()) loading.value = false
     }

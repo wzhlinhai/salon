@@ -11,21 +11,28 @@ type SegmentKey = 'all' | 'today' | 'due' | 'balance' | 'new' | 'sleeping'
 type SortKey = 'last_visit' | 'overdue' | 'spend' | 'created'
 const api = useApi()
 const toast = useToast()
-const { can } = useMe()
+const { can, me } = useMe()
 const route = useRoute()
 const NONE = 'none'
 const PAGE = 50
 
+// 看完一位的档案回来：搜索、筛选、第几页、滚到哪都照离开时的，先摆出那时的名单再重读一遍。
+// 从别处进来的（没有接着的名字）照常从头开始；换了人登录也不用。
+const memo = useRosterMemo()
+const returning = takeName()
+const kept = returning && memo.value?.path === route.fullPath && memo.value.viewer === me.value?.staff.id ? memo.value : null
+
 // 列表、分组、搜索和筛选
-const items = ref<Overview[]>([])
-const total = ref(0)
-const segments = ref<Segments | null>(null)
-const staff = ref<components['schemas']['StaffOption'][]>([])
-const query = ref('')
+const items = ref<Overview[]>(kept?.items ?? [])
+const total = ref(kept?.total ?? 0)
+const segments = ref<Segments | null>(kept?.segments ?? null)
+const staff = ref<components['schemas']['StaffOption'][]>(kept?.staff ?? [])
+const query = ref(kept?.query ?? '')
 const segment = useQueryChoice<SegmentKey>('segment', ['all', 'today', 'due', 'balance', 'new', 'sleeping'], 'all')
-const sort = ref<SortKey>(segment.value === 'due' ? 'overdue' : 'last_visit')
-const responsible = ref(NONE)
-const offset = ref(0)
+const sort = ref<SortKey>(kept ? kept.sort as SortKey : segment.value === 'due' ? 'overdue' : 'last_visit')
+const responsible = ref(kept?.responsible ?? NONE)
+const offset = ref(kept?.offset ?? 0)
+const list = useTemplateRef<HTMLElement>('list')
 const selected = ref<string[]>([])
 // 从「更多」点「批量更换负责人」后才显示勾选框，换完或取消就收起。
 const selecting = ref(false)
@@ -36,6 +43,8 @@ const segmentAction = useGuardedAction()
 let timer: ReturnType<typeof setTimeout> | undefined
 
 const staffRoster = useStaffRoster()
+const keptList = useKept('customers', { items, total, staff }, () => [segment.value, sort.value, query.value, responsible.value, offset.value])
+const keptSegments = useKept('customer-segments', { segments }, () => [responsible.value])
 const compact = useMediaQuery('(width < 40rem)')
 
 const staffItems = computed(() => staffSelectItems(staff.value))
@@ -102,7 +111,9 @@ async function load() {
       items.value = res.data.items
       total.value = res.data.total
       clearSelection()
+      keptList.save()
     } else {
+      keptList.drop()
       items.value = []
       total.value = 0
       loadError.value = errorText(res.error)
@@ -115,7 +126,9 @@ async function loadSegments() {
     () => api.POST('/api/ops/get_customer_segments', { body: { responsible_staff_id: responsibleID.value } }),
     (data) => {
       segments.value = data
-    }
+      keptSegments.save()
+    },
+    { onError: keptSegments.drop }
   )
 }
 
@@ -188,6 +201,7 @@ onMounted(async () => {
   await Promise.all([load(), loadSegments(), loadOptions()])
 })
 
+const warmRow = useWarm(warmCustomer)
 const displayName = (c: Overview['customer']) => c.name || UNNAMED_CUSTOMER
 
 function lastVisitText(row: Overview) {
@@ -239,9 +253,28 @@ onBeforeUnmount(() => document.removeEventListener('keydown', clearSelectionOnEs
 const createOpen = ref(false)
 
 // 顾客档案是整页 /customers/<id>；旧网址 /customers?id=<id> 转过去，修改记录分页保留。
+const nameOf = (id: string) => list.value?.querySelector<HTMLElement>(`[data-name="${id}"]`)
+
 function openDetail(id: string) {
+  const row = items.value.find(row => row.customer.id === id)
+  const el = nameOf(id)
+  if (row && el) handOffName(id, displayName(row.customer), row.customer.phone ?? '', el)
   navigateTo(`/customers/${id}`)
 }
+
+onBeforeRouteLeave((to) => {
+  if (!to.path.startsWith('/customers/') || !me.value) return
+  memo.value = {
+    path: route.fullPath, viewer: me.value.staff.id, items: items.value, total: total.value, segments: segments.value, staff: staff.value,
+    query: query.value, sort: sort.value, responsible: responsible.value, offset: offset.value, scroll: pageScroller()?.scrollTop ?? 0
+  }
+})
+
+onMounted(() => {
+  if (!kept || !returning) return
+  pageScroller()?.scrollTo({ top: kept.scroll })
+  flyName(nameOf(returning.id), returning)
+})
 
 if (typeof route.query.id === 'string') {
   await navigateTo({ path: `/customers/${route.query.id}`, query: route.query.tab === 'logs' ? { tab: 'logs' } : {} }, { replace: true })
@@ -335,7 +368,7 @@ async function handover() {
       </template>
       <ListSkeleton v-else-if="!items.length" class="mt-6" />
 
-      <div v-else data-testid="customer-list" :aria-busy="loading" class="mt-4 tabular-nums">
+      <div v-else ref="list" data-testid="customer-list" :aria-busy="loading" class="mt-4 tabular-nums">
         <table v-if="!compact" class="roster">
           <thead>
             <tr>
@@ -345,12 +378,12 @@ async function handover() {
           </thead>
           <tbody v-for="group in groups" :key="group.title">
             <tr v-if="group.title" class="group-title"><th :colspan="columns" scope="rowgroup">{{ group.title }}</th></tr>
-            <tr v-for="row in group.rows" :key="row.customer.id" class="person" :class="selected.includes(row.customer.id) && 'picked'" data-testid="customer-row" @click="inSelectionMode ? toggle(row.customer.id, !selected.includes(row.customer.id)) : openDetail(row.customer.id)">
+            <tr v-for="row in group.rows" :key="row.customer.id" class="person" :class="selected.includes(row.customer.id) && 'picked'" data-testid="customer-row" v-bind="warmRow(row.customer.id)" @click="inSelectionMode ? toggle(row.customer.id, !selected.includes(row.customer.id)) : openDetail(row.customer.id)">
               <td v-if="inSelectionMode" @click.stop>
                 <UCheckbox :aria-label="`选择顾客 ${displayName(row.customer)}`" :model-value="selected.includes(row.customer.id)" @update:model-value="v => toggle(row.customer.id, v)" />
               </td>
               <td>
-                <button type="button" class="block text-start font-medium wrap-anywhere" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
+                <button type="button" :data-name="row.customer.id" class="block text-start font-medium wrap-anywhere" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
                 <p><span data-testid="customer-phone">{{ row.customer.phone || '未留手机号' }}</span><span v-for="label in row.customer.active_safety_labels" :key="label.id" class="ms-2" :class="label.kind === 'allergy' && 'text-error'">{{ safetyLabelNames[label.kind] }}</span></p>
               </td>
               <!-- empty-state-exempt: 表格里的一格，不是列表空了 -->
@@ -375,7 +408,7 @@ async function handover() {
               <UCheckbox :aria-label="`选择顾客 ${displayName(row.customer)}`" :model-value="selected.includes(row.customer.id)" @update:model-value="v => toggle(row.customer.id, v)" />
             </span>
             <div class="min-w-0 flex-1 text-meta text-dimmed">
-              <button type="button" class="tap-area block min-h-0! text-start text-base font-medium break-all text-default" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
+              <button type="button" :data-name="row.customer.id" class="tap-area block min-h-0! text-start text-base font-medium break-all text-default" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
               <p><span data-testid="customer-phone">{{ row.customer.phone || '未留手机号' }}</span><span v-for="label in row.customer.active_safety_labels" :key="label.id" class="ms-2" :class="label.kind === 'allergy' && 'text-error'">{{ safetyLabelNames[label.kind] }}</span></p>
               <p class="truncate">{{ [lastVisitText(row), row.last_visit_items.join('、')].filter(Boolean).join('，') || '暂无已结订单' }}</p>
             </div>

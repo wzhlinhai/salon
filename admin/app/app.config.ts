@@ -29,14 +29,14 @@ const squares = [
 
 const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'subtle' as const, 'ghost' as const], class: 'outline-none focus-visible:outline-none focus-visible:ring-primary' }
 
-// 输入类控件：灰底加一圈灰细线（对底色 3:1，亮处也看得出框），悬停深一档；聚焦换成墨线。
+// 输入类控件：灰底加一圈浅灰细线，框靠底色和标签认，悬停深一档；聚焦换成墨线。
 // 报错时 Nuxt UI 把 color 换成 error，描线跟着变红，平时不红。
 // ghost 给页面上的搜索、月份、筛选和表格、清单里就地改的格子（DESIGN.md 输入框）：平时只有字，移上去出浅底，点进去才出框；触屏没有悬停，一直留浅底。
-const filled = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-field) hover:not-focus:not-disabled:bg-fill-hover disabled:text-dimmed'
+const filled = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-input) hover:not-focus:not-disabled:bg-fill-hover disabled:text-dimmed'
 const bare = 'text-highlighted bg-transparent ring ring-inset ring-transparent pointer-coarse:bg-hover hover:not-focus:not-disabled:bg-hover'
 const filledField = { variants: { variant: { outline: filled, ghost: `${bare} focus:bg-field` } } }
 // 下拉按钮在弹窗打开时会被脚本聚焦（:focus 但不一定 :focus-visible）：不用 focus-within 变白，只在真正打开菜单或键盘聚焦时变白描线，避免贴在白纸弹窗上隐形。
-const filledSelect = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-field) hover:not-disabled:bg-fill-hover data-[state=open]:bg-fill-hover disabled:text-dimmed'
+const filledSelect = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-input) hover:not-disabled:bg-fill-hover data-[state=open]:bg-fill-hover disabled:text-dimmed'
 // 下拉点开后框本身变成竖向列表，和「更多」（MoreMenu）同一种面：浅灰底，盖在原来的框上，移上去的那项变白。位置和展开动作在 main.css 的 .choice-list。
 const listSlots = {
   content: 'choice-list rounded-card bg-fill ring-0 shadow-lift data-[state=open]:animate-none data-[state=closed]:animate-none',

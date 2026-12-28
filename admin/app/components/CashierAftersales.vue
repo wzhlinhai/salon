@@ -22,6 +22,7 @@ const failed = ref('')
 const showDone = ref(false)
 const action = useGuardedAction()
 const doneAction = useGuardedAction()
+const kept = useKept('cashier-aftersales', { pending, names: roster.entries }, () => [props.today])
 
 async function fetchRows(status: Aftersale['status'], limit: number) {
   return api.POST('/api/ops/list_aftersales', { body: { date_from: addDays(props.today, -DAYS), date_to: props.today, status, limit } })
@@ -33,11 +34,14 @@ async function load() {
     const { data, error } = await fetchRows('pending', 200)
     if (!current()) return
     if (!data) {
+      kept.drop()
       failed.value = errorText(error)
       return
     }
     await roster.resolve(data.items.map(r => r.order.customer_id))
-    if (current()) pending.value = data.items
+    if (!current()) return
+    pending.value = data.items
+    kept.save()
   })
   if (showDone.value) await loadDone()
 }

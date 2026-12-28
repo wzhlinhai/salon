@@ -21,6 +21,7 @@ const failed = ref('')
 const showHistory = ref(false)
 const action = useGuardedAction()
 const { busy } = action
+const kept = useKept('report-groupbuy', { data }, () => [platform.value, month.value])
 
 async function load() {
   failed.value = ''
@@ -29,7 +30,8 @@ async function load() {
     if (!current()) return
     // 读失败就撤下旧数，不然看着的是别的月份，却以为是这个月的。
     data.value = res.data
-    if (!res.data) failed.value = errorText(res.error)
+    if (res.data) kept.save()
+    else failed.value = errorText(res.error)
   })
 }
 

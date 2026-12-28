@@ -160,7 +160,9 @@
   --ui-border-muted: var(--color-line);
   --ui-border-accented: #d5dae3;
   --ui-border-inverted: var(--color-ink);
-  /* 输入框、勾选框和关着的开关的边：对白底和灰底都 ≥ 3:1。 */
+  /* 输入框和下拉框的边：有灰底、标签和占位字，线只勾一下，不和内容抢。 */
+  --ui-border-input: #d0d5df;
+  /* 勾选框和关着的开关的边：没有别的能认出来，对白底和灰底都 ≥ 3:1。 */
   --ui-border-field: #858c9b;
 }
 

@@ -7,7 +7,7 @@ export type StoreSetting = components['schemas']['Setting']
 export type StoreTodayResult = { data?: StoreToday, error?: string }
 
 // 门店当前状态：营业日和这一天执行的门店设置（设置用系统默认做法时，value 就是后端给的默认值，前端不另写默认）。
-// 每次 load 都重新问后端（营业日会跨过日界线变；刚改过设置要读到新的），不在页面之间留旧的，也不合并在路上的请求。
+// 每次 load 都重新问后端（营业日会跨过日界线变；刚改过设置要读到新的），也不合并在路上的请求。换页时先摆上次读到的，见 composables/useStoreToday.ts。
 // 只有最后一次 load 的结果写进来，先发后到的旧结果不覆盖新的；读失败时留着上次读到的，error 写原因。
 // 被后一次 load 作废的那次不写 error，所以一个实例只给一条读取流程用；页面里有两处各自读的，各建一份。
 export function storeTodayState(fetch: () => Promise<StoreTodayResult>) {
@@ -41,7 +41,7 @@ export function storeTodayState(fetch: () => Promise<StoreTodayResult>) {
     return result.data
   }
 
-  return { businessDate, settings, groups, setting, value, error, load }
+  return { data, businessDate, settings, groups, setting, value, error, load }
 }
 
 // 营业日所在月的 1 号。

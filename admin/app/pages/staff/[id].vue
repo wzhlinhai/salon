@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import type { MoreAction } from '~/components/MoreMenu.vue'
 
-// 员工详情：页头名字和月份；左边这个月的钱（工资怎么加出来的、业绩一笔一笔），右边考勤月历和资料。
+// 员工详情：先是这个人：名字、岗位、做过的项目和常来找他的顾客，不分月份；再往下按月看：左边工资和业绩，右边考勤月历和资料。
 // 每块只在有对应权限时出现。发型师自己进来只看得到本人业绩。
 definePageMeta({ permission: STAFF_PERMISSIONS, title: '员工', bare: true })
 
@@ -24,8 +24,10 @@ const loadError = ref('')
 const { businessDate: today, error: todayError, load: loadToday } = useStoreToday()
 const { month, current: currentMonth } = useMonthQuery(today)
 const guard = useRequestGuard()
+const kept = useKept('staff', { staff, name, active }, () => [id.value])
 
 function fail(message: string) {
+  kept.drop()
   // 已经显示着这位员工时（保存后刷新）出错，页面不换成错误，弹一条提示，免得旧状态被当成新的。
   if (name.value) toast.add({ title: message, color: 'error' })
   else loadError.value = message
@@ -35,6 +37,7 @@ async function load() {
   const current = guard.next()
   const staffID = id.value
   loadError.value = ''
+  if (name.value) crumbTitle.value = name.value
   if (!(await loadToday())) {
     if (current()) fail(todayError.value)
     return
@@ -59,6 +62,7 @@ async function load() {
     active.value = found.active
   }
   crumbTitle.value = name.value
+  kept.save()
 }
 
 onMounted(load)
@@ -111,19 +115,20 @@ const right = computed(() => can('attendance.manage') || !!staff.value)
             </h1>
             <p v-if="staff" class="mt-1 text-muted">{{ staffJobs(staff).join('，') || '未设岗位和角色' }}</p>
           </div>
-          <div class="flex items-center gap-2 self-start max-sm:w-full">
-            <MonthPicker v-model="month" label="月份" :max="currentMonth" />
-            <template v-if="staff">
-              <MoreMenu :items="moreItems" label="更多" :loading="!!editors?.activeSaving[staff.id]" />
-              <UButton color="neutral" variant="ghost" @click="editors?.openProfile(staff)">修改档案</UButton>
-            </template>
+          <div v-if="staff" class="flex items-center gap-2 self-start max-sm:w-full">
+            <MoreMenu :items="moreItems" label="更多" :loading="!!editors?.activeSaving[staff.id]" />
+            <UButton color="neutral" variant="ghost" @click="editors?.openProfile(staff)">修改档案</UButton>
           </div>
         </header>
 
-        <div class="mt-12" :class="right ? 'home-two items-start' : 'max-w-170'">
+        <StaffHistory v-if="can('performance.view')" :staff-id="id" :today="today" class="mt-12" />
+
+        <!-- 从这里往下跟着月份走，选月份的放在这一段的开头。 -->
+        <MonthPicker v-model="month" label="月份" :max="currentMonth" class="-ms-2 mt-16" />
+        <div class="mt-6" :class="right && 'home-two items-start'">
           <div class="min-w-0 space-y-12">
             <StaffPay v-if="can('payroll.manage')" :month="month" :staff-id="id" />
-            <StaffPerformance v-if="can('performance.view')" :month="month" :today="today" :staff-id="id" :lead="!can('payroll.manage')" />
+            <StaffPerformance v-if="can('performance.view')" :month="month" :today="today" :staff-id="id" :lead="!can('payroll.manage')" :wide="!right" />
           </div>
           <div v-if="right" class="min-w-0 space-y-12">
             <StaffAttendance v-if="can('attendance.manage')" :month="month" :today="today" :staff-id="id" :active="active" />

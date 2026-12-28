@@ -1003,6 +1003,85 @@ test('时间重叠的预约和到店的单上下分开画，名字都看得全',
 
 // 设计审查 P1-8：平板横放（1024×768）时这天有约、有单的人排在前面，首屏至少看到其中四位；
 // 取消了的约不算有约。
+// 把一块拖到某人那一行的某个钟点；松手前停住，好看落点。
+async function dragTo(page: Page, block: Locator, staffID: string, time: string) {
+  const slot = page.locator(`[data-slot-staff="${staffID}"][data-slot-time="${time}"]`)
+  await block.scrollIntoViewIfNeeded()
+  const [from, to] = [(await block.boundingBox())!, (await slot.boundingBox())!]
+  await page.mouse.move(from.x + 10, from.y + from.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(from.x + 24, from.y + from.height / 2, { steps: 3 })
+  await page.mouse.move(to.x + 11, to.y + to.height / 2, { steps: 8 })
+}
+
+test('拖着预约块改时间、换人，松手就改好，可以撤销', async ({ page }) => {
+  const { token, staff, customer, tomorrow, hours, start, end, existing, today } = await seedTomorrowBooked()
+  const other = await hire('发型师')
+  await openBookingsDay(page, tomorrow, today)
+  const later = clockAt(hours, 240)
+  const order = await page.locator('[data-staff-column]').evaluateAll(rows => rows.map(row => (row as HTMLElement).dataset.staffColumn))
+
+  await dragTo(page, entry(page, staff.id, customer.name), other.id, later)
+  await expect(page.getByTestId('booking-ghost')).toContainText(`${later} 到 ${clockAt(hours, 300)}`)
+  await expect(page.locator(`[data-staff-column="${other.id}"]`).getByTestId('booking-landing')).toBeVisible()
+  const saved = page.waitForResponse('**/api/ops/reschedule_appointment')
+  await page.mouse.up()
+  expect((await saved).ok()).toBe(true)
+  await expect(entry(page, other.id, customer.name)).toBeVisible()
+  await expect(entry(page, staff.id, customer.name)).toHaveCount(0)
+  await expect(page.getByTestId('booking-ghost')).toHaveCount(0)
+  // 拖完不会顺手打开详情，行的次序也不变。
+  await expect(page.getByRole('dialog', { name: '预约详情', exact: true })).toHaveCount(0)
+  expect(await page.locator('[data-staff-column]').evaluateAll(rows => rows.map(row => (row as HTMLElement).dataset.staffColumn))).toEqual(order)
+  const moved = await api<{ starts_at: string, staff: { id: string } }>(token, 'get_appointment', { id: existing.id })
+  expect([moved.staff.id, Date.parse(moved.starts_at)]).toEqual([other.id, Date.parse(`${tomorrow}T${later}:00+08:00`)])
+
+  await page.getByRole('button', { name: '撤销', exact: true }).click()
+  await expect(entry(page, staff.id, customer.name)).toBeVisible()
+  await expect(page.getByText('已改回原来的时间', { exact: true }).first()).toBeVisible()
+  const back = await api<{ starts_at: string, ends_at: string, staff: { id: string } }>(token, 'get_appointment', { id: existing.id })
+  expect([back.staff.id, Date.parse(back.starts_at), Date.parse(back.ends_at)]).toEqual([staff.id, Date.parse(`${tomorrow}T${start}:00+08:00`), Date.parse(`${tomorrow}T${end}:00+08:00`)])
+})
+
+test('拖到有安排的地方写明原因，松手和按 Esc 都回原处，不发请求；点一下照常开详情', async ({ page }) => {
+  const { token, staff, customer, tomorrow, hours, today } = await seedTomorrowBooked()
+  const other = await hire('发型师')
+  const second = await createCustomer(token, `占着的顾客${uniqueSuffix()}`, { phone: uniquePhone() })
+  await apiBook(token, other.id, second.id, tomorrow, clockAt(hours, 240), clockAt(hours, 300))
+  await openBookingsDay(page, tomorrow, today)
+  let sent = 0
+  page.on('request', request => request.url().endsWith('/reschedule_appointment') && sent++)
+  const block = entry(page, staff.id, customer.name)
+
+  await dragTo(page, block, other.id, clockAt(hours, 210))
+  await expect(page.getByTestId('booking-ghost')).toContainText('已有安排')
+  await expect(page.getByTestId('booking-landing')).toHaveCount(0)
+  await page.mouse.up()
+  await expect(page.getByTestId('booking-ghost')).toHaveCount(0)
+
+  await dragTo(page, block, staff.id, clockAt(hours, 360))
+  await expect(page.getByTestId('booking-landing')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('booking-ghost')).toHaveCount(0)
+  await page.mouse.up()
+  await expect(block).toBeVisible()
+  expect(sent).toBe(0)
+
+  const detail = await openEntry(page, staff.id, customer.name)
+  await expect(detail).toContainText(customer.name)
+})
+
+test('拖动改约没存上时说明原因，块回到原处', async ({ page }) => {
+  const { staff, customer, tomorrow, hours, today } = await seedTomorrowBooked()
+  await openBookingsDay(page, tomorrow, today)
+  await page.route('**/api/ops/reschedule_appointment', route => route.abort())
+  const before = (await entry(page, staff.id, customer.name).boundingBox())!
+  await dragTo(page, entry(page, staff.id, customer.name), staff.id, clockAt(hours, 360))
+  await page.mouse.up()
+  await expect(page.getByText('网络连接失败，请重试', { exact: true }).first()).toBeVisible()
+  await expect.poll(async () => Math.round((await entry(page, staff.id, customer.name).boundingBox())!.x)).toBe(Math.round(before.x))
+})
+
 test('平板横放：预约页有约的人排前面，一屏看得到四位', async ({ page }) => {
   const { token } = await seed()
   while ((await api<{ staff: { active: boolean }[] }>(token, 'list_staff_options', {})).staff.filter(person => person.active).length < 7) await hire('发型师')
@@ -1233,4 +1312,24 @@ test('预约详情读不出来时写明失败，重试后照常显示', async ({
   await page.unroute('**/api/ops/get_appointment')
   await detail.getByRole('button', { name: '重试', exact: true }).click()
   await expect(detail.locator('[data-detail-customer]')).toHaveText(customer.name)
+})
+
+test('整天没有预约时列出待回访的顾客，点一位带着他新建预约', async ({ page }) => {
+  const token = await ownerToken()
+  const suffix = uniqueSuffix()
+  const customer = await createCustomer(token, `该来了${suffix}`, { phone: uniquePhone() })
+  const { items } = await api(token, 'list_customer_overview', { customer_id: customer.id })
+  const due = (id: string, name: string, extra: object) => ({ ...items[0], customer: { ...items[0].customer, id, name }, cycle_days: 30, days_since_last_visit: 52, overdue_days: 22, ...extra })
+  await page.route('**/api/ops/list_customer_overview', route => route.fulfill({ json: { total: 3, items: [
+    due(customer.id, customer.name, {}),
+    due('00000000-0000-4000-8000-000000000001', '已经约了', { next_appointment: { id: customer.id, starts_at: '2030-01-01T10:00:00+08:00' } }),
+    due('00000000-0000-4000-8000-000000000002', '连着补做', { cycle_days: 3 })
+  ] } }))
+  await mockListAppointments(page, [])
+  await loginOwner(page, '/bookings')
+  const list = page.getByTestId('booking-due')
+  await expect(list.getByRole('listitem')).toHaveText([new RegExp(`${customer.name}.*52 天没来，平时 30 天一次`)])
+  await expect(page.getByRole('link', { name: '全部待回访 3 位' })).toHaveAttribute('href', '/customers?segment=due')
+  await list.getByRole('button', { name: new RegExp(customer.name) }).click()
+  await expect(page.getByRole('dialog', { name: '新建预约', exact: true })).toContainText(customer.name)
 })

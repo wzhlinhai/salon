@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 员工详情第一次加载时的占位：头像、大名字、左边工资、右边考勤月历，位置和高度照真内容。
+// 员工详情第一次加载时的占位：头像、大名字，下面两栏是做过的项目和服务过的顾客，再往下是选月份和这个月的工资、考勤，位置和高度照真内容。
 </script>
 
 <template>
@@ -10,6 +10,16 @@
         <span><span class="block h-9 w-32 rounded-md bg-fill" /><span class="mt-3 block h-4 w-24 rounded-md bg-fill" /></span>
       </div>
       <div class="home-two mt-12 items-start">
+        <div v-for="side in 2" :key="side">
+          <div class="h-5 w-24 rounded-md bg-fill" />
+          <div class="mt-3 h-4 w-40 rounded-md bg-fill" />
+          <div class="mt-4">
+            <div v-for="i in 4" :key="i" class="flex h-16 items-center justify-between border-b border-line"><span class="h-4 w-20 rounded-md bg-fill" /><span class="h-4 w-16 rounded-md bg-fill" /></div>
+          </div>
+        </div>
+      </div>
+      <div class="mt-16 h-8 w-40 rounded-md bg-fill" />
+      <div class="home-two mt-6 items-start">
         <div>
           <div class="h-5 w-24 rounded-md bg-fill" />
           <div class="mt-3 h-11 w-56 max-w-full rounded-md bg-fill" />

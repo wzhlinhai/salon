@@ -30,7 +30,7 @@ const day = computed({
 })
 const isToday = computed(() => day.value === today.value)
 // 柜台打开过就留着，去看昨天的账再回来，填了一半的收款还在。
-const counterSeen = ref(false)
+const counterSeen = ref(!!today.value && isToday.value && !route.query.view)
 watch(isToday, (value) => {
   if (value && today.value) counterSeen.value = true
 })

@@ -8,10 +8,11 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 )
 
-// Register 声明十个报表读操作。
+// Register 声明十一个报表读操作。
 func Register(r *ops.Registry, pool *pgxpool.Pool, prices aiusage.Prices) {
 	ops.Register(r, ops.Operation[BusinessReportInput, BusinessReport]{Name: "get_business_report", Summary: "查看营业日报或月报（一次完整返回当日/当月营业汇总：服务实收营业额 service_revenue、售卡充值收款 sales_revenue、现场/非现场总收款及客次单数；问今日或某日营业额直接用本工具即可，无需再查日结 get_day_close 或收款明细 list_collections）", Kind: ops.Read, Permission: perm.ReportView, AI: ops.AIDirect, Handle: getBusinessReport})
 	ops.Register(r, ops.Operation[StaffReportInput, StaffReport]{Name: "get_staff_report", Summary: "查看员工业绩分析", Kind: ops.Read, Permission: perm.PerformanceView, ScopedBy: perm.PerformanceView, AI: ops.AIDirect, Handle: getStaffReport})
+	ops.Register(r, ops.Operation[StaffHistoryInput, StaffHistory]{Name: "get_staff_history", Summary: "查看员工做过的项目、项目用时和服务过的顾客", Kind: ops.Read, Permission: perm.PerformanceView, AI: ops.AINone, Handle: getStaffHistory})
 	ops.Register(r, ops.Operation[ItemReportInput, ItemReport]{Name: "get_item_report", Summary: "查看项目分析", Kind: ops.Read, Permission: perm.ReportView, AI: ops.AIDirect, Handle: getItemReport})
 	ops.Register(r, ops.Operation[CardReportInput, CardReport]{Name: "get_card_report", Summary: "查看卡项分析", Kind: ops.Read, Permission: perm.ReportView, AI: ops.AIDirect, Handle: getCardReport})
 	ops.Register(r, ops.Operation[CustomerSourceReportInput, CustomerSourceReport]{Name: "get_customer_source_report", Summary: "查看新客来源报表", Kind: ops.Read, Permission: perm.ReportView, AI: ops.AIDirect, Handle: getCustomerSourceReport})

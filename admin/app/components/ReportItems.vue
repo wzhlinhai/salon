@@ -9,7 +9,7 @@ type Row = components['schemas']['ItemReportRow']
 const props = defineProps<{ range: ReportRange }>()
 const api = useApi()
 const { kinds } = useItemKinds()
-const { data, loading, failed, load } = useRangeData<Report>(() => props.range, r => api.POST('/api/ops/get_item_report', { body: { from: r.from, to: r.to } }))
+const { data, loading, failed, load } = useRangeData<Report>('report-items', () => props.range, r => api.POST('/api/ops/get_item_report', { body: { from: r.from, to: r.to } }))
 const TOP = 6
 
 const rows = computed(() => [...(data.value?.rows ?? [])].sort((a, b) => Number(b.paid) - Number(a.paid)))

@@ -14,6 +14,7 @@ const picked = ref('')
 const loadError = ref('')
 const action = useGuardedAction()
 const { busy } = action
+const kept = useKept('staff-attendance', { attendance, shiftEntry, picked }, () => [props.month, props.staffId])
 
 async function load() {
   loadError.value = ''
@@ -24,6 +25,7 @@ async function load() {
     ])
     if (!current()) return
     if (!a.data) {
+      kept.drop()
       loadError.value = errorText(a.error)
       return
     }
@@ -31,6 +33,7 @@ async function load() {
     shiftEntry.value = s.data?.entries.find(e => e.staff.id === props.staffId)
     // 有没核对的异常就先打开第一天，省得在月历上找。
     if (!picked.value) picked.value = a.data.days.find(needsCheck)?.business_date ?? ''
+    kept.save()
   })
 }
 

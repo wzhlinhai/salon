@@ -12,10 +12,10 @@ const months = defineModel<boolean>('months', { required: true })
 
 const api = useApi()
 const fetchReport = (range: ReportRange) => api.POST('/api/ops/get_business_report', { body: range })
-const { data, loading, failed, load } = useRangeData<Report>(() => props.range, fetchReport)
+const { data, loading, failed, load } = useRangeData<Report>('report-revenue', () => props.range, fetchReport)
 const against = computed(() => compareRange(props.range, props.today))
 // 上一段可能超出本人能查的时间窗口，查不到就不比。
-const { data: before } = useRangeData<Report>(() => against.value.range, fetchReport)
+const { data: before } = useRangeData<Report>('report-before', () => against.value.range, fetchReport)
 
 const yearRange = computed<ReportRange>(() => ({ granularity: 'month', from: addMonths(props.today.slice(0, 7), -11), to: props.today.slice(0, 7) }))
 const year = shallowRef<Report>()

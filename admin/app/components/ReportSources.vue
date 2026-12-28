@@ -6,7 +6,7 @@ import type { ReportRange } from '~/utils/report'
 type Report = components['schemas']['CustomerSourceReport']
 const props = defineProps<{ range: ReportRange }>()
 const api = useApi()
-const { data, loading, failed, load } = useRangeData<Report>(() => props.range, r => api.POST('/api/ops/get_customer_source_report', { body: { from: r.from, to: r.to } }))
+const { data, loading, failed, load } = useRangeData<Report>('report-sources', () => props.range, r => api.POST('/api/ops/get_customer_source_report', { body: { from: r.from, to: r.to } }))
 
 const percent = (part: number, whole: number) => whole && part ? `${Math.round(part / whole * 100)}%` : ''
 const rows = computed(() => [...(data.value?.rows ?? [])].sort((a, b) => b.new_customers - a.new_customers))

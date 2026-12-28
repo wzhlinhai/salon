@@ -12,6 +12,7 @@ type Method = components['schemas']['RepayDebtInput']['method']
 const debts = ref<Debt[]>([])
 const totals = ref<components['schemas']['Totals'] | null>(null)
 const listAction = useGuardedAction()
+const kept = useKept('customer-debts', { debts, totals }, () => [props.id])
 const owing = computed(() => debts.value.filter(debt => debt.status === 'outstanding'))
 const closed = computed(() => debts.value.filter(debt => debt.status !== 'outstanding'))
 const showClosed = ref(false)
@@ -31,7 +32,9 @@ async function load() {
     (data) => {
       debts.value = data.items
       totals.value = data.totals
-    }
+      kept.save()
+    },
+    { onError: kept.drop }
   )
 }
 

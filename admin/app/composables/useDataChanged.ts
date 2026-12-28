@@ -5,7 +5,9 @@ const bus = dataChangedBus()
 
 // 通知：这些数据域刚被改了。
 export function notifyDataChanged(domains: readonly string[] | undefined) {
-  if (domains) bus.notify(domains)
+  if (!domains) return
+  forgetWarm()
+  bus.notify(domains)
 }
 
 // 页面订阅：这些数据域被 AI 或草稿确认改了就调 reload；组件卸载时自动退订。

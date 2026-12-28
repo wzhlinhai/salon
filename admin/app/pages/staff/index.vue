@@ -26,7 +26,8 @@ const loading = ref(true)
 const loadError = ref('')
 const loadedMonth = ref('')
 // 最近一次开始读的是哪个月：换月时和它比，切走又切回来也会重读，不会让迟到的旧月份占住页面。
-let asked = ''
+const kept = useKept('staff-month', { sources, months, previous, loadedMonth }, () => [month.value])
+let asked = loadedMonth.value
 const editors = useTemplateRef('editors')
 const lockBox = useTemplateRef('lockBox')
 const guard = useRequestGuard()
@@ -64,6 +65,7 @@ async function load() {
     }
     months.value = monthList?.data?.entries ?? []
     loadedMonth.value = target
+    kept.save()
     void loadPrevious(target, current)
   } finally {
     if (current()) loading.value = false
@@ -72,11 +74,13 @@ async function load() {
 
 // 上个月的工资表，只为写一句「较 11 月」。
 async function loadPrevious(target: string, current: () => boolean) {
-  previous.value = undefined
   const before = addMonths(target, -1)
+  if (previous.value?.month !== before) previous.value = undefined
   if (!months.value.some(m => m.month === before)) return
   const { data } = await api.POST('/api/ops/get_payroll', { body: { month: before } })
-  if (current()) previous.value = data
+  if (!current()) return
+  previous.value = data
+  kept.save()
 }
 
 onMounted(load)
@@ -109,6 +113,7 @@ const share = (r: StaffMonthRow) => top.value ? Math.max(0, Number(r.performance
 const odd = computed(() => rows.value.filter(r => attendanceOdds(r.attendance)))
 const missing = computed(() => rows.value.filter(r => r.attendance?.missing_count).map(r => `${r.name}缺卡 ${r.attendance!.missing_count} 次`))
 const monthName = computed(() => `${Number(month.value.slice(5))}月`)
+const warmRow = useWarm((id: string) => warmStaff(id, month.value))
 const link = (id: string) => ({ path: `/staff/${id}`, query: isCurrent.value ? {} : { month: month.value } })
 
 // 大数字：管工资的看工资合计，只看业绩的、或工资还没设的看业绩合计。
@@ -158,6 +163,7 @@ const moreItems = computed<MoreAction[]>(() => canLock.value ? [{ label: '提前
 
 // 读失败就撤下整页旧数，不能照着旧工资去锁月。
 function onFailed(message: string) {
+  kept.drop()
   loadError.value = message
   loadedMonth.value = ''
 }
@@ -219,7 +225,7 @@ function onReread(fresh: Schema['Payroll']) {
             </tr>
           </thead>
           <tbody>
-            <tr v-for="r in rows" :key="r.id" class="person" data-testid="staff-row" @click="navigateTo(link(r.id))">
+            <tr v-for="r in rows" :key="r.id" class="person" data-testid="staff-row" v-bind="warmRow(r.id)" @click="navigateTo(link(r.id))">
               <td>
                 <span class="flex min-w-0 items-center gap-3">
                   <StaffFace :name="r.name" class="size-13 rounded-photo text-lead" />
