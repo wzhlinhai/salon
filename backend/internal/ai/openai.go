@@ -112,9 +112,7 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 		if !isSSEResponse(resp) {
 			return resp, nil
 		}
-		stripLeadingBOM(resp)
-		decoder := &nonEmptySSEDecoder{inner: ssestream.NewDecoder(resp)}
-		folded, foldErr = foldChatStream(ssestream.NewStream[openai.ChatCompletionChunk](decoder, nil), nil)
+		folded, foldErr = foldSSEResponse(resp, nil)
 		return nil, errSSEFolded
 	}))
 	if errors.Is(err, errSSEFolded) {
@@ -168,8 +166,8 @@ func finishToolCall(id, name, arguments string, truncated bool) (ToolCall, error
 // maxStreamToolCalls 是一次流式回复里工具调用分片 index 的上限（不含）；一轮不会有这么多调用。
 const maxStreamToolCalls = 64
 
-// errSSEFolded 标记非流式请求收到的 2xx SSE 响应已被中间件直接折叠，跳过 openai-go 的 JSON 解码。
-var errSSEFolded = errors.New("ai: non-streaming response folded from SSE")
+// errSSEFolded 标记 2xx SSE 响应已被中间件通过共用解码链路直接折叠，跳过 openai-go 的默认解码。
+var errSSEFolded = errors.New("ai: SSE response folded via shared decoder")
 
 // ssePeekBytes 是在 Content-Type 不是 text/event-stream 时探测响应体前缀的最大字节数。
 const ssePeekBytes = 512
@@ -248,10 +246,32 @@ func looksLikeSSE(prefix []byte) bool {
 
 // chatStream 发流式请求（stream: true，用量照 stream_options.include_usage 取）：文字增量逐段交给 onDelta，
 // 工具调用的分片按 index 累加，流结束后拼成和非流式一致的回复。流中途出错按模型错误返回，已交出的文字由调用方作废。
+// 2xx 响应与非流式 SSE 兜底共用 foldSSEResponse（剥除 UTF-8 BOM 与纯注释心跳/空帧），非 2xx 错误原样交回 SDK 解析。
 func (o *OpenAI) chatStream(ctx context.Context, params openai.ChatCompletionNewParams, onDelta func(string)) (Message, error) {
 	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)}
-	stream := o.client.Chat.Completions.NewStreaming(ctx, params)
+	var (
+		folded  Message
+		foldErr error
+	)
+	stream := o.client.Chat.Completions.NewStreaming(ctx, params, option.WithMiddleware(func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+		resp, err := next(req)
+		if err != nil || resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || resp.Body == nil {
+			return resp, err
+		}
+		folded, foldErr = foldSSEResponse(resp, onDelta)
+		return nil, errSSEFolded
+	}))
+	if errors.Is(stream.Err(), errSSEFolded) {
+		return folded, foldErr
+	}
 	return foldChatStream(stream, onDelta)
+}
+
+// foldSSEResponse 把 2xx SSE 响应剥掉开头 UTF-8 BOM 并过滤纯注释心跳/空 data 帧后，折叠成完整 Message。
+func foldSSEResponse(resp *http.Response, onDelta func(string)) (Message, error) {
+	stripLeadingBOM(resp)
+	decoder := &nonEmptySSEDecoder{inner: ssestream.NewDecoder(resp)}
+	return foldChatStream(ssestream.NewStream[openai.ChatCompletionChunk](decoder, nil), onDelta)
 }
 
 // foldChatStream 消费一条 ChatCompletionChunk SSE 流并折叠成完整的 Message；onDelta 非空时实时透出文字增量。

@@ -467,3 +467,80 @@ func TestOpenAINonStreamingSSEFallbackDoesNotMaskRealErrors(t *testing.T) {
 		}
 	})
 }
+
+// 正常流式请求（WithDelta）与非流式 SSE 兜底共用 BOM 剥除和纯注释心跳/空帧过滤，且非 2xx 错误仍完整保留状态码与 Retry-After。
+func TestOpenAIChatStreamHandlesBOMAndCommentKeepalives(t *testing.T) {
+	t.Run("bom_and_keepalives", func(t *testing.T) {
+		var sawStream bool
+		sseBody := "\xef\xbb\xbf" + strings.Join([]string{
+			`: proxy keepalive`,
+			``,
+			`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"role":"assistant","content":"你"}}]}`,
+			``,
+			`: heartbeat`,
+			``,
+			`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"content":"好"}}]}`,
+			``,
+			`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{"tool_calls":[{"index":0,"id":"call_1","type":"function","function":{"name":"list_orders","arguments":"{\"date\":\"2026-11-05\"}"}}]}}]}`,
+			``,
+			`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}`,
+			``,
+			`data: {"id":"c1","object":"chat.completion.chunk","created":1,"model":"m","choices":[],"usage":{"prompt_tokens":80,"completion_tokens":20,"total_tokens":100}}`,
+			``,
+			`data: [DONE]`,
+			``,
+		}, "\n")
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			var req map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Errorf("decode request: %v", err)
+			}
+			sawStream, _ = req["stream"].(bool)
+			w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+			_, _ = w.Write([]byte(sseBody))
+		}))
+		defer server.Close()
+
+		var deltas []string
+		ctx := ai.WithDelta(context.Background(), func(s string) { deltas = append(deltas, s) })
+		model := ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "k", Model: "m"})
+		msg, err := model.Chat(ctx, []ai.Message{{Role: ai.RoleUser, Content: "查"}}, nil)
+		if err != nil {
+			t.Fatalf("unexpected err: %v", err)
+		}
+		if !sawStream {
+			t.Fatal("streaming request must send stream=true")
+		}
+		if strings.Join(deltas, "|") != "你|好" {
+			t.Fatalf("deltas = %v, want [你 好]", deltas)
+		}
+		if msg.Content != "你好" || len(msg.ToolCalls) != 1 || msg.ToolCalls[0].Name != "list_orders" || msg.ToolCalls[0].Arguments != `{"date":"2026-11-05"}` {
+			t.Fatalf("msg = %+v", msg)
+		}
+		if msg.Usage == nil || msg.Usage.InputTokens == nil || *msg.Usage.InputTokens != 80 || msg.Usage.OutputTokens == nil || *msg.Usage.OutputTokens != 20 {
+			t.Fatalf("usage = %+v", msg.Usage)
+		}
+	})
+
+	t.Run("non_2xx_error_preserved", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Retry-After", "9")
+			w.WriteHeader(http.StatusTooManyRequests)
+			_, _ = w.Write([]byte(`{"error":{"message":"rate limit","code":"rate_limit_exceeded"}}`))
+		}))
+		defer server.Close()
+
+		ctx := ai.WithDelta(context.Background(), func(string) {})
+		model := ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "k", Model: "m"})
+		_, err := model.Chat(ctx, []ai.Message{{Role: ai.RoleUser, Content: "查"}}, nil)
+		var modelErr *ai.ModelError
+		if !errors.As(err, &modelErr) {
+			t.Fatalf("err = %v, want *ModelError", err)
+		}
+		if modelErr.Status != http.StatusTooManyRequests || modelErr.RetryAfter != 9*time.Second {
+			t.Fatalf("modelErr = %+v, want status=429 retryAfter=9s", modelErr)
+		}
+	})
+}
