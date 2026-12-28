@@ -70,6 +70,8 @@ func TestCheckSafeNoteMergeRejectsAntonymAmountDatePersonConflicts(t *testing.T)
 		{"允许挂账 vs 禁止挂账", "老顾客允许挂账", "老顾客禁止挂账", ErrMergePolarityConflict},
 		{"需要预约 vs 不需要预约", "染发需要提前预约", "染发不需要提前预约", ErrMergePolarityConflict},
 		{"收手续费 vs 免收手续费", "退卡收取手续费", "退卡免收手续费", ErrMergePolarityConflict},
+		{"开启 vs 关闭", "门店开启自动提醒", "门店关闭自动提醒", ErrMergePolarityConflict},
+		{"打开 vs 关掉", "前台打开蓝牙音箱", "前台关掉蓝牙音箱", ErrMergePolarityConflict},
 
 		// 金额 / 折扣 / 数值差异
 		{"金额 100元 vs 200元", "充值满1000送100元", "充值满1000送200元", ErrMergeAmountConflict},
@@ -110,6 +112,9 @@ func TestCheckSafeNoteMergeRejectsAntonymAmountDatePersonConflicts(t *testing.T)
 		{"语义一致无实体差异", "染发前先问过敏", "染发前先问过敏史"},
 		{"等价金额日期与同人同极性", "每周一09:30由阿峰主持早会，迟到扣20元", "星期一09:30阿峰主持早会，迟到扣20.00元"},
 		{"双否定语义一致", "周末染发不打折", "周末染发均不打折"},
+		{"含开单与相关不误伤极性", "开单前先核对相关套餐权益", "核对相关套餐权益后再开单"},
+		{"含非常特别不错等非否定复合词可合并", "顾客非常喜欢清爽造型，特别在意发际线效果不错", "顾客喜欢清爽造型，在意发际线效果很好"},
+		{"含没问题与无论不误伤极性", "常规染发提前预约没问题，无论长发短发都可安排", "常规染发提前预约，长发短发都可安排"},
 	}
 	for _, tc := range allowCases {
 		t.Run(tc.name, func(t *testing.T) {

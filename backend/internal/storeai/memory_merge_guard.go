@@ -246,8 +246,7 @@ func RestoreMergedNotes(ctx context.Context, q *dbgen.Queries, now time.Time, st
 		if err != nil {
 			return err
 		}
-		meta := MemoryMeta{Kind: stringValue(row.Kind), Source: row.FileSource, Durable: row.Durable}
-		if err := StoreWriteMemory(ctx, q, now, storeID, inboxID, WriterRestore, row.Path, row.Content, meta, by); err != nil {
+		if _, err := restoreMemoryVersionRow(ctx, q, now, storeID, inboxID, row, row.FileSource, actorID, false); err != nil {
 			return err
 		}
 	}
@@ -318,7 +317,13 @@ var negationPrefixes = []string{
 	"没有", "没法", "无权", "不可用", "不", "没", "无", "非", "别", "勿", "免",
 }
 
-// polarityAntonymPairs 是常见业务反义对（不含显式「不」字时的肯定/禁止对立）。
+// nonNegatingCompounds 是虽含「非/别/不/没/无」单字但不表达否定语义的常见中文复合词，
+// 在提取否定词干前跳过，避免把「非常喜欢」「特别在意」「不错」「没问题」「无论」误判成否定句。
+var nonNegatingCompounds = []string{
+	"没问题", "不用谢", "不客气", "非常", "特别", "不错", "没事", "无论", "不管", "不仅", "不但", "不光",
+}
+
+// polarityAntonymPairs 是常见业务反义对（不含显式「不」字时的肯定/禁止对立；避免使用「开/关」等单字造成「开单 vs 相关」误伤）。
 var polarityAntonymPairs = [][2]string{
 	{"允许", "禁止"},
 	{"允许", "拒绝"},
@@ -328,12 +333,12 @@ var polarityAntonymPairs = [][2]string{
 	{"收取", "免收"},
 	{"收费", "免费"},
 	{"收手续费", "免手续费"},
-	{"开", "关"},
 	{"启用", "停用"},
 	{"开启", "关闭"},
+	{"打开", "关掉"},
 	{"保留", "取消"},
 	{"计入", "排除"},
-	{"算", "不算"},
+	{"计入提成", "不计入提成"},
 }
 
 // hasPolarityConflict 检查两段记忆文本是否存在否定词或反义极性冲突（如「可以打折」与「不可以打折」、「允许挂账」与「禁止挂账」）。
@@ -367,6 +372,10 @@ func extractNegatedStems(text string) map[string]bool {
 		runes := []rune(clause)
 		for i := 0; i < len(runes); i++ {
 			rest := string(runes[i:])
+			if skip := matchCompoundPrefix(rest, nonNegatingCompounds); skip > 0 {
+				i += skip - 1
+				continue
+			}
 			for _, prefix := range negationPrefixes {
 				if !strings.HasPrefix(rest, prefix) {
 					continue
@@ -401,6 +410,15 @@ func extractNegatedStems(text string) map[string]bool {
 		}
 	}
 	return out
+}
+
+func matchCompoundPrefix(rest string, compounds []string) int {
+	for _, c := range compounds {
+		if strings.HasPrefix(rest, c) {
+			return utf8.RuneCountInString(c)
+		}
+	}
+	return 0
 }
 
 func hasNegatedVsAffirmed(negated map[string]bool, other string) bool {

@@ -177,6 +177,23 @@ func listDeletedAIMemoryFiles(ctx context.Context, env ops.Env, in *ListDeletedA
 	return out, nil
 }
 
+// restoreMemoryVersionRow 把某条版本快照写回记忆文件；reindex=true 时同步重建检索索引。
+// restoreAIMemoryVersion（人工单文件恢复）和 RestoreMergedNotes（误合并整组恢复）共用这一底层原语。
+func restoreMemoryVersionRow(ctx context.Context, q *dbgen.Queries, now time.Time, storeID, inboxID uuid.UUID, row dbgen.GetMemoryVersionRow, source string, actorID *uuid.UUID, reindex bool) (MemoryMeta, error) {
+	meta := MemoryMeta{Kind: stringValue(row.Kind), Source: source, Durable: row.Durable}
+	by := MemoryChange{Origin: OriginManual, Action: ActionRestore, ActorID: actorID}
+	if reindex {
+		if err := writeIndexed(ctx, q, now, storeID, inboxID, WriterRestore, row.Path, row.Content, meta, by); err != nil {
+			return MemoryMeta{}, err
+		}
+		return meta, nil
+	}
+	if err := StoreWriteMemory(ctx, q, now, storeID, inboxID, WriterRestore, row.Path, row.Content, meta, by); err != nil {
+		return MemoryMeta{}, err
+	}
+	return meta, nil
+}
+
 // restoreAIMemoryVersion 把文件写回版本记下的内容、种类和耐久度，来源记为手动（所以整理不再动它），主题页和 core.md 保留原来源以便后续继续整理；
 // 文件还在时，被覆盖掉的当前内容另记一个 restore 版本；文件已删除时没有当前内容，记一个 existed=false、内容为空的 restore 版本，只说明谁在何时恢复了它。
 func restoreAIMemoryVersion(ctx context.Context, env ops.Env, in *RestoreAIMemoryVersionInput) (*MemoryFileContent, error) {
@@ -187,12 +204,12 @@ func restoreAIMemoryVersion(ctx context.Context, env ops.Env, in *RestoreAIMemor
 	if !row.Existed {
 		return nil, ops.Rule("这一版之前文件还不存在，不能恢复成它；选更早的版本")
 	}
-	meta := MemoryMeta{Kind: stringValue(row.Kind), Source: SourceManual, Durable: row.Durable}
+	source := SourceManual
 	if isMemoryTopic(row.Path) || row.Path == coreMemoryPath {
-		meta.Source = row.FileSource
+		source = row.FileSource
 	}
-	by := MemoryChange{Origin: OriginManual, Action: ActionRestore, ActorID: &env.Caller.StaffID}
-	if err := writeIndexed(ctx, env.Q, env.Now, env.Caller.StoreID, inboxID, WriterRestore, row.Path, row.Content, meta, by); err != nil {
+	meta, err := restoreMemoryVersionRow(ctx, env.Q, env.Now, env.Caller.StoreID, inboxID, row, source, &env.Caller.StaffID, true)
+	if err != nil {
 		return nil, memoryRuleError(err)
 	}
 	return &MemoryFileContent{Path: row.Path, Exists: true, Content: row.Content, Kind: meta.Kind, Source: meta.Source, Durable: meta.Durable}, nil
