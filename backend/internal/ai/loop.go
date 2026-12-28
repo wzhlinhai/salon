@@ -137,6 +137,8 @@ type Loop struct {
 	Stream StreamFunc
 	// MaxRounds 是模型调用轮数硬上限；0 使用 DefaultMaxRounds，负数不限。
 	MaxRounds int
+	// ExtraSkills 是本店已由老板批准生效的门店自定义 SOP 技能，供 load_skill 按需读取；内置技能始终优先。
+	ExtraSkills []Skill
 	Hooks
 
 	stats LoopStats

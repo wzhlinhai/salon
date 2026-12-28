@@ -56,6 +56,15 @@ func promptBlocks(daily, person string, ext Extension) []PromptBlock {
 	if ext.Memory != "" {
 		memory = "\n" + ext.Memory + "\n\n"
 	}
+	if !ext.noSkills {
+		if catalog := StoreSkillCatalog(RunKindChat, ext.ExtraSkills); catalog != "" {
+			if memory == "" {
+				memory = "\n" + catalog + "\n"
+			} else {
+				memory += catalog + "\n"
+			}
+		}
+	}
 	skills := SkillCatalogBlock(RunKindChat)
 	if ext.noSkills {
 		skills = FixedBlock("skills", "")

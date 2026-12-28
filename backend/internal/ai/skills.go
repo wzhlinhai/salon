@@ -104,6 +104,28 @@ func SkillCatalogBlock(run string) PromptBlock {
 	return FixedBlock("skills", SkillCatalog(run))
 }
 
+// StoreSkillCatalog 返回某类运行下已由老板批准生效的门店自定义 SOP 技能目录；没有适用技能时为空。
+// 与系统内置技能重名的条目会被跳过，绝不覆盖内置规则。
+func StoreSkillCatalog(run string, extra []Skill) string {
+	var filtered []Skill
+	for _, skill := range extra {
+		if HasBuiltinSkill(skill.Name) || !slices.Contains(skill.Runs, run) {
+			continue
+		}
+		filtered = append(filtered, skill)
+	}
+	if len(filtered) == 0 {
+		return ""
+	}
+	slices.SortFunc(filtered, func(a, b Skill) int { return strings.Compare(a.Name, b.Name) })
+	var out strings.Builder
+	out.WriteString("门店自定义 SOP 技能目录（已由老板批准生效；需要对应门店做法时，先用 " + LoadSkillName + " 读正文再执行）：\n")
+	for _, skill := range filtered {
+		out.WriteString("- " + skill.Name + "：" + skill.Summary + "\n")
+	}
+	return out.String()
+}
+
 // SkillArgument 取一次 load_skill 调用的技能名；参数不合法或没给名字时返回空。技能使用统计按它数加载次数。
 func SkillArgument(arguments string) string {
 	var in struct {
@@ -117,6 +139,11 @@ func SkillArgument(arguments string) string {
 
 // loadSkill 返回 load_skill 的结果：本类运行适用的技能的正文；名字不对或不适用时是规则错误，并列出可用的名字。
 func loadSkill(run, arguments string) (json.RawMessage, error) {
+	return loadSkillWithExtra(run, nil, arguments)
+}
+
+// loadSkillWithExtra 在内置技能之外支持读取已批准生效的门店自定义 SOP 技能；内置技能始终优先，不可被覆盖。
+func loadSkillWithExtra(run string, extra []Skill, arguments string) (json.RawMessage, error) {
 	name := SkillArgument(arguments)
 	if name == "" {
 		return nil, ops.Rule("参数应为 name（技能名，见提示里的技能目录）")
@@ -127,10 +154,22 @@ func loadSkill(run, arguments string) (json.RawMessage, error) {
 			return json.RawMessage(skill.Body), nil
 		}
 	}
-	names := make([]string, len(list))
-	for i, skill := range list {
-		names[i] = skill.Name
+	extraNames := make([]string, 0, len(extra))
+	for _, skill := range extra {
+		if HasBuiltinSkill(skill.Name) || !slices.Contains(skill.Runs, run) {
+			continue
+		}
+		if skill.Name == name {
+			return json.RawMessage(skill.Body), nil
+		}
+		extraNames = append(extraNames, skill.Name)
 	}
+	slices.Sort(extraNames)
+	names := make([]string, 0, len(list)+len(extraNames))
+	for _, skill := range list {
+		names = append(names, skill.Name)
+	}
+	names = append(names, extraNames...)
 	return nil, ops.Rule("没有名为 " + name + " 的技能；可用的技能：" + strings.Join(names, "、"))
 }
 

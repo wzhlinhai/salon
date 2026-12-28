@@ -63,6 +63,11 @@ type ConversationChatDeps struct {
 	// EnableKnowledgeSearch 为 true 时附加只读的 search_knowledge 工具（仅线上员工对话或显式测试开启，
 	// 保持 ai/eval 的基础 PromptFingerprint 和 baseline.cassette.json 100% 兼容）。
 	EnableKnowledgeSearch bool
+	// ExtraSkills 是本店已由老板批准生效的自定义 SOP 技能；为空时不注入动态目录块。
+	ExtraSkills []ai.Skill
+	// SkillProposalStaffID 非空时开放 propose_store_skill 工具（仅线上员工对话或显式测试开启，
+	// 只写 pending 队列绝不自动生效，保持离线评测指纹不变）。
+	SkillProposalStaffID uuid.UUID
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
@@ -74,7 +79,9 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		ReadOnly: func(name string) bool {
 			return name == "memory_list" || name == "memory_read" || name == SearchKnowledgeName
 		},
-		Mutates: func(name string) bool { return name == "memory_write" || name == "memory_delete" },
+		Mutates: func(name string) bool {
+			return name == "memory_write" || name == "memory_delete" || name == ProposeStoreSkillToolName
+		},
 	}
 	conversationID := d.ConversationID
 	tools, guide := conversationTools(d.Off), conversationGuide(d.Off)
@@ -100,9 +107,23 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 			return baseCall(ctx, name, args)
 		}
 	}
+	if d.SkillProposalStaffID != uuid.Nil && d.Tx != nil {
+		tools = append(append([]ops.Tool(nil), tools...), proposeStoreSkillTool)
+		prop := skillProposalTool{
+			tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID,
+			staffID: d.SkillProposalStaffID, now: d.Now(),
+		}
+		baseCall := toolCall
+		toolCall = func(ctx context.Context, name, args string) (json.RawMessage, error) {
+			if name == ProposeStoreSkillToolName {
+				return prop.call(ctx, args)
+			}
+			return baseCall(ctx, name, args)
+		}
+	}
 	extension := ai.Extension{
 		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
-		Call: toolCall,
+		Call: toolCall, ExtraSkills: d.ExtraSkills,
 	}
 	if d.Classifier != nil {
 		extension.Direct = &aidirect.Executor{

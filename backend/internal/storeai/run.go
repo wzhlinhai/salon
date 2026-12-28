@@ -29,6 +29,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/storeobs"
+	"github.com/wzhlinhai/salon/backend/internal/storeskills"
 )
 
 // runTimeoutDetail 是运行期限到了而中止时写进失败原因和老板提醒的说明。
@@ -154,6 +155,7 @@ type runContext struct {
 	// numberFacts 是员工运行里提醒正文的数字能引用的事实（见 reminder_numbers.go）；numberRefusals 是提醒正文因数字核对不过被拒绝的次数。
 	numberFacts    *ai.NumberFacts
 	numberRefusals int
+	extraSkills    []ai.Skill
 }
 
 // Run 执行一个收件箱的一组事件，满足 RunFunc。模型未配置时返回错误，让事件按 A 步规则重试。
@@ -234,6 +236,10 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 		}
 		rc.rules, rc.businessDay = rules, day
 		rc.memory, err = LoadAlwaysMemory(ctx, q, in.Inbox.ID)
+		if err != nil {
+			return err
+		}
+		rc.extraSkills, err = storeskills.LoadApproved(ctx, q, in.StoreID)
 		if err != nil {
 			return err
 		}
@@ -373,6 +379,7 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 	loop := ai.Loop{
 		MCP:   rc.mcp,
 		Model: model, Tools: tools, System: system, Meta: meta,
+		ExtraSkills: rc.extraSkills,
 		Record:      rc.record,
 		ToolRecord:  withMetricsToolRecorder(ai.NewTxToolCallRecorder(in.Tx, logger)),
 		ToolChannel: ai.ToolChannelStoreAI,
@@ -1353,6 +1360,9 @@ func (rc *runContext) systemPrompt() string {
 	blocks := []ai.PromptBlock{
 		{Name: "daily", Layer: ai.LayerDaily, Text: daily},
 		{Name: "memory", Layer: ai.LayerMemory, Text: formatMemory(rc.memory) + rc.recalled},
+	}
+	if cat := ai.StoreSkillCatalog(rc.runKind(), rc.extraSkills); cat != "" {
+		blocks = append(blocks, ai.PromptBlock{Name: "store_skills", Layer: ai.LayerMemory, Text: "\n" + cat + "\n"})
 	}
 	if rc.kind == RunStore {
 		return ai.AssemblePrompt(append([]ai.PromptBlock{ai.FixedBlock("store_run", storeRunFixedPrompt), ai.FixedBlock("event_flow", storeEventPrompt(rc.events)), ai.SkillCatalogBlock(ai.RunKindStore), rc.mcp.PromptBlock()}, blocks...))

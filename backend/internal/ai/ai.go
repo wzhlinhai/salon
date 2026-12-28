@@ -192,6 +192,8 @@ type Extension struct {
 	// Direct 是员工对话里的 AI 直接执行（ADR-0014）；nil 表示没有（评测和测试不配时一律起草）。
 	// 它只用于员工自己的对话：门店 AI 的运行和员工后台运行不走 Chat.Ask，一律起草。
 	Direct Direct
+	// ExtraSkills 是本店已由老板批准生效的自定义 SOP 技能；只进入 LayerMemory 动态区块与 load_skill，不影响提示词模板与指纹。
+	ExtraSkills []Skill
 	// external 是系统提示里的外部工具区块文字，由 Ask 按这次提问可用的外部工具填；deferred 是按需取用的起草工具区块文字（tool-trim），由 Chat 按调用者填。
 	external, deferred string
 	// noSkills 表示提示里不放技能目录（skills 约束被关）；noHowTo 表示固定说明里去掉两段教做法的话（howto 约束被关）；都由 Chat 填。
@@ -443,6 +445,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		ToolChannel:    ToolChannelChat,
 		ConversationID: c.conversationID,
 		Compaction:     c.compaction, Archive: c.archive, Request: c.notNotice(c.request), Sleep: c.sleep, Stream: c.stream,
+		ExtraSkills:    extension.ExtraSkills,
 		Execute: func(ctx context.Context, call ToolCall) (json.RawMessage, error) {
 			if call.Name == AnalyzeDataName {
 				if c.extension.Analyzer == nil {

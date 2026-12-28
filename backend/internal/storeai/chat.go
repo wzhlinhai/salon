@@ -27,6 +27,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/storeskills"
 )
 
 // 员工对话进收件箱用到的事件种类和对象类别。
@@ -440,9 +441,14 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		recalled = mem.recall(ctx, requestText(asked))
 	}
 	var rules settings.Rules
+	var approvedSkills []ai.Skill
 	if err := in.Tx(ctx, func(q *dbgen.Queries) error {
 		var err error
 		_, rules, err = settings.CurrentRules(ctx, q, in.StoreID, in.Now)
+		if err != nil {
+			return err
+		}
+		approvedSkills, err = storeskills.LoadApproved(ctx, q, in.StoreID)
 		return err
 	}); err != nil {
 		return RunResult{}, err
@@ -465,6 +471,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		Classifier:            NewDirectClassifier(in.Tx, r.classifierModel(in), in.TenantID, in.StoreID, in.Inbox.ID, in.Now),
 		EscalateStaffID:       caller.StaffID,
 		EnableKnowledgeSearch: true,
+		ExtraSkills:           approvedSkills,
+		SkillProposalStaffID:  caller.StaffID,
 	})
 	answer, err := chat.WithTrace(r.chatTraceWithOnlineEval(ctx, in, conversationID)).Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})
