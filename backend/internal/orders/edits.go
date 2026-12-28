@@ -70,7 +70,7 @@ func loadLineStaffing(ctx context.Context, env ops.Env, order dbgen.Order, item 
 }
 
 func setOrderItemStaff(ctx context.Context, env ops.Env, in *SetOrderItemStaffInput) (*Order, error) {
-	return changeItem(ctx, env, "set_order_item_staff", in.OrderID, in.OrderItemID, func(order dbgen.Order, item dbgen.OrderItem) error {
+	out, err := changeItem(ctx, env, "set_order_item_staff", in.OrderID, in.OrderItemID, func(order dbgen.Order, item dbgen.OrderItem) error {
 		staffing, err := loadLineStaffing(ctx, env, order, item)
 		if err != nil {
 			return err
@@ -93,6 +93,13 @@ func setOrderItemStaff(ctx context.Context, env ops.Env, in *SetOrderItemStaffIn
 		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	if err := emitBookingClashes(ctx, env, out); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 func repriceOrderItem(ctx context.Context, env ops.Env, in *RepriceOrderItemInput) (*Order, error) {

@@ -75,10 +75,16 @@ func mergeOrders(ctx context.Context, env ops.Env, in *MergeOrdersInput) (*Order
 			}
 			rows[i].Status = "merged"
 			rows[i].MergedInto = &kept.ID
+			if err := resolveOrderSubject(ctx, env, rows[i].ID); err != nil {
+				return err
+			}
 		}
 		return nil
 	}, env.Now)
 	if err != nil {
+		return nil, err
+	}
+	if err := emitBookingClashes(ctx, env, &after[0]); err != nil {
 		return nil, err
 	}
 	return &after[0], nil
