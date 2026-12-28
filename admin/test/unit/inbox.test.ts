@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { components } from '~/utils/api'
-import { groupInbox } from '~/utils/inbox'
+import { applyOptimisticReminderRead, groupInbox, OPTIMISTIC_READ_MARK, reminderUnread, restoreOptimisticReminderRead } from '~/utils/inbox'
 
 type Draft = components['schemas']['Draft']
 type MyReminder = components['schemas']['MyReminder']
@@ -89,5 +89,36 @@ describe('groupInbox', () => {
     ], ME)
     expect(g.reminders.map(e => e.kind === 'reminder' && e.reminder.id)).toEqual(['now-new', 'now-old', 'daily', 'weekly'])
     expect(g.count).toBe(4)
+  })
+
+  it('乐观标已读使用非时钟占位标记并可完整回滚，不覆盖原本已有的后端时间', () => {
+    const serverRead = '2026-11-30T01:30:00Z'
+    const item = reminder('r1', {
+      read_at: null,
+      replies: [
+        { id: 'rep1', body: '已读', sent_at: '2026-11-30T01:20:00Z', read_at: serverRead } as MyReminder['replies'][number],
+        { id: 'rep2', body: '未读', sent_at: '2026-11-30T02:00:00Z', read_at: null } as MyReminder['replies'][number]
+      ],
+      notifications: [
+        { id: 'n1', subject_kind: 'order', body: '汇总项', sent_at: '2026-11-30T02:10:00Z', read_at: null } as MyReminder['notifications'][number]
+      ]
+    })
+    expect(reminderUnread(item)).toBe(true)
+
+    const snapshot = applyOptimisticReminderRead(item)
+    expect(item.read_at).toBe(OPTIMISTIC_READ_MARK)
+    expect(item.replies[0]!.read_at).toBe(serverRead)
+    expect(item.replies[1]!.read_at).toBe(OPTIMISTIC_READ_MARK)
+    expect(item.notifications[0]!.read_at).toBe(OPTIMISTIC_READ_MARK)
+    expect(reminderUnread(item)).toBe(false)
+    expect(groupInbox([], [item], ME).seen).toHaveLength(1)
+    expect(groupInbox([], [item], ME).count).toBe(0)
+
+    restoreOptimisticReminderRead(item, snapshot)
+    expect(item.read_at).toBeNull()
+    expect(item.replies[0]!.read_at).toBe(serverRead)
+    expect(item.replies[1]!.read_at).toBeNull()
+    expect(item.notifications[0]!.read_at).toBeNull()
+    expect(reminderUnread(item)).toBe(true)
   })
 })
