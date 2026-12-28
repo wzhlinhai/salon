@@ -640,8 +640,8 @@ onBeforeUnmount(() => {
           <UButton v-if="can('customer.safety_label') && today" size="sm" color="neutral" variant="ghost" @click="openLabel">添加安全标签</UButton>
         </div>
 
-        <div class="mt-9 grid gap-x-18 gap-y-11 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] max-xl:gap-x-10">
-          <div class="min-w-0 space-y-11">
+        <div class="mt-8 grid gap-x-18 gap-y-12 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] max-xl:gap-x-10">
+          <div class="min-w-0 space-y-12">
             <section v-if="!customer.merged_into" data-testid="customer-last">
               <div class="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
                 <h2 class="me-auto text-lead font-semibold">上次到店</h2>
@@ -703,7 +703,7 @@ onBeforeUnmount(() => {
           </div>
 
           <!-- 已合并的顾客，卡、欠款、红包都随合并转到保留的那位，后端对这里按不存在处理：不挂载，免得读一次弹一次错。 -->
-          <aside v-if="!customer.merged_into" class="min-w-0 space-y-11" data-testid="customer-rail">
+          <aside v-if="!customer.merged_into" class="min-w-0 space-y-12" data-testid="customer-rail">
             <div>
               <CustomerCards :id="customer.id" ref="cards" @changed="loadOverview" />
               <CustomerRedPackets :id="customer.id" ref="redPackets" />

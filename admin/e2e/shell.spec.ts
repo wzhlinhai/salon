@@ -1,5 +1,6 @@
 import { expect, test, type Locator } from '@playwright/test'
 import { navItems } from '../app/utils/nav'
+import { assertRedlines } from './fixtures/redline'
 import { getBusinessDate, ownerToken } from './fixtures/seed'
 import { loginOwner } from './fixtures/ui'
 import { hire, login, navLink, openNav } from './helpers'
@@ -104,17 +105,19 @@ test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ pa
   expect(await page.evaluate(() => localStorage.getItem('salon_token'))).toBeNull()
 })
 
-test('页面骨架：每页顶上一行标题，左边缘和今天页的日期对齐，换页时正文宽度不变', async ({ page }) => {
+test('页面骨架：每页顶上一行标题，左边缘和今天页的日期对齐，换页时正文宽度不变，横纵红线对齐', async ({ page }) => {
   // 要把导航里每一页都打开一遍，开发服务器上第一次编译慢，默认的 60 秒不够。
   test.setTimeout(150_000)
   await page.setViewportSize({ width: 1366, height: 900 })
   await loginOwner(page)
   await expect(page.getByTestId('page-header')).toBeHidden()
+  await expect(page.getByTestId('home-greeting')).toBeVisible()
   const main = page.locator('#main')
   const left = (heading: Locator) => heading.evaluate(element => Math.round(element.getBoundingClientRect().left))
   const right = () => main.evaluate(element => Math.round(element.getBoundingClientRect().right))
   const homeLeft = await left(page.getByTestId('home-greeting'))
   const homeRight = await right()
+  await assertRedlines(page, '/ (1366)')
 
   const pages = navItems.filter(n => n.to !== '/')
   for (const item of pages) {
@@ -122,10 +125,19 @@ test('页面骨架：每页顶上一行标题，左边缘和今天页的日期�
     const heading = page.getByRole('heading', { level: 1, name: item.label, exact: true })
     await expect(heading, item.to).toHaveCount(1)
     expect(await right(), item.to).toBe(homeRight)
-    if (item.to === '/bookings') continue
-    await expect(heading, item.to).toBeVisible()
-    expect(await left(heading), item.to).toBe(homeLeft)
+    if (item.to !== '/bookings' && item.to !== '/settings') {
+      await expect(heading, item.to).toBeVisible()
+      expect(await left(heading), item.to).toBe(homeLeft)
+    }
+    if (item.to === '/settings') await expect(page.getByTestId('settings-search')).toBeVisible()
+    await assertRedlines(page, `${item.to} (1366)`)
   }
+
+  // 窄桌面（<=1150px）收起成纯图标侧栏，图标中心和左下角头像中心照样对齐、不横向溢出。
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await page.goto('/')
+  await expect(page.getByTestId('home-greeting')).toBeVisible()
+  await assertRedlines(page, '/ (1024)')
 })
 
 test('问 AI 各种宽度都在底栏、不压正文，关闭后焦点回来；正文是 main 地标', async ({ page }) => {

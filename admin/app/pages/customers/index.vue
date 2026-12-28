@@ -292,8 +292,8 @@ async function handover() {
 
 <template>
   <div class="w-full">
-    <div class="px-(--gutter) pt-4 pb-16 sm:pt-7">
-      <header class="flex flex-wrap items-center gap-2">
+    <div class="px-(--gutter) pt-4 pb-16 sm:pt-6">
+      <header class="flex min-h-8 flex-wrap items-center gap-2">
         <div class="me-auto flex items-baseline gap-2.5"><h1 class="text-title font-semibold">顾客</h1><span class="text-sm text-dimmed tabular-nums" data-testid="customer-total">{{ totalLine }}</span></div>
         <MoreMenu v-if="can('customer.assign')" label="更多" :items="moreItems" />
         <PrimaryAction>
@@ -335,7 +335,7 @@ async function handover() {
       </template>
       <ListSkeleton v-else-if="!items.length" class="mt-6" />
 
-      <div v-else data-testid="customer-list" :aria-busy="loading" class="mt-3.5 tabular-nums">
+      <div v-else data-testid="customer-list" :aria-busy="loading" class="mt-4 tabular-nums">
         <table v-if="!compact" class="roster">
           <thead>
             <tr>

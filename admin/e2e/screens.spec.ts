@@ -1,10 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
+import { clearRedlines, drawRedlines } from './fixtures/redline'
 import { checkoutOrder, createCustomer, createItem, createPosition, createStaff, openOrder, ownerToken } from './fixtures/seed'
 import { api, cash, login, owner, uniquePhone, uniqueSuffix } from './helpers'
 
 const output = process.env.SCREENSHOTS_DIR
+const redline = Boolean(process.env.REDLINE)
 test.skip(!output, 'SCREENSHOTS_DIR not set')
 // 按 2 倍像素截：店里的屏幕多是高分屏，1 倍截图放大看是糊的。
 test.use({ deviceScaleFactor: 2 })
@@ -64,7 +66,9 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
       await page.setViewportSize(size)
       await expect(page.getByTestId('main-panel')).toBeVisible()
       await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))))
-      await page.screenshot({ path: join(output!, `${name}-${size.width}x${size.height}.png`) })
+      if (redline) await drawRedlines(page)
+      await page.screenshot({ path: join(output!, `${name}${redline ? '-redline' : ''}-${size.width}x${size.height}.png`) })
+      if (redline) await clearRedlines(page)
     }
   }
 
@@ -114,6 +118,17 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
   await page.goto('/customers')
   await expect(page.getByRole('heading', { name: '顾客', exact: true })).toBeVisible()
   await shot('customers')
+
+  await page.setViewportSize(sizes[0]!)
+  await page.goto('/reports')
+  await expect(page.getByRole('heading', { name: '经营', exact: true })).toBeVisible()
+  await expect(page.getByTestId('report-revenue')).toBeVisible()
+  await shot('reports')
+
+  await page.setViewportSize(sizes[0]!)
+  await page.goto('/settings')
+  await expect(page.getByTestId('settings-search')).toBeVisible()
+  await shot('settings')
 
   for (const [role, name, shotName, ready, withCashier] of [
     [manager, '周店长', 'home-manager', 'home-floor', null],

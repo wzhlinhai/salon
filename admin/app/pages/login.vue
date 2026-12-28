@@ -51,7 +51,7 @@ const greeting = (() => {
       <div class="m-auto w-full max-w-80">
         <h1 class="text-sum text-balance">{{ storeName || greeting }}</h1>
         <p class="mt-1 text-base text-muted" data-testid="login-greeting">{{ storeName ? `${greeting}，请登录` : '登录门店后台' }}</p>
-        <form ref="box" class="mt-9 space-y-5" novalidate @submit.prevent="submit">
+        <form ref="box" class="mt-8 space-y-5" novalidate @submit.prevent="submit">
           <UFormField label="账号" :error="errors.account" data-field="account"><UInput v-model="form.account" class="w-full" aria-label="账号" autocomplete="username" autofocus @update:model-value="check.clear('account')" /></UFormField>
           <UFormField label="密码" :error="errors.password" data-field="password">
             <UInput v-model="form.password" :type="plain ? 'text' : 'password'" class="w-full" :ui="{ base: 'pe-10' }" aria-label="密码" autocomplete="current-password" @update:model-value="check.clear('password')">

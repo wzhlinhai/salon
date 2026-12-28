@@ -70,10 +70,10 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
 
 <template>
   <div class="w-full">
-    <div class="grid gap-x-8 px-(--gutter) pt-4 pb-16 sm:pt-7 md:grid-cols-[168px_minmax(0,1fr)]">
-      <aside class="self-start md:sticky md:top-7">
+    <div class="grid gap-x-8 px-(--gutter) pt-4 pb-16 sm:pt-6 md:grid-cols-[168px_minmax(0,1fr)]">
+      <aside class="self-start md:sticky md:top-6">
         <h1 class="sr-only m-0!">设置</h1>
-        <UInput v-model="term" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" class="mt-0.5 w-full" :ui="{ base: 'rounded-full' }" data-testid="settings-search" />
+        <UInput v-model="term" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" class="w-full" :ui="{ base: 'rounded-full' }" data-testid="settings-search" />
         <nav aria-label="设置目录" class="mt-5 space-y-5" data-testid="settings-sections">
           <div v-for="g in groups" :key="g.label">
             <p class="text-meta text-dimmed">{{ g.label }}</p>

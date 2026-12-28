@@ -98,17 +98,17 @@ export default defineAppConfig({
         { orientation: 'horizontal', variant: 'link', class: { list: 'border-b-0 mb-0' } }
       ]
     },
-    // 弹窗：16 圆角、四边留 28；标题 18，标题栏和按钮栏不画线，靠留白分开；
+    // 弹窗：16 圆角、四边留 24；标题 18，标题栏和按钮栏不画线，靠留白分开；
     // 关闭是右上角一颗灰色小圆钮。控件和按钮与页面同一档，不另放大。
     // 默认宽 440，项目多的弹窗在页面上写 :ui="{ content: 'sm:max-w-[600px]' }"。
     modal: {
       slots: {
         content: 'divide-y-0 sm:max-w-[440px]',
-        header: 'min-h-0 shrink-0 px-7 pt-6 pb-0 sm:px-7',
+        header: 'min-h-0 shrink-0 px-6 pt-6 pb-0 sm:px-6',
         title: 'text-lead font-semibold text-highlighted',
         description: 'mt-1 pe-8 text-meta text-muted',
-        body: 'px-7 py-5 sm:px-7 sm:py-5',
-        footer: 'shrink-0 justify-end gap-2 px-7 pt-2 pb-6 sm:px-7',
+        body: 'px-6 py-5 sm:px-6 sm:py-5',
+        footer: 'shrink-0 justify-end gap-2 px-6 pt-2 pb-6 sm:px-6',
         close: 'top-5 end-5 size-7 min-h-0 p-0 justify-center rounded-full text-muted hover:bg-elevated hover:text-default focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-primary'
       },
       variants: {

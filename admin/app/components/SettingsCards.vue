@@ -232,9 +232,9 @@ async function saveRule() {
     <SettingsHead title="卡与储值">
       <PrimaryAction v-if="canManage"><UButton @click="edit(null)">新建卡类型</UButton></PrimaryAction>
     </SettingsHead>
-    <div v-if="canManage" class="mb-11">
+    <div v-if="canManage" class="mb-12">
       <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="3" error-title="卡类型加载失败" empty-title="暂无卡类型" @retry="load()">
-        <div class="space-y-11">
+        <div class="space-y-12">
           <section v-for="group in groups" :key="group.key" :data-card-kind="group.key">
             <h3 class="flex min-h-9 items-center gap-2 text-lead font-semibold">{{ group.label }}<span class="text-sm font-normal text-dimmed">{{ group.items.length }} 种</span></h3>
             <table class="roster lines">
@@ -281,7 +281,7 @@ async function saveRule() {
         </div>
       </ListView>
     </div>
-    <div class="space-y-11">
+    <div class="space-y-12">
       <SettingBlock section="card-types" block="use" title="用卡与积分" />
       <SettingBlock section="card-types" block="refund" title="退卡" />
     </div>

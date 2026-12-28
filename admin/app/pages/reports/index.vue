@@ -42,10 +42,10 @@ function choose(value: ReportRange) {
       <HomeWidget title="收款方式"><FigureSkeleton :rows="4" /></HomeWidget>
     </div>
     <ErrorGroup v-else class="pt-2">
-      <div class="space-y-20">
+      <div class="space-y-18">
         <ReportRevenue v-model:months="months" :range="range" :today="today" />
         <!-- 一行两块，左右标题对齐。 -->
-        <div class="home-two items-start gap-y-20!">
+        <div class="home-two items-start gap-y-18!">
           <ReportItems :range="range" /><ReportSources :range="range" />
           <ReportCards :range="range" /><ReportExpiring v-if="can('customer.view')" />
           <ReportGroupbuy :until="range.to" :today="today" /><ReportDebts :today="today" />

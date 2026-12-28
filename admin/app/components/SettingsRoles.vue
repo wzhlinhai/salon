@@ -142,7 +142,7 @@ async function confirmRemove() {
 
     <LoadError v-if="loadError && !roles.length" title="角色加载失败" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="loading && !catalogue.length" :rows="5" />
-    <div v-else-if="catalogue.length" class="space-y-11">
+    <div v-else-if="catalogue.length" class="space-y-12">
       <!-- 最要盯的三类事：写出除老板以外谁能做；点一条，下面的对照表只留那几项。 -->
       <div class="grid gap-x-10 gap-y-6 sm:grid-cols-3" data-testid="red-lines">
         <button v-for="l in redLines" :key="l.key" type="button" class="group/line text-start" :aria-pressed="redLine === l.key" :data-line="l.key" @click="toggleRedLine(l.key)">

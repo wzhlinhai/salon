@@ -102,7 +102,7 @@ async function save() {
   <form ref="root" class="edit-panel" :aria-label="title" @submit.prevent="save" @keydown.esc.stop.prevent="emit('close')">
     <div class="flex flex-wrap items-start gap-x-6 gap-y-3">
       <UFormField label="角色名称" :error="nameError || undefined" class="w-56"><UInput v-model="name" aria-label="角色名称" class="w-full" @update:model-value="nameError = ''" /></UFormField>
-      <p class="min-w-60 flex-1 pt-7 text-sm text-pretty text-muted" data-testid="role-sentence">{{ roleSentence(grants, groups) }}</p>
+      <p class="min-w-60 flex-1 pt-6 text-sm text-pretty text-muted" data-testid="role-sentence">{{ roleSentence(grants, groups) }}</p>
     </div>
     <div class="columns-1 gap-x-10 lg:columns-2">
       <section v-for="g in groups" :key="g.key" class="mb-6 break-inside-avoid">

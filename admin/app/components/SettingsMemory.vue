@@ -295,8 +295,8 @@ async function remove() {
     <LoadError v-else-if="!loaded" title="AI 记忆加载失败" :hint="loadError" @retry="load()" />
 
     <!-- 先是写给 AI 的规则，再是它自己记下的东西。 -->
-    <div v-else class="space-y-11">
-      <div class="space-y-11">
+    <div v-else class="space-y-12">
+      <div class="space-y-12">
         <section data-testid="memory-instructions">
           <h3 class="mb-3 flex h-7 items-center text-lead font-semibold">AI 规则</h3>
           <UTextarea
@@ -326,7 +326,7 @@ async function remove() {
           </div>
         </section>
       </div>
-      <div class="space-y-11">
+      <div class="space-y-12">
         <section data-testid="memory-files">
           <div class="mb-1 flex h-7 items-center justify-between gap-2">
             <h3 class="text-lead font-semibold">记忆条目</h3>

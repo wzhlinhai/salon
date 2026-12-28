@@ -1,6 +1,7 @@
-// 档位守门（DESIGN.md「档位」）：扫 app/ 下的 .vue、.ts、.css，档外的字号、圆角、阴影、间距直接报错。
+// 档位守门（DESIGN.md「令牌」）：扫 app/ 下的 .vue、.ts、.css，档外的字号、圆角、阴影、间距直接报错。
 // 档位：字号 xs 12、meta 13、sm 14、base 15、lead 18、figure 20、title 22、section 24、item 26、name 38、amount 和 poster 46、clock 只给登录页钟点；圆角 tick 5、md 8、photo 10、card 12、sheet 16、bubble 20、full、none；
-// 阴影 line、paper、lift、sheet、picked、dock、none，或只画一道描边的 shadow-[inset_…]（不带逗号，不叠投影）；字重 normal、medium、semibold；间距用 Tailwind 的整数档和半档（2 的倍数）。
+// 阴影 line、paper、lift、sheet、picked、dock、none，或只画一道描边的 shadow-[inset_…]（不带逗号，不叠投影）；字重 normal、medium、semibold；
+// 间距固定三组档位：微调 0/0.5/1/1.5/2/2.5/3，组内 4/5/6，区块与栏间 8/10/12/16/18（不写档外数字、半档和任意 [Npx]）。
 // 再加几条「全站一种写法」（DESIGN.md 组件约定、页面骨架）：输入类控件除了 ghost 不另设 variant、次要按钮一律 ghost、钟点不用原生 type="time"；宽度只有铺满、table、narrow 三档，页面不自己写 mx-auto、max-w；
 // 「还没有……」这类空状态不手写灰字，一律用 EmptyState。
 import { readdirSync, readFileSync, statSync } from 'node:fs'
@@ -9,7 +10,8 @@ import { pathToFileURL } from 'node:url'
 
 const root = new URL('../app/', import.meta.url).pathname
 const B = String.raw`(?<=^|[\s"'\`:!(])`
-const E = String.raw`(?=$|[\s"'\`/)])`
+const E = String.raw`(?=$|[\s"'\`/)!])`
+const SPACING_TIERS = new Set(['0', '0.5', '1', '1.5', '2', '2.5', '3', '4', '5', '6', '8', '10', '12', '16', '18'])
 const rules = [
   [new RegExp(B + String.raw`text-(2xs|lg|xl|[2-9]xl|greet|hero|\[\d[^\]]*\])` + E, 'g'), '字号不在档位里（xs meta sm base lead figure title section item name amount）'],
   [new RegExp(B + String.raw`rounded(-[tblrse]{1,2})?(-(xs|sm|lg|xl|[2-9]xl|tag|\[[^\]]+\]))?` + E, 'g'), '圆角只有 rounded-md、rounded-tick、rounded-photo、rounded-card、rounded-sheet、rounded-bubble、rounded-full'],
@@ -17,6 +19,8 @@ const rules = [
   [new RegExp(B + String.raw`shadow-\[([^\]]+)\]` + E, 'g'), '任意阴影只能是一道 inset 描边',
     v => v.startsWith('inset_') && !v.replace(/\([^)]*\)/g, '').includes(',') && !/_\d+px_\d+px_[1-9]/.test(v.replace(/\([^)]*\)/g, ''))],
   [new RegExp(B + String.raw`font-(thin|extralight|light|bold|extrabold|black)` + E, 'g'), '字重只用 400、500、600'],
+  [new RegExp(B + String.raw`-?(?:m|p|mt|mb|ml|mr|ms|me|mx|my|pt|pb|pl|pr|ps|pe|px|py|gap|gap-x|gap-y|space-x|space-y)-(\[[^\]]+\]|\d+(?:\.\d+)?)` + E, 'g'), '间距不在固定档位里（微调 0/0.5/1/1.5/2/2.5/3，组内 4/5/6，区块 8/10/12/16/18）',
+    v => SPACING_TIERS.has(v)],
   // Nuxt UI 只给 bg- 配了这几档灰，写成 fill-、stroke- 不会生成样式，SVG 就按默认画成纯黑。
   [new RegExp(B + String.raw`(fill|stroke)-(elevated|accented|muted|toned|dimmed|highlighted)` + E, 'g'), '这个类没有样式、会画成纯黑，写成 fill-(--ui-bg-elevated) 这样的变量'],
   [/font-size:\s*([^;}'"]+)/g, '字号不在档位里', v => /^(12|13|14|15|18|20|22|24|26|38|46|56)px$|^var\(--text-(xs|meta|sm|base|lead|figure|title|section|item|name|amount|poster|clock)\)$/.test(v)],

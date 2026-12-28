@@ -68,11 +68,11 @@ const zoomOpen = computed({
       </button>
     </div>
     <details class="group">
-      <summary class="flex cursor-pointer list-none items-center gap-1 text-meta text-muted hover:text-default" data-testid="ai-analysis-summary">
+      <summary class="flex cursor-pointer list-none items-center gap-1.5 text-meta text-muted hover:text-default" data-testid="ai-analysis-summary">
         <UIcon name="i-lucide-chevron-right" class="size-3.5 shrink-0 transition-transform group-open:rotate-90" aria-hidden="true" />
         {{ analysisSummary(analysis) }}
       </summary>
-      <div class="mt-2 space-y-2 ps-4.5">
+      <div class="mt-2 space-y-2 ps-5">
         <p class="text-meta text-muted">分析代码</p>
         <pre class="max-h-80 overflow-auto rounded-md bg-elevated p-2 font-mono text-xs whitespace-pre" data-testid="ai-analysis-code">{{ analysis.code }}</pre>
         <p class="text-meta text-muted">运行结果<template v-if="analysis.truncated">（内容过长，已截断）</template></p>

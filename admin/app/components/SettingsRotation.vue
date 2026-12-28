@@ -5,7 +5,7 @@ const halfByItem = computed(() => settings.value.find(s => s.key === 'rotation_h
 </script>
 
 <template>
-  <div class="space-y-11">
+  <div class="space-y-12">
     <RotationQueues :half-by-item="halfByItem" />
     <SettingBlock section="rotation" block="rotation" title="轮牌规则" />
   </div>
