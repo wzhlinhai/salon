@@ -326,6 +326,52 @@ func TestOpenAIStreamRejectsAHugeToolCallIndex(t *testing.T) {
 	}
 }
 
+// 稀疏或从 1 开始的工具调用分片 index 不会凭空造出空的工具调用。
+func TestOpenAIStreamSparseToolCallIndicesDoNotEmitPhantomCall(t *testing.T) {
+	s := &streamServer{chunks: []string{
+		chunkHead,
+		toolPiece(1, "call_1", "list_orders", `{"n":1}`),
+		toolPiece(3, "call_2", "list_performance", `{}`),
+		finishChunk("tool_calls"),
+		chunkUsage,
+	}}
+	model := newStreamServer(t, s)
+	ctx := ai.WithDelta(context.Background(), func(string) {})
+	msg, err := model.Chat(ctx, []ai.Message{{Role: ai.RoleUser, Content: "查"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ai.ToolCall{
+		{ID: "call_1", Name: "list_orders", Arguments: `{"n":1}`},
+		{ID: "call_2", Name: "list_performance", Arguments: `{}`},
+	}
+	if !reflect.DeepEqual(msg.ToolCalls, want) {
+		t.Fatalf("tool calls = %+v, want %+v", msg.ToolCalls, want)
+	}
+}
+
+// 流式工具调用缺少 id 或函数名时按格式错误处理，避免把坏调用写进会话历史。
+func TestOpenAIStreamRejectsToolCallMissingIDOrName(t *testing.T) {
+	cases := []struct {
+		name  string
+		piece string
+	}{
+		{"missing_id", toolPiece(0, "", "list_orders", `{}`)},
+		{"missing_name", toolPiece(0, "call_1", "", `{}`)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &streamServer{chunks: []string{chunkHead, tc.piece, finishChunk("tool_calls"), chunkUsage}}
+			model := newStreamServer(t, s)
+			ctx := ai.WithDelta(context.Background(), func(string) {})
+			_, err := model.Chat(ctx, []ai.Message{{Role: ai.RoleUser, Content: "查"}}, nil)
+			if !errors.Is(err, ai.ErrMalformedResponse) {
+				t.Fatalf("err = %v, want ErrMalformedResponse", err)
+			}
+		})
+	}
+}
+
 // 循环自己的内部工具（读存档、压缩等）不报「正在做什么」。
 func TestLoopDoesNotAnnounceItsInternalTools(t *testing.T) {
 	model := &deltaModel{steps: []deltaStep{

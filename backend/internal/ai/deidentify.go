@@ -98,18 +98,15 @@ func (m *deidentifiedModel) Chat(ctx context.Context, messages []Message, tools 
 	for i, message := range messages {
 		out[i] = table.hide(message)
 	}
-	if delta := DeltaFrom(ctx); delta != nil {
-		stream := table.restorer()
+	var stream *codeStream
+	delta := DeltaFrom(ctx)
+	if delta != nil {
+		stream = table.restorer()
 		ctx = WithDelta(ctx, func(text string) {
 			if shown := stream.write(text); shown != "" {
 				delta(shown)
 			}
 		})
-		defer func() {
-			if rest := stream.flush(); rest != "" {
-				delta(rest)
-			}
-		}()
 	}
 	// 追踪的正文开关打开时，放进 span 的消息与发给模型的 out 一样逐条去标识（员工原话也不豁免，姓名和手机号不进追踪存储，#619/#726）。
 	var traceTable codeTable
@@ -123,7 +120,13 @@ func (m *deidentifiedModel) Chat(ctx context.Context, messages []Message, tools 
 	}
 	reply, err := m.inner.Chat(ctx, out, tools)
 	if err != nil {
+		// 中途出错时不刷出滞留的半截代号前缀（如「顾」「顾客」），避免把未还原片段泄漏到前端。
 		return reply, err
+	}
+	if stream != nil {
+		if rest := stream.flush(); rest != "" {
+			delta(rest)
+		}
 	}
 	if aitrace.CaptureContent() {
 		// 模型可能复述员工原话里的姓名和手机号，输出正文及工具参数同样按去标识后的副本入 span。

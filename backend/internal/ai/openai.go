@@ -122,8 +122,12 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 	return out, nil
 }
 
-// finishToolCall 补全一次调用的空参数；被长度截断的调用参数多半是半截 JSON：不当作格式错误，由工具循环整批丢弃。
+// finishToolCall 校验工具调用的编号、名称与参数：未截断时缺少编号或名称、或参数不是合法 JSON 一律视为格式错误（可重试）；
+// 空参数补成 "{}"；被长度截断的调用可能只收到半截，交由工具循环整批丢弃。
 func finishToolCall(id, name, arguments string, truncated bool) (ToolCall, error) {
+	if !truncated && (strings.TrimSpace(id) == "" || strings.TrimSpace(name) == "") {
+		return ToolCall{}, &ModelError{Err: ErrMalformedResponse}
+	}
 	if arguments == "" {
 		arguments = "{}"
 	}
@@ -176,6 +180,7 @@ func (o *OpenAI) chatStream(ctx context.Context, params openai.ChatCompletionNew
 					calls = append(calls, streamedCall{})
 				}
 				call := &calls[piece.Index]
+				call.seen = true
 				if piece.ID != "" {
 					call.id = piece.ID
 				}
@@ -199,6 +204,9 @@ func (o *OpenAI) chatStream(ctx context.Context, params openai.ChatCompletionNew
 		out.Usage = parseUsage(usage)
 	}
 	for _, call := range calls {
+		if !call.seen {
+			continue
+		}
 		toolCall, err := finishToolCall(call.id, call.name, call.arguments, truncated)
 		if err != nil {
 			return Message{}, err
@@ -210,6 +218,7 @@ func (o *OpenAI) chatStream(ctx context.Context, params openai.ChatCompletionNew
 
 // streamedCall 是流式响应里一次工具调用已收到的分片。
 type streamedCall struct {
+	seen      bool
 	id        string
 	name      string
 	arguments string

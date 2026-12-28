@@ -144,8 +144,8 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	if rlNow == nil {
 		rlNow = cfg.Now
 	}
-	staffLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlNow)
-	customerLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlNow)
+	staffLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlCfg.MaxBuckets, rlNow)
+	customerLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlCfg.MaxBuckets, rlNow)
 	e.Use(loginRateLimitMiddleware(staffLimiter, customerLimiter, rlCfg.TrustedProxies))
 
 	hc := huma.DefaultConfig("Salon API", "0.1.0")

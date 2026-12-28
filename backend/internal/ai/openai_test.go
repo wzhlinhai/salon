@@ -98,6 +98,30 @@ func TestOpenAIRejectsMalformedToolArguments(t *testing.T) {
 	}
 }
 
+func TestOpenAIRejectsToolCallMissingIDOrName(t *testing.T) {
+	cases := []struct {
+		name string
+		body string
+	}{
+		{"missing_id", `{"id":"x","object":"chat.completion","created":1,"model":"deepseek-flash","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"","type":"function","function":{"name":"get_me","arguments":"{}"}}]}}]}`},
+		{"missing_name", `{"id":"x","object":"chat.completion","created":1,"model":"deepseek-flash","choices":[{"index":0,"finish_reason":"tool_calls","message":{"role":"assistant","content":"","tool_calls":[{"id":"call_1","type":"function","function":{"name":" ","arguments":"{}"}}]}}]}`},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			model := ai.NewOpenAIModel(ai.OpenAIConfig{BaseURL: server.URL, APIKey: "test-key"})
+			_, err := model.Chat(context.Background(), []ai.Message{{Role: ai.RoleUser, Content: "x"}}, nil)
+			if !errors.Is(err, ai.ErrMalformedResponse) {
+				t.Fatalf("err = %v, want ErrMalformedResponse", err)
+			}
+		})
+	}
+}
+
 func TestOpenAIHTTPErrorsAreTyped(t *testing.T) {
 	const body = `{"error":{"message":"upstream-body-secret","type":"server_error","param":null,"code":null}}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
