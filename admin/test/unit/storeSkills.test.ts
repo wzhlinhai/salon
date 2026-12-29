@@ -3,13 +3,13 @@ import {
   canDisableProposal,
   canReviewProposal,
   canWithdrawProposal,
-  formatSkillRuns,
   groupSkillProposals,
   replacedSkill,
   SKILL_LIMITS,
-  syncPendingOpenState,
-  validateReviewReason,
+  proposalMeta,
+  validateRejectReason,
   validateSkillDraft,
+  withBackground,
   type SkillProposal
 } from '~/utils/storeSkills'
 
@@ -79,54 +79,43 @@ describe('门店 SOP 建议卡分层与权限', () => {
     expect(replacedSkill([active], undefined)).toBeUndefined()
   })
 
-  it('运行范围按固定顺序格式化并用中文逗号隔开', () => {
-    expect(formatSkillRuns(['store', 'chat'])).toBe('员工对话，门店运行')
-    expect(formatSkillRuns(['staff'])).toBe('员工运行')
+  it('开关没动时保留原来的运行范围，动了才改成只在对话里或全部', () => {
+    expect(withBackground(undefined, false)).toEqual(['chat'])
+    expect(withBackground(undefined, true)).toEqual(['chat', 'staff', 'store'])
+    expect(withBackground(['chat', 'store'], true)).toEqual(['chat', 'store'])
+    expect(withBackground(['store'], true)).toEqual(['store'])
+    expect(withBackground(['chat', 'store'], false)).toEqual(['chat'])
+    expect(withBackground(['chat'], true)).toEqual(['chat', 'staff', 'store'])
+  })
+
+  it('待批准的行写明是谁写的，AI 写的标「AI 起草」', () => {
+    expect(proposalMeta(makeProposal())).toMatch(/^小美，/)
+    expect(proposalMeta(makeProposal({ source_kind: 'ai_proposal' }))).toMatch(/^AI 起草，/)
   })
 })
 
-describe('门店 SOP 表单与审批备注校验', () => {
+describe('门店 SOP 表单与驳回理由校验', () => {
   const validDraft = {
     title: '烫发售后回访标准',
     summary: '烫发后三天回访与护理提醒',
-    runs: ['chat'],
-    body: '离店前提醒 48 小时内不洗头。',
-    sourceNote: '晨会复盘'
+    body: '离店前提醒 48 小时内不洗头。'
   }
 
   it('合法草稿通过校验', () => {
     expect(validateSkillDraft(validDraft)).toBeNull()
   })
 
-  it('拦截空值、换行、未选运行范围与超长字段', () => {
+  it('拦截空值、换行与超长字段', () => {
     expect(validateSkillDraft({ ...validDraft, title: '  ' })?.field).toBe('title')
     expect(validateSkillDraft({ ...validDraft, title: '标题\n换行' })?.field).toBe('title')
     expect(validateSkillDraft({ ...validDraft, summary: '' })?.field).toBe('summary')
     expect(validateSkillDraft({ ...validDraft, summary: '第一行\n第二行' })?.field).toBe('summary')
-    expect(validateSkillDraft({ ...validDraft, runs: [] })?.field).toBe('runs')
-    expect(validateSkillDraft({ ...validDraft, runs: ['digest'] })?.field).toBe('runs')
     expect(validateSkillDraft({ ...validDraft, body: '护'.repeat(SKILL_LIMITS.body + 1) })?.field).toBe('body')
-    expect(validateSkillDraft({ ...validDraft, sourceNote: '注'.repeat(SKILL_LIMITS.sourceNote + 1) })?.field).toBe('sourceNote')
   })
 
-  it('驳回理由必填且不超过 200 字；审批备注选填但同样限长', () => {
-    expect(validateReviewReason('', true)).toContain('请填写驳回理由')
-    expect(validateReviewReason('本季不执行', true)).toBeNull()
-    expect(validateReviewReason('因'.repeat(SKILL_LIMITS.reviewReason + 1), true)).toContain('不能超过 200 字')
-    expect(validateReviewReason('', false)).toBeNull()
-    expect(validateReviewReason('批'.repeat(SKILL_LIMITS.reviewReason + 1), false)).toContain('不能超过 200 字')
-  })
-
-  it('待审批展开态在 3 条变 4 条刷新时不折叠既有已展开项，且新建项自动展开', () => {
-    const initial = syncPendingOpenState({}, ['a', 'b', 'c'])
-    expect(initial).toEqual({ a: true, b: true, c: true })
-
-    // 用户手动折叠了 b，随后新增第 4 条 d：a/c 保持展开、b 保持折叠、新建 d 自动展开。
-    const afterToggle = { ...initial, b: false }
-    const afterCreate = syncPendingOpenState(afterToggle, ['d', 'a', 'b', 'c'], 'd')
-    expect(afterCreate).toEqual({ d: true, a: true, b: false, c: true })
-
-    // d 被审批移除后，状态表同步清理已不存在的键。
-    expect(syncPendingOpenState(afterCreate, ['a', 'b', 'c'])).toEqual({ a: true, b: false, c: true })
+  it('驳回理由必填且不超过 200 字', () => {
+    expect(validateRejectReason('  ')).toContain('请填写理由')
+    expect(validateRejectReason('本季不执行')).toBeNull()
+    expect(validateRejectReason('因'.repeat(SKILL_LIMITS.reviewReason + 1))).toContain('不超过 200 字')
   })
 })

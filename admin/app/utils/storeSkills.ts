@@ -1,5 +1,6 @@
 // 门店 SOP 技能建议卡页面的纯逻辑：状态分层、权限判断、运行范围文案与表单校验（与后端 internal/storeskills 口径一致）。
 import type { components } from '~/utils/api'
+import { formatStamp } from '~/utils/datetime'
 
 export type SkillProposal = components['schemas']['Proposal']
 export type SkillRun = 'chat' | 'staff' | 'store'
@@ -8,18 +9,9 @@ export const SKILL_LIMITS = {
   title: 80,
   summary: 120,
   body: 1500,
-  sourceNote: 200,
   reviewReason: 200,
   maxApproved: 30
 } as const
-
-export const SKILL_RUN_OPTIONS: readonly { value: SkillRun, label: string }[] = [
-  { value: 'chat', label: '员工对话' },
-  { value: 'staff', label: '员工运行' },
-  { value: 'store', label: '门店运行' }
-]
-
-const VALID_RUNS = new Set<string>(SKILL_RUN_OPTIONS.map(o => o.value))
 
 export const SKILL_STATUS_LABELS: Record<SkillProposal['status'], string> = {
   pending: '待审批',
@@ -30,21 +22,14 @@ export const SKILL_STATUS_LABELS: Record<SkillProposal['status'], string> = {
   disabled: '已停用'
 }
 
-export const SKILL_SOURCE_LABELS: Record<SkillProposal['source_kind'], string> = {
-  manual: '手动提交',
-  ai_proposal: 'AI 建议'
-}
-
 export interface SkillDraftInput {
   title: string
   summary: string
-  runs: string[]
   body: string
-  sourceNote: string
 }
 
 export interface SkillValidationError {
-  field: 'title' | 'summary' | 'runs' | 'body' | 'sourceNote'
+  field: 'title' | 'summary' | 'body'
   message: string
 }
 
@@ -107,70 +92,49 @@ export function replacedSkill(
   return proposal && approved.find(item => item.slug === proposal.slug)
 }
 
-export function formatSkillRuns(runs: readonly string[]): string {
-  const labels = SKILL_RUN_OPTIONS
-    .filter(opt => runs.includes(opt.value))
-    .map(opt => opt.label)
-  return labels.length ? labels.join('，') : runs.join('，')
+// 员工对话之外（员工和门店的后台运行）也用这条 SOP。
+export function worksInBackground(runs: readonly string[]): boolean {
+  return runs.some(run => run !== 'chat')
+}
+
+// 表单只有「自动办事时也照做」一个开关。开关没动时原样保留旧的范围，不改掉 AI 起草时定的。
+export function withBackground(before: readonly string[] | undefined, on: boolean): SkillRun[] {
+  if (before?.length && worksInBackground(before) === on) return [...before] as SkillRun[]
+  return on ? ['chat', 'staff', 'store'] : ['chat']
+}
+
+// 待批准那一行右边：谁写的、什么时候。AI 起草的要写明。
+export function proposalMeta(item: SkillProposal): string {
+  const who = item.source_kind === 'ai_proposal' ? 'AI 起草' : item.proposer_name
+  return [who, formatStamp(item.proposed_at)].filter(Boolean).join('，')
 }
 
 export function validateSkillDraft(draft: SkillDraftInput): SkillValidationError | null {
   const title = draft.title.trim()
   if (!title || runeLength(title) > SKILL_LIMITS.title) {
-    return { field: 'title', message: `技能标题不能为空且不超过 ${SKILL_LIMITS.title} 字` }
+    return { field: 'title', message: `请填写名称，不超过 ${SKILL_LIMITS.title} 字` }
   }
   if (hasControlOrNewline(title)) {
-    return { field: 'title', message: '技能标题不能包含换行或控制字符' }
+    return { field: 'title', message: '名称不能换行' }
   }
 
   const summary = draft.summary.trim()
   if (!summary || runeLength(summary) > SKILL_LIMITS.summary) {
-    return { field: 'summary', message: `技能简介不能为空且不超过 ${SKILL_LIMITS.summary} 字` }
+    return { field: 'summary', message: `请填写什么时候用，不超过 ${SKILL_LIMITS.summary} 字` }
   }
   if (hasControlOrNewline(summary)) {
-    return { field: 'summary', message: '技能简介不能包含换行或控制字符' }
-  }
-
-  const runs = draft.runs.filter(r => VALID_RUNS.has(r))
-  if (!runs.length) {
-    return { field: 'runs', message: '请至少选择一个适用运行范围' }
+    return { field: 'summary', message: '这一格不能换行' }
   }
 
   const body = draft.body.trim()
   if (!body || runeLength(body) > SKILL_LIMITS.body) {
-    return { field: 'body', message: `技能正文不能为空且不超过 ${SKILL_LIMITS.body} 字` }
-  }
-
-  const sourceNote = draft.sourceNote.trim()
-  if (runeLength(sourceNote) > SKILL_LIMITS.sourceNote) {
-    return { field: 'sourceNote', message: `来源说明不能超过 ${SKILL_LIMITS.sourceNote} 字` }
+    return { field: 'body', message: `请填写做法，不超过 ${SKILL_LIMITS.body} 字` }
   }
 
   return null
 }
 
-export function validateReviewReason(reason: string, required: boolean): string | null {
-  const trimmed = reason.trim()
-  if (required && !trimmed) return `请填写驳回理由，不超过 ${SKILL_LIMITS.reviewReason} 字`
-  if (runeLength(trimmed) > SKILL_LIMITS.reviewReason) {
-    return `${required ? '驳回理由' : '审批备注'}不能超过 ${SKILL_LIMITS.reviewReason} 字`
-  }
-  return null
-}
-
-// 维护待审批列表的展开态：已存在的条目保持用户当前展开/收起状态，防止刷新或数量跨过 3 条时整组抖动；
-// 初次出现的条目在待审数 <= 3 时默认展开，刚新建提交的条目（forceOpenId）总是展开。
-export function syncPendingOpenState(
-  prev: Readonly<Record<string, boolean>>,
-  pendingIds: readonly string[],
-  forceOpenId?: string
-): Record<string, boolean> {
-  const defaultOpen = pendingIds.length <= 3
-  const next: Record<string, boolean> = {}
-  for (const id of pendingIds) {
-    if (forceOpenId && id === forceOpenId) next[id] = true
-    else if (id in prev) next[id] = !!prev[id]
-    else next[id] = defaultOpen
-  }
-  return next
+export function validateRejectReason(reason: string): string | null {
+  const length = runeLength(reason.trim())
+  return length && length <= SKILL_LIMITS.reviewReason ? null : `请填写理由，不超过 ${SKILL_LIMITS.reviewReason} 字`
 }
