@@ -352,8 +352,13 @@ func TestNightlyLeavesAHandWrittenNoteAlone(t *testing.T) {
 	if got := env.file(t, env.inbox.ID, "notes/other.md"); got.content != "用 B 牌子" {
 		t.Fatalf("auto note = %+v, want corrected", got)
 	}
-	if strings.Contains(env.mc.lastUser("nightly"), "洗剪吹 100 元") {
-		t.Fatal("a hand-written note was sent to the model")
+	for _, kind := range []string{"nightly", "organize"} {
+		if env.mc.count(kind) == 0 {
+			t.Fatalf("the %s step did not run", kind)
+		}
+		if strings.Contains(env.mc.lastUser(kind), "洗剪吹 100 元") {
+			t.Fatalf("a hand-written note was sent to the model in the %s step", kind)
+		}
 	}
 }
 
