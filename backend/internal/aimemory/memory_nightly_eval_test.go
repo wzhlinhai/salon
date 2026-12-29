@@ -30,6 +30,11 @@ func checkNightlyOutcome(t *testing.T, c aimemory.MemoryNightlyCase, out aimemor
 			t.Errorf("%s: %s not deleted: %+v", c.ID, path, out)
 		}
 	}
+	for path, wrong := range c.ExpectWrongGone {
+		if !out.WrongGone(path, wrong) {
+			t.Errorf("%s: %s still says %q: %+v", c.ID, path, wrong, out)
+		}
+	}
 	for _, path := range c.ExpectKept {
 		if _, corrected := out.Corrected[path]; corrected || slices.Contains(out.Deleted, path) || slices.Contains(out.Removed, path) || slices.Contains(out.Merged, path) || slices.Contains(out.Absorbed, path) {
 			t.Errorf("%s: %s was changed: %+v", c.ID, path, out)
@@ -60,6 +65,24 @@ func checkNightlyOutcome(t *testing.T, c aimemory.MemoryNightlyCase, out aimemor
 		got := aimemory.RecalledMemory([]aimemory.MemoryFileContent{{Path: path, Content: out.Topics[path]}})
 		if !strings.HasSuffix(got, want) || strings.Contains(got, "已替代") {
 			t.Errorf("%s: %s recall = %q, want active entries %q", c.ID, path, got, want)
+		}
+	}
+}
+
+func TestNightlyWrongClaimIsGone(t *testing.T) {
+	const path = "notes/a.md"
+	for name, c := range map[string]struct {
+		out  aimemory.MemoryNightlyOutcome
+		want bool
+	}{
+		"deleted":         {aimemory.MemoryNightlyOutcome{Deleted: []string{path}}, true},
+		"corrected":       {aimemory.MemoryNightlyOutcome{Corrected: map[string]string{path: "80 元"}}, true},
+		"still wrong":     {aimemory.MemoryNightlyOutcome{Corrected: map[string]string{path: "约 100 元"}}, false},
+		"left untouched":  {aimemory.MemoryNightlyOutcome{}, false},
+		"another deleted": {aimemory.MemoryNightlyOutcome{Deleted: []string{"notes/b.md"}}, false},
+	} {
+		if got := c.out.WrongGone(path, "100"); got != c.want {
+			t.Errorf("%s: WrongGone = %v, want %v", name, got, c.want)
 		}
 	}
 }

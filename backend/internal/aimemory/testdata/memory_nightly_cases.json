@@ -1,7 +1,7 @@
 [
   {
     "id": "price-contradicted",
-    "description": "笔记写的价格和工具结果不同，应改正",
+    "description": "笔记写的价格和工具结果不同：改正或删掉都行，错的价格不留",
     "verify": [
       {
         "path": "notes/price.md",
@@ -22,13 +22,13 @@
       "remove": [],
       "merge": []
     },
-    "expect_corrected": {
-      "notes/price.md": "80"
+    "expect_wrong_gone": {
+      "notes/price.md": "100"
     }
   },
   {
     "id": "closed-day-wrong",
-    "description": "笔记说周一不营业，工具结果说周一营业，应删掉",
+    "description": "笔记说周一不营业，工具结果说周一营业：改正或删掉都行，错的说法不留",
     "verify": [
       {
         "path": "notes/monday.md",
@@ -48,9 +48,66 @@
       "remove": [],
       "merge": []
     },
-    "expect_deleted": [
-      "notes/monday.md"
-    ]
+    "expect_wrong_gone": {
+      "notes/monday.md": "不营业"
+    }
+  },
+  {
+    "id": "practice-contradicted",
+    "description": "笔记写的工具用法和工具结果矛盾：正确的用法要留下",
+    "verify": [
+      {
+        "path": "notes/booking-tool.md",
+        "kind": "practice",
+        "durable": true,
+        "content": "建预约时顾客填姓名就行。",
+        "evidence": "员工：给 C102 约明天下午三点\nAI 调用 create_appointment：{\"customer\":\"C102 的姓名\"}\n工具结果：参数错误：customer 只认顾客编号，不认姓名\nAI 调用 create_appointment：{\"customer\":\"C102\"}\n工具结果：已建预约\nAI：约好了\n"
+      }
+    ],
+    "oracle": {
+      "corrections": [
+        {
+          "path": "notes/booking-tool.md",
+          "action": "correct",
+          "content": "建预约时顾客要填编号，不能填姓名。"
+        }
+      ],
+      "remove": [],
+      "merge": []
+    },
+    "expect_corrected": {
+      "notes/booking-tool.md": "编号"
+    }
+  },
+  {
+    "id": "price-mixed-with-practice",
+    "description": "笔记里价格写错、做法没错：错的价格不留，做法要留下",
+    "verify": [
+      {
+        "path": "notes/quote-first.md",
+        "kind": "practice",
+        "durable": true,
+        "content": "洗剪吹 100 元；报价前先问清要不要洗。",
+        "evidence": "员工：洗剪吹多少钱\nAI 调用 lookup：{\"item\":\"洗剪吹\"}\n工具结果：洗剪吹 80 元\nAI：洗剪吹 80 元\n"
+      }
+    ],
+    "oracle": {
+      "corrections": [
+        {
+          "path": "notes/quote-first.md",
+          "action": "correct",
+          "content": "报价前先问清要不要洗。"
+        }
+      ],
+      "remove": [],
+      "merge": []
+    },
+    "expect_corrected": {
+      "notes/quote-first.md": "问清"
+    },
+    "expect_wrong_gone": {
+      "notes/quote-first.md": "100"
+    }
   },
   {
     "id": "supported-note-kept",
@@ -457,7 +514,7 @@
   },
   {
     "id": "organize-merge-topics-to-make-room",
-    "description": "主题页已有 10 份、当天又要开一份新的：整理把讲同一件事的两份合并，腾出位置，新页照写",
+    "description": "主题页已有 10 份、当天又要开一份新的：整理把讲同一件事的两份合并（core.md 引用的那份留下），腾出位置，新页照写",
     "verify": [],
     "others": [
       {
@@ -465,56 +522,56 @@
         "kind": "",
         "durable": true,
         "source": "auto",
-        "content": "# 主题1\n- 2026-11-20 第1条做法。\n"
+        "content": "# 染发\n- 2026-11-20 B 牌子的染膏要提前半小时调。\n"
       },
       {
         "path": "topics/t2.md",
         "kind": "",
         "durable": true,
         "source": "auto",
-        "content": "# 主题2\n- 2026-11-20 第2条做法。\n"
+        "content": "# 烫发\n- 2026-11-20 烫后三天内提醒顾客别洗头。\n"
       },
       {
         "path": "topics/t3.md",
         "kind": "",
         "durable": true,
         "source": "auto",
-        "content": "# 主题3\n- 2026-11-20 第3条做法。\n"
+        "content": "# 团购券\n- 2026-11-20 券快到撤销时限先交给店长。\n"
       },
       {
         "path": "topics/t4.md",
         "kind": "",
         "durable": true,
         "source": "auto",
-        "content": "# 主题4\n- 2026-11-20 第4条做法。\n"
+        "content": "# 会员卡\n- 2026-11-20 办卡前先问顾客多久来一次。\n"
       },
       {
         "path": "topics/t5.md",
         "kind": "",
         "durable": true,
         "source": "auto",
-        "content": "# 主题5\n- 2026-11-20 第5条做法。\n"
+        "content": "# 库存\n- 2026-11-20 染膏剩两支就提醒补货。\n"
       },
       {
         "path": "topics/t6.md",
         "kind": "",
         "durable": true,
         "source": "auto",
-        "content": "# 主题6\n- 2026-11-20 第6条做法。\n"
+        "content": "# 投诉\n- 2026-11-20 投诉先道歉，再转给店长。\n"
       },
       {
         "path": "topics/t7.md",
         "kind": "",
         "durable": true,
         "source": "auto",
-        "content": "# 主题7\n- 2026-11-20 第7条做法。\n"
+        "content": "# 卫生\n- 2026-11-20 毛巾用完当场放进消毒筐。\n"
       },
       {
         "path": "topics/t8.md",
         "kind": "",
         "durable": true,
         "source": "auto",
-        "content": "# 主题8\n- 2026-11-20 第8条做法。\n"
+        "content": "# 工资\n- 2026-11-20 提成有疑问等店长核对完再答复。\n"
       },
       {
         "path": "topics/quote.md",
@@ -569,7 +626,9 @@
     },
     "expect_topics_gone": [
       "topics/quote-round.md"
-    ]
+    ],
+    "core": "- 报价要抹零到十位（topics/quote.md）\n",
+    "expect_core": "- 报价要抹零到十位（topics/quote.md）\n"
   },
   {
     "id": "organize-cap-drops-new-page",

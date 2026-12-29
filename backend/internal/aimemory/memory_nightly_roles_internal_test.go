@@ -729,13 +729,14 @@ func TestPlanTopicMergeRejectsAnUnusableResult(t *testing.T) {
 	}
 }
 
-// 提示词里写的主题页份数上限和代码里的一致。
+// 整理员的提示词写明主题页份数上限，和代码里的一致；分析员不提：清单满了它会不敢开新页，把不相干的事写进别的页或干脆不写。
 func TestPromptsStateTheTopicPageLimit(t *testing.T) {
 	want := "主题页最多 10 份" // 产品规定的份数；提示里的数字取自 MaxTopicPages，两边一起核对
-	for name, prompt := range map[string]string{"analyze": memoryNightlyPrompt, "organize": memoryNightlyOrganizePrompt} {
-		if !strings.Contains(prompt, want) {
-			t.Errorf("the %s prompt does not say %q", name, want)
-		}
+	if !strings.Contains(memoryNightlyOrganizePrompt, want) {
+		t.Errorf("the organize prompt does not say %q", want)
+	}
+	if strings.Contains(memoryNightlyPrompt, "主题页最多") {
+		t.Error("the analyze prompt mentions the page limit")
 	}
 }
 

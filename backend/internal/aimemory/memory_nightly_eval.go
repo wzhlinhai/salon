@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -49,6 +50,8 @@ type MemoryNightlyCase struct {
 	Oracle          json.RawMessage   `json:"oracle"`
 	ExpectCorrected map[string]string `json:"expect_corrected,omitempty"`
 	ExpectDeleted   []string          `json:"expect_deleted,omitempty"`
+	// ExpectWrongGone 是笔记路径到其中的错误说法：改正或整份删掉都行，只要求错的说法不再留着。
+	ExpectWrongGone map[string]string `json:"expect_wrong_gone,omitempty"`
 	ExpectKept      []string          `json:"expect_kept,omitempty"`
 	ExpectTopics    map[string]string `json:"expect_topics,omitempty"`
 	ExpectRecall    map[string]string `json:"expect_recall,omitempty"`
@@ -85,7 +88,7 @@ func LoadMemoryNightlySuite() (*MemoryNightlySuite, error) {
 		if len(c.Verify)+len(c.Records) == 0 || !json.Valid(c.Oracle) {
 			return nil, fmt.Errorf("%s: 要有待核对的笔记或当天记录，和合法的 oracle", c.ID)
 		}
-		if len(c.ExpectCorrected)+len(c.ExpectDeleted)+len(c.ExpectKept)+len(c.ExpectTopics)+len(c.ExpectCore)+c.ExpectBatches+len(c.ExpectAbsorbed)+len(c.ExpectTopicsGone) == 0 {
+		if len(c.ExpectCorrected)+len(c.ExpectDeleted)+len(c.ExpectWrongGone)+len(c.ExpectKept)+len(c.ExpectTopics)+len(c.ExpectCore)+c.ExpectBatches+len(c.ExpectAbsorbed)+len(c.ExpectTopicsGone) == 0 {
 			return nil, fmt.Errorf("%s: 没有写期望", c.ID)
 		}
 	}
@@ -108,6 +111,12 @@ type MemoryNightlyOutcome struct {
 	// Batches 是分成的批数，Pending 是没处理到的记录和笔记（编号或路径）。
 	Batches int
 	Pending []string
+}
+
+// WrongGone 报告笔记 path 里的错误说法 wrong 是不是不再留着：整份删掉，或改正后的正文里没有它。
+func (o MemoryNightlyOutcome) WrongGone(path, wrong string) bool {
+	content, corrected := o.Corrected[path]
+	return slices.Contains(o.Deleted, path) || (corrected && !strings.Contains(content, wrong))
 }
 
 // EvalMemoryNightly 按线上同样的输入文字、分批和校验跑一条用例（编排、分析、整理三个角色都调这个模型）：不碰数据库，只换模型。
