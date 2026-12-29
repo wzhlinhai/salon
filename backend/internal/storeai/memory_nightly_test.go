@@ -230,6 +230,16 @@ func (e *nightlyEnv) watermark(t *testing.T, inboxID uuid.UUID) *time.Time {
 	return until
 }
 
+func (e *nightlyEnv) nightlySkips(t *testing.T) (int, []string) {
+	t.Helper()
+	var skips int
+	var done []string
+	if err := e.shop.Pool.QueryRow(t.Context(), `SELECT memory_nightly_skips, memory_consolidated_done FROM ai_inboxes WHERE id = $1`, e.inbox.ID).Scan(&skips, &done); err != nil {
+		t.Fatal(err)
+	}
+	return skips, done
+}
+
 func nightlyEventsOf(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiInboxEvent {
 	t.Helper()
 	var out []dbgen.AiInboxEvent

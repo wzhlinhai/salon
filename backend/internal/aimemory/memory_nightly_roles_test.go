@@ -1,4 +1,4 @@
-package storeai_test
+package aimemory_test
 
 import (
 	"encoding/json"
@@ -16,7 +16,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
 // 夜间整理分成编排、分析、整理三个角色（#646）：一天的记录多到一次放不下就分批全部整理，不再跳过；
@@ -78,8 +77,8 @@ func TestNightlyConsolidatesADayOverTheBatchLimitInBatches(t *testing.T) {
 	for _, w := range words {
 		total += len(w)
 	}
-	if total <= storeai.MaxNightlyBatchBytesForTest {
-		t.Fatalf("records add up to %d bytes, want over the batch limit %d", total, storeai.MaxNightlyBatchBytesForTest)
+	if total <= aimemory.MaxNightlyBatchBytes {
+		t.Fatalf("records add up to %d bytes, want over the batch limit %d", total, aimemory.MaxNightlyBatchBytes)
 	}
 	env.mc.nightlyFor = topicPerBatch
 	env.runNight(t)
@@ -96,8 +95,8 @@ func TestNightlyConsolidatesADayOverTheBatchLimitInBatches(t *testing.T) {
 	}
 	seen := map[string]int{}
 	for _, user := range batches {
-		if len(user) > storeai.MaxNightlyBatchBytesForTest {
-			t.Fatalf("a batch is %d bytes, over the limit %d", len(user), storeai.MaxNightlyBatchBytesForTest)
+		if len(user) > aimemory.MaxNightlyBatchBytes {
+			t.Fatalf("a batch is %d bytes, over the limit %d", len(user), aimemory.MaxNightlyBatchBytes)
 		}
 		for _, id := range batchRecordIDs(user) {
 			seen[id]++
@@ -126,7 +125,7 @@ func TestNightlyConsolidatesADayOverTheBatchLimitInBatches(t *testing.T) {
 // 编排给的分批照用：R1 和 R3 一批、R2 一批。
 func TestNightlyFollowsTheOrchestratorsBatches(t *testing.T) {
 	env := newNightlyEnv(t)
-	storeai.SetNightlyLimitsForTest(env.runner, 1000, 50000, 100000)
+	env.setLimits(1000, 50000, 100000)
 	env.addDayRecords(t, 3, 300)
 	env.mc.plan = `{"batches":[{"items":["R1","R3"],"topics":[]},{"items":["R2"],"topics":[]}]}`
 	env.runNight(t)
@@ -147,7 +146,7 @@ func TestNightlyFollowsTheOrchestratorsBatches(t *testing.T) {
 // 中间一批分析失败：处理完的两批照常落盘，失败那一批的记录不推进水位线；下一晚只重做那一批。
 func TestNightlyFailedBatchStaysForTheNextNightAlone(t *testing.T) {
 	env := newNightlyEnv(t)
-	storeai.SetNightlyLimitsForTest(env.runner, 1000, 50000, 100000)
+	env.setLimits(1000, 50000, 100000)
 	env.addDayRecords(t, 3, 300)
 	env.mc.plan = `{"batches":[{"items":["R1"],"topics":[]},{"items":["R2"],"topics":[]},{"items":["R3"],"topics":[]}]}`
 	env.mc.nightlyFor = func(user string) (string, error) {
@@ -199,7 +198,7 @@ func TestNightlyFailedBatchStaysForTheNextNightAlone(t *testing.T) {
 // 中间一份笔记那一批失败：水位线停在它，它之后处理过的笔记记在已处理里，下一晚只重做失败的那份，不再送已处理的。
 func TestNightlyDoesNotSendAnAlreadyProcessedNoteAgain(t *testing.T) {
 	env := newNightlyEnv(t)
-	storeai.SetNightlyLimitsForTest(env.runner, 800, 50000, 100000)
+	env.setLimits(800, 50000, 100000)
 	filler := strings.Repeat("细节", 100)
 	for i, name := range []string{"甲", "乙", "丙"} {
 		env.writeAuto(t, env.inbox.ID, fmt.Sprintf("notes/%d.md", i+1), name+"笔记"+filler, uuid.New(), env.day.Add(time.Duration(i)*time.Minute))
@@ -236,7 +235,7 @@ func TestNightlyDoesNotSendAnAlreadyProcessedNoteAgain(t *testing.T) {
 func TestNightlyStopsAtTheNightlyCapAndCountsTheNightsBehind(t *testing.T) {
 	env := newNightlyEnv(t)
 	// 每批只放得下一条记录（编排回空分批，按时间一条一批）；一晚扣掉留给整理的 5000 字节只剩 1300，放得下编排加一批。
-	storeai.SetNightlyLimitsForTest(env.runner, 1000, 5000, 6300)
+	env.setLimits(1000, 5000, 6300)
 	env.addDayRecords(t, 3, 500)
 	env.mc.nightlyFor = topicPerBatch
 
@@ -263,15 +262,6 @@ func TestNightlyStopsAtTheNightlyCapAndCountsTheNightsBehind(t *testing.T) {
 	}
 	if until := env.watermark(t, env.inbox.ID); until == nil || !until.Equal(at("2026-11-30", 3, 0)) {
 		t.Fatalf("watermark = %v, want 11-30 03:00", until)
-	}
-}
-
-// seedTopics 预置 n 份主题页。
-func (e *nightlyEnv) seedTopics(t *testing.T, n int) {
-	t.Helper()
-	meta := aimemory.MemoryMeta{Source: aimemory.SourceAuto, Durable: true}
-	for i := range n {
-		e.mustWriteMeta(t, fmt.Sprintf("topics/t%d.md", i+1), fmt.Sprintf("# 主题%d\n- 2026-11-20 第%d条做法。\n", i+1, i+1), meta, e.day.AddDate(0, 0, -7))
 	}
 }
 
@@ -344,7 +334,7 @@ func TestNightlyDeletesNotesAbsorbedIntoTopics(t *testing.T) {
 // 水位线被一批失败拖住时，运行会话已处理过的那次运行不再重复读：第二晚只送新增的那次运行。
 func TestNightlyDoesNotReadAnAlreadyProcessedRunAgainWhenTheWatermarkIsHeld(t *testing.T) {
 	env := newNightlyEnv(t)
-	storeai.SetNightlyLimitsForTest(env.runner, 1700, 50000, 100000)
+	env.setLimits(1700, 50000, 100000)
 	// 对话记录 A 最早、那一批失败，水位线停在它；运行会话 S 晚于它，被处理了。
 	env.addTraceAt(t, env.staffID, uuid.New(), correctionTrace("第01条做法："+strings.Repeat("报价抹零到十位。", 175), "好的"), env.day.Add(-time.Minute))
 	batch := `[{"kind":"periodic_due","payload":{"periodic_key":"daily_digest"}}]`
@@ -420,7 +410,7 @@ func TestNightlyKeepsTheAnalysesWhenOrganizingFails(t *testing.T) {
 // 编排、分析、整理三个角色都开 JSON 模式、都只收脱敏后的输入（脱敏另有测试），都在一晚里各调一次。
 func TestNightlyRolesAskInJSONMode(t *testing.T) {
 	env := newNightlyEnv(t)
-	storeai.SetNightlyLimitsForTest(env.runner, 1000, 50000, 100000)
+	env.setLimits(1000, 50000, 100000)
 	env.addDayRecords(t, 3, 300)
 	env.runNight(t)
 	for _, kind := range []string{"nightly_plan", "nightly", "organize"} {

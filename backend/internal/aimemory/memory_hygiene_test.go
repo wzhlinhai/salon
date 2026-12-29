@@ -1,4 +1,4 @@
-package storeai_test
+package aimemory_test
 
 import (
 	"context"
