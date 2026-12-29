@@ -200,6 +200,63 @@ func TestAnalysisOnlyActsOnItsOwnBatch(t *testing.T) {
 	}
 }
 
+// 模型给新主题页起了中文名：换成合规的名字照写，同名的在别的批、下一晚都落到同一页；不在 topics/ 下的照丢。
+func TestTopicNamedInChineseIsKeptUnderAValidPath(t *testing.T) {
+	m := &rolesModel{
+		plan: `{"batches":[{"items":["R1"],"topics":[]},{"items":["R2"],"topics":[]}]}`,
+		analyze: func(user string) (string, error) {
+			if strings.Contains(user, "第R1条") {
+				return `{"topics":[{"path":"topics/报价规则.md","entries":[{"note":"R1","text":"第一条"}]},{"path":"别处/报价.md","title":"丢","entries":[{"note":"R1","text":"丢"}]},{"path":"topics/.md","title":"丢","entries":[{"note":"R1","text":"丢"}]}]}`, nil
+			}
+			return `{"topics":[{"path":"topics/报价规则.md","title":"报价","entries":[{"note":"R2","text":"第二条"}]}]}`, nil
+		},
+	}
+	limits := NightlyLimits{Batch: 500, Organize: 100000, Total: 200000}
+	out := runRoles(t.Context(), rolesLoad(2, 300), limits, m)
+	if len(out.plan.topics) != 1 || len(out.plan.dropped) != 2 {
+		t.Fatalf("topics = %+v, dropped = %v, want one page and two drops", out.plan.topics, out.plan.dropped)
+	}
+	page := out.plan.topics[0]
+	if !validMemoryPath(page.path) || !strings.HasPrefix(page.content, "# 报价规则\n") || !strings.Contains(page.content, "第一条") || !strings.Contains(page.content, "第二条") {
+		t.Fatalf("page = %+v, want both entries on one valid page titled by its original name", page)
+	}
+	next := runRoles(t.Context(), rolesLoad(2, 300, topicFile(page.path, "# 报价规则\n- 2026-11-20 前一晚\n")), NightlyLimits{Batch: 100000, Organize: 100000, Total: 400000}, m)
+	if len(next.plan.topics) != 1 || next.plan.topics[0].path != page.path || !strings.Contains(next.plan.topics[0].content, "前一晚") {
+		t.Fatalf("next night topics = %+v, want the same page appended", next.plan.topics)
+	}
+	if other := withValidTopicPath(nightlyTopicUpdate{Path: "topics/预约规则.md"}); other.Path == page.path {
+		t.Fatalf("two names share the page %s", other.Path)
+	}
+	if kept := withValidTopicPath(nightlyTopicUpdate{Path: "topics/quote.md"}); kept.Path != "topics/quote.md" || kept.Title != "" {
+		t.Fatalf("a valid page was changed: %+v", kept)
+	}
+}
+
+// 同一句话记了两天，员工改口后模型逐行引用两行：两行都标已替代、新说法只记一次，不能因为第二行已经标过就丢掉整页。
+func TestReplacingARuleRecordedOnSeveralDays(t *testing.T) {
+	old := topicFile("topics/quote.md", "# 报价\n- 2026-11-24 抹零到十位\n- 2026-11-25 抹零到十位\n")
+	replace := func(lines ...string) nightlyTopicUpdate {
+		u := nightlyTopicUpdate{Path: old.Path}
+		for _, line := range lines {
+			u.Entries = append(u.Entries, nightlyTopicEntry{Note: "R1", Text: "抹零到个位", Replaces: line})
+		}
+		return u
+	}
+	sources := map[string]string{"R1": "2026-11-27"}
+	got, err := planTopicUpdate(replace("- 2026-11-24 抹零到十位", "- 2026-11-25 抹零到十位"), old, sources)
+	want := "# 报价\n- 已替代（2026-11-27）2026-11-24 抹零到十位\n- 已替代（2026-11-27）2026-11-25 抹零到十位\n- 2026-11-27 抹零到个位\n"
+	if err != nil || got != want {
+		t.Fatalf("got %q, %v, want %q", got, err, want)
+	}
+	for _, line := range []string{"- 2026-11-26 抹零到十位", "- 已替代（2026-11-20）2026-11-19 别的", "# 报价"} {
+		page := old
+		page.Content += "- 已替代（2026-11-20）2026-11-19 别的\n"
+		if _, err := planTopicUpdate(replace("- 2026-11-24 抹零到十位", line), page, sources); err == nil {
+			t.Fatalf("replacing %q was accepted", line)
+		}
+	}
+}
+
 // 一批失败：其余批照常处理，这一批的条目不算处理过；水位线停在它，之后处理过的记下来。
 func TestFailedBatchHoldsTheWatermarkAtItsItems(t *testing.T) {
 	load := rolesLoad(3, 300)

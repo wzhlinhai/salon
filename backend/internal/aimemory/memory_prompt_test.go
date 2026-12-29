@@ -42,6 +42,7 @@ func TestMemoryNightlyPromptsKeepTheFormatAndHardRules(t *testing.T) {
 			"不抄业务库里查得到的数据",
 			"每次都能从业务库或当前状态查到的不记",
 			"主题页最多 10 份",
+			"新页路径里的名只用小写英文字母、数字和连字符",
 			"条目只追加",
 			"不要改删没出现在输入里的旧文件",
 			"输出一个 JSON 对象：",

@@ -1,6 +1,7 @@
 package aimemory
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"regexp"
@@ -80,6 +81,22 @@ type nightlyTopicWrite struct {
 	content string
 }
 
+// withValidTopicPath 把模型起的不合规主题页名（多半是中文，如 topics/报价规则.md）换成合规的，整页内容不因名字丢掉。
+// 新名由原名算出：同一个名字在别的批、下一晚都落到同一页。没给标题就用原名当标题；不在 topics/ 下的、没有名字的原样返回，由校验丢掉。
+func withValidTopicPath(update nightlyTopicUpdate) nightlyTopicUpdate {
+	rest, ok := strings.CutPrefix(update.Path, "topics/")
+	name := strings.TrimSpace(strings.TrimSuffix(rest, ".md"))
+	if !ok || name == "" || validMemoryPath(update.Path) {
+		return update
+	}
+	sum := sha256.Sum256([]byte(name))
+	update.Path = fmt.Sprintf("topics/topic-%x.md", sum[:6])
+	if strings.TrimSpace(update.Title) == "" {
+		update.Title = name
+	}
+	return update
+}
+
 // planTopicUpdate 根据 candidates（本批的笔记路径和记录编号到营业日期）追加条目，来源是笔记的条目行尾带上来源。旧条目只能显式标成已替代，原日期和原文始终保留。
 func planTopicUpdate(update nightlyTopicUpdate, old memoryEntry, candidates map[string]string) (string, error) {
 	if !isMemoryTopic(update.Path) || !validMemoryPath(update.Path) || old.Source == SourceManual {
@@ -96,6 +113,7 @@ func planTopicUpdate(update nightlyTopicUpdate, old memoryEntry, candidates map[
 		}
 		lines = []string{"# " + title}
 	}
+	before := slices.Clone(lines)
 	for _, entry := range update.Entries {
 		date, ok := candidates[entry.Note]
 		text := strings.TrimSpace(entry.Text)
@@ -107,13 +125,18 @@ func planTopicUpdate(update nightlyTopicUpdate, old memoryEntry, candidates map[
 		}
 		if entry.Replaces != "" {
 			// 模型照抄整行时可能漏掉行尾的来源，去掉来源之后一样也认。
-			i := slices.IndexFunc(lines, func(line string) bool {
+			quoted := func(line string) bool {
 				return line == entry.Replaces || topicSourcePattern.ReplaceAllString(line, "") == entry.Replaces
-			})
+			}
+			i, from := slices.IndexFunc(lines, quoted), lines
+			if i < 0 {
+				// 同一句话记了几天时，前一个条目已经把几行一起标了已替代；模型再逐行引用的，按更新前的样子认。
+				i, from = slices.IndexFunc(before, quoted), before
+			}
 			if i < 1 {
 				return "", errors.New("replacement must quote an active entry verbatim")
 			}
-			previous, active := topicEntryText(lines[i])
+			previous, active := topicEntryText(from[i])
 			if !active {
 				return "", errors.New("replacement must quote an active entry verbatim")
 			}
