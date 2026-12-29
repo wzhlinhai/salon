@@ -114,6 +114,10 @@ if [ -z "${AI_API_KEY:-}" ] && [ -s "$AI_KEY_FILE" ]; then
   export AI_MODEL="${AI_MODEL:-deepseek/deepseek-v4.1-flash}"
   # 没配单价后端会拒绝启动。默认值与 deploy/.env.example 相同，只用于花费估算；换模型时一起设。
   export AI_MODEL_PRICES="${AI_MODEL_PRICES:-deepseek/deepseek-v4.1-flash=1,0.02,2}"
+  # Command Code Provider API 要求带稳定的 CommandCode-Session-Id 请求头；已显式设置 AI_EXTRA_HEADERS 时不覆盖。
+  if [ -z "${AI_EXTRA_HEADERS:-}" ]; then
+    export AI_EXTRA_HEADERS='{"CommandCode-Session-Id":"salon-dev"}'
+  fi
 fi
 
 mkdir -p "$STATE"

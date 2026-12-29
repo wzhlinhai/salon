@@ -23,7 +23,7 @@ import (
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[DayInput, SystemFigures]{Name: "preview_day_close", Summary: "预览一个营业日的系统应收和对账汇总", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: previewDayClose})
 	ops.Register(r, ops.Operation[CloseDayInput, DayClose]{Name: "close_day", Summary: "日结并保存系统快照与实际到账差异", Kind: ops.Write, Permission: perm.ClosingDaily, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: closeDay})
-	ops.Register(r, ops.Operation[DayInput, DayCloseDetail]{Name: "get_day_close", Summary: "查看某天的当前日结和历史版本", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: getDayClose})
+	ops.Register(r, ops.Operation[DayInput, DayCloseDetail]{Name: "get_day_close", Summary: "查看某天已保存的当前日结和历史版本（该营业日尚未日结时会返回未找到；不确定是否已日结先用 list_day_closes 查状态，只看系统收款汇总请用 preview_day_close 或 get_business_report）", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: getDayClose})
 	ops.Register(r, ops.Operation[ListDayClosesInput, DayCloseList]{Name: "list_day_closes", Summary: "按营业日范围查看日结及封账状态", Kind: ops.Read, Permission: perm.ClosingDaily, AI: ops.AIDirect, Handle: listDayCloses})
 	ops.Register(r, ops.Operation[DayInput, SealResult]{Name: "seal_day", Summary: "按日期顺序封账", Kind: ops.Write, Permission: perm.ClosingSeal, AI: ops.AIDraft, HighRisk: true, Preview: previewSealDay, Handle: sealDay})
 	ops.Register(r, ops.Operation[UnsealDayInput, SealResult]{Name: "unseal_day", Summary: "撤销最后一个封账日并记录原因", Kind: ops.Write, Permission: perm.ClosingUnseal, AI: ops.AIDraft, HighRisk: true, Preview: previewUnsealDay, Handle: unsealDay})

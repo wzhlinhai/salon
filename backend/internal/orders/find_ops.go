@@ -29,8 +29,8 @@ const (
 type FindOrdersInput struct {
 	CustomerID    *uuid.UUID `json:"customer_id,omitempty" doc:"顾客 ID（可选）；填了则优先按它筛选"`
 	CustomerQuery string     `json:"customer_query,omitempty" maxLength:"60" doc:"顾客姓名、别名、完整手机号或后四位（可选，需要 customer.view 权限）"`
-	From          string     `json:"from,omitempty" format:"date" doc:"开始营业日 YYYY-MM-DD；不填默认今天营业日"`
-	To            string     `json:"to,omitempty" format:"date" doc:"结束营业日 YYYY-MM-DD；不填默认与 from 相同（都不填默认今天营业日）"`
+	From          string     `json:"from,omitempty" format:"date" doc:"开始营业日 YYYY-MM-DD；不填默认今天营业日；from 到 to 跨度不能超过 92 天（查更早记录请按最多 92 天分段，或先用 list_service_history）"`
+	To            string     `json:"to,omitempty" format:"date" doc:"结束营业日 YYYY-MM-DD；不填默认与 from 相同（都不填默认今天营业日）；与 from 跨度不能超过 92 天"`
 	Status        string     `json:"status,omitempty" enum:"all,open,paid,voided" doc:"单据状态：all（挂单+已结+已撤）、open、paid、voided；不填为 all"`
 	Limit         int32      `json:"limit,omitempty" minimum:"0" maximum:"100" doc:"每页条数，不填默认 50"`
 	Offset        int32      `json:"offset,omitempty" minimum:"0" doc:"分页偏移量"`
@@ -59,7 +59,7 @@ type FindOrdersResult struct {
 func registerFindOrders(r *ops.Registry) {
 	ops.Register(r, ops.Operation[FindOrdersInput, FindOrdersResult]{
 		Name:       "find_orders",
-		Summary:    "查挂单、已结账单或撤单的首选工具：按顾客姓名/别名/手机号（或 ID）、营业日范围（默认今天，最多 92 天）和状态（open 挂单/paid 已结/voided 已撤/all 全部）一次查出本店单据及顾客与项目明细",
+		Summary:    "查挂单、已结账单或撤单的首选工具：按顾客姓名/别名/手机号（或 ID）、营业日范围（默认今天，from 到 to 最多 92 天，更早请分段查或先用 list_service_history）和状态（open 挂单/paid 已结/voided 已撤/all 全部）一次查出本店单据及顾客与项目明细",
 		Kind:       ops.Read,
 		Permission: perm.OrderCreate,
 		AI:         ops.AIDirect,

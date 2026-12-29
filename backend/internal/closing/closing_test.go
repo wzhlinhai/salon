@@ -2,6 +2,7 @@ package closing_test
 
 import (
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -556,4 +557,21 @@ func TestPreviewAmountOverflowFails(t *testing.T) {
 	if r.Status != http.StatusInternalServerError || r.Detail() != "internal error" {
 		t.Fatal(r)
 	}
+}
+
+func TestGetDayCloseToolDescriptionGuidesUnclosedDays(t *testing.T) {
+	f := open(t)
+	caller := f.MustCaller(f.Owner)
+	for _, tool := range f.Registry.ChatTools(caller) {
+		if tool.Name != "get_day_close" {
+			continue
+		}
+		for _, want := range []string{"尚未日结", "list_day_closes", "preview_day_close"} {
+			if !strings.Contains(tool.Description, want) {
+				t.Fatalf("get_day_close description = %q, want %q", tool.Description, want)
+			}
+		}
+		return
+	}
+	t.Fatal("get_day_close is not offered")
 }
