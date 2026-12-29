@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -51,8 +52,8 @@ type DigestContent struct {
 	EventID       uuid.UUID
 	EventCreated  time.Time
 	Notifications []DigestNotification
-	Closing       *ClosingBriefFacts
-	Briefing      *ShiftBriefingFacts
+	Closing       *aibriefs.ClosingBriefFacts
+	Briefing      *aibriefs.ShiftBriefingFacts
 }
 
 // Empty 报告汇总没有内容：既没有攒下的通知，也没有值得说的昨日日结或今日班前简报。
@@ -92,14 +93,14 @@ func loadDigestContent(ctx context.Context, q *dbgen.Queries, storeID, staffID u
 		})
 	}
 	if key == DigestDaily && caller.Has(perm.ClosingDaily) {
-		facts, err := BuildClosingBriefFacts(ctx, q, storeID, businessDate, event.CreatedAt.Time)
+		facts, err := aibriefs.BuildClosingBriefFacts(ctx, q, storeID, businessDate, event.CreatedAt.Time)
 		if err != nil {
 			return nil, err
 		}
 		content.Closing = facts
 	}
 	if key == DigestDaily {
-		briefing, err := BuildShiftBriefingFacts(ctx, q, storeID, businessDate, event.CreatedAt.Time, caller)
+		briefing, err := aibriefs.BuildShiftBriefingFacts(ctx, q, storeID, businessDate, event.CreatedAt.Time, caller)
 		if err != nil {
 			return nil, err
 		}

@@ -66,18 +66,8 @@ const SubjectAppointment = inboxevent.SubjectAppointment
 // SubjectOrder 是单据的对象类别。
 const SubjectOrder = inboxevent.SubjectOrder
 
-// SubjectClosingDay 是日结营业日的对象类别。
-const SubjectClosingDay = "closing_day"
-
 // SubjectCard 是会员卡的对象类别。
 const SubjectCard = "card"
-
-var closingDayNamespace = uuid.MustParse("c2b7b1f0-8a5c-4b84-9f31-1e6c3f4c82d1")
-
-// ClosingDaySubjectID 按门店与营业日生成稳定的日结对象编号，同一营业日的提醒和交办共用这一个编号。
-func ClosingDaySubjectID(storeID uuid.UUID, businessDate time.Time) uuid.UUID {
-	return uuid.NewSHA1(closingDayNamespace, []byte(storeID.String()+":"+businessDate.Format("2006-01-02")))
-}
 
 // DouyinRevokeWindow 是抖音核销后允许撤销的时间；核销事件和分类器共用这一份。
 const DouyinRevokeWindow = inboxevent.DouyinRevokeWindow

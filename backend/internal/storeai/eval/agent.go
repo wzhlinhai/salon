@@ -18,6 +18,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -387,7 +388,7 @@ func resolveSubject(f *eval.Fixture, value string) (storeai.Subject, error) {
 		kind = storeai.SubjectAftersale
 	}
 	if strings.HasPrefix(value, "payroll_month:") {
-		kind = storeai.SubjectPayrollMonth
+		kind = aibriefs.SubjectPayrollMonth
 	}
 	return storeai.Subject{Kind: kind, ID: id}, nil
 }

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -41,7 +42,7 @@ func assertSharedPrefix(t *testing.T, fixed string, a, b string, variable ...str
 
 func TestDigestPromptSharesFixedPrefix(t *testing.T) {
 	daily := &DigestContent{Key: DigestDaily, Tier: "daily"}
-	weekly := &DigestContent{Key: DigestWeekly, Tier: "weekly", Closing: &ClosingBriefFacts{}}
+	weekly := &DigestContent{Key: DigestWeekly, Tier: "weekly", Closing: &aibriefs.ClosingBriefFacts{}}
 	a := digestSystemPrompt(daily, "王小明")
 	b := digestSystemPrompt(weekly, "李助理")
 	assertSharedPrefix(t, digestFixedPrompt, a, b, "王小明", "李助理", "今天", "本周", "日结")
@@ -105,7 +106,7 @@ func TestRunPromptsMatchLegacyConcatenation(t *testing.T) {
 		scope   string
 	}{
 		{&DigestContent{Key: DigestDaily, Tier: "daily"}, "本次汇总：今天收到的通知；这里没有日结事实，不要提日结，只用给出的通知事实。"},
-		{&DigestContent{Key: DigestWeekly, Tier: "weekly", Closing: &ClosingBriefFacts{}}, "本次汇总：本周收到的通知和昨日日结合并成一条，只用给出的通知和日结事实。"},
+		{&DigestContent{Key: DigestWeekly, Tier: "weekly", Closing: &aibriefs.ClosingBriefFacts{}}, "本次汇总：本周收到的通知和昨日日结合并成一条，只用给出的通知和日结事实。"},
 	} {
 		if want := digestFixedPrompt + c.scope + "\n本次员工：小李。"; digestSystemPrompt(c.content, "小李") != want {
 			t.Fatalf("digest prompt = %q\nwant = %q", digestSystemPrompt(c.content, "小李"), want)

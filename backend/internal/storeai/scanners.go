@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/closing"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -467,7 +468,7 @@ func (r *Runner) runEndOfDaySweep(ctx context.Context, in RunInput) (string, err
 				all = append(all, id)
 			}
 		}
-		subject := Subject{Kind: SubjectClosingDay, ID: ClosingDaySubjectID(in.StoreID, day)}
+		subject := Subject{Kind: aibriefs.SubjectClosingDay, ID: aibriefs.ClosingDaySubjectID(in.StoreID, day)}
 		for _, staffID := range all {
 			var parts []string
 			if isCashier[staffID] || isCloser[staffID] {

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
@@ -48,7 +49,7 @@ func CreateHandoff(ctx context.Context, q *dbgen.Queries, now time.Time, storeID
 	if in.Subject.Kind == SubjectAftersale && in.Kind == "review" && status != "pending" {
 		return CreateHandoffResult{}, ops.Rule("这张售后单已处理")
 	}
-	if in.Subject.Kind == SubjectPayrollMonth && status == "locked" {
+	if in.Subject.Kind == aibriefs.SubjectPayrollMonth && status == "locked" {
 		return CreateHandoffResult{}, ops.Rule("这个结算月已经锁定")
 	}
 	existing, err := q.GetOpenRequestForSubjectAndStaff(ctx, dbgen.GetOpenRequestForSubjectAndStaffParams{

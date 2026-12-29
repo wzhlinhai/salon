@@ -1,4 +1,4 @@
-package storeai
+package aibriefs
 
 import (
 	"context"
@@ -46,10 +46,10 @@ type PageContext struct {
 	Date string     `json:"date,omitempty" format:"date" doc:"页面选中的日期（YYYY-MM-DD），例如预约看板正在看的那天"`
 }
 
-// renderPageContext 把页面上下文渲染成存在员工这句话上的一行（不含 aiconversations.PagePrefix）；什么都没有时返回 nil。
+// RenderPageContext 把页面上下文渲染成存在员工这句话上的一行（不含 aiconversations.PagePrefix）；什么都没有时返回 nil。
 // 顾客写姓名、编号和紧凑去标识快照（姓名交给模型前照常换成代号，编号让 fill_order 这类工具直接填，绝不带手机号）；
 // 单和预约只写编号，模型要细节自己查，查看它们要的权限按对应的读操作（get_order、get_appointment）算。
-func renderPageContext(ctx context.Context, env ops.Env, r *ops.Registry, in *PageContext) (*string, error) {
+func RenderPageContext(ctx context.Context, env ops.Env, r *ops.Registry, in *PageContext) (*string, error) {
 	if in == nil {
 		return nil, nil
 	}

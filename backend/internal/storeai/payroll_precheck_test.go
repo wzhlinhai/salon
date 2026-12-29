@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -59,7 +60,7 @@ func (s *precheckShop) sent() []dbgen.AiInboxEvent {
 	s.t.Helper()
 	out := []dbgen.AiInboxEvent{}
 	for _, event := range allEvents(s.t, s.Shop, storeInbox(s.t, s.Shop).ID) {
-		if strings.HasPrefix(event.SourceKey, storeai.PayrollPrecheck+":") {
+		if strings.HasPrefix(event.SourceKey, aibriefs.PayrollPrecheck+":") {
 			out = append(out, event)
 		}
 	}
@@ -69,7 +70,7 @@ func (s *precheckShop) sent() []dbgen.AiInboxEvent {
 func (s *precheckShop) timer() dbgen.AiTimer {
 	s.t.Helper()
 	for _, timer := range rawTimers(s.t, s.Shop, storeInbox(s.t, s.Shop).ID) {
-		if timer.PeriodicKey != nil && *timer.PeriodicKey == storeai.PayrollPrecheck {
+		if timer.PeriodicKey != nil && *timer.PeriodicKey == aibriefs.PayrollPrecheck {
 			return timer
 		}
 	}
@@ -209,7 +210,7 @@ func TestPayrollPrecheckFactsHeader(t *testing.T) {
 	s := openPrecheck(t)
 	s.SetNow(at("2026-11-27", 10, 0))
 	facts := s.facts("2026-10")
-	if facts["month"] != "2026-10" || facts["auto_lock_date"] != "2026-11-15" || facts["locked"] != false || facts["subject_id"] != storeai.PayrollMonthSubjectID(s.Res.StoreID, "2026-10").String() {
+	if facts["month"] != "2026-10" || facts["auto_lock_date"] != "2026-11-15" || facts["locked"] != false || facts["subject_id"] != aibriefs.PayrollMonthSubjectID(s.Res.StoreID, "2026-10").String() {
 		t.Fatalf("facts = %v", facts)
 	}
 	s.Call(t, s.Owner, "lock_payroll_month", map[string]any{"month": "2026-10"}, 200)
@@ -380,7 +381,7 @@ func TestPayrollPrecheckFactsQueryCountIsConstant(t *testing.T) {
 }
 
 func payrollSubject(s *precheckShop, month string) storeai.Subject {
-	return storeai.Subject{Kind: storeai.SubjectPayrollMonth, ID: storeai.PayrollMonthSubjectID(s.Res.StoreID, month)}
+	return storeai.Subject{Kind: aibriefs.SubjectPayrollMonth, ID: aibriefs.PayrollMonthSubjectID(s.Res.StoreID, month)}
 }
 
 func TestStoreRunAcceptsPayrollMonthSubject(t *testing.T) {
@@ -396,7 +397,7 @@ func TestStoreRunAcceptsPayrollMonthSubject(t *testing.T) {
 	}}
 	runOnce(t, s.Shop, now, newRunner(s.Shop, model).Run)
 	events := allEvents(t, s.Shop, staffInbox(t, s.Shop, staff).ID)
-	if len(events) != 1 || events[0].SubjectKind == nil || *events[0].SubjectKind != storeai.SubjectPayrollMonth || *events[0].SubjectID != subject.ID {
+	if len(events) != 1 || events[0].SubjectKind == nil || *events[0].SubjectKind != aibriefs.SubjectPayrollMonth || *events[0].SubjectID != subject.ID {
 		t.Fatalf("employee events = %+v", events)
 	}
 	for _, text := range toolMessages(model) {
@@ -412,12 +413,12 @@ func TestStoreRunRejectsUnknownOrLockedPayrollMonth(t *testing.T) {
 	s.SetNow(now)
 	s.Call(t, s.Owner, "lock_payroll_month", map[string]any{"month": "2026-10"}, 200)
 	staff, _ := s.Hire("小李", "002", "li01", s.Role("发型师"))
-	foreign := storeai.PayrollMonthSubjectID(uuid.New(), "2026-11")
+	foreign := aibriefs.PayrollMonthSubjectID(uuid.New(), "2026-11")
 	locked := payrollSubject(s, "2026-10")
 	emitEvent(t, s.Shop, storeInbox(t, s.Shop), now, storeai.EventPeriodicDue, "payroll_precheck:2026-11", storeai.Subject{}, "{}")
 	model := &scriptedModel{turns: []ai.Message{
-		toolTurn("create_request", map[string]any{"to_staff_id": staff, "kind": "inform", "subject_kind": storeai.SubjectPayrollMonth, "subject_id": foreign}),
-		toolTurn("schedule_follow_up", map[string]any{"subject_kind": storeai.SubjectPayrollMonth, "subject_id": foreign, "minutes": 60}),
+		toolTurn("create_request", map[string]any{"to_staff_id": staff, "kind": "inform", "subject_kind": aibriefs.SubjectPayrollMonth, "subject_id": foreign}),
+		toolTurn("schedule_follow_up", map[string]any{"subject_kind": aibriefs.SubjectPayrollMonth, "subject_id": foreign, "minutes": 60}),
 		toolTurn("create_request", map[string]any{"to_staff_id": staff, "kind": "inform", "subject_kind": locked.Kind, "subject_id": locked.ID}),
 		finalTurn("知道了"),
 	}}

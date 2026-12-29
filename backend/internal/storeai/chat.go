@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
@@ -56,12 +57,12 @@ const (
 
 // SendAIMessageInput 是员工发给 AI 的一句话，字段和校验见 aiconversations.ValidateContent。
 type SendAIMessageInput struct {
-	ConversationID *uuid.UUID   `json:"conversation_id,omitempty" format:"uuid" doc:"要接着聊的本人历史会话；不填时新建对话"`
-	Content        string       `json:"content" doc:"用户说的这句话，最多 4000 字"`
-	Sent           string       `json:"sent,omitempty" doc:"实际发给模型的话，修改草稿时带草稿编号；最多 4000 字"`
-	Editing        string       `json:"editing,omitempty" doc:"正在修改的草稿摘要，用于显示「正在改：…」"`
-	DraftID        *uuid.UUID   `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
-	Context        *PageContext `json:"context,omitempty" doc:"员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查"`
+	ConversationID *uuid.UUID            `json:"conversation_id,omitempty" format:"uuid" doc:"要接着聊的本人历史会话；不填时新建对话"`
+	Content        string                `json:"content" doc:"用户说的这句话，最多 4000 字"`
+	Sent           string                `json:"sent,omitempty" doc:"实际发给模型的话，修改草稿时带草稿编号；最多 4000 字"`
+	Editing        string                `json:"editing,omitempty" doc:"正在修改的草稿摘要，用于显示「正在改：…」"`
+	DraftID        *uuid.UUID            `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
+	Context        *aibriefs.PageContext `json:"context,omitempty" doc:"员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查"`
 }
 
 // SendAIMessageResult 是已存下的消息；AI 的回答稍后由 get_ai_conversation 取。
@@ -106,7 +107,7 @@ func sendAIMessage(ctx context.Context, env ops.Env, r *ops.Registry, in *SendAI
 	if err != nil {
 		return nil, err
 	}
-	pageContext, err := renderPageContext(ctx, env, r, in.Context)
+	pageContext, err := aibriefs.RenderPageContext(ctx, env, r, in.Context)
 	if err != nil {
 		return nil, err
 	}

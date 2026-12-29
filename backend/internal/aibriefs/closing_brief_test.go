@@ -1,4 +1,4 @@
-package storeai_test
+package aibriefs_test
 
 import (
 	"context"
@@ -8,16 +8,16 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
-func buildClosingFacts(t *testing.T, shop *optest.Shop, businessDate, now time.Time) *storeai.ClosingBriefFacts {
+func buildClosingFacts(t *testing.T, shop *optest.Shop, businessDate, now time.Time) *aibriefs.ClosingBriefFacts {
 	t.Helper()
-	return inTenant(t, shop, func(q *dbgen.Queries) (*storeai.ClosingBriefFacts, error) {
-		return storeai.BuildClosingBriefFacts(context.Background(), q, shop.Res.StoreID, businessDate, now)
+	return inTenant(t, shop, func(q *dbgen.Queries) (*aibriefs.ClosingBriefFacts, error) {
+		return aibriefs.BuildClosingBriefFacts(context.Background(), q, shop.Res.StoreID, businessDate, now)
 	})
 }
 

@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -103,7 +104,7 @@ func allTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTim
 	t.Helper()
 	timers := []dbgen.AiTimer{}
 	for _, timer := range rawTimers(t, shop, inboxID) {
-		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != storeai.PayrollPrecheck && *timer.PeriodicKey != aimemory.MemoryNightly && *timer.PeriodicKey != storeobs.AIAlertCheck && *timer.PeriodicKey != storeai.TrendBrief && *timer.PeriodicKey != storeai.LateArrivalScan && *timer.PeriodicKey != storeai.EndOfDaySweep) {
+		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != aibriefs.PayrollPrecheck && *timer.PeriodicKey != aimemory.MemoryNightly && *timer.PeriodicKey != storeobs.AIAlertCheck && *timer.PeriodicKey != storeai.TrendBrief && *timer.PeriodicKey != storeai.LateArrivalScan && *timer.PeriodicKey != storeai.EndOfDaySweep) {
 			timers = append(timers, timer)
 		}
 	}

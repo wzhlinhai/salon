@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -28,7 +29,7 @@ func Register(r *ops.Registry) {
 	})
 	registerRequestOps(r)
 	registerRevisitOps(r)
-	registerPayrollPrecheckOps(r)
+	aibriefs.RegisterPayrollPrecheckOps(r)
 }
 
 // MyReminder 是「我的提醒」里的一条话题，replies 是同一话题已发出的后续。

@@ -1,4 +1,4 @@
-package storeai
+package aibriefs
 
 import (
 	"context"

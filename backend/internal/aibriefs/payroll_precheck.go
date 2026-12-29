@@ -1,4 +1,4 @@
-package storeai
+package aibriefs
 
 import (
 	"context"
@@ -34,8 +34,8 @@ func PayrollMonthSubjectID(storeID uuid.UUID, month string) uuid.UUID {
 	return uuid.NewSHA1(payrollMonthNamespace, []byte(storeID.String()+":"+month))
 }
 
-// payrollMonthBySubject 在本店从当前营业月倒推到开店月，找编号对得上的结算月；找不到返回 false。
-func payrollMonthBySubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, id uuid.UUID) (payrollmonth.Status, bool, error) {
+// PayrollMonthBySubject 在本店从当前营业月倒推到开店月，找编号对得上的结算月；找不到返回 false。
+func PayrollMonthBySubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, id uuid.UUID) (payrollmonth.Status, bool, error) {
 	statuses, err := payrollmonth.List(ctx, q, storeID, now)
 	if err != nil {
 		return payrollmonth.Status{}, false, err
@@ -48,9 +48,9 @@ func payrollMonthBySubject(ctx context.Context, q *dbgen.Queries, storeID uuid.U
 	return payrollmonth.Status{}, false, nil
 }
 
-// payrollPrecheckMonth 判断今天要不要做工资锁定前检查：取最早的未锁定结算月，
+// PayrollPrecheckMonth 判断今天要不要做工资锁定前检查：取最早的未锁定结算月，
 // 今天（营业日）落在它的自动锁定日前 ai_payroll_precheck_days 天内（含首不含尾）才返回该月。
-func payrollPrecheckMonth(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (string, bool, error) {
+func PayrollPrecheckMonth(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (string, bool, error) {
 	today, rules, err := settings.CurrentRules(ctx, q, storeID, now)
 	if err != nil {
 		return "", false, err
@@ -76,10 +76,11 @@ func payrollPrecheckMonth(ctx context.Context, q *dbgen.Queries, storeID uuid.UU
 	return "", false, nil
 }
 
-func registerPayrollPrecheckOps(r *ops.Registry) {
+// RegisterPayrollPrecheckOps 注册工资锁定前检查事实只读操作。
+func RegisterPayrollPrecheckOps(r *ops.Registry) {
 	ops.Register(r, ops.Operation[PayrollPrecheckInput, PayrollPrecheckFacts]{
 		Name: "payroll_precheck_facts", Summary: "工资锁定前检查的事实：漏打卡、没关联单据的团购券、待审批售后单；只有编号和数字，不含姓名和手机号",
-		Kind: ops.Read, Permission: perm.PayrollManage, AI: ops.AIDirect, Deferred: true, Handle: payrollPrecheckFacts,
+		Kind: ops.Read, Permission: perm.PayrollManage, AI: ops.AIDirect, Deferred: true, Handle: PayrollPrecheckFactsOf,
 	})
 }
 
@@ -111,7 +112,8 @@ type PayrollPrecheckFacts struct {
 	PendingAftersales PrecheckIDs         `json:"pending_aftersales" doc:"全店待审批的售后单"`
 }
 
-func payrollPrecheckFacts(ctx context.Context, env ops.Env, in *PayrollPrecheckInput) (*PayrollPrecheckFacts, error) {
+// PayrollPrecheckFactsOf 计算结算月锁定前要处理的事实。
+func PayrollPrecheckFactsOf(ctx context.Context, env ops.Env, in *PayrollPrecheckInput) (*PayrollPrecheckFacts, error) {
 	storeID := env.Caller.StoreID
 	month, err := payrollmonth.Check(ctx, env.Q, storeID, strings.TrimSpace(in.Month))
 	if err != nil {

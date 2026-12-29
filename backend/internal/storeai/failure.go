@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 )
@@ -49,10 +50,10 @@ var eventKindNames = map[string]string{
 }
 
 var subjectKindNames = map[string]string{
-	SubjectCouponRedemption: "团购核销记录",
-	SubjectAftersale:        "售后单",
-	SubjectPayrollMonth:     "工资结算月",
-	SubjectDigest:           "汇总",
+	SubjectCouponRedemption:      "团购核销记录",
+	SubjectAftersale:             "售后单",
+	aibriefs.SubjectPayrollMonth: "工资结算月",
+	SubjectDigest:                "汇总",
 }
 
 func nameOrRaw(names map[string]string, kind string) string {

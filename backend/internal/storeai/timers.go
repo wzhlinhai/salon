@@ -9,6 +9,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -113,7 +114,7 @@ func alignRevisitTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID,
 // alignPayrollPrecheckTimer 每轮把门店收件箱的工资锁定前检查定时器对齐到 ai_payroll_precheck_at。
 // 要不要真的发事件由 runScheduler 到点时用代码判断。
 func alignPayrollPrecheckTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
-	return ensureStoreRuleTimer(ctx, q, storeID, now, PayrollPrecheck, "daily", func(rules settings.Rules) (time.Time, error) {
+	return ensureStoreRuleTimer(ctx, q, storeID, now, aibriefs.PayrollPrecheck, "daily", func(rules settings.Rules) (time.Time, error) {
 		return nextDailyDigestDue(now, rules.AIPayrollPrecheckAt(), false)
 	})
 }
@@ -285,16 +286,16 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 			if err := q.RescheduleTimer(ctx, dbgen.RescheduleTimerParams{ID: timer.ID, StoreID: storeID, DueAt: timestamp(next)}); err != nil {
 				return err
 			}
-			if timer.PeriodicKey != nil && *timer.PeriodicKey == PayrollPrecheck {
+			if timer.PeriodicKey != nil && *timer.PeriodicKey == aibriefs.PayrollPrecheck {
 				// 工资锁定前检查由代码判断：不在提醒期不发事件；同一结算月的 source_key 相同，只发一次。
-				month, due, err := payrollPrecheckMonth(ctx, q, storeID, now)
+				month, due, err := aibriefs.PayrollPrecheckMonth(ctx, q, storeID, now)
 				if err != nil {
 					return err
 				}
 				if !due {
 					continue
 				}
-				sourceKey = PayrollPrecheck + ":" + month
+				sourceKey = aibriefs.PayrollPrecheck + ":" + month
 				timer.Payload = json.RawMessage(fmt.Sprintf(`{"month":%q}`, month))
 			}
 			if timer.PeriodicKey != nil && *timer.PeriodicKey == TrendBrief {

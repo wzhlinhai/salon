@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
@@ -24,7 +25,7 @@ func TestReminderTierFromDueAtAndSubject(t *testing.T) {
 		{"超过 1 小时", storeai.SubjectAftersale, in(3 * time.Hour), "daily"},
 		{"已过时限", storeai.SubjectAftersale, in(-10 * time.Minute), "now"},
 		{"没有时限的售后单", storeai.SubjectAftersale, nil, "daily"},
-		{"没有时限的工资结算月", storeai.SubjectPayrollMonth, nil, "daily"},
+		{"没有时限的工资结算月", aibriefs.SubjectPayrollMonth, nil, "daily"},
 		{"团购券会损失钱，时限再远也是 now", storeai.SubjectCouponRedemption, in(48 * time.Hour), "now"},
 		{"团购券没有时限也是 now", storeai.SubjectCouponRedemption, nil, "now"},
 	}

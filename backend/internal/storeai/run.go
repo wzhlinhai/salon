@@ -17,6 +17,7 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
 	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
@@ -983,9 +984,9 @@ func lockSubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now t
 			return "", err
 		}
 		return row.Status, nil
-	case SubjectPayrollMonth:
+	case aibriefs.SubjectPayrollMonth:
 		// 结算月没有可锁的行：编号对不上本店任何结算月就是不在本店；状态 locked 或 open。
-		status, found, err := payrollMonthBySubject(ctx, q, storeID, now, subject.ID)
+		status, found, err := aibriefs.PayrollMonthBySubject(ctx, q, storeID, now, subject.ID)
 		if err != nil {
 			return "", err
 		}
@@ -1016,9 +1017,9 @@ func lockSubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now t
 			return "", err
 		}
 		return row.Status, nil
-	case SubjectClosingDay:
+	case aibriefs.SubjectClosingDay:
 		// 日结营业日没有固定单行：编号对不上本店近 31 天任何营业日就是不在本店；状态 closed 或 open。
-		_, closed, found, err := closingDayBySubject(ctx, q, storeID, now, subject.ID)
+		_, closed, found, err := aibriefs.ClosingDayBySubject(ctx, q, storeID, now, subject.ID)
 		if err != nil {
 			return "", err
 		}
@@ -1195,8 +1196,8 @@ func loadRequestFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, 
 			continue
 		}
 		switch *event.SubjectKind {
-		case SubjectPayrollMonth:
-			status, found, err := payrollMonthBySubject(ctx, q, storeID, now, *event.SubjectID)
+		case aibriefs.SubjectPayrollMonth:
+			status, found, err := aibriefs.PayrollMonthBySubject(ctx, q, storeID, now, *event.SubjectID)
 			if err != nil {
 				return nil, err
 			}
@@ -1257,8 +1258,8 @@ func loadRequestFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, 
 			}); err != nil {
 				return nil, err
 			}
-		case SubjectClosingDay:
-			day, closed, found, err := closingDayBySubject(ctx, q, storeID, now, *event.SubjectID)
+		case aibriefs.SubjectClosingDay:
+			day, closed, found, err := aibriefs.ClosingDayBySubject(ctx, q, storeID, now, *event.SubjectID)
 			if err != nil {
 				return nil, err
 			}
@@ -1393,7 +1394,7 @@ var storeRunTools = []ops.Tool{
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"subject_kind": map[string]any{"type": "string", "enum": []string{SubjectCouponRedemption, SubjectAftersale, SubjectPayrollMonth}},
+				"subject_kind": map[string]any{"type": "string", "enum": []string{SubjectCouponRedemption, SubjectAftersale, aibriefs.SubjectPayrollMonth}},
 				"subject_id":   map[string]any{"type": "string", "format": "uuid"},
 				"minutes":      map[string]any{"type": "integer", "minimum": 5, "maximum": 1440},
 			},
@@ -1407,7 +1408,7 @@ var storeRunTools = []ops.Tool{
 			"properties": map[string]any{
 				"to_staff_id":  map[string]any{"type": "string", "format": "uuid"},
 				"kind":         map[string]any{"type": "string", "enum": []string{"inform", "ask", "review"}},
-				"subject_kind": map[string]any{"type": "string", "enum": []string{SubjectCouponRedemption, SubjectAftersale, SubjectPayrollMonth}},
+				"subject_kind": map[string]any{"type": "string", "enum": []string{SubjectCouponRedemption, SubjectAftersale, aibriefs.SubjectPayrollMonth}},
 				"subject_id":   map[string]any{"type": "string", "format": "uuid"},
 				"options":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
 				"due_at":       map[string]any{"type": "string", "format": "date-time"},
@@ -1458,7 +1459,7 @@ var employeeRunTools = []ops.Tool{
 		Parameters: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"subject_kind": map[string]any{"type": "string", "enum": []string{SubjectCouponRedemption, SubjectAftersale, SubjectPayrollMonth}},
+				"subject_kind": map[string]any{"type": "string", "enum": []string{SubjectCouponRedemption, SubjectAftersale, aibriefs.SubjectPayrollMonth}},
 				"subject_id":   map[string]any{"type": "string", "format": "uuid"},
 				"body":         map[string]any{"type": "string", "minLength": 1, "maxLength": 200},
 			},

@@ -1,4 +1,4 @@
-package storeai
+package aibriefs
 
 import (
 	"context"
@@ -14,6 +14,16 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/postingguard"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
+
+// SubjectClosingDay 是日结营业日的对象类别。
+const SubjectClosingDay = "closing_day"
+
+var closingDayNamespace = uuid.MustParse("c2b7b1f0-8a5c-4b84-9f31-1e6c3f4c82d1")
+
+// ClosingDaySubjectID 按门店与营业日生成稳定的日结对象编号，同一营业日的提醒和交办共用这一个编号。
+func ClosingDaySubjectID(storeID uuid.UUID, businessDate time.Time) uuid.UUID {
+	return uuid.NewSHA1(closingDayNamespace, []byte(storeID.String()+":"+businessDate.Format("2006-01-02")))
+}
 
 // ClosingBriefFacts 是当日汇总里昨日日结部分的事实，全部由代码计算。
 type ClosingBriefFacts struct {
@@ -141,8 +151,8 @@ func closingActionCounts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUI
 	return out, nil
 }
 
-// closingDayBySubject 按门店和对象编号反查近 31 个营业日内的日结状态；对不上返回 found=false。
-func closingDayBySubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, subjectID uuid.UUID) (day time.Time, closed bool, found bool, err error) {
+// ClosingDayBySubject 按门店和对象编号反查近 31 个营业日内的日结状态；对不上返回 found=false。
+func ClosingDayBySubject(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, subjectID uuid.UUID) (day time.Time, closed bool, found bool, err error) {
 	today, err := settings.BusinessDate(ctx, q, storeID, now)
 	if err != nil {
 		return time.Time{}, false, false, err
