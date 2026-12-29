@@ -64,7 +64,7 @@ type ConversationChatDeps struct {
 	// EnableKnowledgeSearch 为 true 时附加只读的 search_knowledge 工具（仅线上员工对话或显式测试开启，
 	// 保持 ai/eval 的基础 PromptFingerprint 和 baseline.cassette.json 100% 兼容）。
 	EnableKnowledgeSearch bool
-	// ExtraSkills 是本店已由老板批准生效的自定义 SOP 技能；为空时不注入动态目录块。
+	// ExtraSkills 是本店已由老板批准生效的门店流程；为空时不注入动态目录块。
 	ExtraSkills []ai.Skill
 	// SkillProposalStaffID 非空时开放 propose_store_skill 工具（仅线上员工对话或显式测试开启，
 	// 只写 pending 队列绝不自动生效，保持离线评测指纹不变）。

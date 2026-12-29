@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { loginOwner, loginRole } from './fixtures/ui'
 
-// 门店 SOP：员工写的等老板批准，老板写的直接生效；只有老板能批准、驳回、停用。
+// 门店流程：员工写的等老板批准，老板写的直接生效；只有老板能批准、驳回、停用。
 
 const row = (page: Page, section: 'pending' | 'approved' | 'archived', title: string) =>
   page.getByTestId(`skills-${section}`).locator('[data-skill-proposal]').filter({ hasText: title })
@@ -13,10 +13,10 @@ async function write(page: Page, item: { title: string, summary?: string, body: 
   await page.getByTestId('skill-propose-submit').click()
 }
 
-test('发型师写 SOP 要等老板批准，正文带手机号会被拦下，自己写的能撤回', async ({ page }) => {
+test('发型师写流程要等老板批准，正文带手机号会被拦下，自己写的能撤回', async ({ page }) => {
   const title = `烫前发质评估 ${Date.now().toString(36)}`
   await loginRole(page, '发型师', '/settings/ai-skills')
-  await expect(page.getByRole('heading', { name: '门店 SOP' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: '门店流程' })).toBeVisible()
 
   // 没填的写在那一格下面；手机号由后端拦下，弹窗不关。
   await page.getByTestId('skill-propose-open').click()

@@ -1,4 +1,4 @@
-// 门店 SOP 技能建议卡页面的纯逻辑：状态分层、权限判断、运行范围文案与表单校验（与后端 internal/storeskills 口径一致）。
+// 门店流程建议页面的纯逻辑：状态分层、权限判断、运行范围文案与表单校验（与后端 internal/storeskills 口径一致）。
 import type { components } from '~/utils/api'
 import { formatStamp } from '~/utils/datetime'
 
@@ -51,7 +51,7 @@ export function hasControlOrNewline(text: string): boolean {
   return false
 }
 
-// 按状态拆成三层：待老板审批、已生效 SOP、不再生效的历史记录（已驳回、已撤回、已停用、被新版替代）。
+// 按状态拆成三层：待老板审批、已生效流程、不再生效的历史记录（已驳回、已撤回、已停用、被新版替代）。
 export function groupSkillProposals(list: readonly SkillProposal[]): GroupedSkillProposals {
   const pending: SkillProposal[] = []
   const approved: SkillProposal[] = []
@@ -79,12 +79,12 @@ export function canWithdrawProposal(
   return isOwner || (!!staffId && proposal.proposed_by === staffId)
 }
 
-// 只有老板能停用已生效的 SOP。
+// 只有老板能停用已生效的流程。
 export function canDisableProposal(isOwner: boolean, proposal: Pick<SkillProposal, 'status'>): boolean {
   return isOwner && proposal.status === 'approved'
 }
 
-// 待审批的建议如果是在修改某条已生效的 SOP，返回被它替代的那条；两者靠系统标识对应，页面不显示标识。
+// 待审批的建议如果是在修改某条已生效的流程，返回被它替代的那条；两者靠系统标识对应，页面不显示标识。
 export function replacedSkill(
   approved: readonly SkillProposal[],
   proposal: Pick<SkillProposal, 'slug'> | undefined
@@ -92,7 +92,7 @@ export function replacedSkill(
   return proposal && approved.find(item => item.slug === proposal.slug)
 }
 
-// 员工对话之外（员工和门店的后台运行）也用这条 SOP。
+// 员工对话之外（员工和门店的后台运行）也用这条流程。
 export function worksInBackground(runs: readonly string[]): boolean {
   return runs.some(run => run !== 'chat')
 }
@@ -128,7 +128,7 @@ export function validateSkillDraft(draft: SkillDraftInput): SkillValidationError
 
   const body = draft.body.trim()
   if (!body || runeLength(body) > SKILL_LIMITS.body) {
-    return { field: 'body', message: `请填写做法，不超过 ${SKILL_LIMITS.body} 字` }
+    return { field: 'body', message: `请填写步骤，不超过 ${SKILL_LIMITS.body} 字` }
   }
 
   return null

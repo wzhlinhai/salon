@@ -104,7 +104,7 @@ func SkillCatalogBlock(run string) PromptBlock {
 	return FixedBlock("skills", SkillCatalog(run))
 }
 
-// StoreSkillCatalog 返回某类运行下已由老板批准生效的门店自定义 SOP 技能目录；没有适用技能时为空。
+// StoreSkillCatalog 返回某类运行下已由老板批准生效的门店流程目录；没有适用技能时为空。
 // 与系统内置技能重名的条目会被跳过，绝不覆盖内置规则。
 func StoreSkillCatalog(run string, extra []Skill) string {
 	var filtered []Skill
@@ -119,7 +119,7 @@ func StoreSkillCatalog(run string, extra []Skill) string {
 	}
 	slices.SortFunc(filtered, func(a, b Skill) int { return strings.Compare(a.Name, b.Name) })
 	var out strings.Builder
-	out.WriteString("门店自定义 SOP 技能目录（已由老板批准生效；需要对应门店做法时，先用 " + LoadSkillName + " 读正文再执行）：\n")
+	out.WriteString("门店流程目录（已由老板批准生效；需要对应门店流程时，先用 " + LoadSkillName + " 读正文再执行）：\n")
 	for _, skill := range filtered {
 		summary := strings.TrimSpace(strings.NewReplacer("\r", " ", "\n", " ").Replace(skill.Summary))
 		out.WriteString("- " + skill.Name + "：" + summary + "\n")
@@ -143,7 +143,7 @@ func loadSkill(run, arguments string) (json.RawMessage, error) {
 	return loadSkillWithExtra(run, nil, arguments)
 }
 
-// loadSkillWithExtra 在内置技能之外支持读取已批准生效的门店自定义 SOP 技能；内置技能始终优先，不可被覆盖。
+// loadSkillWithExtra 在内置技能之外支持读取已批准生效的门店流程；内置技能始终优先，不可被覆盖。
 func loadSkillWithExtra(run string, extra []Skill, arguments string) (json.RawMessage, error) {
 	name := SkillArgument(arguments)
 	if name == "" {

@@ -31,20 +31,20 @@ func TestStoreSkillsCatalogLoadAndFingerprintStability(t *testing.T) {
 		},
 	}
 
-	// 系统提示词指纹不受 ExtraSkills 影响（门店 SOP 属动态 LayerMemory，不进模板）。
+	// 系统提示词指纹不受 ExtraSkills 影响（门店流程属动态 LayerMemory，不进模板）。
 	fpBase := promptFingerprint(Extension{}, []ops.Tool{LoadSkillTool})
 	fpWithExtra := promptFingerprint(Extension{ExtraSkills: extra}, []ops.Tool{LoadSkillTool})
 	if fpBase != fpWithExtra {
 		t.Fatalf("PromptFingerprint changed when ExtraSkills provided: %s != %s", fpBase, fpWithExtra)
 	}
 
-	// 目录只包含当前 run 适用的门店 SOP，跳过内置重名条目与非本 run 条目。
+	// 目录只包含当前 run 适用的门店流程，跳过内置重名条目与非本 run 条目。
 	cat := StoreSkillCatalog(RunKindChat, extra)
 	if !strings.Contains(cat, "perm_aftercare") || strings.Contains(cat, "staff_only_sop") || strings.Contains(cat, "试图覆盖内置技能") {
 		t.Fatalf("unexpected chat store skill catalog:\n%s", cat)
 	}
 
-	// Loop load_skill 可读取本 run 已批准门店 SOP；拒绝非本 run 技能；内置技能始终优先不可被覆盖。
+	// Loop load_skill 可读取本 run 已批准门店流程；拒绝非本 run 技能；内置技能始终优先不可被覆盖。
 	calls := []Message{
 		{
 			Role: RoleAssistant,

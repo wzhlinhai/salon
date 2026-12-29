@@ -16,7 +16,7 @@ import {
   type SkillProposal
 } from '~/utils/storeSkills'
 
-// 门店 SOP 技能建议卡：全员可看、可提议新 SOP 或提议修改已生效的、可撤回本人待审建议；只有老板可批准、驳回和停用。
+// 门店流程建议：全员可看、可提议新流程或提议修改已生效的、可撤回本人待审建议；只有老板可批准、驳回和停用。
 // 建议卡获批后进入本店生效技能集；待审、已驳回、已撤回、已停用的不生效。
 const api = useApi()
 const toast = useToast()
@@ -81,7 +81,7 @@ const proposeFormEl = ref<HTMLElement>()
 const proposeErrors = useFieldErrors()
 const proposeServerError = ref('')
 const draftTitle = ref('')
-// 修改已生效的 SOP 时记下原来那条，提交时带上它的标识，批准后替代旧版；新建时为空，标识由系统生成。
+// 修改已生效的流程时记下原来那条，提交时带上它的标识，批准后替代旧版；新建时为空，标识由系统生成。
 const revising = ref<SkillProposal>()
 const draftSummary = ref('')
 const draftBody = ref('')
@@ -240,7 +240,7 @@ async function confirmWithdraw() {
   })
 }
 
-// 老板停用已生效 SOP 弹窗
+// 老板停用已生效流程弹窗
 const disabling = useModalForm()
 const { open: disableOpen, saving: disableSaving } = disabling
 const disableTarget = ref<SkillProposal>()
@@ -277,12 +277,12 @@ async function confirmDisable() {
 
 <template>
   <div>
-    <SettingsHead title="门店 SOP">
-      <PrimaryAction><UButton data-testid="skill-propose-open" @click="openPropose()">新建 SOP</UButton></PrimaryAction>
+    <SettingsHead title="门店流程">
+      <PrimaryAction><UButton data-testid="skill-propose-open" @click="openPropose()">新建流程</UButton></PrimaryAction>
     </SettingsHead>
 
     <ListSkeleton v-if="!loaded && !loadError" />
-    <LoadError v-else-if="!loaded" title="门店 SOP 加载失败" :hint="loadError" @retry="load()" />
+    <LoadError v-else-if="!loaded" title="门店流程加载失败" :hint="loadError" @retry="load()" />
 
     <div v-else class="space-y-12">
       <section v-if="grouped.pending.length" data-testid="skills-pending">
@@ -311,7 +311,7 @@ async function confirmDisable() {
 
       <section data-testid="skills-approved">
         <h3 v-if="grouped.pending.length" class="text-lead font-semibold">使用中</h3>
-        <EmptyState v-if="!grouped.approved.length" title="暂无使用中的 SOP" />
+        <EmptyState v-if="!grouped.approved.length" title="暂无使用中的流程" />
         <ul v-else class="row-list [--row-inset:12px]" :class="grouped.pending.length ? 'mt-1' : ''">
           <SkillRow
             v-for="item in allApproved ? grouped.approved : grouped.approved.slice(0, SHORT)"
@@ -351,7 +351,7 @@ async function confirmDisable() {
 
     <FormModal
       v-model:open="proposeOpen"
-      :title="revising ? '修改 SOP' : '新建 SOP'"
+      :title="revising ? '修改流程' : '新建流程'"
       :ui="{ content: 'sm:max-w-[560px]' }"
       :submit-label="owner ? (revising ? '保存' : '新建') : '提交'"
       submit-testid="skill-propose-submit"
@@ -365,7 +365,7 @@ async function confirmDisable() {
         <UFormField label="什么时候用" :error="proposeErrors.errors.summary" data-field="summary">
           <UInput v-model="draftSummary" class="w-full" placeholder="例如：烫发离店后第三天" data-testid="skill-input-summary" @update:model-value="proposeErrors.clear('summary'); proposeServerError = ''" />
         </UFormField>
-        <UFormField label="做法" :error="proposeErrors.errors.body" :help="bodyLeft < 100 ? (bodyLeft < 0 ? `超出 ${-bodyLeft} 字` : `还能写 ${bodyLeft} 字`) : '不写顾客姓名和手机号'" data-field="body">
+        <UFormField label="步骤" :error="proposeErrors.errors.body" :help="bodyLeft < 100 ? (bodyLeft < 0 ? `超出 ${-bodyLeft} 字` : `还能写 ${bodyLeft} 字`) : '不写顾客姓名和手机号'" data-field="body">
           <UTextarea v-model="draftBody" :rows="8" autoresize class="w-full" data-testid="skill-input-body" @update:model-value="proposeErrors.clear('body'); proposeServerError = ''" />
         </UFormField>
         <USwitch v-model="draftBackground" label="AI 自动办事时也照做" data-testid="skill-background" />

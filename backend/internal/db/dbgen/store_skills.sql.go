@@ -74,7 +74,7 @@ type CountApprovedStoreSkillsExcludingSlugParams struct {
 	Slug    string
 }
 
-// 统计本店除当前 slug 外已生效的门店 SOP 数量，用于控制单店生效技能总数上限（同 slug 覆盖升级不计新增）。
+// 统计本店除当前 slug 外已生效的门店流程数量，用于控制单店生效技能总数上限（同 slug 覆盖升级不计新增）。
 func (q *Queries) CountApprovedStoreSkillsExcludingSlug(ctx context.Context, arg CountApprovedStoreSkillsExcludingSlugParams) (int32, error) {
 	row := q.db.QueryRow(ctx, countApprovedStoreSkillsExcludingSlug, arg.StoreID, arg.Slug)
 	var column_1 int32
@@ -96,7 +96,7 @@ type DisableStoreSkillProposalParams struct {
 	ID      uuid.UUID
 }
 
-// 老板停用一条已生效的门店 SOP，AI 不再使用它；谁在何时停用记在修改记录里，原审批人和备注保留。
+// 老板停用一条已生效的门店流程，AI 不再使用它；谁在何时停用记在修改记录里，原审批人和备注保留。
 func (q *Queries) DisableStoreSkillProposal(ctx context.Context, arg DisableStoreSkillProposalParams) (StoreSkillProposal, error) {
 	row := q.db.QueryRow(ctx, disableStoreSkillProposal, arg.Now, arg.StoreID, arg.ID)
 	var i StoreSkillProposal
@@ -187,7 +187,7 @@ type InsertStoreSkillProposalParams struct {
 	Now        pgtype.Timestamptz
 }
 
-// 新建一条待审批的门店 SOP 技能建议卡；初始状态永远为 pending，绝不直接生效。
+// 新建一条待审批的门店流程建议；初始状态永远为 pending，绝不直接生效。
 func (q *Queries) InsertStoreSkillProposal(ctx context.Context, arg InsertStoreSkillProposalParams) (StoreSkillProposal, error) {
 	row := q.db.QueryRow(ctx, insertStoreSkillProposal,
 		arg.TenantID,
@@ -244,7 +244,7 @@ type ListApprovedStoreSkillsRow struct {
 	UpdatedAt  pgtype.Timestamptz
 }
 
-// 只读取本店已由老板批准生效（approved）的门店 SOP 技能，按 slug 排序并限制最多 30 条。
+// 只读取本店已由老板批准生效（approved）的门店流程，按 slug 排序并限制最多 30 条。
 func (q *Queries) ListApprovedStoreSkills(ctx context.Context, storeID uuid.UUID) ([]ListApprovedStoreSkillsRow, error) {
 	rows, err := q.db.Query(ctx, listApprovedStoreSkills, storeID)
 	if err != nil {

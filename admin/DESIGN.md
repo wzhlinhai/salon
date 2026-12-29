@@ -222,7 +222,7 @@ AI 只出现在四处，都用文字写明是 AI，不用紫色和闪光符号�
 | 设置，班次 | attendance 的班次增停用、迟到早退规则 |
 | 设置，业绩与提成 | commission 方案版本；业绩归属、支付方式业绩比例、工资规则 |
 | 设置，角色与权限 | staff 的角色 |
-| 设置，AI 助理、AI 记忆、门店 SOP | AI 规则、`ai_usage_summary`；AI 记忆的查看、修改、整理；storeskills 门店 SOP 的新建、修改、撤回，老板批准、驳回、停用（老板写的直接生效，员工和 AI 写的等老板批准） |
+| 设置，AI 助理、AI 记忆、门店流程 | AI 规则、`ai_usage_summary`；AI 记忆的查看、修改、整理；storeskills 门店流程的新建、修改、撤回，老板批准、驳回、停用（老板写的直接生效，员工和 AI 写的等老板批准） |
 | 设置，修改记录 | `list_setting_changes` |
 | 个人菜单 | `clock_in`、`list_my_attendance`、`change_my_password` |
 | 数据导入 | dataio 全部、`register_historical_debt`，待做 |

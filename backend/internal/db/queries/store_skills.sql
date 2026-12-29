@@ -3,7 +3,7 @@
 SELECT pg_advisory_xact_lock(hashtextextended('store_skill:' || sqlc.arg(store_id)::uuid::text, 0));
 
 -- name: InsertStoreSkillProposal :one
--- 新建一条待审批的门店 SOP 技能建议卡；初始状态永远为 pending，绝不直接生效。
+-- 新建一条待审批的门店流程建议；初始状态永远为 pending，绝不直接生效。
 INSERT INTO store_skill_proposals (
     tenant_id, store_id, slug, title, summary, runs, body,
     source_kind, source_note, status, proposed_by, proposed_at,
@@ -37,7 +37,7 @@ WHERE p.store_id = sqlc.arg(store_id)
 ORDER BY p.updated_at DESC, p.id;
 
 -- name: ListApprovedStoreSkills :many
--- 只读取本店已由老板批准生效（approved）的门店 SOP 技能，按 slug 排序并限制最多 30 条。
+-- 只读取本店已由老板批准生效（approved）的门店流程，按 slug 排序并限制最多 30 条。
 SELECT id, slug, title, summary, runs, body, reviewed_at, updated_at
 FROM store_skill_proposals
 WHERE store_id = sqlc.arg(store_id) AND status = 'approved'
@@ -45,7 +45,7 @@ ORDER BY slug
 LIMIT 30;
 
 -- name: CountApprovedStoreSkillsExcludingSlug :one
--- 统计本店除当前 slug 外已生效的门店 SOP 数量，用于控制单店生效技能总数上限（同 slug 覆盖升级不计新增）。
+-- 统计本店除当前 slug 外已生效的门店流程数量，用于控制单店生效技能总数上限（同 slug 覆盖升级不计新增）。
 SELECT COUNT(*)::int
 FROM store_skill_proposals
 WHERE store_id = sqlc.arg(store_id) AND status = 'approved' AND slug <> sqlc.arg(slug);
@@ -87,7 +87,7 @@ WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id) AND status = 'pending'
 RETURNING *;
 
 -- name: DisableStoreSkillProposal :one
--- 老板停用一条已生效的门店 SOP，AI 不再使用它；谁在何时停用记在修改记录里，原审批人和备注保留。
+-- 老板停用一条已生效的门店流程，AI 不再使用它；谁在何时停用记在修改记录里，原审批人和备注保留。
 UPDATE store_skill_proposals
 SET status = 'disabled',
     updated_at = sqlc.arg(now)

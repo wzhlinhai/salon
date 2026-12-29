@@ -104,7 +104,7 @@ func TestConversationStoreSkillProposalAndApprovalActivation(t *testing.T) {
 		ExtraSkills:          approvedBefore,
 		SkillProposalStaffID: staffID,
 	})
-	if _, err := chat1.Ask(ctx, caller, nil, []ai.Message{{Role: ai.RoleUser, Content: "把茶饮接待规范沉淀成门店 SOP"}}); err != nil {
+	if _, err := chat1.Ask(ctx, caller, nil, []ai.Message{{Role: ai.RoleUser, Content: "把茶饮接待规范沉淀成门店流程"}}); err != nil {
 		t.Fatalf("chat1.Ask failed: %v", err)
 	}
 	toolByID := map[string]ai.Message{}

@@ -1,6 +1,6 @@
-// Package storeskills 管理门店自定义 SOP 技能建议卡与老板审批生效队列。
+// Package storeskills 管理门店流程建议与老板审批生效队列。
 //
-// 任何员工或 AI 提议的门店 SOP 都先以 pending 进入建议卡队列，绝不直接生效；
+// 任何员工或 AI 提议的门店流程都先以 pending 进入建议卡队列，绝不直接生效；
 // 只有老板显式批准（approved）后才进入本店生效技能集，且严格拦截手机号、尾号与顾客姓名/别名。
 package storeskills
 
@@ -23,7 +23,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
 )
 
-// 技能建议卡状态与来源枚举。
+// 流程状态与来源枚举。
 const (
 	// StatusPending 表示待老板审批，尚未生效。
 	StatusPending = "pending"
@@ -42,7 +42,7 @@ const (
 	SourceManual = "manual"
 	// SourceAIProposal 表示 AI 在对话中主动沉淀提交的建议卡（同样必须经老板批准）。
 	SourceAIProposal = "ai_proposal"
-	// MaxApprovedStoreSkills 是单店同时生效的自定义 SOP 技能上限（同 slug 升级替换不计新增），防止系统提示词目录无上限膨胀。
+	// MaxApprovedStoreSkills 是单店同时生效的门店流程上限（同 slug 升级替换不计新增），防止系统提示词目录无上限膨胀。
 	MaxApprovedStoreSkills = 30
 )
 
@@ -58,7 +58,7 @@ var (
 	canonicalRunOrder = []string{ai.RunKindChat, ai.RunKindStaff, ai.RunKindStore}
 )
 
-// Draft 是一张门店 SOP 技能建议卡的草稿内容。
+// Draft 是一张门店流程建议的草稿内容。
 type Draft struct {
 	Slug       string
 	Title      string
@@ -68,7 +68,7 @@ type Draft struct {
 	SourceNote string
 }
 
-// Proposal 是返回给后台和调用方的技能建议卡视图。
+// Proposal 是返回给后台和调用方的流程视图。
 type Proposal struct {
 	ID           uuid.UUID  `json:"id"`
 	Slug         string     `json:"slug"`
@@ -89,7 +89,7 @@ type Proposal struct {
 	UpdatedAt    time.Time  `json:"updated_at"`
 }
 
-// ProposeFromAI 由 AI 对话工具提交一张门店 SOP 建议卡：强制走完整校验与隐私拦截，且只落为 pending，绝不自动生效。
+// ProposeFromAI 由 AI 对话工具提交一张门店流程建议：强制走完整校验与隐私拦截，且只落为 pending，绝不自动生效。
 func ProposeFromAI(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID, storeID, staffID uuid.UUID, draft Draft) (Proposal, error) {
 	clean, err := normalizeAndValidateDraft(draft)
 	if err != nil {
@@ -122,7 +122,7 @@ func ProposeFromAI(ctx context.Context, q *dbgen.Queries, now time.Time, tenantI
 	return out, nil
 }
 
-// LoadApproved 返回本店已由老板批准生效（approved）的门店 SOP 技能列表，供 AI 提示与 load_skill 使用。
+// LoadApproved 返回本店已由老板批准生效（approved）的门店流程列表，供 AI 提示与 load_skill 使用。
 // 待审批、已驳回、已撤回、已替代、已停用的建议卡不返回；与系统内置技能重名的也会跳过以防覆盖内置规则。
 func LoadApproved(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID) ([]ai.Skill, error) {
 	rows, err := q.ListApprovedStoreSkills(ctx, storeID)
@@ -148,24 +148,24 @@ func LoadApproved(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID) ([]a
 func normalizeAndValidateDraft(d Draft) (Draft, error) {
 	slug := strings.TrimSpace(d.Slug)
 	if !slugPattern.MatchString(slug) {
-		return Draft{}, ops.Rule("技能标识须以小写字母开头，只含小写字母、数字和下划线，长度 2 到 64 位")
+		return Draft{}, ops.Rule("流程标识须以小写字母开头，只含小写字母、数字和下划线，长度 2 到 64 位")
 	}
 	if ai.HasBuiltinSkill(slug) {
-		return Draft{}, ops.Rule("技能标识与系统内置技能重名，请更换其他标识")
+		return Draft{}, ops.Rule("流程标识与系统内置技能重名，请更换其他标识")
 	}
 	title := strings.TrimSpace(d.Title)
 	if title == "" || utf8.RuneCountInString(title) > maxTitleRunes {
-		return Draft{}, ops.Rule("技能标题不能为空且不超过 80 字")
+		return Draft{}, ops.Rule("名称不能为空且不超过 80 字")
 	}
 	if hasControlOrNewline(title) {
-		return Draft{}, ops.Rule("技能标题不能包含换行或控制字符")
+		return Draft{}, ops.Rule("名称不能包含换行或控制字符")
 	}
 	summary := strings.TrimSpace(d.Summary)
 	if summary == "" || utf8.RuneCountInString(summary) > maxSummaryRunes {
-		return Draft{}, ops.Rule("技能简介不能为空且不超过 120 字")
+		return Draft{}, ops.Rule("「什么时候用」不能为空且不超过 120 字")
 	}
 	if hasControlOrNewline(summary) {
-		return Draft{}, ops.Rule("技能简介不能包含换行或控制字符")
+		return Draft{}, ops.Rule("「什么时候用」不能包含换行或控制字符")
 	}
 	runs, err := normalizeRuns(d.Runs)
 	if err != nil {
@@ -173,7 +173,7 @@ func normalizeAndValidateDraft(d Draft) (Draft, error) {
 	}
 	body := strings.TrimSpace(d.Body)
 	if body == "" || utf8.RuneCountInString(body) > ai.MaxSkillRunes {
-		return Draft{}, ops.Rule("技能正文不能为空且不超过 1500 字")
+		return Draft{}, ops.Rule("步骤不能为空且不超过 1500 字")
 	}
 	sourceNote := strings.TrimSpace(d.SourceNote)
 	if utf8.RuneCountInString(sourceNote) > maxSourceNoteRunes {
@@ -230,10 +230,10 @@ func checkProposalPII(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, 
 			continue
 		}
 		if privacy.ContainsPhone(text) {
-			return ops.Rule("技能建议不能包含手机号")
+			return ops.Rule("流程里不能包含手机号")
 		}
 		if privacy.ContainsMaskedPhone(text) {
-			return ops.Rule("技能建议不能包含打码手机号或手机尾号")
+			return ops.Rule("流程里不能包含打码手机号或手机尾号")
 		}
 	}
 	staffSet, err := ai.LoadStaffNameSet(ctx, q, storeID)
@@ -258,11 +258,11 @@ func checkProposalPII(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, 
 	}
 	for _, id := range found {
 		if name := strings.TrimSpace(names[id]); name != "" && !staffSet[strings.ToLower(name)] && ai.NameInText(combined, name) {
-			return ops.Rule("技能建议不能包含顾客姓名或别名，请改写为通用做法")
+			return ops.Rule("流程里不能包含顾客姓名或别名，请改写为通用做法")
 		}
 		for _, alias := range aliases[id] {
 			if ai.NameInText(combined, alias) {
-				return ops.Rule("技能建议不能包含顾客姓名或别名，请改写为通用做法")
+				return ops.Rule("流程里不能包含顾客姓名或别名，请改写为通用做法")
 			}
 		}
 	}

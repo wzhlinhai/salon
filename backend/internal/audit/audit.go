@@ -55,7 +55,7 @@ func DayCloseTarget(id uuid.UUID) Target { return Target{kind: "day_close", id: 
 // ClosingTarget 创建封账或撤销封账事件日志目标。
 func ClosingTarget(id uuid.UUID) Target { return Target{kind: "closing", id: id} }
 
-// StoreSkillProposalTarget 创建门店 SOP 技能建议卡日志目标。
+// StoreSkillProposalTarget 创建门店流程建议日志目标。
 func StoreSkillProposalTarget(id uuid.UUID) Target {
 	return Target{kind: "store_skill_proposal", id: id}
 }

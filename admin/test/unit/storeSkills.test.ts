@@ -33,7 +33,7 @@ function makeProposal(overrides: Partial<SkillProposal> = {}): SkillProposal {
   }
 }
 
-describe('门店 SOP 建议卡分层与权限', () => {
+describe('门店流程建议分层与权限', () => {
   it('按待审批、已生效、历史记录（已驳回、撤回、替代、停用）准确分层', () => {
     const grouped = groupSkillProposals([
       makeProposal({ id: '1', status: 'pending' }),
@@ -64,7 +64,7 @@ describe('门店 SOP 建议卡分层与权限', () => {
     expect(canWithdrawProposal(true, 'owner-1', makeProposal({ status: 'approved', proposed_by: 'staff-1' }))).toBe(false)
   })
 
-  it('红线：只有老板能停用，且只能停用已生效的 SOP', () => {
+  it('红线：只有老板能停用，且只能停用已生效的流程', () => {
     expect(canDisableProposal(true, makeProposal({ status: 'approved' }))).toBe(true)
     expect(canDisableProposal(false, makeProposal({ status: 'approved' }))).toBe(false)
     for (const status of ['pending', 'rejected', 'withdrawn', 'superseded', 'disabled'] as const) {
@@ -72,7 +72,7 @@ describe('门店 SOP 建议卡分层与权限', () => {
     }
   })
 
-  it('按标识找出待审建议要替代的已生效 SOP，新建的没有', () => {
+  it('按标识找出待审建议要替代的已生效流程，新建的没有', () => {
     const active = makeProposal({ id: '2', status: 'approved', title: '旧版' })
     expect(replacedSkill([active], makeProposal({ id: '9' }))?.title).toBe('旧版')
     expect(replacedSkill([active], makeProposal({ slug: 'sop_other' }))).toBeUndefined()
@@ -94,7 +94,7 @@ describe('门店 SOP 建议卡分层与权限', () => {
   })
 })
 
-describe('门店 SOP 表单与驳回理由校验', () => {
+describe('门店流程表单与驳回理由校验', () => {
   const validDraft = {
     title: '烫发售后回访标准',
     summary: '烫发后三天回访与护理提醒',

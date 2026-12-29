@@ -336,7 +336,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 老板批准一条待审批的门店 SOP 技能建议卡并使其立即生效 */
+        /** 老板批准一条待审批的门店流程建议并使其立即生效 */
         post: operations["approve_store_skill"];
         delete?: never;
         options?: never;
@@ -1169,7 +1169,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 老板停用一条已生效的门店 SOP，AI 不再使用它 */
+        /** 老板停用一条已生效的门店流程，AI 不再使用它 */
         post: operations["disable_store_skill"];
         delete?: never;
         options?: never;
@@ -3260,7 +3260,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 列出本店的门店 SOP 技能建议卡，可按状态筛选 */
+        /** 列出本店的门店流程建议，可按状态筛选 */
         post: operations["list_store_skill_proposals"];
         delete?: never;
         options?: never;
@@ -3719,7 +3719,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 提交一条待审批的门店 SOP 技能建议卡（经老板批准后才生效） */
+        /** 提交一条待审批的门店流程建议（经老板批准后才生效） */
         post: operations["propose_store_skill"];
         delete?: never;
         options?: never;
@@ -3940,7 +3940,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 老板驳回一条待审批的门店 SOP 技能建议卡（永不生效） */
+        /** 老板驳回一条待审批的门店流程建议（永不生效） */
         post: operations["reject_store_skill"];
         delete?: never;
         options?: never;
@@ -4994,7 +4994,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 提议人或老板撤回一条待审批的门店 SOP 技能建议卡 */
+        /** 提议人或老板撤回一条待审批的门店流程建议 */
         post: operations["withdraw_store_skill"];
         delete?: never;
         options?: never;
@@ -7874,7 +7874,7 @@ export interface components {
         DisableStoreSkillInput: {
             /**
              * Format: uuid
-             * @description 已生效 SOP 的 ID
+             * @description 已生效流程的 ID
              */
             id: string;
         };
@@ -10166,17 +10166,17 @@ export interface components {
             proposals: components["schemas"]["Proposal"][];
         };
         ProposeStoreSkillInput: {
-            /** @description 门店 SOP 正文，1-1500 字，不能含顾客姓名、别名或手机号 */
+            /** @description 门店流程正文，1-1500 字，不能含顾客姓名、别名或手机号 */
             body: string;
             /** @description 适用的 AI 运行范围：chat、staff、store 至少选一项 */
             runs: string[];
-            /** @description 技能英文标识（小写字母开头，可含数字和下划线，2-64 位，不能与系统内置技能重名）；新建时不填，由系统生成；修改已生效的 SOP 时填它原来的标识，批准后替代旧版 */
+            /** @description 技能英文标识（小写字母开头，可含数字和下划线，2-64 位，不能与系统内置技能重名）；新建时不填，由系统生成；修改已生效的流程时填它原来的标识，批准后替代旧版 */
             slug?: string;
             /** @description 可选来源说明，最多 200 字 */
             source_note?: string;
             /** @description 一句话用途，进 AI 技能目录，1-120 字，不能含顾客姓名或手机号 */
             summary: string;
-            /** @description 技能标题，1-80 字，不能含顾客姓名或手机号 */
+            /** @description 名称，1-80 字，不能含顾客姓名或手机号 */
             title: string;
         };
         Punch: {

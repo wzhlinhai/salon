@@ -1,5 +1,5 @@
 -- +goose Up
--- 门店自定义 SOP 技能建议卡（#r3）：员工或 AI 提议沉淀为门店长期 SOP，必须经老板显式批准后才进入生效技能集。
+-- 门店流程建议（#r3）：员工或 AI 提议沉淀为门店流程，必须经老板显式批准后才进入生效技能集。
 -- 待审批、已驳回、已撤回、已替代、已停用的建议卡不生效；同一门店同一 slug 同时最多只有一条生效（approved）。
 CREATE TABLE store_skill_proposals (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

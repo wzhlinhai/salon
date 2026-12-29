@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { SkillProposal } from '~/utils/storeSkills'
 
-// 门店 SOP 的一行：收着时是名称和什么时候用，点开在原处看做法；样子和今天页的待处理一致。
+// 门店流程的一行：收着时是名称和什么时候用，点开在原处看流程；样子和今天页的待处理一致。
 defineProps<{ item: SkillProposal, open: boolean, meta?: string }>()
 defineEmits<{ toggle: [] }>()
 </script>
