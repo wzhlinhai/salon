@@ -85,3 +85,11 @@ SET status = 'withdrawn',
     updated_at = sqlc.arg(now)
 WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id) AND status = 'pending'
 RETURNING *;
+
+-- name: DisableStoreSkillProposal :one
+-- 老板停用一条已生效的门店 SOP，AI 不再使用它；谁在何时停用记在修改记录里，原审批人和备注保留。
+UPDATE store_skill_proposals
+SET status = 'disabled',
+    updated_at = sqlc.arg(now)
+WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id) AND status = 'approved'
+RETURNING *;

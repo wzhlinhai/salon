@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import {
+  canDisableProposal,
   canReviewProposal,
   canWithdrawProposal,
   formatSkillRuns,
   groupSkillProposals,
+  replacedSkill,
   runeLength,
   SKILL_LIMITS,
   SKILL_RUN_OPTIONS,
@@ -16,8 +18,8 @@ import {
   type SkillRun
 } from '~/utils/storeSkills'
 
-// 门店 SOP 技能建议卡：全员可看、可提议、可撤回本人待审建议；只有老板可批准或驳回。
-// 建议卡获批后进入本店生效技能集；待审、已驳回、已撤回永不生效。
+// 门店 SOP 技能建议卡：全员可看、可提议新 SOP 或提议修改已生效的、可撤回本人待审建议；只有老板可批准、驳回和停用。
+// 建议卡获批后进入本店生效技能集；待审、已驳回、已撤回、已停用的不生效。
 const api = useApi()
 const toast = useToast()
 const { me } = useMe()
@@ -70,6 +72,7 @@ watch(staffId, (next, prev) => {
   approveOpen.value = false
   rejectOpen.value = false
   withdrawOpen.value = false
+  disableOpen.value = false
   proposals.value = []
   pendingOpen.value = {}
   loadError.value = ''
@@ -94,7 +97,8 @@ const proposeFormEl = ref<HTMLElement>()
 const proposeErrors = useFieldErrors()
 const proposeServerError = ref('')
 const draftTitle = ref('')
-const draftSlug = ref('')
+// 修改已生效的 SOP 时记下原来那条，提交时带上它的标识，批准后替代旧版；新建时为空，标识由系统生成。
+const revising = ref<SkillProposal>()
 const draftSummary = ref('')
 const draftRuns = ref<SkillRun[]>(['chat'])
 const draftBody = ref('')
@@ -102,15 +106,15 @@ const draftSourceNote = ref('')
 
 const bodyRunes = computed(() => runeLength(draftBody.value.trim()))
 
-function openPropose() {
+function openPropose(item?: SkillProposal) {
   proposing.begin(() => {
     proposeErrors.clear()
     proposeServerError.value = ''
-    draftTitle.value = ''
-    draftSlug.value = ''
-    draftSummary.value = ''
-    draftRuns.value = ['chat']
-    draftBody.value = ''
+    revising.value = item
+    draftTitle.value = item?.title ?? ''
+    draftSummary.value = item?.summary ?? ''
+    draftRuns.value = item ? SKILL_RUN_OPTIONS.map(o => o.value).filter(run => item.runs.includes(run)) : ['chat']
+    draftBody.value = item?.body ?? ''
     draftSourceNote.value = ''
   })
 }
@@ -128,7 +132,6 @@ function toggleRun(run: SkillRun) {
 async function submitProposal() {
   proposeServerError.value = ''
   const err = validateSkillDraft({
-    slug: draftSlug.value,
     title: draftTitle.value,
     summary: draftSummary.value,
     runs: draftRuns.value,
@@ -143,7 +146,7 @@ async function submitProposal() {
   await proposing.save(async (current) => {
     const { data, error } = await api.POST('/api/ops/propose_store_skill', {
       body: {
-        slug: draftSlug.value.trim(),
+        slug: revising.value?.slug,
         title: draftTitle.value.trim(),
         summary: draftSummary.value.trim(),
         runs: [...draftRuns.value],
@@ -168,6 +171,7 @@ const { open: approveOpen, saving: approveSaving } = approving
 const approveTarget = ref<SkillProposal>()
 const approveReason = ref('')
 const approveError = ref('')
+const approveReplaces = computed(() => replacedSkill(grouped.value.approved, approveTarget.value))
 
 function askApprove(item: SkillProposal) {
   if (!canReviewProposal(owner.value, item)) return
@@ -276,12 +280,45 @@ async function confirmWithdraw() {
     await load()
   })
 }
+
+// 老板停用已生效 SOP 弹窗
+const disabling = useModalForm()
+const { open: disableOpen, saving: disableSaving } = disabling
+const disableTarget = ref<SkillProposal>()
+const disableError = ref('')
+
+function askDisable(item: SkillProposal) {
+  if (!canDisableProposal(owner.value, item)) return
+  disabling.begin(() => {
+    disableTarget.value = item
+    disableError.value = ''
+  })
+}
+
+async function confirmDisable() {
+  const item = disableTarget.value
+  if (!item || !canDisableProposal(owner.value, item)) return
+  disableError.value = ''
+  await disabling.save(async (current) => {
+    const { data, error } = await api.POST('/api/ops/disable_store_skill', {
+      body: { id: item.id }
+    })
+    if (!current()) return
+    if (!data) {
+      disableError.value = errorText(error)
+      return
+    }
+    disableOpen.value = false
+    toast.add({ title: '已停用' })
+    await load()
+  })
+}
 </script>
 
 <template>
   <div>
     <SettingsHead title="门店 SOP">
-      <UButton data-testid="skill-propose-open" @click="openPropose">提议新 SOP</UButton>
+      <UButton data-testid="skill-propose-open" @click="openPropose()">提议新 SOP</UButton>
     </SettingsHead>
 
     <ListSkeleton v-if="!loaded && !loadError" />
@@ -302,7 +339,6 @@ async function confirmWithdraw() {
             :key="item.id"
             class="group border-b border-line py-3"
             :data-skill-proposal="item.id"
-            :data-skill-slug="item.slug"
             data-skill-status="pending"
           >
             <details :open="!!pendingOpen[item.id]" @toggle="onPendingToggle(item.id, $event)">
@@ -312,8 +348,9 @@ async function confirmWithdraw() {
                 <span class="shrink-0 text-meta text-dimmed tabular-nums">{{ metaSummary(item) }}</span>
               </summary>
               <div class="mt-2 space-y-2 ps-6">
-                <p class="text-sm text-muted">{{ item.summary }}（标识：{{ item.slug }}）</p>
+                <p class="text-sm text-muted">{{ item.summary }}</p>
                 <pre class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="skill-body">{{ item.body }}</pre>
+                <p v-if="replacedSkill(grouped.approved, item)" class="text-meta text-muted" data-testid="skill-replaces">修改已生效的「{{ replacedSkill(grouped.approved, item)?.title }}」，批准后替代它</p>
                 <p v-if="item.source_note" class="text-meta text-dimmed">来源：{{ item.source_note }}</p>
                 <div class="flex flex-wrap items-center gap-2 pt-1">
                   <template v-if="canReviewProposal(owner, item)">
@@ -351,7 +388,6 @@ async function confirmWithdraw() {
             :key="item.id"
             class="group border-b border-line py-3"
             :data-skill-proposal="item.id"
-            :data-skill-slug="item.slug"
             data-skill-status="approved"
           >
             <details>
@@ -361,11 +397,15 @@ async function confirmWithdraw() {
                 <span class="shrink-0 text-meta text-dimmed tabular-nums">{{ formatSkillRuns(item.runs) }}，{{ item.reviewed_at ? formatStamp(item.reviewed_at) : formatStamp(item.updated_at) }}</span>
               </summary>
               <div class="mt-2 space-y-2 ps-6">
-                <p class="text-sm text-muted">{{ item.summary }}（标识：{{ item.slug }}）</p>
+                <p class="text-sm text-muted">{{ item.summary }}</p>
                 <pre class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="skill-body">{{ item.body }}</pre>
                 <p class="text-meta text-dimmed">
                   {{ SKILL_SOURCE_LABELS[item.source_kind] ?? item.source_kind }}<template v-if="item.proposer_name">，提议人 {{ item.proposer_name }}</template><template v-if="item.reviewer_name">，批准人 {{ item.reviewer_name }}</template><template v-if="item.review_reason">，备注：{{ item.review_reason }}</template>
                 </p>
+                <div class="flex flex-wrap items-center gap-2 pt-1">
+                  <UButton size="sm" color="neutral" variant="ghost" data-testid="skill-revise-btn" @click="openPropose(item)">提议修改</UButton>
+                  <UButton v-if="canDisableProposal(owner, item)" size="sm" color="neutral" variant="ghost" data-testid="skill-disable-btn" @click="askDisable(item)">停用</UButton>
+                </div>
               </div>
             </details>
           </li>
@@ -373,23 +413,22 @@ async function confirmWithdraw() {
         <ShowAll v-model="allApproved" :total="grouped.approved.length" :short="SHORT" unit="条" />
       </section>
 
-      <!-- 第三层：已驳回、已撤回与历史替代版本 -->
+      <!-- 第三层：不再生效的历史记录 -->
       <section data-testid="skills-archived">
         <details class="group" :open="archivedOpen" @toggle="archivedOpen = ($event.target as HTMLDetailsElement).open">
           <summary class="flex min-h-8 cursor-pointer list-none items-center gap-2 [&::-webkit-details-marker]:hidden" data-testid="skills-archived-toggle">
             <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform" :class="archivedOpen && 'rotate-90'" aria-hidden="true" />
-            <h3 class="text-lead font-semibold">已驳回或撤回</h3>
+            <h3 class="text-lead font-semibold">历史记录</h3>
             <span class="text-meta text-dimmed tabular-nums" data-testid="skills-archived-count">{{ grouped.archived.length }} 条</span>
           </summary>
           <div class="mt-2">
-            <EmptyState v-if="!grouped.archived.length" title="暂无已驳回或撤回的记录" />
+            <EmptyState v-if="!grouped.archived.length" title="暂无历史记录" />
             <ul v-else>
               <li
                 v-for="item in allArchived ? grouped.archived : grouped.archived.slice(0, SHORT)"
                 :key="item.id"
                 class="group/row border-b border-line py-3"
                 :data-skill-proposal="item.id"
-                :data-skill-slug="item.slug"
                 :data-skill-status="item.status"
               >
                 <details>
@@ -399,7 +438,7 @@ async function confirmWithdraw() {
                     <span class="shrink-0 text-meta text-dimmed tabular-nums">{{ SKILL_STATUS_LABELS[item.status] }}，{{ formatStamp(item.updated_at) }}</span>
                   </summary>
                   <div class="mt-2 space-y-2 ps-6">
-                    <p class="text-sm text-muted">{{ item.summary }}（标识：{{ item.slug }}）</p>
+                    <p class="text-sm text-muted">{{ item.summary }}</p>
                     <pre class="whitespace-pre-wrap break-words font-sans text-sm text-pretty">{{ item.body }}</pre>
                     <p v-if="item.review_reason" class="text-meta text-muted" data-testid="skill-review-reason">审批说明：{{ item.review_reason }}</p>
                   </div>
@@ -415,8 +454,8 @@ async function confirmWithdraw() {
     <!-- 提议新 SOP 弹窗 -->
     <FormModal
       v-model:open="proposeOpen"
-      title="提议新 SOP"
-      description="提交后进入待审批队列，须经老板批准后才生效；所有字段严禁填写顾客姓名、别名或手机号。"
+      :title="revising ? `修改「${revising.title}」` : '提议新 SOP'"
+      :description="`${revising ? '老板批准后替代现在这一版，批准前仍按现在这一版执行' : '提交后须经老板批准才生效'}；所有字段严禁填写顾客姓名、别名或手机号。`"
       body-class="space-y-4"
       submit-label="提交审批"
       submit-testid="skill-propose-submit"
@@ -424,26 +463,15 @@ async function confirmWithdraw() {
       @submit="submitProposal"
     >
       <div ref="proposeFormEl" class="space-y-4">
-        <div class="grid gap-4 sm:grid-cols-2">
-          <UFormField label="技能标题" :error="proposeErrors.errors.title" data-field="title">
-            <UInput
-              v-model="draftTitle"
-              class="w-full"
-              placeholder="例如 烫发售后回访标准"
-              data-testid="skill-input-title"
-              @update:model-value="proposeErrors.clear('title'); proposeServerError = ''"
-            />
-          </UFormField>
-          <UFormField label="技能标识" :error="proposeErrors.errors.slug" help="小写字母开头，可含数字与下划线，2–64 位" data-field="slug">
-            <UInput
-              v-model="draftSlug"
-              class="w-full"
-              placeholder="例如 perm_aftercare"
-              data-testid="skill-input-slug"
-              @update:model-value="proposeErrors.clear('slug'); proposeServerError = ''"
-            />
-          </UFormField>
-        </div>
+        <UFormField label="标题" :error="proposeErrors.errors.title" data-field="title">
+          <UInput
+            v-model="draftTitle"
+            class="w-full"
+            placeholder="例如 烫发售后回访标准"
+            data-testid="skill-input-title"
+            @update:model-value="proposeErrors.clear('title'); proposeServerError = ''"
+          />
+        </UFormField>
 
         <UFormField label="一句话用途" :error="proposeErrors.errors.summary" help="批准后显示在 AI 技能目录里，不超过 120 字" data-field="summary">
           <UInput
@@ -502,7 +530,7 @@ async function confirmWithdraw() {
     <FormModal
       v-model:open="approveOpen"
       :title="`批准「${approveTarget?.title ?? ''}」生效？`"
-      :description="`批准后立即进入本店 AI 生效技能集；若同标识（${approveTarget?.slug ?? ''}）已有生效版本，将自动替代旧版。`"
+      :description="approveReplaces ? `批准后 AI 立即按它执行，替代现在生效的「${approveReplaces.title}」。` : '批准后 AI 立即按它执行。'"
       body-class="space-y-4"
       submit-label="批准生效"
       submit-testid="skill-approve-confirm"
@@ -547,6 +575,22 @@ async function confirmWithdraw() {
       @submit="confirmWithdraw"
     >
       <p v-if="withdrawError" class="text-sm text-error" role="alert">{{ withdrawError }}</p>
+    </FormModal>
+
+    <!-- 停用确认弹窗 -->
+    <FormModal
+      v-model:open="disableOpen"
+      :title="`停用「${disableTarget?.title ?? ''}」？`"
+      description="停用后 AI 不再按它执行，内容留在历史记录里；要恢复需重新提议并批准。"
+      body-class="space-y-3"
+      submit-label="停用"
+      submit-color="error"
+      submit-testid="skill-disable-confirm"
+      :loading="disableSaving"
+      :has-body="!!disableError"
+      @submit="confirmDisable"
+    >
+      <p v-if="disableError" class="text-sm text-error" role="alert">{{ disableError }}</p>
     </FormModal>
   </div>
 </template>

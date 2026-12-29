@@ -1,7 +1,6 @@
 package aimemory
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"regexp"
@@ -13,9 +12,6 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/google/uuid"
-
-	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -216,47 +212,6 @@ func stripMergeProvenance(content string) string {
 		return strings.TrimSpace(content[:idx])
 	}
 	return strings.TrimSpace(content)
-}
-
-// RestoreMergedNotes 根据 ai_memory_versions 版本历史把一次误合并的笔记原子恢复：
-// 被并掉的每个来源文件恢复回合并前的原文、种类与耐久度；合并目标文件若原先存在则恢复为合并前版本，否则删除并留一条 restore 版本。
-func RestoreMergedNotes(ctx context.Context, q *dbgen.Queries, now time.Time, storeID, inboxID uuid.UUID, actorID *uuid.UUID, mergedPath string, sourcePaths []string) error {
-	by := MemoryChange{Origin: OriginManual, Action: ActionRestore, ActorID: actorID}
-	targetWasSource := slices.Contains(sourcePaths, mergedPath)
-
-	for _, srcPath := range sourcePaths {
-		versions, err := q.ListMemoryVersions(ctx, dbgen.ListMemoryVersionsParams{
-			InboxID: inboxID, Path: srcPath, RowLimit: 20,
-		})
-		if err != nil {
-			return err
-		}
-		var targetID *uuid.UUID
-		for _, v := range versions {
-			if v.Origin == OriginConsolidate && v.Existed {
-				id := v.ID
-				targetID = &id
-				break
-			}
-		}
-		if targetID == nil {
-			return fmt.Errorf("no consolidatable pre-merge version found for %s", srcPath)
-		}
-		row, err := q.GetMemoryVersion(ctx, dbgen.GetMemoryVersionParams{InboxID: inboxID, ID: *targetID})
-		if err != nil {
-			return err
-		}
-		if _, err := restoreMemoryVersionRow(ctx, q, now, storeID, inboxID, row, row.FileSource, actorID, false); err != nil {
-			return err
-		}
-	}
-
-	if !targetWasSource && mergedPath != "" {
-		if err := StoreDeleteMemory(ctx, q, now, inboxID, WriterRestore, mergedPath, by); err != nil {
-			return err
-		}
-	}
-	return reindexMemory(ctx, q, now, inboxID)
 }
 
 func allSourcesExactMatch(sources []memoryEntry) bool {

@@ -82,6 +82,46 @@ func (q *Queries) CountApprovedStoreSkillsExcludingSlug(ctx context.Context, arg
 	return column_1, err
 }
 
+const disableStoreSkillProposal = `-- name: DisableStoreSkillProposal :one
+UPDATE store_skill_proposals
+SET status = 'disabled',
+    updated_at = $1
+WHERE store_id = $2 AND id = $3 AND status = 'approved'
+RETURNING id, tenant_id, store_id, slug, title, summary, runs, body, source_kind, source_note, status, proposed_by, proposed_at, reviewed_by, reviewed_at, review_reason, updated_at
+`
+
+type DisableStoreSkillProposalParams struct {
+	Now     pgtype.Timestamptz
+	StoreID uuid.UUID
+	ID      uuid.UUID
+}
+
+// 老板停用一条已生效的门店 SOP，AI 不再使用它；谁在何时停用记在修改记录里，原审批人和备注保留。
+func (q *Queries) DisableStoreSkillProposal(ctx context.Context, arg DisableStoreSkillProposalParams) (StoreSkillProposal, error) {
+	row := q.db.QueryRow(ctx, disableStoreSkillProposal, arg.Now, arg.StoreID, arg.ID)
+	var i StoreSkillProposal
+	err := row.Scan(
+		&i.ID,
+		&i.TenantID,
+		&i.StoreID,
+		&i.Slug,
+		&i.Title,
+		&i.Summary,
+		&i.Runs,
+		&i.Body,
+		&i.SourceKind,
+		&i.SourceNote,
+		&i.Status,
+		&i.ProposedBy,
+		&i.ProposedAt,
+		&i.ReviewedBy,
+		&i.ReviewedAt,
+		&i.ReviewReason,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
 const getStoreSkillProposalForUpdate = `-- name: GetStoreSkillProposalForUpdate :one
 SELECT id, tenant_id, store_id, slug, title, summary, runs, body, source_kind, source_note, status, proposed_by, proposed_at, reviewed_by, reviewed_at, review_reason, updated_at FROM store_skill_proposals
 WHERE store_id = $1 AND id = $2

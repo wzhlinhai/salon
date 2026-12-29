@@ -174,7 +174,7 @@ func TestTemporalAnchorAndPromiseNotCompletionGuard(t *testing.T) {
 	}
 }
 
-// 红线 3：planMerge 保留来源与原文留痕，夜间合并拒绝反义对；合错后可通过 RestoreMergedNotes / 版本历史完整恢复双方原文。
+// 红线 3：planMerge 保留来源与原文留痕，夜间合并拒绝反义对；合错后可从版本历史逐个恢复双方原文。
 func TestPlanMergeGuardProvenanceAndFullRestore(t *testing.T) {
 	t0 := time.Date(2026, 12, 27, 15, 20, 0, 0, settings.Location)
 	byPath := map[string]memoryEntry{

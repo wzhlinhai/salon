@@ -1,7 +1,6 @@
 package aimemory_test
 
 import (
-	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -10,12 +9,10 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/aimemory"
-	"github.com/wzhlinhai/salon/backend/internal/db"
-	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 )
 
-// 端到端测试：夜间整理拒绝反义/金额冲突合并；合法合并保留原文留痕与版本快照，合错后经 RestoreMergedNotes 完整恢复双方原文。
-func TestNightlySafeMergeRejectsConflictsAndRestoresOriginals(t *testing.T) {
+// 端到端测试：夜间整理拒绝反义/金额冲突合并；合法合并保留双方原文与来源。
+func TestNightlySafeMergeRejectsConflictsAndKeepsOriginals(t *testing.T) {
 	env := newNightlyEnv(t)
 	meta := aimemory.MemoryMeta{Kind: aimemory.KindPractice, Source: aimemory.SourceChat}
 	env.mustWriteMeta(t, "notes/disc-yes.md", "会员卡可以打折", meta, env.day)
@@ -54,7 +51,7 @@ func TestNightlySafeMergeRejectsConflictsAndRestoresOriginals(t *testing.T) {
 		t.Fatal("antonym merge target should not have been created")
 	}
 
-	// 2. 合法合并生效且保留原文与来源留痕，同时原文件在版本历史中留下 consolidate 快照。
+	// 2. 合法合并生效且保留原文与来源留痕，原文件被合并掉。
 	merged := env.file(t, env.inbox.ID, "notes/allergy-merged.md")
 	if !merged.exists {
 		t.Fatal("compatible merge target notes/allergy-merged.md was not created")
@@ -66,26 +63,5 @@ func TestNightlySafeMergeRejectsConflictsAndRestoresOriginals(t *testing.T) {
 	}
 	if env.file(t, env.inbox.ID, "notes/allergy-a.md").exists || env.file(t, env.inbox.ID, "notes/allergy-b.md").exists {
 		t.Fatal("merged-away source notes should have been deleted")
-	}
-
-	// 3. 合错回滚：调用 RestoreMergedNotes 完整恢复原始两份笔记并移除误合并目标。
-	ctx := context.Background()
-	restoreAt := env.night.Add(time.Hour)
-	if err := db.InTenant(ctx, env.shop.Pool, env.shop.Res.TenantID, func(q *dbgen.Queries) error {
-		return aimemory.RestoreMergedNotes(ctx, q, restoreAt, env.shop.Res.StoreID, env.inbox.ID, &env.staffID, "notes/allergy-merged.md", []string{"notes/allergy-a.md", "notes/allergy-b.md"})
-	}); err != nil {
-		t.Fatalf("RestoreMergedNotes failed: %v", err)
-	}
-
-	restoredA := env.file(t, env.inbox.ID, "notes/allergy-a.md")
-	restoredB := env.file(t, env.inbox.ID, "notes/allergy-b.md")
-	if !restoredA.exists || restoredA.content != "染发前先问过敏" {
-		t.Fatalf("restored notes/allergy-a.md = %+v, want exact original", restoredA)
-	}
-	if !restoredB.exists || restoredB.content != "染发前先问过敏史" {
-		t.Fatalf("restored notes/allergy-b.md = %+v, want exact original", restoredB)
-	}
-	if env.file(t, env.inbox.ID, "notes/allergy-merged.md").exists {
-		t.Fatal("merged file should be removed after RestoreMergedNotes")
 	}
 }

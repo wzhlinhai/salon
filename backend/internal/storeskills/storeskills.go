@@ -35,6 +35,8 @@ const (
 	StatusWithdrawn = "withdrawn"
 	// StatusSuperseded 表示曾生效，但已被同标识的新批准版本替代。
 	StatusSuperseded = "superseded"
+	// StatusDisabled 表示曾生效，但已被老板停用。
+	StatusDisabled = "disabled"
 
 	// SourceManual 表示员工在后台手动提交的建议卡。
 	SourceManual = "manual"
@@ -76,7 +78,7 @@ type Proposal struct {
 	Body         string     `json:"body"`
 	SourceKind   string     `json:"source_kind" enum:"manual,ai_proposal"`
 	SourceNote   string     `json:"source_note"`
-	Status       string     `json:"status" enum:"pending,approved,rejected,withdrawn,superseded"`
+	Status       string     `json:"status" enum:"pending,approved,rejected,withdrawn,superseded,disabled"`
 	ProposedBy   uuid.UUID  `json:"proposed_by"`
 	ProposerName string     `json:"proposer_name,omitempty"`
 	ProposedAt   time.Time  `json:"proposed_at"`
@@ -121,7 +123,7 @@ func ProposeFromAI(ctx context.Context, q *dbgen.Queries, now time.Time, tenantI
 }
 
 // LoadApproved 返回本店已由老板批准生效（approved）的门店 SOP 技能列表，供 AI 提示与 load_skill 使用。
-// 待审批、已驳回、已撤回、已替代的建议卡永不返回；与系统内置技能重名的也会跳过以防覆盖内置规则。
+// 待审批、已驳回、已撤回、已替代、已停用的建议卡不返回；与系统内置技能重名的也会跳过以防覆盖内置规则。
 func LoadApproved(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID) ([]ai.Skill, error) {
 	rows, err := q.ListApprovedStoreSkills(ctx, storeID)
 	if err != nil {

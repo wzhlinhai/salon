@@ -4,8 +4,6 @@ import type { components } from '~/utils/api'
 export type SkillProposal = components['schemas']['Proposal']
 export type SkillRun = 'chat' | 'staff' | 'store'
 
-export const SKILL_SLUG_RE = /^[a-z][a-z0-9_]{1,63}$/
-
 export const SKILL_LIMITS = {
   title: 80,
   summary: 120,
@@ -28,7 +26,8 @@ export const SKILL_STATUS_LABELS: Record<SkillProposal['status'], string> = {
   approved: '已生效',
   rejected: '已驳回',
   withdrawn: '已撤回',
-  superseded: '已替代'
+  superseded: '已替代',
+  disabled: '已停用'
 }
 
 export const SKILL_SOURCE_LABELS: Record<SkillProposal['source_kind'], string> = {
@@ -37,7 +36,6 @@ export const SKILL_SOURCE_LABELS: Record<SkillProposal['source_kind'], string> =
 }
 
 export interface SkillDraftInput {
-  slug: string
   title: string
   summary: string
   runs: string[]
@@ -46,7 +44,7 @@ export interface SkillDraftInput {
 }
 
 export interface SkillValidationError {
-  field: 'slug' | 'title' | 'summary' | 'runs' | 'body' | 'sourceNote'
+  field: 'title' | 'summary' | 'runs' | 'body' | 'sourceNote'
   message: string
 }
 
@@ -68,7 +66,7 @@ export function hasControlOrNewline(text: string): boolean {
   return false
 }
 
-// 按状态拆成三层：待老板审批、已生效 SOP、已驳回或撤回（含被新版替代的历史版本）。
+// 按状态拆成三层：待老板审批、已生效 SOP、不再生效的历史记录（已驳回、已撤回、已停用、被新版替代）。
 export function groupSkillProposals(list: readonly SkillProposal[]): GroupedSkillProposals {
   const pending: SkillProposal[] = []
   const approved: SkillProposal[] = []
@@ -96,6 +94,19 @@ export function canWithdrawProposal(
   return isOwner || (!!staffId && proposal.proposed_by === staffId)
 }
 
+// 只有老板能停用已生效的 SOP。
+export function canDisableProposal(isOwner: boolean, proposal: Pick<SkillProposal, 'status'>): boolean {
+  return isOwner && proposal.status === 'approved'
+}
+
+// 待审批的建议如果是在修改某条已生效的 SOP，返回被它替代的那条；两者靠系统标识对应，页面不显示标识。
+export function replacedSkill(
+  approved: readonly SkillProposal[],
+  proposal: Pick<SkillProposal, 'slug'> | undefined
+): SkillProposal | undefined {
+  return proposal && approved.find(item => item.slug === proposal.slug)
+}
+
 export function formatSkillRuns(runs: readonly string[]): string {
   const labels = SKILL_RUN_OPTIONS
     .filter(opt => runs.includes(opt.value))
@@ -110,11 +121,6 @@ export function validateSkillDraft(draft: SkillDraftInput): SkillValidationError
   }
   if (hasControlOrNewline(title)) {
     return { field: 'title', message: '技能标题不能包含换行或控制字符' }
-  }
-
-  const slug = draft.slug.trim()
-  if (!SKILL_SLUG_RE.test(slug)) {
-    return { field: 'slug', message: '技能标识须以小写字母开头，只含小写字母、数字和下划线，长度 2 到 64 位' }
   }
 
   const summary = draft.summary.trim()

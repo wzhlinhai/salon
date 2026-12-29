@@ -1160,6 +1160,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/disable_store_skill": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 老板停用一条已生效的门店 SOP，AI 不再使用它 */
+        post: operations["disable_store_skill"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/disconnect_platform": {
         parameters: {
             query?: never;
@@ -1373,7 +1390,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 查挂单、已结账单或撤单的首选工具：按顾客姓名/别名/手机号（或 ID）、营业日范围（默认今天，最多 92 天）和状态（open 挂单/paid 已结/voided 已撤/all 全部）一次查出本店单据及顾客与项目明细 */
+        /** 查挂单、已结账单或撤单的首选工具：按顾客姓名/别名/手机号（或 ID）、营业日范围（默认今天，from 到 to 最多 92 天，更早请分段查或先用 list_service_history）和状态（open 挂单/paid 已结/voided 已撤/all 全部）一次查出本店单据及顾客与项目明细 */
         post: operations["find_orders"];
         delete?: never;
         options?: never;
@@ -1713,7 +1730,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** 查看某天的当前日结和历史版本 */
+        /** 查看某天已保存的当前日结和历史版本（该营业日尚未日结时会返回未找到；不确定是否已日结先用 list_day_closes 查状态，只看系统收款汇总请用 preview_day_close 或 get_business_report） */
         post: operations["get_day_close"];
         delete?: never;
         options?: never;
@@ -7854,6 +7871,13 @@ export interface components {
             summary?: string;
             utterance?: string;
         };
+        DisableStoreSkillInput: {
+            /**
+             * Format: uuid
+             * @description 已生效 SOP 的 ID
+             */
+            id: string;
+        };
         Draft: {
             business_date: string;
             /** @description 调用者现在能确认这张草稿：待确认且未过期，并且按确认时同一套权限检查能通过 */
@@ -8181,7 +8205,7 @@ export interface components {
             customer_query?: string;
             /**
              * Format: date
-             * @description 开始营业日 YYYY-MM-DD；不填默认今天营业日
+             * @description 开始营业日 YYYY-MM-DD；不填默认今天营业日；from 到 to 跨度不能超过 92 天（查更早记录请按最多 92 天分段，或先用 list_service_history）
              */
             from?: string;
             /**
@@ -8201,7 +8225,7 @@ export interface components {
             status?: "all" | "open" | "paid" | "voided";
             /**
              * Format: date
-             * @description 结束营业日 YYYY-MM-DD；不填默认与 from 相同（都不填默认今天营业日）
+             * @description 结束营业日 YYYY-MM-DD；不填默认与 from 相同（都不填默认今天营业日）；与 from 跨度不能超过 92 天
              */
             to?: string;
         };
@@ -9038,7 +9062,7 @@ export interface components {
              * @description 按状态筛选；不填返回全部状态
              * @enum {string}
              */
-            status?: "pending" | "approved" | "rejected" | "withdrawn" | "superseded";
+            status?: "pending" | "approved" | "rejected" | "withdrawn" | "superseded" | "disabled";
         };
         List_my_remindersRequest: Record<string, never>;
         List_my_revisitsRequest: Record<string, never>;
@@ -10132,7 +10156,7 @@ export interface components {
             source_kind: "manual" | "ai_proposal";
             source_note: string;
             /** @enum {string} */
-            status: "pending" | "approved" | "rejected" | "withdrawn" | "superseded";
+            status: "pending" | "approved" | "rejected" | "withdrawn" | "superseded" | "disabled";
             summary: string;
             title: string;
             /** Format: date-time */
@@ -10146,8 +10170,8 @@ export interface components {
             body: string;
             /** @description 适用的 AI 运行范围：chat、staff、store 至少选一项 */
             runs: string[];
-            /** @description 技能英文标识（小写字母开头，可含数字和下划线，2-64 位，不能与系统内置技能重名） */
-            slug: string;
+            /** @description 技能英文标识（小写字母开头，可含数字和下划线，2-64 位，不能与系统内置技能重名）；新建时不填，由系统生成；修改已生效的 SOP 时填它原来的标识，批准后替代旧版 */
+            slug?: string;
             /** @description 可选来源说明，最多 200 字 */
             source_note?: string;
             /** @description 一句话用途，进 AI 技能目录，1-120 字，不能含顾客姓名或手机号 */
@@ -14256,6 +14280,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["RevenueDiagnosis"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    disable_store_skill: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DisableStoreSkillInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Proposal"];
                 };
             };
             /** @description Error */

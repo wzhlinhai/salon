@@ -1,6 +1,6 @@
 -- +goose Up
 -- 门店自定义 SOP 技能建议卡（#r3）：员工或 AI 提议沉淀为门店长期 SOP，必须经老板显式批准后才进入生效技能集。
--- 待审批、已驳回、已撤回、已替代的建议卡永不生效；同一门店同一 slug 同时最多只有一条生效（approved）。
+-- 待审批、已驳回、已撤回、已替代、已停用的建议卡不生效；同一门店同一 slug 同时最多只有一条生效（approved）。
 CREATE TABLE store_skill_proposals (
     id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
     tenant_id uuid NOT NULL,
@@ -12,7 +12,7 @@ CREATE TABLE store_skill_proposals (
     body text NOT NULL CHECK (char_length(btrim(body)) BETWEEN 1 AND 1500),
     source_kind text NOT NULL CHECK (source_kind IN ('manual', 'ai_proposal')),
     source_note text NOT NULL DEFAULT '' CHECK (char_length(source_note) <= 200),
-    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn', 'superseded')),
+    status text NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'approved', 'rejected', 'withdrawn', 'superseded', 'disabled')),
     proposed_by uuid NOT NULL,
     proposed_at timestamptz NOT NULL DEFAULT now(),
     reviewed_by uuid,
@@ -24,7 +24,7 @@ CREATE TABLE store_skill_proposals (
     FOREIGN KEY (tenant_id, reviewed_by) REFERENCES staff (tenant_id, id),
     CONSTRAINT store_skill_proposals_review_check CHECK (
         (status IN ('pending', 'withdrawn') AND reviewed_by IS NULL AND reviewed_at IS NULL)
-        OR (status IN ('approved', 'rejected', 'superseded') AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
+        OR (status IN ('approved', 'rejected', 'superseded', 'disabled') AND reviewed_by IS NOT NULL AND reviewed_at IS NOT NULL)
     )
 );
 

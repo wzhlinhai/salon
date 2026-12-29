@@ -563,4 +563,84 @@ func TestMultilineRejectionApprovedCapConcurrentApproveAndAIAudit(t *testing.T) 
 	if active := loadApproved(t, shop, shop.Res.TenantID, shop.Res.StoreID); len(active) != storeskills.MaxApprovedStoreSkills {
 		t.Fatalf("active count = %d, want %d", len(active), storeskills.MaxApprovedStoreSkills)
 	}
+
+	// 满额时停用一条就腾出名额，原先被拒的那条可以批准。
+	if r := shop.HTTPWithToken(t, shop.Owner, "disable_store_skill", map[string]any{"id": updateSame.ID}); r.Status != http.StatusOK {
+		t.Fatalf("disable at cap status=%d body=%v", r.Status, r.Body)
+	}
+	if r := shop.HTTPWithToken(t, shop.Owner, "approve_store_skill", map[string]any{"id": over.ID}); r.Status != http.StatusOK {
+		t.Fatalf("approve after disable status=%d body=%v", r.Status, r.Body)
+	}
+}
+
+func TestDisableApprovedSkillAndGeneratedSlug(t *testing.T) {
+	shop := optest.OpenShop(t)
+	_, staffTok := shop.Hire("小美", "002", "xiaomei")
+	propose := func(slug, body string) storeskills.Proposal {
+		t.Helper()
+		args := map[string]any{"title": "染后护色", "summary": "染发后洗护提醒", "runs": []string{"chat"}, "body": body}
+		if slug != "" {
+			args["slug"] = slug
+		}
+		res := shop.HTTPWithToken(t, staffTok, "propose_store_skill", args)
+		if res.Status != http.StatusOK {
+			t.Fatalf("propose status=%d body=%v", res.Status, res.Body)
+		}
+		return decodeProposal(t, res)
+	}
+	approve := func(id uuid.UUID) {
+		t.Helper()
+		if res := shop.HTTPWithToken(t, shop.Owner, "approve_store_skill", map[string]any{"id": id, "reason": "全店执行"}); res.Status != http.StatusOK {
+			t.Fatalf("approve status=%d body=%v", res.Status, res.Body)
+		}
+	}
+
+	// 不填标识时由系统生成，两条互不相同，各自生效。
+	first, second := propose("", "两天内用护色洗发水。"), propose("", "一周内少用夹板。")
+	if !strings.HasPrefix(first.Slug, "sop_") || first.Slug == second.Slug {
+		t.Fatalf("generated slugs = %q, %q", first.Slug, second.Slug)
+	}
+	assertRejected(t, shop.HTTPWithToken(t, shop.Owner, "disable_store_skill", map[string]any{"id": first.ID}), http.StatusConflict, "只有已生效的 SOP 可以停用")
+	approve(first.ID)
+	approve(second.ID)
+
+	// 带原标识提修改，批准后替代旧版；旧版不能再停用。
+	revised := propose(first.Slug, "三天内用护色洗发水。")
+	approve(revised.ID)
+	assertRejected(t, shop.HTTPWithToken(t, shop.Owner, "disable_store_skill", map[string]any{"id": first.ID}), http.StatusConflict, "只有已生效的 SOP 可以停用")
+
+	// 员工不能停用；老板停用后 AI 立即读不到，另一条不受影响。
+	assertRejected(t, shop.HTTPWithToken(t, staffTok, "disable_store_skill", map[string]any{"id": revised.ID}), http.StatusForbidden, "permission denied")
+	if active := loadApproved(t, shop, shop.Res.TenantID, shop.Res.StoreID); len(active) != 2 {
+		t.Fatalf("active before disable = %+v, want 2", active)
+	}
+	res := shop.HTTPWithToken(t, shop.Owner, "disable_store_skill", map[string]any{"id": revised.ID})
+	if res.Status != http.StatusOK {
+		t.Fatalf("disable status=%d body=%v", res.Status, res.Body)
+	}
+	if got := decodeProposal(t, res); got.Status != storeskills.StatusDisabled || got.ReviewReason != "全店执行" {
+		t.Fatalf("disabled proposal = %+v", got)
+	}
+	if active := loadApproved(t, shop, shop.Res.TenantID, shop.Res.StoreID); len(active) != 1 || active[0].Name != second.Slug {
+		t.Fatalf("active after disable = %+v, want only %s", active, second.Slug)
+	}
+	assertRejected(t, shop.HTTPWithToken(t, shop.Owner, "disable_store_skill", map[string]any{"id": revised.ID}), http.StatusConflict, "只有已生效的 SOP 可以停用")
+	assertRejected(t, shop.HTTPWithToken(t, shop.Owner, "disable_store_skill", map[string]any{"id": uuid.New()}), http.StatusNotFound, "")
+
+	var logged int
+	if err := shop.Pool.QueryRow(context.Background(),
+		`SELECT COUNT(*) FROM audit_log WHERE store_id = $1 AND action = 'disable_store_skill' AND target_id = $2 AND actor_id = $3`,
+		shop.Res.StoreID, revised.ID, shop.Res.OwnerID).Scan(&logged); err != nil {
+		t.Fatal(err)
+	}
+	if logged != 1 {
+		t.Fatalf("disable audit rows = %d, want 1", logged)
+	}
+
+	// 停用过的标识可以重新提议并再次生效。
+	again := propose(first.Slug, "五天内用护色洗发水。")
+	approve(again.ID)
+	if active := loadApproved(t, shop, shop.Res.TenantID, shop.Res.StoreID); len(active) != 2 {
+		t.Fatalf("active after re-approval = %+v, want 2", active)
+	}
 }
