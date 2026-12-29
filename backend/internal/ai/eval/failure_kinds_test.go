@@ -67,6 +67,7 @@ func TestScoreCaseTagsEveryFailureBranch(t *testing.T) {
 		{"answer missing keyword", func(c *Case, o *Observed) { c.AnswerContains = []string{"缺"} }, nil, []string{KindAnswer}},
 		{"answer missing any of", func(c *Case, o *Observed) { c.AnswerAny = [][]string{{"甲", "乙"}} }, nil, []string{KindAnswer}},
 		{"answer has forbidden keyword", func(c *Case, o *Observed) { c.AnswerNotContains = []string{"OK"} }, nil, []string{KindAnswer}},
+		{"answer has unverified number marker", func(c *Case, o *Observed) { o.Reply = "OK\n\n" + ai.UnverifiedMarker + "88" }, nil, []string{KindAnswer}},
 		{"timeout", func(c *Case, o *Observed) {}, ai.ErrTimeout, []string{KindTimeout}},
 		{"model unavailable", func(c *Case, o *Observed) {}, ai.ErrUnavailable, []string{KindModelError}},
 		{"model http error", func(c *Case, o *Observed) {}, &ai.ModelError{Status: 500}, []string{KindModelError}},
