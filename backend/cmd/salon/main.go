@@ -26,7 +26,7 @@
 // DEV_MODE=1 才允许 DEV_CLOCK_START（RFC3339，含时区）和 DEV_CLOCK_SPEED（默认 1）：业务时钟从 START 起按
 // SPEED 倍速走，用于营业日彩排；非开发配置下设置它们会拒绝启动。登录令牌和微信令牌缓存仍用真实时间。
 // AI_AGENT=on 且配置了 AI 模型时启动门店 AI 循环；默认关闭。
-// AI_CONSTRAINTS_OFF（逗号分隔，如 plan,delegate）关掉员工对话里按模型可关的约束（#577）；未设置全开，名字写错拒绝启动。
+// AI_CONSTRAINTS_OFF（逗号分隔，如 plan,skills）关掉按模型可关的约束（#577）：对话约束作用于员工对话，finish-verify 与 loop-guard 同时作用于门店/员工后台运行，汇总运行不受影响；未设置全开，名字写错拒绝启动。
 // ANALYSIS_SOCKET 是数据分析执行器的 unix socket 路径（ADR-0016）；设置后员工对话才有 analyze_data 工具。
 // 连接美团、点评商家后台（#559，ADR-0017）要三样配置，缺哪样对应的操作就返回规则错误、其他功能不受影响：BROWSER_SOCKET（浏览器服务的 unix socket 路径）、
 // PLATFORM_CONN_KEY（加密登录态的密钥，32 字节的 base64）、PLATFORM_LOGIN_URL_MEITUAN 和 PLATFORM_LOGIN_URL_DIANPING（各平台商家后台的登录页网址）。

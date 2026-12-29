@@ -109,14 +109,14 @@ func TestNewConversationChatOffConstraints(t *testing.T) {
 	}
 	changesRequest := map[string]bool{ai.ConstraintPlan: true, ai.ConstraintSkills: true, ai.ConstraintHowTo: true, ai.ConstraintToolTrim: true}
 	seen := map[string]string{}
-	for _, c := range ai.Constraints() {
-		got := fingerprint(ai.ConstraintsOff{c.Name: true})
-		if (got != base) != changesRequest[c.Name] {
-			t.Errorf("%s：指纹变化 = %v，想要 %v", c.Name, got != base, changesRequest[c.Name])
+	for _, name := range ai.ChatConstraints() {
+		got := fingerprint(ai.ConstraintsOff{name: true})
+		if (got != base) != changesRequest[name] {
+			t.Errorf("%s：指纹变化 = %v，想要 %v", name, got != base, changesRequest[name])
 		}
-		if prev, dup := seen[got]; dup && changesRequest[c.Name] {
-			t.Errorf("%s 和 %s 关掉后指纹相同", c.Name, prev)
+		if prev, dup := seen[got]; dup && changesRequest[name] {
+			t.Errorf("%s 和 %s 关掉后指纹相同", name, prev)
 		}
-		seen[got] = c.Name
+		seen[got] = name
 	}
 }

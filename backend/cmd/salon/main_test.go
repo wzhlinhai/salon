@@ -452,6 +452,13 @@ func TestNewStoreRunnerReadsTheConstraintsVariable(t *testing.T) {
 	if !runner.ConstraintsOff.Has(ai.ConstraintPlan) || !runner.ConstraintsOff.Has(ai.ConstraintSkills) || len(runner.ConstraintsOff.Names()) != 2 {
 		t.Fatalf("runner.ConstraintsOff = %v, want plan and skills", runner.ConstraintsOff.Names())
 	}
+	runner, err = newStoreRunner(devEnv(map[string]string{ai.ConstraintsOffEnv: "finish-verify,loop-guard"}), nil, nil, ai.CompactConfig{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !runner.ConstraintsOff.Has(ai.ConstraintFinishVerify) || !runner.ConstraintsOff.Has(ai.ConstraintLoopGuard) || len(runner.ConstraintsOff.Names()) != 2 {
+		t.Fatalf("runner.ConstraintsOff = %v, want finish-verify and loop-guard", runner.ConstraintsOff.Names())
+	}
 	runner, err = newStoreRunner(devEnv(nil), nil, nil, ai.CompactConfig{}, nil)
 	if err != nil || len(runner.ConstraintsOff.Names()) != 0 {
 		t.Fatalf("unset: %v, %v, want everything on", runner.ConstraintsOff, err)

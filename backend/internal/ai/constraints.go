@@ -6,9 +6,11 @@ import (
 	"strings"
 )
 
-// 员工对话里可以按模型关掉的约束（#577）。清单、类别和拿掉的判定标准见 docs/ai-eval/constraints.md。
+// 可按模型关掉的约束（#577）。清单、类别、适用范围和拿掉的判定标准见 docs/ai-eval/constraints.md。
 // 约束分三类：1 业务规矩（不参与实验，没有开关）、2 能力拐杖、3 速度成本；只有第 2、3 类在这张表里，
 // 第 1 类（只起草不直接改数据、门店隔离、预算和总期限、对话里起草/分析次数上限……）传进来按未知名字报错。
+// 员工对话（ai.Chat / aieval run）与后台运行（storeai.Runner / aieval agent）各自声明已接入的子集；
+// 线上 AI_CONSTRAINTS_OFF 读取整张表，其中对话约束作用于员工对话，finish-verify 与 loop-guard 同时作用于门店/员工后台运行，汇总运行不受影响。
 const (
 	ConstraintPlan         = "plan"          // 计划说明和 plan_update 工具
 	ConstraintSkills       = "skills"        // 提示里的技能目录和 load_skill 工具
@@ -40,6 +42,33 @@ var constraints = []Constraint{
 	{ConstraintLoopGuard, 2, "不检测来回打转，也不拦重复的只读调用（时间、花费、总期限的收尾照旧）"},
 	{ConstraintToolTrim, 3, "员工对话发调用者有权限的全部工具（不裁剪起草工具，工具说明里没有压进去的用法）"},
 	{ConstraintFinishVerify, 2, "门店运行和员工运行结束时不经收尾核对打回，finish(closed) 直接放行"},
+}
+
+// chatConstraints 是员工对话（ai.Chat / aieval run）实际接入开关的约束名，沿用上面同一张名字表。
+var chatConstraints = []string{
+	ConstraintPlan,
+	ConstraintSkills,
+	ConstraintHowTo,
+	ConstraintNumberBounce,
+	ConstraintLoopGuard,
+	ConstraintToolTrim,
+}
+
+// ChatConstraints 返回员工对话（aieval run）支持关掉的约束名列表（拷贝）。
+func ChatConstraints() []string { return slices.Clone(chatConstraints) }
+
+// NewChatConstraintsOff 解析员工对话评测（aieval run --off）的约束名列表；只允许员工对话已接入的约束名。
+func NewChatConstraintsOff(names []string) (ConstraintsOff, error) {
+	off, err := NewConstraintsOff(names)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range off.Names() {
+		if !slices.Contains(chatConstraints, name) {
+			return nil, fmt.Errorf("约束 %q 仅适用于后台运行（请用 aieval agent --off）；员工对话可关的约束：%s", name, strings.Join(chatConstraints, "、"))
+		}
+	}
+	return off, nil
 }
 
 // agentConstraints 是门店运行/员工运行（aieval agent）实际接入开关的约束名，沿用上面同一张名字表。

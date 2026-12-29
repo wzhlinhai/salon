@@ -151,3 +151,20 @@ export function validateReviewReason(reason: string, required: boolean): string 
   }
   return null
 }
+
+// 维护待审批列表的展开态：已存在的条目保持用户当前展开/收起状态，防止刷新或数量跨过 3 条时整组抖动；
+// 初次出现的条目在待审数 <= 3 时默认展开，刚新建提交的条目（forceOpenId）总是展开。
+export function syncPendingOpenState(
+  prev: Readonly<Record<string, boolean>>,
+  pendingIds: readonly string[],
+  forceOpenId?: string
+): Record<string, boolean> {
+  const defaultOpen = pendingIds.length <= 3
+  const next: Record<string, boolean> = {}
+  for (const id of pendingIds) {
+    if (forceOpenId && id === forceOpenId) next[id] = true
+    else if (id in prev) next[id] = !!prev[id]
+    else next[id] = defaultOpen
+  }
+  return next
+}

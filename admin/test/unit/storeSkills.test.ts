@@ -5,6 +5,7 @@ import {
   formatSkillRuns,
   groupSkillProposals,
   SKILL_LIMITS,
+  syncPendingOpenState,
   validateReviewReason,
   validateSkillDraft,
   type SkillProposal
@@ -99,5 +100,18 @@ describe('门店 SOP 表单与审批备注校验', () => {
     expect(validateReviewReason('因'.repeat(SKILL_LIMITS.reviewReason + 1), true)).toContain('不能超过 200 字')
     expect(validateReviewReason('', false)).toBeNull()
     expect(validateReviewReason('批'.repeat(SKILL_LIMITS.reviewReason + 1), false)).toContain('不能超过 200 字')
+  })
+
+  it('待审批展开态在 3 条变 4 条刷新时不折叠既有已展开项，且新建项自动展开', () => {
+    const initial = syncPendingOpenState({}, ['a', 'b', 'c'])
+    expect(initial).toEqual({ a: true, b: true, c: true })
+
+    // 用户手动折叠了 b，随后新增第 4 条 d：a/c 保持展开、b 保持折叠、新建 d 自动展开。
+    const afterToggle = { ...initial, b: false }
+    const afterCreate = syncPendingOpenState(afterToggle, ['d', 'a', 'b', 'c'], 'd')
+    expect(afterCreate).toEqual({ d: true, a: true, b: false, c: true })
+
+    // d 被审批移除后，状态表同步清理已不存在的键。
+    expect(syncPendingOpenState(afterCreate, ['a', 'b', 'c'])).toEqual({ a: true, b: false, c: true })
   })
 })

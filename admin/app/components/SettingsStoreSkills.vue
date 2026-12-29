@@ -9,6 +9,7 @@ import {
   SKILL_RUN_OPTIONS,
   SKILL_SOURCE_LABELS,
   SKILL_STATUS_LABELS,
+  syncPendingOpenState,
   validateReviewReason,
   validateSkillDraft,
   type SkillProposal,
@@ -34,8 +35,9 @@ const SHORT = 10
 const allApproved = ref(false)
 const allArchived = ref(false)
 const archivedOpen = ref(false)
+const pendingOpen = ref<Record<string, boolean>>({})
 
-async function load() {
+async function load(forceOpenId?: string) {
   const current = guard.next()
   const { data, error } = await api.POST('/api/ops/list_store_skill_proposals', { body: {} })
   if (!current()) return
@@ -46,11 +48,34 @@ async function load() {
     return
   }
   proposals.value = data.proposals
+  pendingOpen.value = syncPendingOpenState(
+    pendingOpen.value,
+    grouped.value.pending.map(item => item.id),
+    forceOpenId
+  )
   loadError.value = ''
   loaded.value = true
 }
 
-onMounted(load)
+function onPendingToggle(id: string, event: Event) {
+  pendingOpen.value = { ...pendingOpen.value, [id]: (event.target as HTMLDetailsElement).open }
+}
+
+onMounted(() => void load())
+onDataChanged(['settings'], () => void load())
+
+watch(staffId, (next, prev) => {
+  if (next === prev) return
+  proposeOpen.value = false
+  approveOpen.value = false
+  rejectOpen.value = false
+  withdrawOpen.value = false
+  proposals.value = []
+  pendingOpen.value = {}
+  loadError.value = ''
+  loaded.value = false
+  if (next) void load()
+})
 
 function metaSummary(item: SkillProposal): string {
   const parts = [
@@ -133,7 +158,7 @@ async function submitProposal() {
     }
     proposeOpen.value = false
     toast.add({ title: '已提交待老板审批' })
-    void load()
+    await load(data.id)
   })
 }
 
@@ -173,7 +198,7 @@ async function confirmApprove() {
     }
     approveOpen.value = false
     toast.add({ title: '已批准生效' })
-    void load()
+    await load()
   })
 }
 
@@ -215,7 +240,7 @@ async function confirmReject() {
     }
     rejectOpen.value = false
     toast.add({ title: '已驳回' })
-    void load()
+    await load()
   })
 }
 
@@ -248,7 +273,7 @@ async function confirmWithdraw() {
     }
     withdrawOpen.value = false
     toast.add({ title: '已撤回' })
-    void load()
+    await load()
   })
 }
 </script>
@@ -280,7 +305,7 @@ async function confirmWithdraw() {
             :data-skill-slug="item.slug"
             data-skill-status="pending"
           >
-            <details :open="grouped.pending.length <= 3">
+            <details :open="!!pendingOpen[item.id]" @toggle="onPendingToggle(item.id, $event)">
               <summary class="flex cursor-pointer items-center gap-x-2 text-base">
                 <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed transition-transform group-has-[details[open]]:rotate-90" aria-hidden="true" />
                 <span class="min-w-0 flex-1 truncate font-medium" :title="item.title">{{ item.title }}</span>
