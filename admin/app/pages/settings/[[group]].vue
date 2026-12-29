@@ -113,6 +113,7 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
             <SettingsRoles v-else-if="section === 'roles'" />
             <SettingsAi v-else-if="section === 'ai'" />
             <SettingsMemory v-else-if="section === 'ai-memory'" />
+            <SettingsStoreSkills v-else-if="section === 'ai-skills'" />
             <SettingsChanges v-else-if="section === 'changes'" />
           </template>
         </div>

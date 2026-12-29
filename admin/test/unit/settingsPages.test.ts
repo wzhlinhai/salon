@@ -7,7 +7,7 @@ describe('目录', () => {
   const keysFor = (...own: string[]) => visibleSections(p => (Array.isArray(p) ? p : [p]).some(x => own.includes(x))).flatMap(g => g.items.map(s => s.key))
 
   it('没有任何管理权限的人只看到规则页', () => {
-    expect(keysFor()).toEqual(['store', 'booking', 'rotation', 'cashier', 'card-types', 'commission', 'ai', 'ai-memory'])
+    expect(keysFor()).toEqual(['store', 'booking', 'rotation', 'cashier', 'card-types', 'commission', 'ai', 'ai-memory', 'ai-skills'])
   })
 
   it('有哪项权限就多哪一页，团购两种权限有一种就行', () => {

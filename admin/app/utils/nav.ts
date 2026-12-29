@@ -60,7 +60,8 @@ export const navItems: NavItem[] = [
       { label: '岗位与级别', to: '/settings/options', permission: 'staff.manage' },
       { label: '班次', to: '/settings/shifts', permission: 'attendance.manage' },
       { label: '角色与权限', to: '/settings/roles', permission: 'role.manage' },
-      { label: 'AI 记忆', to: '/settings/ai-memory' }
+      { label: 'AI 记忆', to: '/settings/ai-memory' },
+      { label: '门店 SOP', to: '/settings/ai-skills' }
     ]
   }
 ]
