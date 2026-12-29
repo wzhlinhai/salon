@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
@@ -21,25 +22,29 @@ import (
 )
 
 type suiteOptions struct {
-	out      string
-	record   string
-	replay   string
-	repeat   int
-	off      ai.ConstraintsOff
-	progress string
-	resume   bool
-	format   string
+	out         string
+	record      string
+	replay      string
+	repeat      int
+	concurrency int
+	suite       string
+	off         ai.ConstraintsOff
+	progress    string
+	resume      bool
+	format      string
 }
 
 func parseSuiteOptions(name string, args []string) (suiteOptions, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	opts := suiteOptions{repeat: 1, format: "text"}
+	opts := suiteOptions{repeat: 1, concurrency: 1, suite: "default", format: "text"}
 	var offList string
 	fs.StringVar(&opts.out, "out", "", "写入 JSON 报告")
 	fs.StringVar(&opts.record, "record", "", "把模型响应记录为 cassette")
 	fs.StringVar(&opts.replay, "replay", "", "离线重放 cassette，不访问模型")
 	fs.IntVar(&opts.repeat, "repeat", 1, "每条用例跑几次（1–10，不能和 --record、--replay 同用）")
+	fs.IntVar(&opts.concurrency, "concurrency", 1, "并发运行数（默认 1，--record/--replay 固定串行）")
 	if name == "agent" {
+		fs.StringVar(&opts.suite, "suite", "default", "用例集：default（17 条基线）或 finish-verify（17 条基线 + 收尾核对专项用例）")
 		fs.StringVar(&offList, "off", "", "关掉的后台运行约束，逗号分隔（如 finish-verify、loop-guard；不能和 --record、--replay 同用）")
 	}
 	fs.StringVar(&opts.progress, "progress", "", "每跑完一条用例追加一行到 jsonl 进度文件，中断后可用 --resume 续跑")
@@ -56,6 +61,12 @@ func parseSuiteOptions(name string, args []string) (suiteOptions, error) {
 	}
 	if err := checkRepeat(opts.repeat, opts.record, opts.replay); err != nil {
 		return opts, err
+	}
+	if opts.concurrency < 1 || opts.concurrency > 16 {
+		return opts, errors.New("--concurrency 必须是 1 到 16 的整数")
+	}
+	if name == "agent" && opts.suite != "default" && opts.suite != "finish-verify" {
+		return opts, fmt.Errorf("--suite 仅支持 default 或 finish-verify，不支持 %q", opts.suite)
 	}
 	if name == "agent" && strings.TrimSpace(offList) != "" {
 		off, err := parseAgentOff(offList)
@@ -310,30 +321,107 @@ func runStoreAISuite[TC, Entry, Report any](opts suiteOptions, r storeAISuiteRun
 
 	tb := eval.NewCLITB()
 	measure := timed(opts.replay)
-	entries := make([]Entry, 0, len(r.cases)*opts.repeat)
+	type suiteJob struct {
+		tc     TC
+		runNum int
+	}
+	jobs := make([]suiteJob, 0, len(r.cases)*opts.repeat)
 	for runIdx := 1; runIdx <= opts.repeat; runIdx++ {
 		runNum := 0
 		if opts.repeat > 1 {
 			runNum = runIdx
 		}
 		for _, tc := range r.cases {
-			key := suiteJobKey(r.caseID(tc), runNum)
-			if existing, ok := done[key]; ok {
-				entries = append(entries, existing)
-				continue
-			}
-			entry, runErr := r.runCase(tb, tc, bind, runNum, measure)
+			jobs = append(jobs, suiteJob{tc: tc, runNum: runNum})
+		}
+	}
+	entries := make([]Entry, len(jobs))
+	pending := make([]int, 0, len(jobs))
+	for i, job := range jobs {
+		key := suiteJobKey(r.caseID(job.tc), job.runNum)
+		if existing, ok := done[key]; ok {
+			entries[i] = existing
+			continue
+		}
+		pending = append(pending, i)
+	}
+
+	concurrency := opts.concurrency
+	if opts.record != "" || opts.replay != "" {
+		concurrency = 1
+	}
+	if concurrency <= 1 || len(pending) <= 1 {
+		for _, idx := range pending {
+			job := jobs[idx]
+			entry, runErr := r.runCase(tb, job.tc, bind, job.runNum, measure)
 			if runErr != nil {
 				tb.RunCleanups()
 				return runErr
 			}
-			entries = append(entries, entry)
+			entries[idx] = entry
 			if prog != nil && !slices.Contains(r.entryKinds(entry), eval.KindModelError) {
 				if err := prog.append(entry); err != nil {
 					tb.RunCleanups()
 					return err
 				}
 			}
+		}
+	} else {
+		workers := min(concurrency, len(pending))
+		workCh := make(chan int, len(pending))
+		for _, idx := range pending {
+			workCh <- idx
+		}
+		close(workCh)
+		var (
+			wg       sync.WaitGroup
+			progMu   sync.Mutex
+			errMu    sync.Mutex
+			firstErr error
+		)
+		setErr := func(e error) {
+			errMu.Lock()
+			if firstErr == nil {
+				firstErr = e
+			}
+			errMu.Unlock()
+		}
+		hasErr := func() bool {
+			errMu.Lock()
+			defer errMu.Unlock()
+			return firstErr != nil
+		}
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range workCh {
+					if hasErr() {
+						return
+					}
+					job := jobs[idx]
+					entry, runErr := r.runCase(tb, job.tc, bind, job.runNum, measure)
+					if runErr != nil {
+						setErr(runErr)
+						return
+					}
+					entries[idx] = entry
+					if prog != nil && !slices.Contains(r.entryKinds(entry), eval.KindModelError) {
+						progMu.Lock()
+						appendErr := prog.append(entry)
+						progMu.Unlock()
+						if appendErr != nil {
+							setErr(appendErr)
+							return
+						}
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		if firstErr != nil {
+			tb.RunCleanups()
+			return firstErr
 		}
 	}
 	if err := checkCleanup(tb); err != nil {
@@ -409,7 +497,12 @@ func runAgentSuite(args []string) error {
 	if err != nil {
 		return err
 	}
-	suite, err := storeobs.LoadAgentSuite()
+	var suite *storeobs.AgentSuite
+	if opts.suite == "finish-verify" {
+		suite, err = storeobs.LoadAgentFinishVerifySuite()
+	} else {
+		suite, err = storeobs.LoadAgentSuite()
+	}
 	if err != nil {
 		return err
 	}

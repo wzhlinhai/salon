@@ -124,16 +124,19 @@ func TestSuiteParityOptionsProgressAndMetrics(t *testing.T) {
 	if _, err := parseSuiteOptions("classifier", []string{"--resume"}); err == nil {
 		t.Fatal("--resume without --progress should fail")
 	}
-	opts, err := parseSuiteOptions("agent", []string{"--repeat", "3", "--off", "finish-verify", "--format", "md", "--out", "r.json"})
-	if err != nil || opts.repeat != 3 || !opts.off.Has(ai.ConstraintFinishVerify) || opts.format != "md" || opts.out != "r.json" {
+	opts, err := parseSuiteOptions("agent", []string{"--suite", "finish-verify", "--repeat", "3", "--concurrency", "4", "--off", "finish-verify", "--format", "md", "--out", "r.json"})
+	if err != nil || opts.suite != "finish-verify" || opts.repeat != 3 || opts.concurrency != 4 || !opts.off.Has(ai.ConstraintFinishVerify) || opts.format != "md" || opts.out != "r.json" {
 		t.Fatalf("opts = %+v err=%v", opts, err)
 	}
-	// --off 与 --replay / --record 互斥，且拒绝不支持的约束名及 classifier 上的 --off。
+	// --off 与 --replay / --record 互斥，且拒绝不支持的约束名、非法并发/套件及 classifier 上的 --off。
 	for _, bad := range [][]string{
 		{"agent", "--off", "finish-verify", "--replay", "c.json"},
 		{"agent", "--off", "finish-verify", "--record", "c.json"},
 		{"agent", "--off", "tool-trim"},
 		{"agent", "--off", "bogus"},
+		{"agent", "--suite", "bogus"},
+		{"agent", "--concurrency", "0"},
+		{"agent", "--concurrency", "17"},
 		{"classifier", "--off", "finish-verify"},
 	} {
 		if _, err := parseSuiteOptions(bad[0], bad[1:]); err == nil {

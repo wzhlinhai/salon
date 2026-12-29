@@ -35,4 +35,11 @@ func TestEvalSuitesLoadWithoutStoreaiFixtures(t *testing.T) {
 	if !strings.HasPrefix(as.Hash, "") && len(as.Hash) != 64 {
 		t.Fatalf("hash length = %d", len(as.Hash))
 	}
+	fv, err := storeobs.LoadAgentFinishVerifySuite()
+	if err != nil {
+		t.Fatalf("finish-verify suite error: %v", err)
+	}
+	if len(fv.Cases) <= len(as.Cases) || fv.Hash == "" || fv.Hash == as.Hash {
+		t.Fatalf("finish-verify suite should extend base suite with distinct hash: base=%d fv=%d", len(as.Cases), len(fv.Cases))
+	}
 }

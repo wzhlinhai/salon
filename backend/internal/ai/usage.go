@@ -97,14 +97,16 @@ func addTokens(total, add *int64) *int64 {
 	return &sum
 }
 
-// UsageMeter 包住一个模型，累计每次响应带回的用量，供评测报告使用。
+// UsageMeter 包住一个模型，累计每次响应带回的用量与调用次数，供评测报告使用。
 type UsageMeter struct {
 	Inner Model
 	sum   UsageSum
+	calls int
 }
 
 // Chat 转发给内部模型并累计用量。
 func (m *UsageMeter) Chat(ctx context.Context, messages []Message, tools []ops.Tool) (Message, error) {
+	m.calls++
 	message, err := m.Inner.Chat(ctx, messages, tools)
 	if err == nil {
 		m.sum.Add(message.Usage)
@@ -117,6 +119,9 @@ func (m *UsageMeter) ModelName() string { return ModelName(m.Inner) }
 
 // Sum 返回到目前为止的用量合计。
 func (m *UsageMeter) Sum() UsageSum { return m.sum }
+
+// Calls 返回到目前为止的模型调用次数。
+func (m *UsageMeter) Calls() int { return m.calls }
 
 // NamedModel 是能说出自己模型名的 Model，用量记录用它填模型名。
 type NamedModel interface {

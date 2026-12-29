@@ -52,6 +52,9 @@ var classifierCaseFile embed.FS
 //go:embed testdata/agent_cases.json
 var agentCaseFile embed.FS
 
+//go:embed testdata/agent_finish_verify_cases.json
+var agentFinishVerifyCaseFile embed.FS
+
 // ClassifierCaseObject 是评测用例里团购券的结构化事实；时刻可以是 null。
 type ClassifierCaseObject struct {
 	Platform       string     `json:"platform"`
@@ -208,12 +211,49 @@ func LoadAgentSuite() (*AgentSuite, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseAgentSuite(raw, 6)
+}
+
+// LoadAgentFinishVerifySuite 读取基础 17 条加收尾核对专项用例的合并套件（供在线 --off finish-verify 对照实验使用，不改变默认 agent_cases.json 与离线 cassette 哈希）。
+func LoadAgentFinishVerifySuite() (*AgentSuite, error) {
+	base, err := LoadAgentSuite()
+	if err != nil {
+		return nil, err
+	}
+	extraRaw, err := agentFinishVerifyCaseFile.ReadFile("testdata/agent_finish_verify_cases.json")
+	if err != nil {
+		return nil, err
+	}
+	extra, err := parseAgentSuite(extraRaw, 1)
+	if err != nil {
+		return nil, err
+	}
+	merged := make([]AgentCase, 0, len(base.Cases)+len(extra.Cases))
+	seen := make(map[string]bool, len(base.Cases)+len(extra.Cases))
+	for _, c := range base.Cases {
+		seen[c.ID] = true
+		merged = append(merged, c)
+	}
+	for _, c := range extra.Cases {
+		if seen[c.ID] {
+			return nil, fmt.Errorf("门店运行扩展用例 id 与基础集重复：%q", c.ID)
+		}
+		seen[c.ID] = true
+		merged = append(merged, c)
+	}
+	combined := append(append([]byte{}, base.Raw...), '\n')
+	combined = append(combined, extra.Raw...)
+	sum := sha256.Sum256(combined)
+	return &AgentSuite{Cases: merged, Hash: hex.EncodeToString(sum[:]), Raw: combined}, nil
+}
+
+func parseAgentSuite(raw []byte, minCases int) (*AgentSuite, error) {
 	var cases []AgentCase
 	if err := json.Unmarshal(raw, &cases); err != nil {
 		return nil, fmt.Errorf("parse agent_cases.json: %w", err)
 	}
-	if len(cases) < 6 {
-		return nil, fmt.Errorf("门店运行评测用例至少 6 条，当前 %d 条", len(cases))
+	if len(cases) < minCases {
+		return nil, fmt.Errorf("门店运行评测用例至少 %d 条，当前 %d 条", minCases, len(cases))
 	}
 	seen := map[string]bool{}
 	for _, c := range cases {
