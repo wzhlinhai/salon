@@ -54,8 +54,8 @@ const spoken = computed(() => (props.bars.find(bar => bar.key === at.value) ?? p
 .slot { position: relative; flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; justify-content: flex-end; align-items: center; padding: 0 3px; }
 .slot i { width: 100%; max-width: 64px; flex: none; min-height: 2px; height: calc((100% - var(--foot)) * var(--at)); border-radius: 4px; transition: background-color 0.15s; }
 .slot small { flex: none; height: var(--foot); padding-top: 8px; line-height: 20px; white-space: nowrap; }
-.tick { position: absolute; left: 3px; right: 0; bottom: calc(var(--foot) + (100% - var(--foot)) * var(--at)); height: 0; line-height: 0; text-align: right; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
-.tick::before { content: ""; position: absolute; left: 0; right: 40px; top: 0; border-top: 1px solid var(--color-line); }
+.tick { position: absolute; left: 3px; right: 3px; bottom: calc(var(--foot) + (100% - var(--foot)) * var(--at)); height: 0; line-height: 0; text-align: right; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
+.tick::before { content: ""; position: absolute; left: 0; right: 37px; top: 0; border-top: 1px solid var(--color-line); }
 /* 日子多、柱子窄时隔一个写一个。 */
 @media (width < 60rem) {
   .dense .slot:nth-child(3n) small, .dense .slot:nth-child(3n + 1) small { visibility: hidden; }

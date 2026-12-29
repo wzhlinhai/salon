@@ -396,7 +396,7 @@ defineExpose({ busy: closing })
         <template v-if="history.length">
           <button type="button" class="unfold mt-4" :aria-expanded="showHistory" data-testid="close-versions-toggle" @click="showHistory = !showHistory">{{ showHistory ? '收起日结记录' : `日结记录 ${history.length} 版` }}</button>
           <ol v-if="showHistory" class="mt-1" data-testid="close-versions">
-            <li v-for="v in history" :key="v.id" class="border-b border-line py-2.5">
+            <li v-for="v in history" :key="v.id" class="border-b border-line last:border-0 py-2.5">
               <p class="flex justify-between gap-4 text-base"><span class="font-medium">第 {{ v.version }} 版</span><span class="text-meta text-dimmed tabular-nums">{{ formatStamp(v.created_at) }}</span></p>
               <p class="mt-0.5 text-meta text-dimmed">{{ offText(v.differences) }}</p>
             </li>

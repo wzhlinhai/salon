@@ -158,7 +158,7 @@ async function confirmRemove() {
         <div v-if="owner" class="flex min-h-15 items-center gap-6 border-b border-line text-base">
           <span class="w-40 font-medium">{{ owner.name }}</span><span class="flex-1 text-muted">拥有全部权限</span>
         </div>
-        <div v-for="r in columns" :key="r.id" class="border-b border-line" :data-role="r.name">
+        <div v-for="r in columns" :key="r.id" class="border-b border-line last:border-0" :data-role="r.name">
           <button type="button" class="-mx-3 flex min-h-15 w-[calc(100%+24px)] items-center gap-6 px-3 py-2.5 text-start text-base hover:bg-row-hover" :aria-expanded="editing === r.id" :aria-label="`编辑角色${r.name}`" @click="openEditor(r.id)">
             <span class="flex w-40 shrink-0 items-baseline gap-2"><span class="truncate font-medium">{{ r.name }}</span><span v-if="staffCount" class="shrink-0 text-sm text-dimmed tabular-nums">{{ staffCount[r.id] ?? 0 }} 人</span></span>
             <span class="min-w-0 flex-1 truncate text-muted">{{ roleSentence(r.permissions, groups) }}</span>

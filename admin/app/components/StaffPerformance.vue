@@ -97,7 +97,7 @@ function how(e: Schema['PerformanceEntry']) {
       <ListSkeleton v-if="records.loading.value && !records.items.value.length" :rows="4" />
       <EmptyState v-else-if="!records.items.value.length" title="本月暂无业绩" />
       <ul v-else>
-        <li v-for="e in shown" :key="e.id" class="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 border-b border-line py-2.5 text-base">
+        <li v-for="e in shown" :key="e.id" class="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 border-b border-line last:border-0 py-2.5 text-base">
           <span class="text-meta text-dimmed tabular-nums">{{ dayText(e.business_date) }}</span>
           <span class="min-w-0"><span class="block truncate font-medium">{{ e.item_name ?? commissionSourceNames[e.kind] }}<span v-if="e.purchase" class="tag ms-2 bg-tag-gray">{{ PURCHASE[e.purchase] }}</span><span v-if="e.reversal" class="tag ms-2 bg-tag-gray">冲回</span></span><span class="block truncate text-meta text-dimmed tabular-nums">{{ how(e) }}</span></span>
           <span class="tabular-nums" :class="e.reversal && 'text-dimmed'">{{ e.reversal ? '−' : '' }}{{ yuanFixed(e.amount) }}</span>

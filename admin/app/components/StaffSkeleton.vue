@@ -14,7 +14,7 @@
           <div class="h-5 w-24 rounded-md bg-fill" />
           <div class="mt-3 h-4 w-40 rounded-md bg-fill" />
           <div class="mt-4">
-            <div v-for="i in 4" :key="i" class="flex h-16 items-center justify-between border-b border-line"><span class="h-4 w-20 rounded-md bg-fill" /><span class="h-4 w-16 rounded-md bg-fill" /></div>
+            <div v-for="i in 4" :key="i" class="flex h-16 items-center justify-between border-b border-line last:border-0"><span class="h-4 w-20 rounded-md bg-fill" /><span class="h-4 w-16 rounded-md bg-fill" /></div>
           </div>
         </div>
       </div>
@@ -24,7 +24,7 @@
           <div class="h-5 w-24 rounded-md bg-fill" />
           <div class="mt-3 h-11 w-56 max-w-full rounded-md bg-fill" />
           <div class="mt-6">
-            <div v-for="i in 4" :key="i" class="flex h-11 items-center justify-between border-b border-line"><span class="h-4 w-20 rounded-md bg-fill" /><span class="h-4 w-16 rounded-md bg-fill" /></div>
+            <div v-for="i in 4" :key="i" class="flex h-11 items-center justify-between border-b border-line last:border-0"><span class="h-4 w-20 rounded-md bg-fill" /><span class="h-4 w-16 rounded-md bg-fill" /></div>
           </div>
         </div>
         <div>

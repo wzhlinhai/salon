@@ -111,7 +111,7 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
         <!-- 手上有事也可能轮到：和照片上的状态分开写。 -->
         <span v-if="person.turn" class="shrink-0 text-meta font-medium" data-testid="tile-turn">{{ me ? '轮到你' : '轮到' }}</span>
       </span>
-      <span class="line block truncate text-meta tabular-nums" :class="[small && !person.next && 'spare', person.hot ? 'text-error' : 'text-dimmed']">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
+      <span class="line text-meta tabular-nums" :class="[open ? 'block truncate' : 'line-clamp-2 text-balance break-keep', small && !person.next && 'spare', person.hot ? 'text-error' : 'text-dimmed']">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
     </button>
 
     <div v-if="open" class="pane absolute z-30 grid rounded-sheet bg-fill p-2 text-meta text-muted tabular-nums shadow-lift" role="group" :aria-label="person.name">

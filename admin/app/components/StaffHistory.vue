@@ -75,7 +75,7 @@ function open(customer: Schema['StaffRegular'], event: MouseEvent) {
       <template v-else>
         <p class="mt-1 text-meta text-dimmed">{{ timed ? '用时从开单到结账，取最近 30 单的中间值' : '每个项目满 20 单后显示用时，只算单独做这一项的单' }}</p>
         <ul class="mt-2">
-          <li v-for="item in shown" :key="item.item_id" class="flex items-baseline justify-between gap-6 border-b border-line py-2.5 text-base">
+          <li v-for="item in shown" :key="item.item_id" class="flex items-baseline justify-between gap-6 border-b border-line last:border-0 py-2.5 text-base">
             <span class="min-w-0">
               <span class="block truncate font-medium">{{ item.item_name }}</span>
               <span class="block text-meta text-dimmed tabular-nums">{{ staffItemTimes(item) }}</span>

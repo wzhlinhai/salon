@@ -7,7 +7,7 @@ defineProps<{ title: string, hint?: string, icon?: string }>()
 <template>
   <div class="flex flex-col items-start gap-1 py-2 text-sm" data-testid="empty-state">
     <UIcon v-if="icon" :name="icon" class="mb-1 size-5 text-dimmed" aria-hidden="true" />
-    <p class="text-pretty">{{ title }}</p>
+    <p class="text-pretty" :class="!icon && 'text-muted'">{{ title }}</p>
     <p v-if="hint" class="text-meta text-pretty text-muted">{{ hint }}</p>
     <div v-if="$slots.default" class="mt-2 flex flex-wrap gap-2">
       <slot />

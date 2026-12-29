@@ -135,7 +135,7 @@ const right = computed(() => can('attendance.manage') || !!staff.value)
             <section v-if="staff">
               <h2 class="text-lead font-semibold">资料</h2>
               <dl class="mt-1" data-testid="staff-fields">
-                <div v-for="field in fields" :key="field.label" class="flex min-h-12 items-center justify-between gap-6 border-b border-line text-base">
+                <div v-for="field in fields" :key="field.label" class="flex min-h-12 items-center justify-between gap-6 border-b border-line last:border-0 text-base">
                   <dt class="shrink-0 text-muted">{{ field.label }}</dt>
                   <dd class="flex items-center gap-3 text-right"><span :data-field="field.label">{{ field.value }}</span><UButton v-if="field.edit" size="sm" color="neutral" variant="ghost" :aria-label="`修改${field.label}`" @click="field.edit">修改</UButton></dd>
                 </div>

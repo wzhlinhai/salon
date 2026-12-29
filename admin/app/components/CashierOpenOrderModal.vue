@@ -325,7 +325,7 @@ defineExpose({ begin, open })
     <template #body>
       <div class="space-y-4">
         <div>
-          <p class="mb-2 text-meta text-muted">顾客</p>
+          <p class="mb-2 text-sm text-muted">顾客</p>
           <!-- 手机宽度（设计审查 P2-20）放不下一行时，「认出顾客」和女客 / 男客折到第二行靠右，名字不被挤成一个字。 -->
           <div class="flex flex-wrap items-center gap-x-3 gap-y-2" data-testid="open-order-customer">
             <div class="min-w-0 grow basis-32">

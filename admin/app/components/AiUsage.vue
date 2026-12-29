@@ -40,7 +40,7 @@ function cost(f: Figures): string {
     <h3 class="mb-1 text-lead font-semibold">AI 用量（近 7 个营业日）</h3>
     <LoadError v-if="error" title="AI 用量加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="loading" :rows="3" />
-    <div v-else-if="summary" class="overflow-x-auto">
+    <div v-else-if="summary" class="-mx-2 overflow-x-auto">
       <table class="data-table w-full">
         <thead class="text-left">
           <tr>

@@ -639,7 +639,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="w-full">
     <div class="px-(--gutter) pt-4 pb-16 sm:pt-6" data-testid="customer-profile">
-      <NuxtLink :to="rosterMemo?.path ?? '/customers'" class="-ms-1 mb-1 inline-flex min-h-8 max-sm:hidden items-center gap-1 text-sm text-muted hover:text-default"><UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />顾客</NuxtLink>
+      <NuxtLink :to="rosterMemo?.path ?? '/customers'" class="back-link tap-area max-sm:hidden"><UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />顾客</NuxtLink>
       <header v-if="customer || incoming" class="flex flex-wrap items-center gap-x-2 gap-y-3">
         <div class="me-auto flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
           <h1 ref="nameEl" class="text-name font-semibold wrap-anywhere">{{ customer ? customerName(customer) : incoming?.name }}</h1>

@@ -81,13 +81,13 @@ const save = () => form.post(
       <p class="text-base text-dimmed">核销购买价 <span data-testid="purchase-total">{{ yuan(data.purchase_total) }}</span><template v-if="data.difference && !zeroText(data.difference)">，差额 <span class="text-default" data-testid="difference">{{ yuan(data.difference) }}</span></template></p>
       <EmptyState v-if="!data.redeemed_count" class="mt-6" title="本月暂无核销券" />
       <dl v-else class="mt-6 border-t border-line text-base">
-        <div v-for="row in rows" :key="row.key" class="flex min-h-12 items-center gap-4 border-b border-line" :data-testid="row.key"><dt class="flex-1 text-muted">{{ row.name }}</dt><dd :class="!row.count && 'text-dimmed'">{{ row.count }} 张</dd><dd class="w-28 text-right" :class="!row.count && 'text-dimmed'">{{ yuanCell(row.purchase_total) }}</dd></div>
+        <div v-for="row in rows" :key="row.key" class="flex min-h-12 items-center gap-4 border-b border-line last:border-0" :data-testid="row.key"><dt class="flex-1 text-muted">{{ row.name }}</dt><dd :class="!row.count && 'text-dimmed'">{{ row.count }} 张</dd><dd class="w-28 text-right" :class="!row.count && 'text-dimmed'">{{ yuanCell(row.purchase_total) }}</dd></div>
       </dl>
       <p v-if="data.unlinked_no_deal" class="mt-3 text-meta text-dimmed" data-testid="unlinked-no-deal">未关联的券中 {{ data.unlinked_no_deal }} 张无团购商品信息</p>
       <template v-if="data.history.length">
         <button type="button" class="unfold mt-4" :aria-expanded="showHistory" @click="showHistory = !showHistory">{{ showHistory ? '收起录入记录' : `录入记录 ${data.history.length} 条` }}</button>
         <ul v-if="showHistory" data-testid="settlement-history">
-          <li v-for="(h, i) in data.history" :key="i" class="flex items-start justify-between gap-4 border-b border-line py-2.5 text-base"><span class="min-w-0">{{ h.entered_by_name }}<span class="block text-meta text-dimmed wrap-anywhere">{{ storeDateTimeCell(h.created_at) }}{{ h.note ? `，${h.note}` : '' }}</span></span><span>{{ yuanFixed(h.amount) }}</span></li>
+          <li v-for="(h, i) in data.history" :key="i" class="flex items-start justify-between gap-4 border-b border-line last:border-0 py-2.5 text-base"><span class="min-w-0">{{ h.entered_by_name }}<span class="block text-meta text-dimmed wrap-anywhere">{{ storeDateTimeCell(h.created_at) }}{{ h.note ? `，${h.note}` : '' }}</span></span><span>{{ yuanFixed(h.amount) }}</span></li>
         </ul>
       </template>
     </div>

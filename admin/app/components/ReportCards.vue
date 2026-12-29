@@ -85,7 +85,7 @@ function dayCells(r: StoredRow): Record<string, string> {
     <LoadError v-if="cardsFailed && !cards" class="mt-6" title="卡项数据加载失败" :hint="cardsFailed" @retry="loadCards()" />
     <template v-else-if="cards">
       <ul v-if="kinds.length" class="mt-6 border-t border-line text-base tabular-nums" data-testid="card-rows">
-        <li v-for="k in all ? kinds : kinds.slice(0, SHORT)" :key="k.id" class="flex items-center gap-4 border-b border-line py-2.5" :data-card-row="k.name">
+        <li v-for="k in all ? kinds : kinds.slice(0, SHORT)" :key="k.id" class="flex items-center gap-4 border-b border-line last:border-0 py-2.5" :data-card-row="k.name">
           <span class="min-w-0 flex-1"><span class="block truncate font-medium">{{ k.name }}</span><span class="block truncate text-meta text-dimmed">{{ k.moves }}</span></span>
           <span class="shrink-0 text-right" data-col="left">{{ k.left }}</span>
         </li>

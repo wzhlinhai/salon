@@ -71,7 +71,7 @@ function left(row: Row) {
       <p class="mt-1 text-sum font-semibold tabular-nums"><span data-figure="cards">{{ report.totals.cards }}</span> 张<template v-if="noneLeft">已过期</template></p>
       <p class="text-base text-dimmed tabular-nums">剩余价值 {{ yuan(report.totals.remaining_value) }}，不含赠送<template v-if="noneLeft">，{{ within }} 天内没有新到期的</template><template v-if="report.truncated">，仅列最近 {{ report.rows.length }} 张</template></p>
       <ul v-if="listed.length" class="mt-6 border-t border-line text-base tabular-nums">
-        <li v-for="row in listed" :key="row.card_id" class="border-b border-line">
+        <li v-for="row in listed" :key="row.card_id" class="border-b border-line last:border-0">
           <NuxtLink :to="`/customers/${row.customer.id}`" class="-mx-3 flex items-center gap-4 rounded-md px-3 py-2.5 hover:bg-row-hover" data-testid="balance-row" :data-kind="row.card_type.kind">
             <span class="min-w-0 flex-1"><span class="block truncate font-medium">{{ row.customer.name || UNNAMED_CUSTOMER }}</span><span class="block truncate text-meta text-dimmed">{{ left(row) }}</span></span>
             <span class="shrink-0 text-right"><span class="block" data-col="remaining_value">{{ yuanFixed(row.remaining_value) }}</span><span class="block text-meta" :class="row.days_left !== null && row.days_left <= 7 ? 'text-default' : 'text-dimmed'" data-col="expiry">{{ expiry(row) }}</span></span>

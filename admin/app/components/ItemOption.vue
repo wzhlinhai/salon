@@ -9,7 +9,7 @@ const emit = defineEmits<{ toggle: [] }>()
     type="button"
     role="checkbox"
     :aria-checked="checked"
-    class="flex min-h-9 w-full items-center gap-3 rounded-md px-3 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary pointer-coarse:min-h-11"
+    class="flex min-h-9 w-full items-center gap-3 rounded-md px-3 py-2 text-start text-sm transition-colors focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-primary pointer-coarse:min-h-11"
     :class="checked ? 'bg-picked text-picked-text' : 'text-default hover:bg-hover'"
     @click="emit('toggle')"
   >

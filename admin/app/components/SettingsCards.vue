@@ -274,7 +274,7 @@ async function saveRule() {
               <UButton size="sm" color="neutral" variant="ghost" @click="editRule(null)">新建升级规则</UButton>
             </header>
             <EmptyState v-if="!upgradeRules.length" title="暂无升级规则" />
-            <button v-for="rule in upgradeRules" :key="rule.id" type="button" data-testid="upgrade-rule" class="-mx-3 flex min-h-13 w-[calc(100%+24px)] items-center gap-6 border-b border-line px-3 py-2.5 text-start text-base hover:bg-row-hover" :class="!rule.active && 'text-dimmed'" @click="editRule(rule)">
+            <button v-for="rule in upgradeRules" :key="rule.id" type="button" data-testid="upgrade-rule" class="-mx-3 flex min-h-13 w-[calc(100%+24px)] items-center gap-6 border-b border-line last:border-0 px-3 py-2.5 text-start text-base hover:bg-row-hover" :class="!rule.active && 'text-dimmed'" @click="editRule(rule)">
               <span class="min-w-0 flex-1 font-medium">{{ rule.from_type_name }} 升 {{ rule.to_type_name }}</span>
               <span class="tabular-nums">{{ rule.condition_kind === 'single_recharge' ? '单次' : '累计' }}充值满 {{ yuan(rule.threshold) }}{{ rule.active ? '' : '，停用' }}</span>
             </button>
@@ -307,7 +307,7 @@ async function saveRule() {
           <UFormField v-if="kind !== 'count'" label="折扣率" :error="fieldErrors.discount" data-field="discount"><UInput v-model="discount" type="number" :min="0.1" :max="9.9" :step="0.1" placeholder="例如 8.8，留空无折扣" class="w-full" @update:model-value="cardValidation.clear('discount')" /></UFormField>
         </div>
         <div v-if="kind !== 'stored_value'" class="space-y-3">
-          <div v-for="(row, index) in definition" :key="row._key" data-testid="card-type-item" class="space-y-3 border-b border-line pb-4">
+          <div v-for="(row, index) in definition" :key="row._key" data-testid="card-type-item" class="space-y-3 border-b border-line last:border-0 pb-4">
             <UFormField label="项目" :error="fieldErrors[`item-${row._key}`]" :data-field="`item-${row._key}`"><USelect v-model="row.item_id" :items="catalog.filter(i => i.active || definition.some(x => x.item_id === i.id)).map(i => ({ label: i.name, value: i.id }))" class="w-full" @update:model-value="cardValidation.clear(`item-${row._key}`)" /></UFormField>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <UFormField label="购买次数" :error="fieldErrors[`paid-${row._key}`]" :data-field="`paid-${row._key}`"><UInput v-model="row.paid_count" type="number" :min="1" @update:model-value="cardValidation.clear(`paid-${row._key}`)" /></UFormField>

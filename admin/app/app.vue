@@ -244,8 +244,8 @@ onBeforeUnmount(() => {
 
         <div ref="scroller" class="min-h-0 flex-1 overflow-x-hidden overflow-y-auto" data-testid="page-scroll">
           <main id="main" tabindex="-1" class="outline-none" :class="pageFrame">
-            <p v-if="parentCrumb && !phoneBack && !route.meta.canvas" class="mb-2 text-meta text-muted">
-              <NuxtLink :to="parentCrumb.to" class="tap-area inline-flex items-center gap-1 hover:text-default" data-testid="parent-crumb"><UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />{{ parentCrumb.label }}</NuxtLink>
+            <p v-if="parentCrumb && !phoneBack && !route.meta.canvas">
+              <NuxtLink :to="parentCrumb.to" class="back-link tap-area" data-testid="parent-crumb"><UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />{{ parentCrumb.label }}</NuxtLink>
             </p>
             <!-- 页头：标题一行，主操作靠右。 -->
             <!-- #title-actions 给 <PageActions> 用：主操作和标题同一行、靠右；窄屏折到标题下面。 -->

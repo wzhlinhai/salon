@@ -127,7 +127,7 @@ usePageContext(() => ({
 <template>
   <section ref="root" role="dialog" :aria-label="block.title" data-testid="customer-stage" class="fixed top-0 right-0 bottom-(--dock) left-(--side) z-30 flex min-w-0 flex-col bg-page">
     <div class="min-h-0 flex-1 overflow-y-auto px-(--gutter) pt-5 pb-10 sm:pt-6">
-      <button ref="closeButton" type="button" class="tap-area -ms-1 mb-5 inline-flex items-center gap-1 text-meta text-dimmed hover:text-default" data-testid="stage-close" :disabled="busy" @click="close()">
+      <button ref="closeButton" type="button" class="back-link tap-area" data-testid="stage-close" :disabled="busy" @click="close()">
         <UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />今天
       </button>
       <header class="flex flex-wrap items-end gap-x-6 gap-y-3">

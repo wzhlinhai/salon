@@ -403,7 +403,7 @@ async function handover() {
         <!-- 手机：一人三行，左边认人，右边看钱和下次。 -->
         <section v-for="group in groups" v-else :key="group.title">
           <h2 v-if="group.title" class="mt-4 mb-1 text-meta text-dimmed">{{ group.title }}</h2>
-          <div v-for="row in group.rows" :key="row.customer.id" class="flex items-start gap-3 border-b border-line py-3" data-testid="customer-row" @click="openDetail(row.customer.id)">
+          <div v-for="row in group.rows" :key="row.customer.id" class="flex items-start gap-3 border-b border-line last:border-0 py-3" data-testid="customer-row" @click="openDetail(row.customer.id)">
             <span v-if="selecting" class="grid min-h-6 place-items-center" @click.stop>
               <UCheckbox :aria-label="`选择顾客 ${displayName(row.customer)}`" :model-value="selected.includes(row.customer.id)" @update:model-value="v => toggle(row.customer.id, v)" />
             </span>

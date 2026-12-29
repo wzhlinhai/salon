@@ -323,6 +323,11 @@ body {
   font-size: var(--text-sm);
 }
 
+/* 下一级页面标题上面的「‹ 上一级」。 */
+@utility back-link {
+  @apply mb-2 -ms-1 flex w-fit items-center gap-1 text-meta text-muted hover:text-default;
+}
+
 /* 展开、收起一段内容的灰字；只用来切换显示，操作一律用胶囊。 */
 @utility unfold {
   display: flex;
@@ -403,6 +408,9 @@ body {
   }
   & thead tr:last-child, & tbody tr {
     border-bottom: 1px solid var(--ui-border);
+  }
+  & tbody:last-child tr:last-child {
+    border-bottom: 0;
   }
   & tbody tr:hover, & tbody tr:hover > .sticky {
     background: var(--color-row-hover);
@@ -608,6 +616,8 @@ button[role="switch"]::after {
 .roster td:first-child { background-position-x: 100%; background-size: calc(100% - 12px) 1px; }
 .roster td:last-child { background-size: calc(100% - 12px) 1px; }
 .roster td:only-child { background-position-x: 50%; background-size: calc(100% - 24px) 1px; }
+/* 列表最后一行不画线，和 row-list 一样。 */
+.roster tbody:last-child tr:last-child td { background-image: none; }
 .roster td p { font-size: 13px; color: var(--ui-text-dimmed); }
 .roster .group-title th { padding-top: 20px; }
 .roster .person { cursor: pointer; }

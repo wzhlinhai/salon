@@ -316,8 +316,8 @@ onMounted(loadQueues)
 .wall { --gap: 18px; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); gap: 28px var(--gap); }
 @media (width >= 1700px) { .wall { --gap: 26px; } }
 @media (width <= 1150px) { .wall { --gap: 10px; } }
-@media (width > 1150px) and (width < 1400px) { .crew { grid-template-columns: repeat(var(--half), minmax(0, 1fr)); } }
-@media (width >= 1400px) { .crew { --gap: 14px; --tile-span: 3; grid-template-columns: repeat(var(--all), minmax(0, 1fr)); } }
+@media (width > 1150px) and (width < 1360px) { .crew { grid-template-columns: repeat(var(--half), minmax(0, 1fr)); } }
+@media (width >= 1360px) { .crew { --gap: 14px; --tile-span: 3; grid-template-columns: repeat(var(--all), minmax(0, 1fr)); } }
 /* 都空着：一行小头像，手机上照旧。 */
 @media (width >= 60rem) {
   .quiet { --gap: 16px; --tile-span: 3; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); row-gap: 20px; }

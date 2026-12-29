@@ -647,7 +647,7 @@ defineExpose({
             :placeholder="canGroupbuy ? '扫团购券，或搜姓名、手机号' : '搜姓名、手机号或尾号'"
             aria-label="扫码或输入手机号、券码"
             data-testid="scan-input"
-            class="min-w-0 flex-1 basis-64"
+            class="min-w-0 flex-1 basis-40"
             :class="canGroupbuy && 'max-sm:basis-full'"
             :ui="{ base: 'rounded-full' }"
           />

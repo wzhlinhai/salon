@@ -267,7 +267,7 @@ function onReread(fresh: Schema['Payroll']) {
 
         <!-- 手机：左边认人，右边看工资和业绩。 -->
         <div v-else>
-          <NuxtLink v-for="r in rows" :key="r.id" :to="link(r.id)" class="flex items-center gap-3 border-b border-line py-3" data-testid="staff-row">
+          <NuxtLink v-for="r in rows" :key="r.id" :to="link(r.id)" class="flex items-center gap-3 border-b border-line last:border-0 py-3" data-testid="staff-row">
             <StaffFace :name="r.name" class="size-13 rounded-photo text-lead" />
             <span class="min-w-0 flex-1">
               <span class="block truncate text-base font-medium" data-staff-name>{{ r.name }}</span>
