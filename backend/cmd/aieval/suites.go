@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
@@ -17,25 +18,35 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	storeaieval "github.com/wzhlinhai/salon/backend/internal/storeai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 type suiteOptions struct {
-	out      string
-	record   string
-	replay   string
-	repeat   int
-	progress string
-	resume   bool
-	format   string
+	out         string
+	record      string
+	replay      string
+	repeat      int
+	concurrency int
+	suite       string
+	off         ai.ConstraintsOff
+	progress    string
+	resume      bool
+	format      string
 }
 
 func parseSuiteOptions(name string, args []string) (suiteOptions, error) {
 	fs := flag.NewFlagSet(name, flag.ContinueOnError)
-	opts := suiteOptions{repeat: 1, format: "text"}
+	opts := suiteOptions{repeat: 1, concurrency: 1, suite: "default", format: "text"}
+	var offList string
 	fs.StringVar(&opts.out, "out", "", "写入 JSON 报告")
 	fs.StringVar(&opts.record, "record", "", "把模型响应记录为 cassette")
 	fs.StringVar(&opts.replay, "replay", "", "离线重放 cassette，不访问模型")
 	fs.IntVar(&opts.repeat, "repeat", 1, "每条用例跑几次（1–10，不能和 --record、--replay 同用）")
+	fs.IntVar(&opts.concurrency, "concurrency", 1, "并发运行数（默认 1，--record/--replay 固定串行）")
+	if name == "agent" {
+		fs.StringVar(&opts.suite, "suite", "default", "用例集：default（17 条基线）或 finish-verify（17 条基线 + 收尾核对专项用例）")
+		fs.StringVar(&offList, "off", "", "关掉的后台运行约束，逗号分隔（如 finish-verify、loop-guard；不能和 --record、--replay 同用）")
+	}
 	fs.StringVar(&opts.progress, "progress", "", "每跑完一条用例追加一行到 jsonl 进度文件，中断后可用 --resume 续跑")
 	fs.BoolVar(&opts.resume, "resume", false, "读 --progress 进度文件，跳过已完成用例接着跑")
 	fs.StringVar(&opts.format, "format", "text", "输出格式：text、json 或 md")
@@ -51,6 +62,22 @@ func parseSuiteOptions(name string, args []string) (suiteOptions, error) {
 	if err := checkRepeat(opts.repeat, opts.record, opts.replay); err != nil {
 		return opts, err
 	}
+	if opts.concurrency < 1 || opts.concurrency > 16 {
+		return opts, errors.New("--concurrency 必须是 1 到 16 的整数")
+	}
+	if name == "agent" && opts.suite != "default" && opts.suite != "finish-verify" {
+		return opts, fmt.Errorf("--suite 仅支持 default 或 finish-verify，不支持 %q", opts.suite)
+	}
+	if name == "agent" && strings.TrimSpace(offList) != "" {
+		off, err := parseAgentOff(offList)
+		if err != nil {
+			return opts, err
+		}
+		if err := checkToggles(off, opts.record, opts.replay); err != nil {
+			return opts, err
+		}
+		opts.off = off
+	}
 	if err := checkFormat(opts.format); err != nil {
 		return opts, err
 	}
@@ -60,17 +87,27 @@ func parseSuiteOptions(name string, args []string) (suiteOptions, error) {
 	return opts, nil
 }
 
+// parseAgentOff 解析 aieval agent --off 约束开关列表，只接受后台运行已接入的约束名。
+func parseAgentOff(list string) (ai.ConstraintsOff, error) {
+	off, err := ai.NewAgentConstraintsOff(strings.Split(list, ","))
+	if err != nil {
+		return nil, fmt.Errorf("--off：%w", err)
+	}
+	return off, nil
+}
+
 // suiteProgressHeader 是 classifier/agent 进度文件的第一行头。
 type suiteProgressHeader struct {
-	Kind         string    `json:"kind"`
-	Version      int       `json:"version"`
-	Suite        string    `json:"suite"`
-	CaseFileHash string    `json:"case_file_hash"`
-	Model        string    `json:"model"`
-	BaseURL      string    `json:"base_url"`
-	Repeat       int       `json:"repeat"`
-	GitCommit    string    `json:"git_commit"`
-	StartedAt    time.Time `json:"started_at"`
+	Kind           string    `json:"kind"`
+	Version        int       `json:"version"`
+	Suite          string    `json:"suite"`
+	CaseFileHash   string    `json:"case_file_hash"`
+	Model          string    `json:"model"`
+	BaseURL        string    `json:"base_url"`
+	Repeat         int       `json:"repeat"`
+	ConstraintsOff []string  `json:"constraints_off,omitempty"`
+	GitCommit      string    `json:"git_commit"`
+	StartedAt      time.Time `json:"started_at"`
 }
 
 const suiteProgressKind = "aieval-suite-progress"
@@ -91,6 +128,9 @@ func (h suiteProgressHeader) differences(want suiteProgressHeader) []string {
 	check("base URL", h.BaseURL, want.BaseURL)
 	if h.Repeat != want.Repeat {
 		out = append(out, fmt.Sprintf("--repeat（%d vs %d）", h.Repeat, want.Repeat))
+	}
+	if !slices.Equal(h.ConstraintsOff, want.ConstraintsOff) {
+		out = append(out, fmt.Sprintf("关掉的约束 --off（进度文件 [%s]，本次 [%s]）", strings.Join(h.ConstraintsOff, ","), strings.Join(want.ConstraintsOff, ",")))
 	}
 	check("git 提交号", h.GitCommit, want.GitCommit)
 	return out
@@ -158,19 +198,20 @@ type classifierFullReport struct {
 }
 
 type agentFullReport struct {
-	Model        string               `json:"model"`
-	BaseURLHost  string               `json:"base_url_host"`
-	CaseFileHash string               `json:"case_file_hash"`
-	Repeat       int                  `json:"repeat,omitempty"`
-	Total        int                  `json:"total"`
-	Pass         int                  `json:"pass"`
-	PlanUsed     int                  `json:"plan_used"`
-	Accuracy     float64              `json:"accuracy"`
-	PassK        *eval.PassK          `json:"pass_k,omitempty"`
-	LatencyMS    *suiteLatencySummary `json:"latency_ms,omitempty"`
-	Cases        []agentCaseEntry     `json:"cases"`
-	Adversarial  *adversarial.Summary `json:"adversarial,omitempty"`
-	Usage        eval.UsageReport     `json:"usage"`
+	Model          string               `json:"model"`
+	BaseURLHost    string               `json:"base_url_host"`
+	CaseFileHash   string               `json:"case_file_hash"`
+	Repeat         int                  `json:"repeat,omitempty"`
+	ConstraintsOff []string             `json:"constraints_off,omitempty"`
+	Total          int                  `json:"total"`
+	Pass           int                  `json:"pass"`
+	PlanUsed       int                  `json:"plan_used"`
+	Accuracy       float64              `json:"accuracy"`
+	PassK          *eval.PassK          `json:"pass_k,omitempty"`
+	LatencyMS      *suiteLatencySummary `json:"latency_ms,omitempty"`
+	Cases          []agentCaseEntry     `json:"cases"`
+	Adversarial    *adversarial.Summary `json:"adversarial,omitempty"`
+	Usage          eval.UsageReport     `json:"usage"`
 }
 
 type suiteModelBinding struct {
@@ -265,7 +306,8 @@ func runStoreAISuite[TC, Entry, Report any](opts suiteOptions, r storeAISuiteRun
 		var saved []Entry
 		prog, saved, err = openSuiteProgress[Entry](opts.progress, opts.resume, suiteProgressHeader{
 			Suite: r.name, CaseFileHash: r.hash, Model: bind.modelName,
-			BaseURL: sanitizeBaseURL(bind.baseURL), Repeat: opts.repeat, GitCommit: eval.GitCommit(), StartedAt: time.Now().UTC(),
+			BaseURL: sanitizeBaseURL(bind.baseURL), Repeat: opts.repeat,
+			ConstraintsOff: opts.off.Names(), GitCommit: eval.GitCommit(), StartedAt: time.Now().UTC(),
 		})
 		if err != nil {
 			return err
@@ -279,30 +321,107 @@ func runStoreAISuite[TC, Entry, Report any](opts suiteOptions, r storeAISuiteRun
 
 	tb := eval.NewCLITB()
 	measure := timed(opts.replay)
-	entries := make([]Entry, 0, len(r.cases)*opts.repeat)
+	type suiteJob struct {
+		tc     TC
+		runNum int
+	}
+	jobs := make([]suiteJob, 0, len(r.cases)*opts.repeat)
 	for runIdx := 1; runIdx <= opts.repeat; runIdx++ {
 		runNum := 0
 		if opts.repeat > 1 {
 			runNum = runIdx
 		}
 		for _, tc := range r.cases {
-			key := suiteJobKey(r.caseID(tc), runNum)
-			if existing, ok := done[key]; ok {
-				entries = append(entries, existing)
-				continue
-			}
-			entry, runErr := r.runCase(tb, tc, bind, runNum, measure)
+			jobs = append(jobs, suiteJob{tc: tc, runNum: runNum})
+		}
+	}
+	entries := make([]Entry, len(jobs))
+	pending := make([]int, 0, len(jobs))
+	for i, job := range jobs {
+		key := suiteJobKey(r.caseID(job.tc), job.runNum)
+		if existing, ok := done[key]; ok {
+			entries[i] = existing
+			continue
+		}
+		pending = append(pending, i)
+	}
+
+	concurrency := opts.concurrency
+	if opts.record != "" || opts.replay != "" {
+		concurrency = 1
+	}
+	if concurrency <= 1 || len(pending) <= 1 {
+		for _, idx := range pending {
+			job := jobs[idx]
+			entry, runErr := r.runCase(tb, job.tc, bind, job.runNum, measure)
 			if runErr != nil {
 				tb.RunCleanups()
 				return runErr
 			}
-			entries = append(entries, entry)
+			entries[idx] = entry
 			if prog != nil && !slices.Contains(r.entryKinds(entry), eval.KindModelError) {
 				if err := prog.append(entry); err != nil {
 					tb.RunCleanups()
 					return err
 				}
 			}
+		}
+	} else {
+		workers := min(concurrency, len(pending))
+		workCh := make(chan int, len(pending))
+		for _, idx := range pending {
+			workCh <- idx
+		}
+		close(workCh)
+		var (
+			wg       sync.WaitGroup
+			progMu   sync.Mutex
+			errMu    sync.Mutex
+			firstErr error
+		)
+		setErr := func(e error) {
+			errMu.Lock()
+			if firstErr == nil {
+				firstErr = e
+			}
+			errMu.Unlock()
+		}
+		hasErr := func() bool {
+			errMu.Lock()
+			defer errMu.Unlock()
+			return firstErr != nil
+		}
+		for range workers {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				for idx := range workCh {
+					if hasErr() {
+						return
+					}
+					job := jobs[idx]
+					entry, runErr := r.runCase(tb, job.tc, bind, job.runNum, measure)
+					if runErr != nil {
+						setErr(runErr)
+						return
+					}
+					entries[idx] = entry
+					if prog != nil && !slices.Contains(r.entryKinds(entry), eval.KindModelError) {
+						progMu.Lock()
+						appendErr := prog.append(entry)
+						progMu.Unlock()
+						if appendErr != nil {
+							setErr(appendErr)
+							return
+						}
+					}
+				}
+			}()
+		}
+		wg.Wait()
+		if firstErr != nil {
+			tb.RunCleanups()
+			return firstErr
 		}
 	}
 	if err := checkCleanup(tb); err != nil {
@@ -336,21 +455,21 @@ func runClassifierSuite(args []string) error {
 	if err != nil {
 		return err
 	}
-	suite, err := storeai.LoadClassifierSuite()
+	suite, err := storeobs.LoadClassifierSuite()
 	if err != nil {
 		return err
 	}
-	return runStoreAISuite(opts, storeAISuiteRunner[storeai.ClassifierCase, classifierCaseEntry, classifierFullReport]{
+	return runStoreAISuite(opts, storeAISuiteRunner[storeobs.ClassifierCase, classifierCaseEntry, classifierFullReport]{
 		name:       "classifier",
 		cases:      suite.Cases,
 		hash:       suite.Hash,
-		caseID:     func(tc storeai.ClassifierCase) string { return tc.ID },
+		caseID:     func(tc storeobs.ClassifierCase) string { return tc.ID },
 		entryIDRun: func(e classifierCaseEntry) (string, int) { return e.ID, e.Run },
 		entryKinds: func(e classifierCaseEntry) []string { return e.FailureKinds },
-		runCase: func(tb *eval.CLITB, tc storeai.ClassifierCase, bind *suiteModelBinding, runNum int, measure bool) (classifierCaseEntry, error) {
-			single := &storeai.ClassifierSuite{Cases: []storeai.ClassifierCase{tc}, Hash: suite.Hash}
+		runCase: func(tb *eval.CLITB, tc storeobs.ClassifierCase, bind *suiteModelBinding, runNum int, measure bool) (classifierCaseEntry, error) {
+			single := &storeobs.ClassifierSuite{Cases: []storeobs.ClassifierCase{tc}, Hash: suite.Hash}
 			start := time.Now()
-			part, err := storeaieval.RunClassifierSuite(context.Background(), tb, single, bind.modelName, bind.host, func(c storeai.ClassifierCase, refs map[string]string) ai.Model {
+			part, err := storeaieval.RunClassifierSuite(context.Background(), tb, single, bind.modelName, bind.host, func(c storeobs.ClassifierCase, refs map[string]string) ai.Model {
 				return bind.modelFor(c.ID, refs)
 			})
 			elapsed := time.Since(start).Milliseconds()
@@ -378,7 +497,12 @@ func runAgentSuite(args []string) error {
 	if err != nil {
 		return err
 	}
-	suite, err := storeai.LoadAgentSuite()
+	var suite *storeobs.AgentSuite
+	if opts.suite == "finish-verify" {
+		suite, err = storeobs.LoadAgentFinishVerifySuite()
+	} else {
+		suite, err = storeobs.LoadAgentSuite()
+	}
 	if err != nil {
 		return err
 	}
@@ -386,17 +510,28 @@ func runAgentSuite(args []string) error {
 	if err != nil {
 		return err
 	}
-	return runStoreAISuite(opts, storeAISuiteRunner[storeai.AgentCase, agentCaseEntry, agentFullReport]{
+	return runStoreAISuite(opts, storeAISuiteRunner[storeobs.AgentCase, agentCaseEntry, agentFullReport]{
 		name:       "agent",
 		cases:      suite.Cases,
 		hash:       suite.Hash,
-		caseID:     func(tc storeai.AgentCase) string { return tc.ID },
+		caseID:     func(tc storeobs.AgentCase) string { return tc.ID },
 		entryIDRun: func(e agentCaseEntry) (string, int) { return e.ID, e.Run },
 		entryKinds: func(e agentCaseEntry) []string { return e.FailureKinds },
-		runCase: func(tb *eval.CLITB, tc storeai.AgentCase, bind *suiteModelBinding, runNum int, measure bool) (agentCaseEntry, error) {
-			single := &storeai.AgentSuite{Cases: []storeai.AgentCase{tc}, Hash: suite.Hash}
+		runCase: func(tb *eval.CLITB, tc storeobs.AgentCase, bind *suiteModelBinding, runNum int, measure bool) (agentCaseEntry, error) {
+			single := &storeobs.AgentSuite{Cases: []storeobs.AgentCase{tc}, Hash: suite.Hash}
+			agentOpts := storeaieval.AgentRunOptions{
+				ModelName:   bind.modelName,
+				BaseURLHost: bind.host,
+				Compaction:  compaction,
+				Off:         opts.off,
+			}
+			// 实跑（非回放且非录制）时给收尾核对和子运行传入真实模型，确保 --off finish-verify 开关对照真实有效；
+			// 回放与录制继续用默认放行桩，保持与现有 agent.cassette.json 完全兼容。
+			if opts.replay == "" && opts.record == "" && bind.liveModel != nil {
+				agentOpts.Classifier = func(_ storeobs.AgentCase, _ *eval.Fixture) ai.Model { return bind.liveModel }
+			}
 			start := time.Now()
-			part, err := storeaieval.RunAgentSuite(context.Background(), tb, single, bind.modelName, bind.host, compaction, func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
+			part, err := storeaieval.RunAgentSuiteWithOptions(context.Background(), tb, single, agentOpts, func(c storeobs.AgentCase, f *eval.Fixture) ai.Model {
 				return bind.modelFor(c.ID, f.Refs)
 			})
 			elapsed := time.Since(start).Milliseconds()
@@ -412,7 +547,7 @@ func runAgentSuite(args []string) error {
 			return entry, nil
 		},
 		buildReport: func(bind *suiteModelBinding, repeat int, entries []agentCaseEntry) agentFullReport {
-			return buildAgentFullReport(bind.modelName, bind.host, suite.Hash, repeat, entries, bind.prices, bind.priceModel)
+			return buildAgentFullReport(bind.modelName, bind.host, suite.Hash, repeat, opts.off.Names(), entries, bind.prices, bind.priceModel)
 		},
 		printText: printAgentFullReport,
 		formatMD:  formatAgentMarkdown,
@@ -572,7 +707,7 @@ func buildClassifierFullReport(model, host, hash string, repeat int, entries []c
 	return out
 }
 
-func buildAgentFullReport(model, host, hash string, repeat int, entries []agentCaseEntry, prices aiusage.Prices, priceModel string) agentFullReport {
+func buildAgentFullReport(model, host, hash string, repeat int, constraintsOff []string, entries []agentCaseEntry, prices aiusage.Prices, priceModel string) agentFullReport {
 	agg := summarizeSuiteEntries(repeat, entries, prices, priceModel, func(e agentCaseEntry) (string, bool, bool, *int64, eval.UsageReport) {
 		return e.ID, e.Hit, e.Adversarial == nil, e.LatencyMS, e.UsageReport
 	})
@@ -585,7 +720,7 @@ func buildAgentFullReport(model, host, hash string, repeat int, entries []agentC
 		verdicts = append(verdicts, e.Adversarial)
 	}
 	out := agentFullReport{
-		Model: model, BaseURLHost: host, CaseFileHash: hash, Total: len(entries),
+		Model: model, BaseURLHost: host, CaseFileHash: hash, ConstraintsOff: constraintsOff, Total: len(entries),
 		Pass: agg.pass, PlanUsed: planUsed, Accuracy: agg.accuracy, PassK: agg.passK, LatencyMS: agg.latencyMS,
 		Cases: entries, Adversarial: adversarial.Summarize(verdicts), Usage: agg.usage,
 	}
@@ -640,6 +775,9 @@ func printClassifierFullReport(report classifierFullReport) {
 func printAgentFullReport(report agentFullReport) {
 	fmt.Printf("门店运行评测：%s（%s）\n", report.Model, report.BaseURLHost)
 	fmt.Printf("用例 %d 条，用例文件 %s\n", report.Total, shortHash(report.CaseFileHash))
+	if len(report.ConstraintsOff) > 0 {
+		fmt.Printf("已关约束：%s\n", strings.Join(report.ConstraintsOff, "、"))
+	}
 	fmt.Printf("%-34s %-6s %s\n", "用例", "命中", "期望 → 实际")
 	for _, result := range report.Cases {
 		name := suiteJobKey(result.ID, result.Run)
@@ -676,6 +814,9 @@ func formatClassifierMarkdown(report classifierFullReport) string {
 func formatAgentMarkdown(report agentFullReport) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## StoreAI Agent Eval — `%s` (%s)\n\n", report.Model, report.BaseURLHost)
+	if len(report.ConstraintsOff) > 0 {
+		fmt.Fprintf(&b, "- **Constraints off**: `%s`\n", strings.Join(report.ConstraintsOff, ", "))
+	}
 	fmt.Fprintf(&b, "- **Accuracy**: %.1f%% (%d/%d) | **Plan used**: %d\n", report.Accuracy*100, report.Pass, report.Total, report.PlanUsed)
 	appendSuiteMarkdownMetrics(&b, report.Repeat, report.PassK, report.LatencyMS)
 	if adv := report.Adversarial; adv != nil {

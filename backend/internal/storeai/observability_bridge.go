@@ -2,13 +2,13 @@ package storeai
 
 import (
 	"context"
-	"encoding/json"
-
-	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
 
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
@@ -49,13 +49,13 @@ func (r *Runner) chatTraceWithOnlineEval(ctx context.Context, in RunInput, conve
 	}
 }
 
-// alertCheckResult 兼容旧测试/调用：把检查结果追加到会话消息（纯函数，实现在 storeobs）。
-func alertCheckResult(previous json.RawMessage, summary string) (RunResult, error) {
-	messages, err := storeobs.AlertCheckMessages(previous, summary)
-	if err != nil {
-		return RunResult{}, err
-	}
-	return RunResult{Messages: messages, Status: "active"}, nil
+// aiAlertEvent / allAIAlertEvents 供 storeai 调度识别每小时 AI 告警检查周期事件。
+func aiAlertEvent(event dbgen.AiInboxEvent) bool {
+	return event.Kind == EventPeriodicDue && storeobs.IsAlertCheckEvent(event)
+}
+
+func allAIAlertEvents(events []dbgen.AiInboxEvent) bool {
+	return inboxevent.AllEventsMatch(events, aiAlertEvent)
 }
 
 // alertToolCatalogue 是工具报错告警承认的工具名（#711 工具能力表 + 注册表/MCP）：告警检查交给 storeobs 时作为已知工具名单数据传入，

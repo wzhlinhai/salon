@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
-	"slices"
 	"strings"
 	"time"
 
@@ -16,7 +15,9 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/privacy"
 
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
@@ -27,6 +28,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/platformconn"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
+	"github.com/wzhlinhai/salon/backend/internal/storeskills"
 )
 
 // 员工对话进收件箱用到的事件种类和对象类别。
@@ -55,12 +57,12 @@ const (
 
 // SendAIMessageInput 是员工发给 AI 的一句话，字段和校验见 aiconversations.ValidateContent。
 type SendAIMessageInput struct {
-	ConversationID *uuid.UUID   `json:"conversation_id,omitempty" format:"uuid" doc:"要接着聊的本人历史会话；不填时新建对话"`
-	Content        string       `json:"content" doc:"用户说的这句话，最多 4000 字"`
-	Sent           string       `json:"sent,omitempty" doc:"实际发给模型的话，修改草稿时带草稿编号；最多 4000 字"`
-	Editing        string       `json:"editing,omitempty" doc:"正在修改的草稿摘要，用于显示「正在改：…」"`
-	DraftID        *uuid.UUID   `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
-	Context        *PageContext `json:"context,omitempty" doc:"员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查"`
+	ConversationID *uuid.UUID            `json:"conversation_id,omitempty" format:"uuid" doc:"要接着聊的本人历史会话；不填时新建对话"`
+	Content        string                `json:"content" doc:"用户说的这句话，最多 4000 字"`
+	Sent           string                `json:"sent,omitempty" doc:"实际发给模型的话，修改草稿时带草稿编号；最多 4000 字"`
+	Editing        string                `json:"editing,omitempty" doc:"正在修改的草稿摘要，用于显示「正在改：…」"`
+	DraftID        *uuid.UUID            `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
+	Context        *aibriefs.PageContext `json:"context,omitempty" doc:"员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查"`
 }
 
 // SendAIMessageResult 是已存下的消息；AI 的回答稍后由 get_ai_conversation 取。
@@ -105,7 +107,7 @@ func sendAIMessage(ctx context.Context, env ops.Env, r *ops.Registry, in *SendAI
 	if err != nil {
 		return nil, err
 	}
-	pageContext, err := renderPageContext(ctx, env, r, in.Context)
+	pageContext, err := aibriefs.RenderPageContext(ctx, env, r, in.Context)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +264,7 @@ func recordFailures(ctx context.Context, q *dbgen.Queries, now time.Time, failed
 	var others []dbgen.AiInboxEvent
 	seen := map[uuid.UUID]bool{}
 	for _, event := range failed {
-		if memoryNightlyEvent(event) || aiAlertEvent(event) {
+		if aimemory.IsNightlyEvent(event) || aiAlertEvent(event) {
 			// 夜间整理和 AI 告警检查失败只在 AI 运行记录里看（事件失败原因和结束原因），不打扰老板。
 			continue
 		}
@@ -330,7 +332,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		draftID  *uuid.UUID
 		notes    []string
 		history  aiconversations.History
-		memory   AlwaysMemory
+		memory   aimemory.AlwaysMemory
 		skip     bool
 		latestAt time.Time
 		hasChat  bool
@@ -353,7 +355,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 			return nil
 		}
 		caller = c
-		if memory, err = LoadAlwaysMemory(ctx, q, in.Inbox.ID); err != nil {
+		if memory, err = aimemory.LoadAlwaysMemory(ctx, q, in.Inbox.ID); err != nil {
 			return err
 		}
 		for _, event := range in.Events {
@@ -416,6 +418,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	if skip {
 		return RunResult{}, nil
 	}
+	// 员工实时对话带交互优先级：上游熔断半开期即使已有后台探测在途，也不挡员工发话。
+	ctx = ai.WithInteractiveCircuitPriority(ctx)
 	// 员工自己的话也照常去标识（#726）：历史、回答、草稿结果说明、工具结果、摘要全部经同一去标识点发给外部模型。
 	model = r.deidentify(model, in)
 	// 量这次运行的延迟（首个回复文字、整次时长、模型调用次数），结束时写一行 ai_chat_turns。
@@ -433,14 +437,18 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		return RunResult{}, nil
 	}
 	recalled := ""
-	mem, memOK := r.memoryRunFor(in)
-	if memOK {
-		recalled = mem.recall(ctx, requestText(asked))
+	if r.classifierModel(in) != nil {
+		recalled = aimemory.Recall(ctx, aimemory.RecallConfig{Tx: in.Tx, InboxID: in.Inbox.ID, Now: in.Now, Logger: r.logger()}, requestText(asked))
 	}
 	var rules settings.Rules
+	var approvedSkills []ai.Skill
 	if err := in.Tx(ctx, func(q *dbgen.Queries) error {
 		var err error
 		_, rules, err = settings.CurrentRules(ctx, q, in.StoreID, in.Now)
+		if err != nil {
+			return err
+		}
+		approvedSkills, err = storeskills.LoadApproved(ctx, q, in.StoreID)
 		return err
 	}); err != nil {
 		return RunResult{}, err
@@ -455,7 +463,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	chat := NewConversationChat(ConversationChatDeps{
 		Registry: r.Registry, Model: model,
 		Now: func() time.Time { return in.Now }, Tx: in.Tx, TenantID: in.TenantID, StoreID: in.StoreID,
-		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events), EventID: runEventID(in.Events),
+		ConversationID: conversationID, InboxID: in.Inbox.ID, RunID: conversationRunID(in.Events), EventID: aimemory.RunEventID(in.Events),
 		Rules: rules, Cost: r.Limit.Cost, Clock: r.Clock,
 		Record: record, ToolRecord: ai.NewTxToolCallRecorder(in.Tx, r.logger()), Stream: meter.Stream(stream.Event),
 		Compaction: r.Compaction, Sleep: r.Sleep, MCP: r.MCP, Memory: memory, Recalled: recalled, Analysis: r.Analysis, Off: r.ConstraintsOff,
@@ -463,6 +471,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		Classifier:            NewDirectClassifier(in.Tx, r.classifierModel(in), in.TenantID, in.StoreID, in.Inbox.ID, in.Now),
 		EscalateStaffID:       caller.StaffID,
 		EnableKnowledgeSearch: true,
+		ExtraSkills:           approvedSkills,
+		SkillProposalStaffID:  caller.StaffID,
 	})
 	answer, err := chat.WithTrace(r.chatTraceWithOnlineEval(ctx, in, conversationID)).Ask(ctx, caller, draftID, asked)
 	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})
@@ -479,7 +489,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	}
 	result := RunResult{DraftIDs: draftIDs, ActionIDs: actionIDs, Commit: func(ctx context.Context, q *dbgen.Queries) error {
 		_, err := turn.CommitAnswer(ctx, q, aiconversations.CommitAnswerInput{
-			Caller: caller, RunID: *runEventID(in.Events), Answer: answer,
+			Caller: caller, RunID: *aimemory.RunEventID(in.Events), Answer: answer,
 			MessageIDs: messages, HasChat: hasChat, Notes: notes,
 			AfterSave: func(ctx context.Context, q *dbgen.Queries, message dbgen.AiConversationMessage) error {
 				return recordSkillLoads(ctx, q, message, answer.Skills)
@@ -491,7 +501,7 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 }
 
 // conversationExtraTools 是员工对话在记忆工具之后多给模型的工具：计划清单。
-var conversationExtraTools = append(slices.Clone(memoryTools), planUpdateTool)
+var conversationExtraTools = append(aimemory.Tools(), planUpdateTool)
 
 // conversationToolCall 执行员工对话的扩展工具：plan_update 成功后把整份清单发到流里（出错的那次不发），其余交给记忆工具。
 func conversationToolCall(conversationID uuid.UUID, runID string, memory func(ctx context.Context, name, args string) (json.RawMessage, error)) func(ctx context.Context, name, args string) (json.RawMessage, error) {
@@ -535,7 +545,8 @@ func requestText(asked []ai.Message) string {
 func (r *Runner) compactConversation(ctx context.Context, in RunInput, turn aiconversations.Turn, caller ops.Caller, model ai.Model, record ai.CallRecorder, history aiconversations.History) ([]ai.Message, error) {
 	compactor := ai.Compactor{
 		Config: r.Compaction, Model: model, Record: record, Request: conversationRequest,
-		Meta: ai.ModelCall{TenantID: in.TenantID, StoreID: in.StoreID, InboxID: &in.Inbox.ID, CalledAt: in.Now},
+		CompactionRules: r.Registry.CompactionRules(),
+		Meta:            ai.ModelCall{TenantID: in.TenantID, StoreID: in.StoreID, InboxID: &in.Inbox.ID, CalledAt: in.Now},
 	}
 	loaded, _ := ai.SplitChatTools(r.Registry, caller, r.ConstraintsOff)
 	tools := append(loaded, conversationTools(r.ConstraintsOff)...)
@@ -622,9 +633,9 @@ func draftNote(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, draftID
 		return summary + "已过期，没人处理", nil
 	}
 	if reason = strings.TrimSpace(reason); reason != "" {
-		return summary + draftRejectedMark + "，原因：" + reason, nil
+		return summary + aiconversations.DraftRejectedMark + "，原因：" + reason, nil
 	}
-	return summary + draftRejectedMark, nil
+	return summary + aiconversations.DraftRejectedMark, nil
 }
 
 // resultFacts 是确认后各步的执行结果说明：「。执行结果：第 1 步 open_order 结果编号 … 状态 …；…」；单张草稿不写步号。

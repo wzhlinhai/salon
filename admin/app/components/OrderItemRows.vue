@@ -88,13 +88,13 @@ function remove(row: OrderItemRow) {
 <template>
   <div class="space-y-4">
     <div>
-      <p class="mb-2 text-meta text-muted">项目</p>
+      <p class="mb-2 text-sm text-muted">项目</p>
       <EmptyState v-if="!items.length" title="暂无项目，请在「项目与价格」中新建" />
       <div v-else class="space-y-2" data-testid="item-picker">
         <!-- 搜索框里回车不提交整张单。 -->
         <UInput v-if="items.length > COMMON_ITEMS" v-model="query" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" @keydown.enter.prevent />
         <!-- 高度留够三行：边打字边变少时，下面的内容不跟着跳。 -->
-        <div class="-mx-3 grid max-h-72 content-start gap-x-2 gap-y-0.5 overflow-y-auto p-0.5 sm:grid-cols-2" :class="items.length > COMMON_ITEMS && 'sm:min-h-29'" role="group" aria-label="选择项目">
+        <div class="-mx-3 grid max-h-72 content-start gap-x-2 gap-y-0.5 overflow-y-auto sm:grid-cols-2" :class="items.length > COMMON_ITEMS && 'sm:min-h-29'" role="group" aria-label="选择项目">
           <ItemOption v-for="(item, index) in shown" :key="item.id" :item="item" :checked="isPicked(item.id)" :data-first-field="index === 0 ? '' : undefined" @toggle="toggle(item.id)">{{ yuan(item.price) }}</ItemOption>
           <EmptyState v-if="!shown.length" class="px-3" title="未找到该项目" />
         </div>
@@ -102,7 +102,7 @@ function remove(row: OrderItemRow) {
     </div>
 
     <div v-if="picked.length">
-      <p class="mb-1 text-meta text-muted">服务人员</p>
+      <p class="mb-1 text-sm text-muted">服务人员</p>
       <div class="divide-y divide-default border-b border-default">
         <template v-for="(row, index) in picked" :key="keyOf(row)">
           <!-- 宽屏一行：项目名 · 各岗位选人 · 标价 · ×；手机宽度（设计审查 P2-20）项目名、标价、× 一行，选人折到第二行占满。 -->

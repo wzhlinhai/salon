@@ -1,0 +1,178 @@
+package aimemory_test
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
+	"github.com/wzhlinhai/salon/backend/internal/db"
+	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/dbtest"
+	"github.com/wzhlinhai/salon/backend/internal/optest"
+)
+
+// testMeta 是测试里按路径写记忆用的元数据：notes/ 记门店做法，progress/ 记进行中的事，其余没有种类。
+func testMeta(path string) aimemory.MemoryMeta {
+	switch {
+	case strings.HasPrefix(path, "notes/"):
+		return aimemory.MemoryMeta{Kind: aimemory.KindPractice, Source: aimemory.SourceChat, Durable: true}
+	case strings.HasPrefix(path, "progress/"):
+		return aimemory.MemoryMeta{Kind: aimemory.KindProgress, Source: aimemory.SourceChat}
+	}
+	return aimemory.MemoryMeta{Source: aimemory.SourceChat, Durable: true}
+}
+
+// testChange 是测试里直接写记忆时的来源：人工、没有操作人以外的信息；操作人只在走后台操作时才有，直接调用时用 tool 来源。
+var testChange = aimemory.MemoryChange{Origin: aimemory.OriginTool}
+
+func writeMemory(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path, content string) {
+	t.Helper()
+	if err := writeMemoryErr(shop, inboxID, path, content, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeMemoryErr(shop *optest.Shop, inboxID uuid.UUID, path, content string, now time.Time) error {
+	return db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		return aimemory.WriteMemory(context.Background(), q, now, inboxID, path, content, testMeta(path), testChange)
+	})
+}
+
+func readMemory(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path string) string {
+	t.Helper()
+	return inTenant(t, shop, func(q *dbgen.Queries) (string, error) {
+		return aimemory.ReadMemory(context.Background(), q, inboxID, path)
+	})
+}
+
+func seedMemoryNotes(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, n int) {
+	t.Helper()
+	if err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		for i := range n {
+			if err := aimemory.WriteMemory(context.Background(), q, time.Now(), inboxID, fmt.Sprintf("notes/n%03d.md", i), "x", testMeta("notes/x.md"), testChange); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMemoryAllowedPaths(t *testing.T) {
+	shop := open(t)
+	inbox := storeInbox(t, shop)
+	allowed := []string{"instructions.md", "core.md", "index.md", "reported.md", "notes/a.md", "progress/b_1.md"}
+	for _, path := range allowed {
+		writeMemory(t, shop, inbox.ID, path, "内容 "+path)
+		if got := readMemory(t, shop, inbox.ID, path); got != "内容 "+path {
+			t.Fatalf("%s = %q", path, got)
+		}
+	}
+	for _, path := range []string{"../x.md", "notes/a/b.md", "foo.md", "Notes/x.md"} {
+		if err := writeMemoryErr(shop, inbox.ID, path, "x", time.Now()); !errors.Is(err, aimemory.ErrInvalidMemoryPath) {
+			t.Fatalf("%s = %v, want ErrInvalidMemoryPath", path, err)
+		}
+	}
+}
+
+func TestMemorySizeAndFileLimit(t *testing.T) {
+	shop := open(t)
+	inbox := staffInbox(t, shop, shop.Res.OwnerID)
+	err := writeMemoryErr(shop, inbox.ID, "notes/too-big.md", strings.Repeat("a", aimemory.MaxMemoryFileBytes+1), time.Now())
+	if !errors.Is(err, aimemory.ErrMemoryTooLarge) {
+		t.Fatalf("too large = %v", err)
+	}
+	seedMemoryNotes(t, shop, inbox.ID, aimemory.MaxMemoryFiles)
+	err = writeMemoryErr(shop, inbox.ID, "notes/over.md", "x", time.Now())
+	if !errors.Is(err, aimemory.ErrMemoryLimit) {
+		t.Fatalf("201st file = %v", err)
+	}
+}
+
+func TestMemoryFileLimitLock(t *testing.T) {
+	shop := open(t)
+	inbox := staffInbox(t, shop, shop.Res.OwnerID)
+	seedMemoryNotes(t, shop, inbox.ID, aimemory.MaxMemoryFiles-1)
+	lock := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
+	dbtest.Exec(t, lock, "SELECT 1 FROM ai_inboxes WHERE id=$1 FOR NO KEY UPDATE", inbox.ID)
+	results := make(chan error, 2)
+	var wg sync.WaitGroup
+	for i := range 2 {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results <- writeMemoryErr(shop, inbox.ID, fmt.Sprintf("notes/race%d.md", i), "x", time.Now())
+		}(i)
+	}
+	waitLockWaiters(t, shop, 2)
+	dbtest.Rollback(t, lock)
+	wg.Wait()
+	close(results)
+	success, limited := 0, 0
+	for err := range results {
+		switch {
+		case err == nil:
+			success++
+		case errors.Is(err, aimemory.ErrMemoryLimit):
+			limited++
+		default:
+			t.Fatal(err)
+		}
+	}
+	if success != 1 || limited != 1 {
+		t.Fatalf("success=%d limited=%d", success, limited)
+	}
+}
+
+func TestMemoryIsolationAndAlwaysMemory(t *testing.T) {
+	shop := open(t)
+	store := storeInbox(t, shop)
+	staff := staffInbox(t, shop, shop.Res.OwnerID)
+	writeMemory(t, shop, store.ID, "instructions.md", "门店规矩")
+	writeMemory(t, shop, staff.ID, "instructions.md", "员工自己的")
+	if got := readMemory(t, shop, store.ID, "instructions.md"); got != "门店规矩" {
+		t.Fatalf("store memory = %q", got)
+	}
+	if got := readMemory(t, shop, staff.ID, "instructions.md"); got != "员工自己的" {
+		t.Fatalf("staff memory = %q", got)
+	}
+	writeMemory(t, shop, staff.ID, "index.md", "索引")
+	writeMemory(t, shop, staff.ID, "reported.md", "已报")
+	writeMemory(t, shop, staff.ID, "notes/private.md", "按需")
+	writeMemory(t, shop, staff.ID, "progress/current.md", "进行中")
+	memory := inTenant(t, shop, func(q *dbgen.Queries) (aimemory.AlwaysMemory, error) {
+		return aimemory.LoadAlwaysMemory(context.Background(), q, staff.ID)
+	})
+	if memory.Instructions != "员工自己的" || memory.Index != "索引" || memory.Reported != "已报" {
+		t.Fatalf("always memory = %+v", memory)
+	}
+	files, err := listMemory(shop, staff.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bytesByPath := map[string]int{}
+	for _, file := range files {
+		bytesByPath[file.Path] = file.Bytes
+	}
+	if len(files) != 5 || bytesByPath["progress/current.md"] != len("进行中") || bytesByPath["notes/private.md"] != len("按需") {
+		t.Fatalf("files = %+v", files)
+	}
+}
+
+func listMemory(shop *optest.Shop, inboxID uuid.UUID) ([]aimemory.MemoryFile, error) {
+	var files []aimemory.MemoryFile
+	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		var err error
+		files, err = aimemory.ListMemory(context.Background(), q, inboxID)
+		return err
+	})
+	return files, err
+}

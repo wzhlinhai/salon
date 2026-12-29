@@ -131,3 +131,25 @@ func TestMaskPhonesInText(t *testing.T) {
 		})
 	}
 }
+
+func TestMaskedPhones(t *testing.T) {
+	for _, tt := range []struct {
+		name, text, want string
+		contains         bool
+	}{
+		{"ascii masked", "参考 138****5678 客户记录", "参考 [x] 客户记录", true},
+		{"fullwidth digits and stars", "联系 １３８＊＊＊＊５６７８ 到店", "联系 [x] 到店", true},
+		{"tail number", "手机尾号：8999 预约染发", "[x] 预约染发", true},
+		{"fullwidth tail number", "由尾号８９９９触发", "由[x]触发", true},
+		{"clean text", "烫发前先测试发质弹性", "烫发前先测试发质弹性", false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ContainsMaskedPhone(tt.text); got != tt.contains {
+				t.Fatalf("ContainsMaskedPhone(%q) = %v, want %v", tt.text, got, tt.contains)
+			}
+			if got := ReplaceMaskedPhones(tt.text, "[x]"); got != tt.want {
+				t.Fatalf("ReplaceMaskedPhones(%q) = %q, want %q", tt.text, got, tt.want)
+			}
+		})
+	}
+}

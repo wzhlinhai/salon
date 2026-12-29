@@ -1,10 +1,14 @@
 package ai
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"mime"
 	"net/http"
 	"strconv"
 	"strings"
@@ -13,6 +17,7 @@ import (
 	openai "github.com/openai/openai-go/v2"
 	"github.com/openai/openai-go/v2/option"
 	"github.com/openai/openai-go/v2/packages/param"
+	"github.com/openai/openai-go/v2/packages/ssestream"
 	"github.com/openai/openai-go/v2/shared"
 
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -95,7 +100,24 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 	if onDelta := DeltaFrom(ctx); onDelta != nil {
 		return o.chatStream(ctx, params, onDelta)
 	}
-	completion, err := o.client.Chat.Completions.New(ctx, params)
+	var (
+		folded  Message
+		foldErr error
+	)
+	completion, err := o.client.Chat.Completions.New(ctx, params, option.WithMiddleware(func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+		resp, err := next(req)
+		if err != nil || resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || resp.Body == nil {
+			return resp, err
+		}
+		if !isSSEResponse(resp) {
+			return resp, nil
+		}
+		folded, foldErr = foldSSEResponse(resp, nil)
+		return nil, errSSEFolded
+	}))
+	if errors.Is(err, errSSEFolded) {
+		return folded, foldErr
+	}
 	if err != nil {
 		return Message{}, modelError(err)
 	}
@@ -122,13 +144,21 @@ func (o *OpenAI) Chat(ctx context.Context, messages []Message, tools []ops.Tool)
 	return out, nil
 }
 
-// finishToolCall 补全一次调用的空参数；被长度截断的调用参数多半是半截 JSON：不当作格式错误，由工具循环整批丢弃。
+// finishToolCall 校验工具调用的编号、名称与参数：未截断时缺少编号或名称、或参数不是合法 JSON 一律视为格式错误（可重试）；
+// 空参数补成 "{}"；被长度截断的调用可能只收到半截，交由工具循环整批丢弃。
 func finishToolCall(id, name, arguments string, truncated bool) (ToolCall, error) {
+	if !truncated && (strings.TrimSpace(id) == "" || strings.TrimSpace(name) == "") {
+		return ToolCall{}, &ModelError{Err: ErrMalformedResponse}
+	}
 	if arguments == "" {
 		arguments = "{}"
 	}
 	if !truncated && !json.Valid([]byte(arguments)) {
-		return ToolCall{}, &ModelError{Err: ErrMalformedResponse}
+		if repaired := ops.RepairJSONSyntax([]byte(arguments)); json.Valid(repaired) {
+			arguments = string(repaired)
+		} else {
+			return ToolCall{}, &ModelError{Err: ErrMalformedResponse}
+		}
 	}
 	return ToolCall{ID: id, Name: name, Arguments: arguments}, nil
 }
@@ -136,11 +166,116 @@ func finishToolCall(id, name, arguments string, truncated bool) (ToolCall, error
 // maxStreamToolCalls 是一次流式回复里工具调用分片 index 的上限（不含）；一轮不会有这么多调用。
 const maxStreamToolCalls = 64
 
+// errSSEFolded 标记 2xx SSE 响应已被中间件通过共用解码链路直接折叠，跳过 openai-go 的默认解码。
+var errSSEFolded = errors.New("ai: SSE response folded via shared decoder")
+
+// ssePeekBytes 是在 Content-Type 不是 text/event-stream 时探测响应体前缀的最大字节数。
+const ssePeekBytes = 512
+
+type bufferedReadCloser struct {
+	*bufio.Reader
+	io.Closer
+}
+
+// nonEmptySSEDecoder 过滤掉纯注释心跳块（如 ": keepalive\n\n"）或多余空行产生的空 data 事件，避免 openai-go 对空切片 JSON 解码报错。
+type nonEmptySSEDecoder struct {
+	inner ssestream.Decoder
+}
+
+func (d *nonEmptySSEDecoder) Next() bool {
+	for d.inner.Next() {
+		if len(bytes.TrimSpace(d.inner.Event().Data)) == 0 {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+func (d *nonEmptySSEDecoder) Event() ssestream.Event { return d.inner.Event() }
+func (d *nonEmptySSEDecoder) Close() error           { return d.inner.Close() }
+func (d *nonEmptySSEDecoder) Err() error             { return d.inner.Err() }
+
+// stripLeadingBOM 剥掉响应流开头的 UTF-8 BOM，避免首行 "data:" 识别失败。
+func stripLeadingBOM(resp *http.Response) {
+	br, ok := resp.Body.(*bufferedReadCloser)
+	if !ok {
+		br = &bufferedReadCloser{Reader: bufio.NewReaderSize(resp.Body, ssePeekBytes), Closer: resp.Body}
+		resp.Body = br
+	}
+	if bom, err := br.Peek(3); err == nil && bytes.Equal(bom, []byte{0xef, 0xbb, 0xbf}) {
+		_, _ = br.Discard(3)
+	}
+}
+
+// isSSEResponse 判断非流式请求的 2xx 响应是不是被中转代理强行返回成了 SSE 流：
+// 认 Content-Type: text/event-stream，或响应体去掉 BOM/空白后以 SSE 的 data:/event:/注释行开头。
+// 探测时把读出的字节留在 bufio.Reader 里，普通 JSON 响应不受任何影响。
+func isSSEResponse(resp *http.Response) bool {
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		if mediaType, _, err := mime.ParseMediaType(ct); err == nil && strings.EqualFold(mediaType, "text/event-stream") {
+			return true
+		}
+	}
+	br := bufio.NewReaderSize(resp.Body, ssePeekBytes)
+	resp.Body = &bufferedReadCloser{Reader: br, Closer: resp.Body}
+	peek, _ := br.Peek(ssePeekBytes)
+	return looksLikeSSE(peek)
+}
+
+func looksLikeSSE(prefix []byte) bool {
+	trimmed := bytes.TrimPrefix(prefix, []byte{0xef, 0xbb, 0xbf})
+	trimmed = bytes.TrimLeft(trimmed, " \t\r\n")
+	if len(trimmed) == 0 || trimmed[0] == '{' || trimmed[0] == '[' {
+		return false
+	}
+	if bytes.HasPrefix(trimmed, []byte("data:")) {
+		return true
+	}
+	if !bytes.HasPrefix(trimmed, []byte("event:")) && trimmed[0] != ':' {
+		return false
+	}
+	for _, line := range bytes.Split(trimmed, []byte("\n")) {
+		line = bytes.TrimRight(line, "\r")
+		if bytes.HasPrefix(line, []byte("data:")) {
+			return true
+		}
+	}
+	return false
+}
+
 // chatStream 发流式请求（stream: true，用量照 stream_options.include_usage 取）：文字增量逐段交给 onDelta，
 // 工具调用的分片按 index 累加，流结束后拼成和非流式一致的回复。流中途出错按模型错误返回，已交出的文字由调用方作废。
+// 2xx 响应与非流式 SSE 兜底共用 foldSSEResponse（剥除 UTF-8 BOM 与纯注释心跳/空帧），非 2xx 错误原样交回 SDK 解析。
 func (o *OpenAI) chatStream(ctx context.Context, params openai.ChatCompletionNewParams, onDelta func(string)) (Message, error) {
 	params.StreamOptions = openai.ChatCompletionStreamOptionsParam{IncludeUsage: openai.Bool(true)}
-	stream := o.client.Chat.Completions.NewStreaming(ctx, params)
+	var (
+		folded  Message
+		foldErr error
+	)
+	stream := o.client.Chat.Completions.NewStreaming(ctx, params, option.WithMiddleware(func(req *http.Request, next option.MiddlewareNext) (*http.Response, error) {
+		resp, err := next(req)
+		if err != nil || resp == nil || resp.StatusCode < 200 || resp.StatusCode >= 300 || resp.Body == nil {
+			return resp, err
+		}
+		folded, foldErr = foldSSEResponse(resp, onDelta)
+		return nil, errSSEFolded
+	}))
+	if errors.Is(stream.Err(), errSSEFolded) {
+		return folded, foldErr
+	}
+	return foldChatStream(stream, onDelta)
+}
+
+// foldSSEResponse 把 2xx SSE 响应剥掉开头 UTF-8 BOM 并过滤纯注释心跳/空 data 帧后，折叠成完整 Message。
+func foldSSEResponse(resp *http.Response, onDelta func(string)) (Message, error) {
+	stripLeadingBOM(resp)
+	decoder := &nonEmptySSEDecoder{inner: ssestream.NewDecoder(resp)}
+	return foldChatStream(ssestream.NewStream[openai.ChatCompletionChunk](decoder, nil), onDelta)
+}
+
+// foldChatStream 消费一条 ChatCompletionChunk SSE 流并折叠成完整的 Message；onDelta 非空时实时透出文字增量。
+func foldChatStream(stream *ssestream.Stream[openai.ChatCompletionChunk], onDelta func(string)) (Message, error) {
 	defer func() { _ = stream.Close() }()
 	var (
 		content   strings.Builder
@@ -164,7 +299,9 @@ func (o *OpenAI) chatStream(ctx context.Context, params openai.ChatCompletionNew
 			}
 			if choice.Delta.Content != "" {
 				content.WriteString(choice.Delta.Content)
-				onDelta(choice.Delta.Content)
+				if onDelta != nil {
+					onDelta(choice.Delta.Content)
+				}
 			}
 			for _, piece := range choice.Delta.ToolCalls {
 				// 分片按 index 累加；函数名只在该调用的首片出现（后续分片只有参数），这里照 OpenAI 兼容流的惯例逐片相加。
@@ -176,6 +313,7 @@ func (o *OpenAI) chatStream(ctx context.Context, params openai.ChatCompletionNew
 					calls = append(calls, streamedCall{})
 				}
 				call := &calls[piece.Index]
+				call.seen = true
 				if piece.ID != "" {
 					call.id = piece.ID
 				}
@@ -199,6 +337,9 @@ func (o *OpenAI) chatStream(ctx context.Context, params openai.ChatCompletionNew
 		out.Usage = parseUsage(usage)
 	}
 	for _, call := range calls {
+		if !call.seen {
+			continue
+		}
 		toolCall, err := finishToolCall(call.id, call.name, call.arguments, truncated)
 		if err != nil {
 			return Message{}, err
@@ -210,6 +351,7 @@ func (o *OpenAI) chatStream(ctx context.Context, params openai.ChatCompletionNew
 
 // streamedCall 是流式响应里一次工具调用已收到的分片。
 type streamedCall struct {
+	seen      bool
 	id        string
 	name      string
 	arguments string

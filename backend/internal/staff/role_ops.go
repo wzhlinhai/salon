@@ -53,14 +53,14 @@ type RoleIDInput struct {
 func registerRoles(r *ops.Registry) {
 	ops.Register(r, ops.Operation[ListInput, PermissionList]{
 		Name: "list_permissions", Summary: "列出系统的全部权限及其可用的限制", Kind: ops.Read,
-		Permission: ops.LoggedIn, AI: ops.AIDirect,
+		Permission: ops.LoggedIn, AI: ops.AIDirect, Deferred: true,
 		Handle: func(context.Context, ops.Env, *ListInput) (*PermissionList, error) {
 			return &PermissionList{Permissions: perm.Catalogue}, nil
 		},
 	})
 	ops.Register(r, ops.Operation[ListInput, RoleOptionList]{
 		Name: "list_role_options", Summary: "列出本店的角色名称，用于给员工分配角色", Kind: ops.Read,
-		Permission: perm.StaffManage, AI: ops.AIDirect,
+		Permission: perm.StaffManage, AI: ops.AIDirect, Deferred: true,
 		Handle: func(ctx context.Context, env ops.Env, _ *ListInput) (*RoleOptionList, error) {
 			rows, err := env.Q.ListRoles(ctx, env.Caller.StoreID)
 			if err != nil {
@@ -75,7 +75,7 @@ func registerRoles(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[ListInput, RoleList]{
 		Name: "list_roles", Summary: "列出本店的角色及各自的权限", Kind: ops.Read,
-		Permission: perm.RoleManage, AI: ops.AIDirect,
+		Permission: perm.RoleManage, AI: ops.AIDirect, Deferred: true,
 		Handle: func(ctx context.Context, env ops.Env, _ *ListInput) (*RoleList, error) {
 			infos, err := loadRoles(ctx, env, nil)
 			if err != nil {

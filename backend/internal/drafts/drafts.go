@@ -137,8 +137,8 @@ func Register(r *ops.Registry) {
 	s := service{registry: r}
 	r.SetDraftCreator(s.create)
 	r.SetDraftEditor(s.editable)
-	ops.Register(r, ops.Operation[ComposeInput, Draft]{Name: ops.ComposeDraft, Summary: "起草一组多步写操作，整组一次确认", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: s.compose})
-	ops.Register(r, ops.Operation[CreateInput, Draft]{Name: "create_draft", Summary: "创建待确认草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: func(ctx context.Context, env ops.Env, in *CreateInput) (*Draft, error) {
+	ops.Register(r, ops.Operation[ComposeInput, Draft]{Name: ops.ComposeDraft, Summary: "起草一组多步写操作，整组一次确认", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Compaction: ops.CompactionMeta{Entity: "draft"}, Handle: s.compose})
+	ops.Register(r, ops.Operation[CreateInput, Draft]{Name: "create_draft", Summary: "创建待确认草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Compaction: ops.CompactionMeta{Entity: "draft"}, Handle: func(ctx context.Context, env ops.Env, in *CreateInput) (*Draft, error) {
 		params, err := json.Marshal(in.Params)
 		if err != nil {
 			return nil, err
@@ -150,10 +150,10 @@ func Register(r *ops.Registry) {
 		return out.(*Draft), nil
 	}})
 	ops.Register(r, ops.Operation[ListDraftsInput, List]{Name: "list_drafts", Summary: "查看可见草稿：默认只列待确认的（status=pending）；status=decided 列已确认、拒绝、过期的，最新的在前，每页 50 条，用 before_id 翻页", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Handle: s.list})
-	ops.Register(r, ops.Operation[IDInput, Detail]{Name: "get_draft", Summary: "查看草稿与留痕", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Handle: s.get})
-	ops.Register(r, ops.Operation[UpdateInput, Draft]{Name: "update_draft_params", Summary: "修改待确认草稿参数和摘要", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: s.update})
-	ops.Register(r, ops.Operation[ConfirmInput, Draft]{Name: "confirm_draft", Summary: "由人复检权限并确认执行草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AINone, Handle: s.confirm})
-	ops.Register(r, ops.Operation[RejectInput, Draft]{Name: "reject_draft", Summary: "拒绝草稿并保存原因", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Handle: s.reject})
+	ops.Register(r, ops.Operation[IDInput, Detail]{Name: "get_draft", Summary: "查看草稿与留痕", Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AIDirect, Compaction: ops.CompactionMeta{Entity: "draft"}, Handle: s.get})
+	ops.Register(r, ops.Operation[UpdateInput, Draft]{Name: "update_draft_params", Summary: "修改待确认草稿参数和摘要", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Compaction: ops.CompactionMeta{Entity: "draft", MutatesAmount: []string{"draft_id", "id"}}, Handle: s.update})
+	ops.Register(r, ops.Operation[ConfirmInput, Draft]{Name: "confirm_draft", Summary: "由人复检权限并确认执行草稿", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AINone, Compaction: ops.CompactionMeta{Entity: "draft"}, Handle: s.confirm})
+	ops.Register(r, ops.Operation[RejectInput, Draft]{Name: "reject_draft", Summary: "拒绝草稿并保存原因", Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AIManageDraft, Compaction: ops.CompactionMeta{Entity: "draft", Invalidates: []string{"draft_id", "id"}}, Handle: s.reject})
 }
 
 // draftChanges 是草稿确认后改动的数据域：单张草稿取目标操作登记的，草稿组取各步的并集（按 ops.Domains 的顺序）。

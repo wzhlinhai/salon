@@ -94,24 +94,28 @@ function leave(event: FocusEvent) {
   if (event.relatedTarget && !root.value?.contains(event.relatedTarget as Node)) open.value = false
 }
 
+// 还剩几分钟的拆开排，数字当主角；要马上处理的（红底小签）和其他状态照原样写。
+const left = computed(() => props.person.hot ? null : /^剩 (\d+) 分$/.exec(props.person.cover)?.[1] ?? null)
+const next = computed(() => props.person.cover.startsWith('轮到'))
+
 const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(block.endsAt)}`
 </script>
 
 <template>
   <li ref="root" class="tile relative min-w-0" :class="{ flip, small }" data-testid="floor-row" :data-staff="person.id" @keydown="onKeydown" @focusout="leave">
     <button type="button" class="block w-full min-w-0 text-start" :class="open && 'relative z-31'" :aria-expanded="open" @click="toggle">
-      <span ref="photo" class="photo relative mb-2.5 block aspect-4/5 overflow-hidden rounded-photo" :class="person.progress !== undefined && 'bg-fill'">
+      <span ref="photo" class="photo relative mb-2.5 block aspect-4/5 overflow-hidden rounded-photo" :class="[person.progress !== undefined && 'bg-fill', next && 'next']">
         <!-- 正在做的：底色按服务进度从下往上涨，和预约表同一种蓝，不看字也知道谁快好了。 -->
         <i v-if="person.progress !== undefined" class="progress absolute inset-x-0 bottom-0 transition-[height] duration-500 motion-reduce:transition-none" :style="{ height: `${person.progress * 100}%` }" data-testid="tile-progress" aria-hidden="true" />
-        <StaffFace :name="person.name" class="relative size-full text-item" :class="[person.progress !== undefined ? 'bg-transparent! text-ink-soft!' : open && 'bg-page', person.off && 'opacity-60']" />
-        <b class="cover absolute bottom-2 left-2 rounded-md text-base font-semibold whitespace-nowrap tabular-nums max-xl:text-sm max-sm:left-1.5 max-[22rem]:left-1 max-[22rem]:text-meta" :class="person.hot ? 'bg-error px-2 py-0.5 max-sm:px-1.5 max-[22rem]:px-1 text-white' : 'px-1'">{{ person.cover }}</b>
+        <StaffFace :name="person.name" class="face relative size-full" :class="[person.progress !== undefined ? 'bg-transparent! text-ink-soft!' : open && 'bg-page', person.off && 'opacity-60']" />
+        <b class="cover absolute bottom-2 left-2 rounded-md whitespace-nowrap tabular-nums max-sm:left-1.5 max-[22rem]:left-1" :class="person.hot ? 'bg-error px-2 py-0.5 text-base font-semibold text-white max-xl:text-sm max-sm:px-1.5 max-[22rem]:px-1 max-[22rem]:text-meta' : next ? 'px-1 text-figure font-semibold' : left ? 'px-1 font-semibold' : 'px-1 text-sm font-medium text-muted'"><template v-if="left"><small class="block text-meta font-medium">剩</small> <span class="minutes">{{ left }}</span> <small class="text-meta font-medium">分</small></template><template v-else>{{ person.cover }}</template></b>
       </span>
       <span class="flex items-baseline gap-2">
         <strong class="min-w-0 truncate text-base font-medium max-xl:text-sm" :title="person.name">{{ person.name }}<template v-if="me">（我）</template></strong>
         <!-- 手上有事也可能轮到：和照片上的状态分开写。 -->
         <span v-if="person.turn" class="shrink-0 text-meta font-medium" data-testid="tile-turn">{{ me ? '轮到你' : '轮到' }}</span>
       </span>
-      <span class="line block truncate text-meta tabular-nums" :class="[small && !person.next && 'spare', person.hot ? 'text-error' : 'text-dimmed']">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
+      <span class="line text-meta tabular-nums" :class="[open ? 'block truncate' : 'line-clamp-2 text-balance break-keep', small && !person.next && 'spare', person.hot ? 'text-error' : 'text-dimmed']">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
     </button>
 
     <div v-if="open" class="pane absolute z-30 grid rounded-sheet bg-fill p-2 text-meta text-muted tabular-nums shadow-lift" role="group" :aria-label="person.name">
@@ -155,7 +159,12 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
 /* 块面大，比预约表的蓝淡一档。 */
 .progress { background: color-mix(in oklab, var(--color-serving) 65%, var(--ui-bg)); }
 .photo { container-type: inline-size; }
-@container (width < 104px) { .cover { bottom: 6px; left: 6px; padding-inline: 5px; font-size: 13px; } }
+/* 姓氏退到左上角，左下角的分钟数当主角；换成真照片后只剩分钟数压在照片上。 */
+.face { place-items: start; padding: 10px 12px; font-size: var(--text-figure); line-height: 1.2; }
+.minutes { font-size: var(--text-tile); line-height: 1; letter-spacing: -0.02em; }
+/* 轮到的那位描一圈墨线，和选中的收款方式同一种写法。 */
+.next::after { content: ""; position: absolute; inset: 0; border: 1.5px solid var(--color-ink); border-radius: var(--radius-photo); }
+@container (width < 104px) { .cover { bottom: 6px; left: 4px; } .cover.bg-error { left: 6px; padding-inline: 5px; font-size: 13px; } .face { padding: 8px; } }
 .pane {
   top: -8px;
   left: -8px;
@@ -180,7 +189,8 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
 @keyframes grow-left { from { clip-path: inset(0 0 45% 50% round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }
 @media (width >= 60rem) {
   .small .photo { width: 56px; aspect-ratio: 1; margin-bottom: 8px; border-radius: var(--radius-card); }
-  .small .photo :deep(span) { font-size: var(--text-lead); }
+  .small .face { place-items: center; padding: 0; font-size: var(--text-lead); }
+  .small .next::after { border-radius: var(--radius-card); }
   .small .cover, .small .spare { display: none; }
   .small .pane::before { width: 56px; aspect-ratio: 1; margin-bottom: 34px; }
 }

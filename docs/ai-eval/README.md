@@ -61,9 +61,14 @@ v4 剩下 3 条失败都不是产品缺陷，暂不处理，下次调整评测�
 
 ```bash
 cd backend
-AI_API_KEY=... AI_MODEL=... go run ./cmd/aieval run --repeat 3 --out /tmp/before-x3.json
+# 使用 Command Code Provider API 时需通过 AI_EXTRA_HEADERS 传入稳定的 CommandCode-Session-Id
+AI_API_KEY=... AI_BASE_URL=https://api.commandcode.ai/provider/v1 AI_MODEL=deepseek/deepseek-v4.1-flash \
+  AI_EXTRA_HEADERS='{"CommandCode-Session-Id":"salon-eval"}' \
+  go run ./cmd/aieval run --repeat 3 --out /tmp/before-x3.json
 # 改了提示词或换了模型之后同样跑 3 次
-AI_API_KEY=... AI_MODEL=... go run ./cmd/aieval run --repeat 3 --out /tmp/after-x3.json
+AI_API_KEY=... AI_BASE_URL=https://api.commandcode.ai/provider/v1 AI_MODEL=deepseek/deepseek-v4.1-flash \
+  AI_EXTRA_HEADERS='{"CommandCode-Session-Id":"salon-eval"}' \
+  go run ./cmd/aieval run --repeat 3 --out /tmp/after-x3.json
 go run ./cmd/aieval compare /tmp/before-x3.json /tmp/after-x3.json
 ```
 

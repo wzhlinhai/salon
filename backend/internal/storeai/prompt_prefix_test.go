@@ -7,6 +7,8 @@ import (
 	"time"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -40,7 +42,7 @@ func assertSharedPrefix(t *testing.T, fixed string, a, b string, variable ...str
 
 func TestDigestPromptSharesFixedPrefix(t *testing.T) {
 	daily := &DigestContent{Key: DigestDaily, Tier: "daily"}
-	weekly := &DigestContent{Key: DigestWeekly, Tier: "weekly", Closing: &ClosingBriefFacts{}}
+	weekly := &DigestContent{Key: DigestWeekly, Tier: "weekly", Closing: &aibriefs.ClosingBriefFacts{}}
 	a := digestSystemPrompt(daily, "王小明")
 	b := digestSystemPrompt(weekly, "李助理")
 	assertSharedPrefix(t, digestFixedPrompt, a, b, "王小明", "李助理", "今天", "本周", "日结")
@@ -74,9 +76,9 @@ func TestRunPromptsShareFixedPrefixAcrossDayPersonAndMemory(t *testing.T) {
 	}
 	rules := defaultRules(t, time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC))
 	for _, c := range cases {
-		a := (&runContext{kind: c.kind, rules: rules, businessDay: time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC), memory: AlwaysMemory{Instructions: "记忆甲", Core: "常驻甲"},
+		a := (&runContext{kind: c.kind, rules: rules, businessDay: time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC), memory: aimemory.AlwaysMemory{Instructions: "记忆甲", Core: "常驻甲"},
 			caller: ops.Caller{Name: "王小明", Roles: []string{"发型师"}}}).systemPrompt()
-		b := (&runContext{kind: c.kind, rules: rules, businessDay: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), memory: AlwaysMemory{Instructions: "记忆乙", Core: "常驻乙"},
+		b := (&runContext{kind: c.kind, rules: rules, businessDay: time.Date(2026, 12, 3, 0, 0, 0, 0, time.UTC), memory: aimemory.AlwaysMemory{Instructions: "记忆乙", Core: "常驻乙"},
 			caller: ops.Caller{Name: "李助理", Roles: []string{"助理"}}}).systemPrompt()
 		t.Run(c.name, func(t *testing.T) { assertSharedPrefix(t, c.fixed, a, b, c.variable...) })
 	}
@@ -85,7 +87,7 @@ func TestRunPromptsShareFixedPrefixAcrossDayPersonAndMemory(t *testing.T) {
 // 拼法：固定说明 + 技能目录 + 每天变的 + 记忆 + 每人不同的。三类后台运行的提示都要和它逐字节相同。
 func TestRunPromptsMatchLegacyConcatenation(t *testing.T) {
 	day := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
-	memory := AlwaysMemory{Instructions: "说明", Core: "常驻规则", Index: "目录", Reported: "已报"}
+	memory := aimemory.AlwaysMemory{Instructions: "说明", Core: "常驻规则", Index: "目录", Reported: "已报"}
 	daily := "今天营业日：2026-11-27\n门店设置：团购券核销后 30 分钟查关联；交办后 30 分钟再提醒、再过同样时间改交；离时限不到 15 分钟直接交店长；回访清单每位员工每天最多 3 位。\n"
 	mem := "instructions.md:\n说明\n\ncore.md:\n常驻规则\n\nindex.md:\n目录\n\nreported.md:\n已报"
 	rules := defaultRules(t, day)
@@ -104,7 +106,7 @@ func TestRunPromptsMatchLegacyConcatenation(t *testing.T) {
 		scope   string
 	}{
 		{&DigestContent{Key: DigestDaily, Tier: "daily"}, "本次汇总：今天收到的通知；这里没有日结事实，不要提日结，只用给出的通知事实。"},
-		{&DigestContent{Key: DigestWeekly, Tier: "weekly", Closing: &ClosingBriefFacts{}}, "本次汇总：本周收到的通知和昨日日结合并成一条，只用给出的通知和日结事实。"},
+		{&DigestContent{Key: DigestWeekly, Tier: "weekly", Closing: &aibriefs.ClosingBriefFacts{}}, "本次汇总：本周收到的通知和昨日日结合并成一条，只用给出的通知和日结事实。"},
 	} {
 		if want := digestFixedPrompt + c.scope + "\n本次员工：小李。"; digestSystemPrompt(c.content, "小李") != want {
 			t.Fatalf("digest prompt = %q\nwant = %q", digestSystemPrompt(c.content, "小李"), want)

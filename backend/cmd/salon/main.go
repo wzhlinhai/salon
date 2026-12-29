@@ -12,7 +12,7 @@
 //
 // 环境变量：DATABASE_URL（必填）；serve 还需要 JWT_SECRET（至少 32 字节），
 // 可选 HTTP_ADDR（默认 :8080）、METRICS_ADDR（内部 Prometheus /metrics 地址，例如 127.0.0.1:9090，绝不挂在公网端口）、TOKEN_TTL（默认 12h）、LOG_FORMAT（text/json，默认 text）、LOG_LEVEL（debug/info/warn/error，默认 info）、
-// SHUTDOWN_TIMEOUT（默认 45s）、SHUTDOWN_DRAIN_DELAY（生产默认 2s，DEV_MODE=1 默认 0s）、
+// SHUTDOWN_TIMEOUT（默认 20s）、SHUTDOWN_DRAIN_DELAY（生产默认 2s，DEV_MODE=1 默认 0s）、
 // LOGIN_RATE_LIMIT_MAX（默认 60）、LOGIN_RATE_LIMIT_WINDOW（默认 1m）、
 // DB_MAX_CONNS、DB_MIN_CONNS、DB_MAX_CONN_LIFETIME、DB_MAX_CONN_IDLE_TIME、DB_HEALTH_CHECK_PERIOD。
 // AI 对话可选 AI_API_KEY（设置后启用）、AI_BASE_URL（默认 https://api.deepseek.com）、
@@ -26,7 +26,7 @@
 // DEV_MODE=1 才允许 DEV_CLOCK_START（RFC3339，含时区）和 DEV_CLOCK_SPEED（默认 1）：业务时钟从 START 起按
 // SPEED 倍速走，用于营业日彩排；非开发配置下设置它们会拒绝启动。登录令牌和微信令牌缓存仍用真实时间。
 // AI_AGENT=on 且配置了 AI 模型时启动门店 AI 循环；默认关闭。
-// AI_CONSTRAINTS_OFF（逗号分隔，如 plan,delegate）关掉员工对话里按模型可关的约束（#577）；未设置全开，名字写错拒绝启动。
+// AI_CONSTRAINTS_OFF（逗号分隔，如 plan,skills）关掉按模型可关的约束（#577）：对话约束作用于员工对话，finish-verify 与 loop-guard 同时作用于门店/员工后台运行，汇总运行不受影响；未设置全开，名字写错拒绝启动。
 // ANALYSIS_SOCKET 是数据分析执行器的 unix socket 路径（ADR-0016）；设置后员工对话才有 analyze_data 工具。
 // 连接美团、点评商家后台（#559，ADR-0017）要三样配置，缺哪样对应的操作就返回规则错误、其他功能不受影响：BROWSER_SOCKET（浏览器服务的 unix socket 路径）、
 // PLATFORM_CONN_KEY（加密登录态的密钥，32 字节的 base64）、PLATFORM_LOGIN_URL_MEITUAN 和 PLATFORM_LOGIN_URL_DIANPING（各平台商家后台的登录页网址）。
@@ -57,6 +57,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/airetention"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
@@ -362,9 +363,13 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	if err != nil {
 		return err
 	}
+	cbCfg, err := ai.CircuitBreakerConfigFromEnv(os.Getenv)
+	if err != nil {
+		return err
+	}
 	var model func() ai.Model
 	if cfg.APIKey != "" {
-		m := ai.NewOpenAIModel(cfg)
+		m := wrapModelWithCircuitBreaker("primary", ai.NewOpenAIModel(cfg), cbCfg, metrics.Default(), slog.Default())
 		model = func() ai.Model { return m }
 	}
 	compaction, err := ai.CompactConfigFromEnv()
@@ -445,7 +450,7 @@ func serve(ctx context.Context, pool *pgxpool.Pool, args []string, flushTrace fu
 	runner.Browse = aibrowse.FromService(platformConn)
 	runner.BrowseGap = aibrowse.NewGap()
 
-	onlineEval, err := newOnlineEvaluator(os.Getenv, pool, cfg, model, aiLimit, slog.Default())
+	onlineEval, err := newOnlineEvaluator(os.Getenv, pool, cfg, cbCfg, model, aiLimit, slog.Default())
 	if err != nil {
 		return err
 	}
@@ -730,7 +735,7 @@ func newStoreRunner(getenv func(string) string, registry *ops.Registry, model fu
 	if names := constraintsOff.Names(); len(names) > 0 {
 		slog.Info("ai constraints turned off for this model", "constraints", names)
 	}
-	alertWebhook, err := storeai.NewAlertWebhookFromEnv(getenv, slog.Default())
+	alertWebhook, err := storeobs.NewAlertWebhookFromEnv(getenv, slog.Default())
 	if err != nil {
 		return nil, err
 	}
@@ -746,16 +751,50 @@ func newStoreRunner(getenv func(string) string, registry *ops.Registry, model fu
 	}, nil
 }
 
+// wrapModelWithCircuitBreaker 为上游模型挂载自适应熔断器并接入内部 Prometheus 指标与结构化日志；
+// 熔断器被配置禁用（FailureThreshold <= 0）时原样返回底层模型。
+func wrapModelWithCircuitBreaker(name string, inner ai.Model, cfg ai.CircuitBreakerConfig, reg *metrics.Registry, logger *slog.Logger) ai.Model {
+	if inner == nil || cfg.FailureThreshold <= 0 {
+		return inner
+	}
+	if logger == nil {
+		logger = slog.Default()
+	}
+	modelName := ai.ModelName(inner)
+	if reg != nil {
+		reg.SetAICircuitState(name, int(ai.CircuitClosed))
+	}
+	cfg.OnStateChange = func(from, to ai.CircuitState, trips int, openFor time.Duration) {
+		if reg != nil {
+			reg.SetAICircuitState(name, int(to))
+			if to == ai.CircuitOpen {
+				reg.IncAICircuitTrip(name)
+			}
+		}
+		if to == ai.CircuitOpen {
+			logger.Warn("ai upstream circuit opened", "circuit", name, "model", modelName, "from", from.String(), "trips", trips, "open_for", openFor)
+		} else {
+			logger.Info("ai upstream circuit state changed", "circuit", name, "model", modelName, "from", from.String(), "to", to.String())
+		}
+	}
+	cfg.OnReject = func(ai.CircuitState) {
+		if reg != nil {
+			reg.IncAICircuitRejected(name)
+		}
+	}
+	return ai.NewCircuitBreaker(cfg).Wrap(inner)
+}
+
 // newOnlineEvaluator 按环境变量装配可选的异步在线抽样评测器与 Langfuse 评分推送器；采样率为 0 时返回 (nil, nil)。
-func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai.OpenAIConfig, mainModel func() ai.Model, limit *aiusage.Limiter, logger *slog.Logger) (*storeai.OnlineEvaluator, error) {
-	evalCfg, err := storeai.OnlineEvalConfigFromEnv(getenv)
+func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai.OpenAIConfig, cbCfg ai.CircuitBreakerConfig, mainModel func() ai.Model, limit *aiusage.Limiter, logger *slog.Logger) (*storeobs.OnlineEvaluator, error) {
+	evalCfg, err := storeobs.OnlineEvalConfigFromEnv(getenv)
 	if err != nil {
 		return nil, err
 	}
 	if !evalCfg.Enabled() {
 		return nil, nil
 	}
-	sink, err := storeai.NewLangfuseScoreSinkFromEnv(getenv, logger)
+	sink, err := storeobs.NewLangfuseScoreSinkFromEnv(getenv, logger)
 	if err != nil {
 		return nil, err
 	}
@@ -763,14 +802,14 @@ func newOnlineEvaluator(getenv func(string) string, pool *pgxpool.Pool, aiCfg ai
 	if evalCfg.JudgeModel != "" && aiCfg.APIKey != "" {
 		overrideCfg := aiCfg
 		overrideCfg.Model = evalCfg.JudgeModel
-		jm := ai.NewOpenAIModel(overrideCfg)
+		jm := wrapModelWithCircuitBreaker("judge", ai.NewOpenAIModel(overrideCfg), cbCfg, metrics.Default(), logger)
 		judgeModel = func() ai.Model { return jm }
 	}
-	var scoreSink storeai.OnlineScoreSink
+	var scoreSink storeobs.OnlineScoreSink
 	if sink != nil {
 		scoreSink = sink
 	}
-	evaluator := storeai.NewOnlineEvaluator(evalCfg, pool, judgeModel, scoreSink, logger)
+	evaluator := storeobs.NewOnlineEvaluator(evalCfg, pool, judgeModel, scoreSink, logger)
 	if evaluator != nil {
 		evaluator.SetLimiter(limit)
 	}
@@ -972,5 +1011,5 @@ func isStreamingRequest(r *http.Request) bool {
 		return true
 	}
 	p := r.URL.Path
-	return p == "/api/ai/inbox/stream" || (strings.HasPrefix(p, "/api/ai/conversations/") && strings.HasSuffix(p, "/stream"))
+	return p == storeai.InboxStreamPath || aiconversations.IsStreamPath(p)
 }

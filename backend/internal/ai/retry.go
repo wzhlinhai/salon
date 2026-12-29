@@ -21,6 +21,10 @@ const (
 // 解析不了的响应（ErrMalformedResponse：没有 choices、工具参数不是合法 JSON，多半是偶发，#597）；
 // 调用方的取消和期限、没配置模型都不算。
 func retryableModelError(ctx context.Context, err error) bool {
+	if errors.Is(err, ErrCircuitOpen) {
+		// 上游熔断器已开启或半开占用：快速失败，不再放大重试。
+		return false
+	}
 	var modelErr *ModelError
 	if ctx.Err() != nil || !errors.As(err, &modelErr) || modelErr.ContextTooLong {
 		// 上下文超长重发同样的请求还是超长：交给循环压缩后再试，不走退避重试。
@@ -71,9 +75,13 @@ func (l *Loop) callModel(ctx context.Context, sent []Message) (Message, error) {
 	if l.ModelTools != nil {
 		tools = l.ModelTools(tools)
 	}
+	callCtx, finishCircuit := BeginCircuitCall(ctx)
+	var lastErr error
+	defer func() { finishCircuit(ctx, lastErr) }()
 	for attempt := 0; ; attempt++ {
-		message, err := ChatRecorded(l.streamContext(ctx), l.Model, sent, tools, l.Meta, l.Record)
-		if err == nil || attempt >= MaxModelRetries || !retryableModelError(ctx, err) {
+		message, err := ChatRecorded(l.streamContext(callCtx), l.Model, sent, tools, l.Meta, l.Record)
+		lastErr = err
+		if err == nil || attempt >= MaxModelRetries || circuitProbeReopened(callCtx) || !retryableModelError(ctx, err) {
 			return message, err
 		}
 		wait := retryDelay(err, attempt)

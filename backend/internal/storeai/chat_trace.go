@@ -11,9 +11,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 )
 
-// ChatTraceRetention 是员工对话每一轮调用过程（ai_chat_traces，#597）保留多久；超过的由门店轮询顺手清掉。
-const ChatTraceRetention = 7 * 24 * time.Hour
-
 // chatTraceWriteTimeout 是存一行调用过程的期限。
 const chatTraceWriteTimeout = 5 * time.Second
 
@@ -43,13 +40,4 @@ func (r *Runner) chatTrace(in RunInput, conversationID uuid.UUID) ai.TraceFunc {
 			r.logger().Error("store ai: save chat trace", "conversation_id", conversationID, "err", err)
 		}
 	}
-}
-
-// chatTracePurge 是清理函数；做成变量只为让测试注入失败。
-var chatTracePurge = purgeChatTraces
-
-// purgeChatTraces 删掉本店超过 ChatTraceRetention 的对话调用过程，由门店轮询在每一轮里调用。
-func purgeChatTraces(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) error {
-	_, err := q.DeleteAIChatTracesBefore(ctx, dbgen.DeleteAIChatTracesBeforeParams{StoreID: storeID, Before: timestamp(now.Add(-ChatTraceRetention))})
-	return err
 }

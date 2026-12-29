@@ -89,7 +89,7 @@ function shown(key: string) {
     <div class="grid items-start gap-12 lg:grid-cols-2">
       <section v-for="k in kinds" :key="k.key" :data-kind="k.key">
         <h3 class="mb-1 text-lead font-semibold">{{ k.title }}</h3>
-        <div v-for="o in shown(k.key)" :key="o.id" class="flex min-h-13 items-center gap-6 border-b border-line">
+        <div v-for="o in shown(k.key)" :key="o.id" class="flex min-h-13 items-center gap-6 border-b border-line last-of-type:border-0">
           <UInput v-model="o.name" variant="none" :aria-label="`${k.title}名称`" :disabled="saving[o.id]" class="min-w-0 flex-1" :ui="{ base: `px-0 text-base! font-medium ${o.active ? '' : 'text-dimmed'}` }" @change="save(k, o)" />
           <USwitch v-model="o.active" :loading="saving[o.id]" :aria-label="`${o.name}启用`" @update:model-value="save(k, o)" />
         </div>

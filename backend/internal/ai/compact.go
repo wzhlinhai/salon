@@ -156,6 +156,8 @@ type Compactor struct {
 	Meta   ModelCall
 	// Request 判断一条 user 消息算不算「当前请求」的候选（摘要消息永远不算）；nil 表示所有 user 消息都算。
 	Request func(Message) bool
+	// CompactionRules 是从 ops.Registry 注入的声明式压缩保真规则（实体种类/作废键/改金额键/合并键），避免 ai 包硬编码业务操作名。
+	CompactionRules map[string]ops.CompactionMeta
 }
 
 // Compact 在每次调模型前调用，分两步，便宜的先做：
@@ -209,9 +211,9 @@ func (c *Compactor) summarizeOlder(ctx context.Context, messages []Message, cutA
 	if cut <= start {
 		return messages, nil, nil
 	}
-	summary, err := c.summarize(ctx, previous, messages[start:cut])
-	if errors.Is(err, ErrDailyLimit) {
-		// 额度用完不是摘要失败：原样交回，让调用方按额度用完处理。
+	summary, err := c.summarize(ctx, previous, messages[start:cut], messages[cut:])
+	if errors.Is(err, ErrDailyLimit) || errors.Is(err, ErrCircuitOpen) {
+		// 额度用完或上游熔断不是摘要失败：原样交回，让调用方按对应错误快速处理。
 		return messages, nil, err
 	}
 	if err != nil {
@@ -423,11 +425,12 @@ func estimateTools(tools []ops.Tool) int {
 	return utf8.RuneCount(raw)
 }
 
-// summarize 让模型把 previous（上一份摘要，可为空）和 older 写成新摘要。摘要请求只有一条 system 和一条 user，不带工具定义。
-func (c Compactor) summarize(ctx context.Context, previous string, older []Message) (string, error) {
+// summarize 让模型把 previous（上一份摘要，可为空）和 older 写成新摘要；kept 仅用于核对旧句柄在保留段里是否已被取消/改价，以及补全脱敏黑名单。
+func (c Compactor) summarize(ctx context.Context, previous string, older, kept []Message) (string, error) {
 	if c.Model == nil {
 		return "", ErrNotConfigured
 	}
+	previous, prevFacts := splitFidelityBlock(previous)
 	var request strings.Builder
 	if previous != "" {
 		request.WriteString("<上一份摘要>\n" + previous + "\n</上一份摘要>\n\n")
@@ -451,6 +454,9 @@ func (c Compactor) summarize(ctx context.Context, previous string, older []Messa
 	if summary == "" {
 		return "", errors.New("empty summary")
 	}
+	customerNames := collectCustomerNames(older, kept)
+	fidelity := buildCompactFidelity(prevFacts, older, kept, customerNames, c.CompactionRules)
+	summary = mergeSummaryWithFidelity(summary, fidelity, customerNames)
 	if utf8.RuneCountInString(summary) > summaryMaxRunes {
 		summary = string([]rune(summary)[:summaryMaxRunes])
 	}

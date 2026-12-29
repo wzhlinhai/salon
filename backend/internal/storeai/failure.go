@@ -7,10 +7,11 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 )
 
 // SubjectAIFailure 是「AI 没办成」提醒在发件箱里的对象类别：和别的提醒分开，
@@ -49,10 +50,10 @@ var eventKindNames = map[string]string{
 }
 
 var subjectKindNames = map[string]string{
-	SubjectCouponRedemption: "团购核销记录",
-	SubjectAftersale:        "售后单",
-	SubjectPayrollMonth:     "工资结算月",
-	SubjectDigest:           "汇总",
+	SubjectCouponRedemption:      "团购核销记录",
+	SubjectAftersale:             "售后单",
+	aibriefs.SubjectPayrollMonth: "工资结算月",
+	SubjectDigest:                "汇总",
 }
 
 func nameOrRaw(names map[string]string, kind string) string {
@@ -113,7 +114,7 @@ func notifyFailed(ctx context.Context, q *dbgen.Queries, now time.Time, failed [
 			return err
 		}
 		for _, owner := range owners {
-			if err := notifyOwner(ctx, q, now, event.TenantID, event.StoreID, subject, owner, failureBody(event, reason)); err != nil {
+			if err := inboxevent.NotifyOwner(ctx, q, now, event.TenantID, event.StoreID, subject, owner, failureBody(event, reason)); err != nil {
 				return err
 			}
 		}
@@ -145,34 +146,11 @@ func notifyQuota(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID,
 		return err
 	}
 	for _, owner := range owners {
-		if err := notifyOwner(ctx, q, now, tenantID, storeID, subject, owner, quotaBody(limit)); err != nil {
+		if err := inboxevent.NotifyOwner(ctx, q, now, tenantID, storeID, subject, owner, quotaBody(limit)); err != nil {
 			return err
 		}
 	}
 	return nil
-}
-
-// notifyOwner 给一位老板写一条 tier=now 的提醒；该老板在这个对象上已有待发或已发的提醒就跳过。
-func notifyOwner(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID, storeID uuid.UUID, subject Subject, owner uuid.UUID, body string) error {
-	// 锁住收件人行再写，写的时候老板刚被停用就不发。
-	if _, err := q.GetActiveStaffForShare(ctx, dbgen.GetActiveStaffForShareParams{
-		TenantID: tenantID, StoreID: storeID, StaffID: owner,
-	}); errors.Is(err, pgx.ErrNoRows) {
-		return nil
-	} else if err != nil {
-		return err
-	}
-	exists, err := q.HasOutboxForSubject(ctx, dbgen.HasOutboxForSubjectParams{
-		StoreID: storeID, RecipientID: owner, SubjectKind: subject.Kind, SubjectID: subject.ID,
-	})
-	if err != nil || exists {
-		return err
-	}
-	_, err = q.InsertOutbox(ctx, dbgen.InsertOutboxParams{
-		TenantID: tenantID, StoreID: storeID, RecipientID: owner, Tier: "now",
-		SubjectKind: subject.Kind, SubjectID: subject.ID, Body: body, QueuedAt: timestamp(now),
-	})
-	return err
 }
 
 // failedEvents 取出一次更新返回的行里已经是 failed 的事件。

@@ -188,13 +188,13 @@ function onReread(fresh: Schema['Payroll']) {
     <StaffListSkeleton v-else-if="!ready" />
     <div v-else :aria-busy="loading">
       <div v-if="headline || odd.length" class="home-two items-start pt-2" data-testid="staff-overview">
-        <section v-if="headline" :data-testid="payroll ? 'payroll-brief' : undefined">
+        <section v-if="headline" class="ruled" :data-testid="payroll ? 'payroll-brief' : undefined">
           <h2 class="text-lead font-semibold">{{ headline.title }}</h2>
-          <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums">{{ yuanFixed(headline.amount) }}</p>
+          <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums"><MoneyText :value="headline.amount" /></p>
           <p class="text-base text-dimmed tabular-nums">{{ [`${payroll?.lines.length || rows.length} 人`, against, payUnset ? '' : lockText].filter(Boolean).join('，') }}</p>
           <p v-if="payUnset" class="mt-3 flex items-center gap-3 text-base" data-testid="pay-unset">未设置底薪和提成，工资暂不计算<UButton v-if="can('settings.manage')" to="/settings/commission" size="sm" color="neutral" variant="ghost">设置提成</UButton></p>
         </section>
-        <section v-if="odd.length" data-testid="attendance-odd">
+        <section v-if="odd.length" class="ruled" data-testid="attendance-odd">
           <h2 class="text-lead font-semibold">考勤待核对 {{ odd.length }} 人</h2>
           <ul class="mt-1">
             <li v-for="r in odd.slice(0, 4)" :key="r.id" class="border-b border-line last:border-0">
@@ -206,7 +206,7 @@ function onReread(fresh: Schema['Payroll']) {
             </li>
           </ul>
         </section>
-        <dl v-else-if="facts.length" class="tabular-nums" data-testid="staff-facts">
+        <dl v-else-if="facts.length" class="ruled pt-2! tabular-nums" data-testid="staff-facts">
           <div v-for="fact in facts" :key="fact.label" class="flex min-h-11 items-center justify-between border-b border-line text-base last:border-0"><dt class="text-muted">{{ fact.label }}</dt><dd class="font-medium">{{ fact.value }}</dd></div>
         </dl>
       </div>
@@ -267,7 +267,7 @@ function onReread(fresh: Schema['Payroll']) {
 
         <!-- 手机：左边认人，右边看工资和业绩。 -->
         <div v-else>
-          <NuxtLink v-for="r in rows" :key="r.id" :to="link(r.id)" class="flex items-center gap-3 border-b border-line py-3" data-testid="staff-row">
+          <NuxtLink v-for="r in rows" :key="r.id" :to="link(r.id)" class="flex items-center gap-3 border-b border-line last:border-0 py-3" data-testid="staff-row">
             <StaffFace :name="r.name" class="size-13 rounded-photo text-lead" />
             <span class="min-w-0 flex-1">
               <span class="block truncate text-base font-medium" data-staff-name>{{ r.name }}</span>

@@ -17,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 	"github.com/wzhlinhai/salon/backend/internal/storeobs"
@@ -45,7 +46,7 @@ const trendBriefMaxRunes = 1200
 // alignTrendBriefTimer 每轮把门店收件箱的趋势简报定时器对齐到每天 09:45。
 // 要不要真的发事件由 runScheduler 到点时用代码判断（本周有快照或文章、还没写过简报）：没配来源、没采集过的门店永远判断为不用发。
 func alignTrendBriefTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
-	return ensureStorePeriodicTimer(ctx, q, storeID, now, TrendBrief, "daily", func() (time.Time, error) {
+	return inboxevent.EnsureStorePeriodicTimer(ctx, q, storeID, now, TrendBrief, "daily", func() (time.Time, error) {
 		return nextDailyDigestDue(now, trendBriefAt, false)
 	})
 }
@@ -104,7 +105,7 @@ var trendRiseWords = regexp.MustCompile(`上涨|涨幅|在涨|涨了|涨得|下�
 // hasPeriodicKey 报告这批事件里有没有 periodic_due 事件带这个 periodic_key。
 func hasPeriodicKey(events []dbgen.AiInboxEvent, key string) bool {
 	for _, event := range events {
-		if periodicKeyOf(event) == key {
+		if inboxevent.PeriodicKeyOf(event) == key {
 			return true
 		}
 	}
@@ -301,7 +302,7 @@ func (rc *runContext) notifyTrendBrief(ctx context.Context, q *dbgen.Queries, mo
 		return err
 	}
 	for _, id := range viewers {
-		if err := notifyOwner(ctx, q, rc.in.Now, rc.in.TenantID, rc.in.StoreID, subject, id, trendBriefNotice); err != nil {
+		if err := inboxevent.NotifyOwner(ctx, q, rc.in.Now, rc.in.TenantID, rc.in.StoreID, subject, id, trendBriefNotice); err != nil {
 			return err
 		}
 	}

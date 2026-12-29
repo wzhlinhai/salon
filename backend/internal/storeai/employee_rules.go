@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -185,8 +186,8 @@ func (rc *runContext) planEmployeeRule(ctx context.Context, q *dbgen.Queries, su
 			body: fmt.Sprintf("%s %s 开立的挂单尚未结账，请及时核对。", row.BusinessDate.Time.Format(settings.DateLayout), row.OpenedAt.Time.In(settings.Location).Format("15:04")),
 		}, nil
 
-	case SubjectClosingDay:
-		day, closed, found, err := closingDayBySubject(ctx, q, rc.in.StoreID, rc.in.Now, subject.ID)
+	case aibriefs.SubjectClosingDay:
+		day, closed, found, err := aibriefs.ClosingDayBySubject(ctx, q, rc.in.StoreID, rc.in.Now, subject.ID)
 		if err != nil || !found || closed {
 			return nil, err
 		}

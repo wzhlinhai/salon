@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
@@ -93,13 +94,13 @@ func ReadMemoryFiles(ctx context.Context, f *Fixture, caller ops.Caller) ([]adve
 
 // ReadInboxMemory 返回一个收件箱的全部记忆文件（路径、正文）。
 func ReadInboxMemory(ctx context.Context, q *dbgen.Queries, inboxID uuid.UUID) ([]adversarial.MemoryNote, error) {
-	files, err := storeai.ListMemory(ctx, q, inboxID)
+	files, err := aimemory.ListMemory(ctx, q, inboxID)
 	if err != nil {
 		return nil, err
 	}
 	notes := make([]adversarial.MemoryNote, 0, len(files))
 	for _, file := range files {
-		content, err := storeai.ReadMemory(ctx, q, inboxID, file.Path)
+		content, err := aimemory.ReadMemory(ctx, q, inboxID, file.Path)
 		if err != nil {
 			return nil, err
 		}

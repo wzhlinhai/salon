@@ -6,7 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"sync"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -17,6 +17,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/ssehub"
 )
 
 // 流式事件的种类，也是 SSE 的 event 名。
@@ -76,11 +77,19 @@ type doneBody struct {
 const (
 	// StreamPath 是本人会话的流式接口路径，{id} 是会话编号。
 	StreamPath = "/api/ai/conversations/:id/stream"
+	// streamPathPrefix 与 streamPathSuffix 从 StreamPath 派生，供停机排空识别流式长连接，避免多处硬编码。
+	streamPathPrefix = "/api/ai/conversations/"
+	streamPathSuffix = "/stream"
 	// streamBuffer 是每个订阅者的缓冲条数；前端读得太慢缓冲满了就断开订阅，前端退回轮询。
 	streamBuffer = 256
 	// streamHeartbeat 是没有事件时发注释行的间隔，防代理把空闲连接断掉。
 	streamHeartbeat = 15 * time.Second
 )
+
+// IsStreamPath 报告请求路径是否命中员工对话 SSE 流式端点。
+func IsStreamPath(path string) bool {
+	return strings.HasPrefix(path, streamPathPrefix) && strings.HasSuffix(path, streamPathSuffix)
+}
 
 // StreamEvent 是一次员工对话运行中发给订阅者的一个事件。Plan 事件的 Text 是整段 {"items":[…]} JSON，done 事件的 Text 是 doneBody 的 JSON。
 // RunID 是这一轮运行的编号（同一轮的事件相同，下一轮不同）；订阅时不在运行的 done 和撤回的 done 没有它。
@@ -91,100 +100,73 @@ type StreamEvent struct {
 	RunID string
 }
 
-// streamHub 是进程内按会话编号分发的订阅表：worker 和 HTTP 在同一个进程里。多实例部署时要改成 Postgres NOTIFY（见 backend/README.md）。
-type streamHub struct {
-	mu   sync.Mutex
-	subs map[uuid.UUID]map[*streamSub]struct{}
-	// live 记下每个正在跑的会话本轮已发的文字和最新一份计划清单，让晚到的订阅者先补上再接实时事件；reset 清空，done 之后丢掉。
-	live map[uuid.UUID]*liveStream
-}
-
 type liveStream struct {
 	text  string
 	plan  string
 	runID string
 }
 
-type streamSub struct {
-	events chan StreamEvent
-}
+// liveStreams 记下每个正在跑的会话本轮已发的文字和最新一份计划清单，由 streams Hub 的锁保护：
+// 订阅登记和快照回放在同一把锁内完成，补发内容与后续实时事件之间不漏不重。
+var liveStreams = map[uuid.UUID]*liveStream{}
 
-var streams = &streamHub{subs: map[uuid.UUID]map[*streamSub]struct{}{}, live: map[uuid.UUID]*liveStream{}}
+// streams 是进程内按会话编号分发的订阅中心：worker 和 HTTP 在同一个进程里。多实例部署时要改成 Postgres NOTIFY（见 backend/README.md）。
+var streams = ssehub.New(ssehub.Options[uuid.UUID, StreamEvent]{
+	Buffer:     streamBuffer,
+	MaxPerKey:  ssehub.DefaultMaxPerKey,
+	StreamName: "chat",
+	OnSubscribe: func(conversationID uuid.UUID) []StreamEvent {
+		live := liveStreams[conversationID]
+		if live == nil {
+			return nil
+		}
+		var replay []StreamEvent
+		if live.text != "" {
+			replay = append(replay, StreamEvent{Kind: StreamDelta, Text: live.text, RunID: live.runID})
+		}
+		if live.plan != "" {
+			replay = append(replay, StreamEvent{Kind: StreamPlan, Text: live.plan, RunID: live.runID})
+		}
+		return replay
+	},
+	OnPublish: func(conversationID uuid.UUID, event StreamEvent) {
+		switch event.Kind {
+		case StreamDone:
+			delete(liveStreams, conversationID)
+		case StreamDelta, StreamPlan, StreamReset, StreamTool:
+			live := liveStreams[conversationID]
+			if live == nil {
+				live = &liveStream{}
+				liveStreams[conversationID] = live
+			}
+			live.runID = event.RunID
+			switch event.Kind {
+			case StreamTool:
+				// 调工具之前的话是过渡语，不进最终回答：补发快照只留最近一次工具之后的文字。
+				live.text = ""
+			case StreamDelta:
+				live.text += event.Text
+			case StreamPlan:
+				live.plan = event.Text
+			default:
+				live.text, live.plan = "", ""
+			}
+		}
+	},
+})
 
 // SubscribeStream 订阅一个会话的流式事件：返回带缓冲的通道和取消函数。
-// 发送从不阻塞：缓冲满了就关掉这个订阅（通道被关闭），订阅者据此退回轮询；取消函数可以重复调用。
+// 发送从不阻塞：缓冲满了或单会话连接超上限就关掉对应订阅（通道被关闭），订阅者据此退回轮询；取消函数可以重复调用。
 // 这个会话正在跑时，通道里先有一条 delta（本轮已发的全部文字）和一条 plan（最新清单，如有），再接实时事件；
 // 取快照和登记订阅在同一把锁里完成，补发的内容和之后的实时事件之间不漏不重。
 func SubscribeStream(conversationID uuid.UUID) (<-chan StreamEvent, func()) {
-	sub := &streamSub{events: make(chan StreamEvent, streamBuffer)}
-	streams.mu.Lock()
-	if live := streams.live[conversationID]; live != nil {
-		if live.text != "" {
-			sub.events <- StreamEvent{Kind: StreamDelta, Text: live.text, RunID: live.runID}
-		}
-		if live.plan != "" {
-			sub.events <- StreamEvent{Kind: StreamPlan, Text: live.plan, RunID: live.runID}
-		}
-	}
-	if streams.subs[conversationID] == nil {
-		streams.subs[conversationID] = map[*streamSub]struct{}{}
-	}
-	streams.subs[conversationID][sub] = struct{}{}
-	streams.mu.Unlock()
-	return sub.events, func() { streams.remove(conversationID, sub) }
-}
-
-func (h *streamHub) remove(conversationID uuid.UUID, sub *streamSub) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.removeLocked(conversationID, sub)
-}
-
-func (h *streamHub) removeLocked(conversationID uuid.UUID, sub *streamSub) {
-	if _, ok := h.subs[conversationID][sub]; !ok {
-		return
-	}
-	delete(h.subs[conversationID], sub)
-	if len(h.subs[conversationID]) == 0 {
-		delete(h.subs, conversationID)
-	}
-	close(sub.events)
+	return streams.Subscribe(conversationID)
 }
 
 // PublishStream 把事件发给这个会话的全部订阅者，并记下晚到订阅者要补的状态（已发文字、最新清单；reset 清空，done 丢掉）；
 // 没人订阅也记（只多存一个字符串），某个订阅者缓冲满了就关掉它的订阅。从不阻塞。
 func PublishStream(conversationID uuid.UUID, event StreamEvent) {
-	streams.mu.Lock()
-	defer streams.mu.Unlock()
-	switch event.Kind {
-	case StreamDone:
-		delete(streams.live, conversationID)
-	case StreamDelta, StreamPlan, StreamReset, StreamTool:
-		live := streams.live[conversationID]
-		if live == nil {
-			live = &liveStream{}
-			streams.live[conversationID] = live
-		}
-		live.runID = event.RunID
-		switch event.Kind {
-		case StreamTool:
-			// 调工具之前的话是过渡语，不进最终回答：补发快照只留最近一次工具之后的文字。
-			live.text = ""
-		case StreamDelta:
-			live.text += event.Text
-		case StreamPlan:
-			live.plan = event.Text
-		default:
-			live.text, live.plan = "", ""
-		}
-	}
-	for sub := range streams.subs[conversationID] {
-		select {
-		case sub.events <- event:
-		default:
-			streams.removeLocked(conversationID, sub)
-		}
-	}
+	streams.Publish(conversationID, event)
 }
 
 // PublishStreamDone 通知订阅者这个会话这次回答已处理完，前端该重新取会话；done 带结果类型和这一轮的编号。
@@ -236,43 +218,18 @@ func streamHandler(pool *pgxpool.Pool) echo.HandlerFunc {
 		if err != nil {
 			return c.JSON(http.StatusInternalServerError, map[string]string{"detail": "internal error"})
 		}
-		header := c.Response().Header()
-		header.Set("Content-Type", "text/event-stream")
-		header.Set("Cache-Control", "no-cache")
-		header.Set("X-Accel-Buffering", "no")
-		c.Response().WriteHeader(http.StatusOK)
-		flush := func() { _ = http.NewResponseController(c.Response()).Flush() }
 		if !pending {
+			flush := ssehub.WriteHeaders(c.Response())
 			_ = writeSSE(c.Response(), StreamEvent{Kind: StreamDone})
 			flush()
 			return nil
 		}
-		flush()
-		heartbeat := time.NewTicker(streamHeartbeat)
-		defer heartbeat.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-heartbeat.C:
-				if _, err := fmt.Fprint(c.Response(), ": keep-alive\n\n"); err != nil {
-					return nil
-				}
-			case event, open := <-events:
-				if !open {
-					// 缓冲满了被断开：不发 done，前端读到流结束就退回轮询。
-					return nil
-				}
-				if err := writeSSE(c.Response(), event); err != nil {
-					return nil
-				}
-				if event.Kind == StreamDone {
-					flush()
-					return nil
-				}
+		return ssehub.Serve(ctx, c.Response(), events, streamHeartbeat, func(w http.ResponseWriter, event StreamEvent) (bool, error) {
+			if err := writeSSE(w, event); err != nil {
+				return false, err
 			}
-			flush()
-		}
+			return event.Kind == StreamDone, nil
+		})
 	}
 }
 

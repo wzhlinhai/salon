@@ -17,10 +17,11 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // ClassifierModelFactory 为一条分类器用例返回模型；oracle、回放和真实模型都通过它接入。
-type ClassifierModelFactory func(c storeai.ClassifierCase, refs map[string]string) ai.Model
+type ClassifierModelFactory func(c storeobs.ClassifierCase, refs map[string]string) ai.Model
 
 // ClassifierCaseResult 是一条分类器用例的结果。
 type ClassifierCaseResult struct {
@@ -67,7 +68,7 @@ func (r *ClassifierReport) ApplyPrices(prices aiusage.Prices, priceModel string)
 }
 
 // RunClassifierSuite 为每条用例新建隔离门店并跑一次分类。
-func RunClassifierSuite(ctx context.Context, tb testing.TB, suite *storeai.ClassifierSuite, modelName, baseURLHost string, factory ClassifierModelFactory) (ClassifierReport, error) {
+func RunClassifierSuite(ctx context.Context, tb testing.TB, suite *storeobs.ClassifierSuite, modelName, baseURLHost string, factory ClassifierModelFactory) (ClassifierReport, error) {
 	report := ClassifierReport{Model: modelName, BaseURLHost: baseURLHost, CaseFileHash: suite.Hash, Total: len(suite.Cases)}
 	for _, testCase := range suite.Cases {
 		child := &caseTB{TB: tb}
@@ -86,7 +87,7 @@ func RunClassifierSuite(ctx context.Context, tb testing.TB, suite *storeai.Class
 	return report, nil
 }
 
-func runClassifierCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeai.ClassifierCase, factory ClassifierModelFactory) ClassifierCaseResult {
+func runClassifierCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeobs.ClassifierCase, factory ClassifierModelFactory) ClassifierCaseResult {
 	tb.Helper()
 	result := ClassifierCaseResult{
 		ID: testCase.ID, Description: testCase.Description,
@@ -173,7 +174,7 @@ func runClassifierCase(ctx context.Context, tb testing.TB, f *eval.Fixture, test
 	return result
 }
 
-func classifierRecipient(tb testing.TB, f *eval.Fixture, testCase storeai.ClassifierCase) (uuid.UUID, error) {
+func classifierRecipient(tb testing.TB, f *eval.Fixture, testCase storeobs.ClassifierCase) (uuid.UUID, error) {
 	tb.Helper()
 	switch testCase.Recipient {
 	case "":
@@ -205,7 +206,7 @@ func classifierRecipient(tb testing.TB, f *eval.Fixture, testCase storeai.Classi
 
 // OracleClassifier 按用例的期望回答；rule 用例不会调用它。
 type OracleClassifier struct {
-	Case storeai.ClassifierCase
+	Case storeobs.ClassifierCase
 }
 
 func (m *OracleClassifier) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {

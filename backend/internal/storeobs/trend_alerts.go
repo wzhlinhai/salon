@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/trends"
 )
@@ -34,7 +35,7 @@ func readTrendAlertCounts(ctx context.Context, q *dbgen.Queries, storeID uuid.UU
 	if c.loginExpired, err = q.TrendLoginExpiredPlatforms(ctx, storeID); err != nil {
 		return c, err
 	}
-	failures, err := q.TrendCallFailures(ctx, dbgen.TrendCallFailuresParams{StoreID: storeID, Since: timestamp(now.Add(-alertTrendErrorsWindow)), Until: timestamp(now.Add(time.Second))})
+	failures, err := q.TrendCallFailures(ctx, dbgen.TrendCallFailuresParams{StoreID: storeID, Since: db.Timestamptz(now.Add(-alertTrendErrorsWindow)), Until: db.Timestamptz(now.Add(time.Second))})
 	if err != nil {
 		return c, err
 	}

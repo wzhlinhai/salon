@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeobs"
@@ -186,12 +187,12 @@ func TestRunToolTableMatchesBaseline(t *testing.T) {
 	}
 	slices.Sort(alert)
 	alert = slices.Compact(alert)
-	for _, tool := range append(append(append(append([]ops.Tool{}, memoryTools...), storeRunTools...), employeeRunTools...), digestRunTools...) {
+	for _, tool := range append(append(append(append([]ops.Tool{}, aimemory.Tools()...), storeRunTools...), employeeRunTools...), digestRunTools...) {
 		if !slices.Contains(alert, tool.Name) {
 			t.Errorf("alert catalogue misses builtin %s", tool.Name)
 		}
 	}
-	for _, tool := range []ops.Tool{searchKnowledgeTool, planUpdateTool, saveTrendBriefTool, escalateToStoreTool, ai.LoopTools[0], ai.LoopTools[1], ai.LoadSkillTool, ai.DelegateTool, ai.ToolSearchTool} {
+	for _, tool := range []ops.Tool{aimemory.SearchKnowledgeTool(), planUpdateTool, saveTrendBriefTool, escalateToStoreTool, ai.LoopTools[0], ai.LoopTools[1], ai.LoadSkillTool, ai.DelegateTool, ai.ToolSearchTool} {
 		if !slices.Contains(alert, tool.Name) {
 			t.Errorf("alert catalogue misses %s", tool.Name)
 		}

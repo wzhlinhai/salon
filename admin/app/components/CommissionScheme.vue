@@ -286,7 +286,7 @@ function changeSource(o: OverrideForm) {
         <div v-if="detail.scheme.overrides.length" class="mt-6">
           <h4 class="text-base font-semibold">单独约定</h4>
           <ul>
-            <li v-for="(o, index) in detail.scheme.overrides" :key="index" class="flex items-start justify-between gap-6 border-b border-line py-3 text-base">
+            <li v-for="(o, index) in detail.scheme.overrides" :key="index" class="flex items-start justify-between gap-6 border-b border-line last:border-0 py-3 text-base">
               <span class="font-medium">
                 <template v-if="o.position_id">{{ o.position?.name }} × {{ o.category?.name }}</template>
                 <template v-else>{{ o.staff?.name ?? '全部员工' }}，{{ o.item?.name ?? '全部项目' }}</template>
@@ -357,7 +357,7 @@ function changeSource(o: OverrideForm) {
             <h3 class="me-auto text-lead font-semibold">单独约定</h3>
             <UButton color="neutral" variant="ghost" size="sm" :disabled="!enabledSources.length" @click="addOverride">添加约定</UButton>
           </div>
-          <div v-for="(o, index) in overrides" :key="o._key" data-testid="override-row" class="flex flex-wrap items-start gap-3 border-b border-line py-3">
+          <div v-for="(o, index) in overrides" :key="o._key" data-testid="override-row" class="flex flex-wrap items-start gap-3 border-b border-line last:border-0 py-3">
             <USelect v-model="o.target" :items="targets" aria-label="目标" class="w-32" @update:model-value="changeTarget(o)" />
             <USelect v-model="o.source" :items="o.target === 'position_category' ? enabledSources.filter(s => s.value !== 'sale') : enabledSources" aria-label="来源" class="w-32" @update:model-value="changeSource(o)" />
             <template v-if="o.target === 'position_category'">

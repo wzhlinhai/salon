@@ -259,6 +259,12 @@ type Operation[I, O any] struct {
 	// DraftViewRequires 是非发起人查看这项操作的草稿还需要的权限，用于参数带着执行本身不要求查看的资料的操作。
 	DraftViewRequires []Permission
 	AI                AIMode
+	// Deferred 声明该只读操作在 tool-trim 开启时移至按需取用列表（经 tool_search 获取定义后再调用），
+	// 避免不常用的管理配置与历史明细查询占满默认工具上下文；只有 Read + AIDirect 允许声明，否则注册时 panic。
+	Deferred bool
+	// Compaction 声明该操作在上下文压缩句柄保真时的语义元数据（实体种类、作废参数键、改金额参数键、合并淘汰键），
+	// 避免 ai 包反向硬编码业务操作名；非零值且实体种类非法时注册直接 panic。
+	Compaction CompactionMeta
 	// RiskTier 是 AIDraft 操作必须显式声明的风险档（#734）：普通档写 TierStandard；高风险写 HighRisk: true（同时要有 Preview）；
 	// 低风险写 LowRisk。三种必须恰好一种，没声明时注册 panic，避免新操作漏标后被当成普通档放行在无预览、无双人确认的路径上。
 	RiskTier RiskTier
@@ -277,6 +283,35 @@ type Operation[I, O any] struct {
 	// 调用者能用它时，这些操作不进对话工具、tool_search 也取不到，模型直接调会被拒绝；草稿组的步骤、人工页面和员工后台运行照常用它们。
 	Replaces []string
 	Handle   func(ctx context.Context, env Env, in *I) (*O, error)
+}
+
+// CompactionMeta 声明操作在上下文压缩句柄保真时的语义角色，不进入对外 HTTP/OpenAPI JSON。
+type CompactionMeta struct {
+	// Entity 是该操作关联的主要业务实体种类（见 validCompactionEntities）。
+	Entity string
+	// Invalidates 声明操作成功后会被作废/取消/拒绝/退卡/撤回的句柄参数键列表。
+	Invalidates []string
+	// MutatesAmount 声明操作成功后会改变金额的句柄参数键列表（结果未返回新金额时清空旧缓存金额）。
+	MutatesAmount []string
+	// MergeKeepKeys 声明合并类操作中保留目标句柄的参数键列表（保留目标若有缓存金额会被清空待结果刷新）。
+	MergeKeepKeys []string
+	// MergeDropKeys 声明合并类操作中被并入淘汰句柄的参数键列表（对应句柄标记为失效）。
+	MergeDropKeys []string
+}
+
+// Empty 报告该操作是否未声明任何压缩句柄保真元数据。
+func (m CompactionMeta) Empty() bool {
+	return m.Entity == "" && len(m.Invalidates) == 0 && len(m.MutatesAmount) == 0 && len(m.MergeKeepKeys) == 0 && len(m.MergeDropKeys) == 0
+}
+
+func (m CompactionMeta) clone() CompactionMeta {
+	return CompactionMeta{
+		Entity:        m.Entity,
+		Invalidates:   append([]string(nil), m.Invalidates...),
+		MutatesAmount: append([]string(nil), m.MutatesAmount...),
+		MergeKeepKeys: append([]string(nil), m.MergeKeepKeys...),
+		MergeDropKeys: append([]string(nil), m.MergeDropKeys...),
+	}
 }
 
 // ErrNotRevertible 由 LowRisk.Capture 返回：这一次的数据撤回不了（例如没有满足反向操作的前提），不直接执行、改为起草。

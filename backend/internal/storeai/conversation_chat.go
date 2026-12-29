@@ -11,6 +11,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/analysisdata"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -42,7 +43,7 @@ type ConversationChatDeps struct {
 	Sleep      func(ctx context.Context, d time.Duration) error
 	// MCP 为 nil 表示没配外部工具（线上没配置时也是 nil；评测不配）。
 	MCP      *ai.MCP
-	Memory   AlwaysMemory
+	Memory   aimemory.AlwaysMemory
 	Recalled string
 	// Analysis 是数据分析执行器（#556，ADR-0016）；nil 表示没配执行器，对话里没有 analyze_data 工具。
 	Analysis analysisdata.Executor
@@ -63,6 +64,11 @@ type ConversationChatDeps struct {
 	// EnableKnowledgeSearch 为 true 时附加只读的 search_knowledge 工具（仅线上员工对话或显式测试开启，
 	// 保持 ai/eval 的基础 PromptFingerprint 和 baseline.cassette.json 100% 兼容）。
 	EnableKnowledgeSearch bool
+	// ExtraSkills 是本店已由老板批准生效的门店流程；为空时不注入动态目录块。
+	ExtraSkills []ai.Skill
+	// SkillProposalStaffID 非空时开放 propose_store_skill 工具（仅线上员工对话或显式测试开启，
+	// 只写 pending 队列绝不自动生效，保持离线评测指纹不变）。
+	SkillProposalStaffID uuid.UUID
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
@@ -72,9 +78,11 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		Margin: time.Duration(d.Rules.AIWrapUpMarginSeconds()) * time.Second,
 		Budget: int64(d.Rules.AIBudgetConversationCents()) * aiusage.CostPerCent, Cost: d.Cost, Clock: d.Clock,
 		ReadOnly: func(name string) bool {
-			return name == "memory_list" || name == "memory_read" || name == SearchKnowledgeName
+			return name == "memory_list" || name == "memory_read" || name == aimemory.SearchKnowledgeName
 		},
-		Mutates: func(name string) bool { return name == "memory_write" || name == "memory_delete" },
+		Mutates: func(name string) bool {
+			return name == "memory_write" || name == "memory_delete" || name == ProposeStoreSkillToolName
+		},
 	}
 	conversationID := d.ConversationID
 	tools, guide := conversationTools(d.Off), conversationGuide(d.Off)
@@ -82,9 +90,9 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 	if d.EventID != nil {
 		runID = *d.EventID
 	}
-	toolCall := conversationToolCall(conversationID, d.RunID, memoryTool{tx: d.Tx, inboxID: d.InboxID, now: d.Now(), eventID: d.EventID}.call)
+	toolCall := conversationToolCall(conversationID, d.RunID, aimemory.NewTool(d.Tx, d.InboxID, d.Now(), d.EventID).Call)
 	if d.EnableKnowledgeSearch && d.Tx != nil {
-		tools = append(append([]ops.Tool(nil), tools...), searchKnowledgeTool)
+		tools = append(append([]ops.Tool(nil), tools...), aimemory.SearchKnowledgeTool())
 	}
 	if d.EscalateStaffID != uuid.Nil && d.Tx != nil {
 		tools = append(append([]ops.Tool(nil), tools...), escalateToStoreTool)
@@ -100,9 +108,23 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 			return baseCall(ctx, name, args)
 		}
 	}
+	if d.SkillProposalStaffID != uuid.Nil && d.Tx != nil {
+		tools = append(append([]ops.Tool(nil), tools...), proposeStoreSkillTool)
+		prop := skillProposalTool{
+			tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID,
+			staffID: d.SkillProposalStaffID, now: d.Now(),
+		}
+		baseCall := toolCall
+		toolCall = func(ctx context.Context, name, args string) (json.RawMessage, error) {
+			if name == ProposeStoreSkillToolName {
+				return prop.call(ctx, args)
+			}
+			return baseCall(ctx, name, args)
+		}
+	}
 	extension := ai.Extension{
-		Tools: tools, Guide: guide, Memory: formatMemory(d.Memory), Recalled: d.Recalled,
-		Call: toolCall,
+		Tools: tools, Guide: guide, Memory: aimemory.FormatMemory(d.Memory), Recalled: d.Recalled,
+		Call: toolCall, ExtraSkills: d.ExtraSkills,
 	}
 	if d.Classifier != nil {
 		extension.Direct = &aidirect.Executor{
@@ -146,7 +168,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 // conversationTools 是员工对话的扩展工具：记忆工具，加上计划清单（plan 约束被关时没有）。
 func conversationTools(off ai.ConstraintsOff) []ops.Tool {
 	if off.Has(ai.ConstraintPlan) {
-		return memoryTools
+		return aimemory.Tools()
 	}
 	return conversationExtraTools
 }
@@ -154,7 +176,7 @@ func conversationTools(off ai.ConstraintsOff) []ops.Tool {
 // conversationGuide 是员工对话系统提示里跟在固定说明后的附加说明：计划说明（plan 约束被关时没有）加记忆说明。
 func conversationGuide(off ai.ConstraintsOff) string {
 	if off.Has(ai.ConstraintPlan) {
-		return memoryGuidePrompt
+		return aimemory.GuidePrompt
 	}
-	return planGuidePrompt + memoryGuidePrompt
+	return planGuidePrompt + aimemory.GuidePrompt
 }

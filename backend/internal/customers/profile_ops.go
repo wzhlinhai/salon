@@ -53,6 +53,7 @@ func registerProfiles(r *ops.Registry) {
 	ops.Register(r, ops.Operation[CreateCustomerInput, CreateCustomerResult]{
 		Name: "create_customer", Summary: "按手机号查找或新建顾客，无手机号则建未识别顾客", Kind: ops.Write,
 		Permission: perm.CustomerEdit, AlsoRequires: []ops.Permission{perm.CustomerView}, AI: ops.AIDraft, RiskTier: ops.TierStandard,
+		Compaction: ops.CompactionMeta{Entity: "customer"},
 		Handle: func(ctx context.Context, env ops.Env, in *CreateCustomerInput) (*CreateCustomerResult, error) {
 			row, existed, err := findOrCreate(ctx, env, customerLookup{Name: in.Name, Phone: in.Phone, Gender: in.Gender, SourceID: in.SourceID, Note: in.Note})
 			if err != nil {
@@ -68,6 +69,7 @@ func registerProfiles(r *ops.Registry) {
 	ops.Register(r, ops.Operation[UpdateCustomerProfileInput, Customer]{
 		Name: "update_customer_profile", Summary: "修改顾客姓名、性别、来源、备注、发质、喜好与忌讳", Kind: ops.Write,
 		Permission: perm.CustomerEdit, AlsoRequires: []ops.Permission{perm.CustomerView}, AI: ops.AIDraft, RiskTier: ops.TierStandard,
+		Compaction: ops.CompactionMeta{Entity: "customer"},
 		Handle: func(ctx context.Context, env ops.Env, in *UpdateCustomerProfileInput) (*Customer, error) {
 			return changeOne(ctx, env, "update_customer_profile", in.ID, func(row *dbgen.Customer) error {
 				if err := checkSource(ctx, env, in.SourceID, row.SourceID); err != nil {

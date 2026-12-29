@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // payroll-precheck-nothing 的前提：它的月份加 setup 之后，三项事实真的全是 0；
@@ -22,7 +23,7 @@ func TestPayrollPrecheckNothingCaseHasAllZeroFacts(t *testing.T) {
 		t.Fatalf("本月事实应三项都不是 0：%v", busy)
 	}
 
-	if err := applyAgentSetup(t, f, []string{storeai.SetupRejectFixtureAftersale}); err != nil {
+	if err := applyAgentSetup(t, f, []string{storeobs.SetupRejectFixtureAftersale}); err != nil {
 		t.Fatal(err)
 	}
 	last, err := f.ResolveString("$last_month")

@@ -104,7 +104,7 @@ func registerStaff(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[ListStaffInput, StaffList]{
 		Name: "list_staff", Summary: "列出本店员工，包括已停用的", Kind: ops.Read,
-		Permission: perm.StaffManage, AI: ops.AIDirect,
+		Permission: perm.StaffManage, AI: ops.AIDirect, Deferred: true,
 		Handle: func(ctx context.Context, env ops.Env, _ *ListStaffInput) (*StaffList, error) {
 			rows, err := env.Q.ListStaff(ctx, env.Caller.StoreID)
 			if err != nil {

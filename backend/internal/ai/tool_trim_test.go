@@ -65,7 +65,7 @@ func TestToolTrimDefaultToolSetIsFixedAndTrimmed(t *testing.T) {
 			var wantDrafts, deferred []string
 			for _, tool := range s.Registry.ChatTools(caller) {
 				switch {
-				case !tool.Draft && ai.IsDeferredReadTool(tool.Name):
+				case !tool.Draft && tool.Deferred:
 					deferred = append(deferred, tool.Name)
 				case !tool.Draft:
 					if !slices.Contains(offered, tool.Name) {

@@ -2,13 +2,13 @@ package storeai
 
 import (
 	"context"
-	"encoding/json"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -47,10 +47,10 @@ var AssertSharedPrefixForTest = assertSharedPrefix
 
 // 记忆模型的两条系统提示（召回、夜间整理）：外部测试按整条提示认出是哪一种记忆调用，不依赖提示里的具体用词。
 var (
-	MemoryRecallPromptForTest          = memoryRecallPrompt
-	MemoryNightlyPromptForTest         = memoryNightlyPrompt
-	MemoryNightlyOrganizePromptForTest = memoryNightlyOrganizePrompt
-	MemoryNightlyPlanPromptForTest     = memoryNightlyPlanPrompt
+	MemoryRecallPromptForTest          = aimemory.RecallPrompt
+	MemoryNightlyPromptForTest         = aimemory.NightlyPrompt
+	MemoryNightlyOrganizePromptForTest = aimemory.NightlyOrganizePrompt
+	MemoryNightlyPlanPromptForTest     = aimemory.NightlyPlanPrompt
 )
 
 // MCPArgsCheckForTest 返回外部工具参数检查（防护 3），让外部测试包直接断言它拒绝什么。
@@ -89,33 +89,20 @@ func ResolveConversationCodesForTest(ctx context.Context, pool *pgxpool.Pool, te
 	return book.Resolve(ctx, nil, text)
 }
 
-// SetChatTracePurgeForTest 换掉对话调用过程的清理函数，返回还原函数；测试用它注入清理失败。
-func SetChatTracePurgeForTest(f func(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) error) (restore func()) {
-	old := chatTracePurge
-	chatTracePurge = f
-	return func() { chatTracePurge = old }
-}
-
 // 夜间整理的字节上限（#646）。
 const (
-	MaxNightlyBatchBytesForTest     = maxBatchBytes
-	MaxNightlyOrganizeBytesForTest  = maxOrganizeBytes
-	MaxNightlyBytesForTest          = maxNightlyBytes
-	MaxEvidenceBytesForTest         = maxEvidenceBytes
-	NightlyBehindAlertNightsForTest = nightlyBehindAlertNights
+	MaxNightlyBatchBytesForTest    = aimemory.MaxNightlyBatchBytes
+	MaxNightlyOrganizeBytesForTest = aimemory.MaxNightlyOrganizeBytes
+	MaxNightlyBytesForTest         = aimemory.MaxNightlyBytes
+	MaxEvidenceBytesForTest        = aimemory.MaxEvidenceBytes
 )
 
 // SetNightlyLimitsForTest 调小一个 Runner 的夜间整理字节上限（每批、整理一次、一晚合计），让测试不用造几十万字节的记录。
 func SetNightlyLimitsForTest(r *Runner, batch, organize, total int) {
-	r.nightly = nightlyLimits{batch: batch, organize: organize, total: total}
+	r.nightly = aimemory.NightlyLimits{Batch: batch, Organize: organize, Total: total}
 }
 
-const MaxRecordBytesForTest = maxRecordBytes
-
-// AlertCheckResultForTest 让外部测试包断言告警检查会话的追加和截断。
-func AlertCheckResultForTest(previous json.RawMessage, summary string) (RunResult, error) {
-	return alertCheckResult(previous, summary)
-}
+const MaxRecordBytesForTest = aimemory.MaxRecordBytes
 
 // StaffNamesForTest 读本店员工的姓名和别名（去标识放行用的名单），让外部测试包断言门店过滤。
 func StaffNamesForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID) ([]string, error) {
@@ -127,6 +114,3 @@ func StaffNamesForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeI
 	}
 	return book.StaffNames(ctx)
 }
-
-// ClosingDayBySubjectForTest 让外部测试包断言一天的日结还要不要跟进。
-var ClosingDayBySubjectForTest = closingDayBySubject

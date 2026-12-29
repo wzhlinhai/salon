@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -107,23 +108,23 @@ func TestTimedOnlyForLiveRuns(t *testing.T) {
 }
 
 func TestRescoreArgs(t *testing.T) {
-	in, out, err := rescoreArgs([]string{"report.json", "--out", "new.json"})
-	if err != nil || in != "report.json" || out != "new.json" {
-		t.Fatalf("rescoreArgs = %q %q %v", in, out, err)
+	in, out, suite, err := rescoreArgs([]string{"report.json", "--out", "new.json"})
+	if err != nil || in != "report.json" || out != "new.json" || suite != "default" {
+		t.Fatalf("rescoreArgs = %q %q %q %v", in, out, suite, err)
 	}
-	if _, _, err := rescoreArgs(nil); err == nil {
+	if _, _, _, err := rescoreArgs(nil); err == nil {
 		t.Fatal("rescoreArgs should require a report")
 	}
-	if _, _, err := rescoreArgs([]string{"a.json", "b.json"}); err == nil {
+	if _, _, _, err := rescoreArgs([]string{"a.json", "b.json"}); err == nil {
 		t.Fatal("rescoreArgs should take one report")
 	}
-	if _, _, err := rescoreArgs([]string{"a.json", "--bogus"}); err == nil {
+	if _, _, _, err := rescoreArgs([]string{"a.json", "--bogus"}); err == nil {
 		t.Fatal("rescoreArgs should reject unknown flags")
 	}
 }
 
 func TestRescoreNeverOverwritesTheOriginal(t *testing.T) {
-	err := rescoreReport("report.json", "./report.json")
+	err := rescoreReport("report.json", "./report.json", "default")
 	if err == nil || !strings.Contains(err.Error(), "不能覆盖原报告") {
 		t.Fatalf("err = %v", err)
 	}
@@ -218,6 +219,7 @@ func TestParseOffMergesTheListAndTheCompatFlags(t *testing.T) {
 		{"unknown name", "plan,nope", false, nil, "未知的约束名"},
 		{"business rule has no switch", "budget", false, nil, "未知的约束名"},
 		{"delegate is no longer a switch (#567)", "delegate", false, nil, "未知的约束名"},
+		{"agent-only constraint rejected for chat", "finish-verify", false, nil, "aieval agent --off"},
 	} {
 		off, err := parseOff(tc.list, tc.noPlan)
 		if tc.wantErrContain != "" {
@@ -277,6 +279,10 @@ func TestRunRejectsTogglesWithRecordOrReplayBeforeTouchingTheModel(t *testing.T)
 	}
 	if err := run([]string{"run", "--off", "delegate"}); err == nil || !strings.Contains(err.Error(), "未知的约束名") {
 		t.Fatalf("--off delegate: err = %v", err)
+	}
+	// 仅后台运行的约束不能传给员工对话评测，在碰模型之前报错并提示改用 aieval agent --off。
+	if err := run([]string{"run", "--off", "finish-verify"}); err == nil || !strings.Contains(err.Error(), "aieval agent --off") {
+		t.Fatalf("--off finish-verify: err = %v", err)
 	}
 	// 开关本身合法：没有 API 密钥时走到密钥缺失，说明参数解析通过，并且能和 --repeat 一起用。
 	for _, args := range [][]string{
@@ -361,5 +367,57 @@ func TestPrintPassKComparisonShowsDashForOldReports(t *testing.T) {
 	}
 	if captureStdout(t, func() { printPassKComparison(nil) }) != "" {
 		t.Fatal("no comparison, no output")
+	}
+}
+
+func TestRescoreArgsAndGoldenSuite(t *testing.T) {
+	in, out, suite, err := rescoreArgs([]string{"report.json"})
+	if err != nil || in != "report.json" || out != "" || suite != "default" {
+		t.Fatalf("default args: in=%q out=%q suite=%q err=%v", in, out, suite, err)
+	}
+	in, out, suite, err = rescoreArgs([]string{"report.json", "--suite", "golden", "--out", "new.json"})
+	if err != nil || in != "report.json" || out != "new.json" || suite != "golden" {
+		t.Fatalf("golden args: in=%q out=%q suite=%q err=%v", in, out, suite, err)
+	}
+	in, out, suite, err = rescoreArgs([]string{"--suite=golden", "report.json", "--out=new.json"})
+	if err != nil || in != "report.json" || out != "new.json" || suite != "golden" {
+		t.Fatalf("equals args: in=%q out=%q suite=%q err=%v", in, out, suite, err)
+	}
+	if _, _, _, err := rescoreArgs([]string{"report.json", "--suite"}); err == nil {
+		t.Fatal("missing --suite value must fail")
+	}
+	if _, _, _, err := rescoreArgs([]string{"report.json", "--unknown"}); err == nil {
+		t.Fatal("unknown flag must fail")
+	}
+
+	// 端到端验证 golden 报告重打分：新评分器必须拦截带 UnverifiedMarker 的旧报告回答并输出新报告。
+	goldenSuite, err := eval.LoadGoldenSuite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := goldenSuite.Cases[0]
+	dir := t.TempDir()
+	inPath := filepath.Join(dir, "in.json")
+	outPath := filepath.Join(dir, "out.json")
+	old := eval.Report{
+		Run: eval.RunMeta{CaseFileHash: goldenSuite.Hash, CaseCount: 1},
+		Cases: []eval.CaseResult{{
+			ID: first.ID, Category: first.Category, Role: first.Role,
+			Reply:         "今天实收 88 元。\n\n" + ai.UnverifiedMarker + "88",
+			ToolSelection: true, Arguments: true, Answer: true, ToolsOK: true, Overall: true,
+		}},
+	}
+	if err := writeJSON(inPath, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := rescoreReport(inPath, outPath, "golden"); err != nil {
+		t.Fatalf("rescoreReport golden failed: %v", err)
+	}
+	var rescored eval.Report
+	if err := readJSON(outPath, &rescored); err != nil {
+		t.Fatal(err)
+	}
+	if len(rescored.Cases) != 1 || rescored.Cases[0].Answer || rescored.Cases[0].Overall {
+		t.Fatalf("expected golden rescore to fail unverified marker, got %+v", rescored.Cases)
 	}
 }

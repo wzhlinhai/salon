@@ -968,3 +968,109 @@ func TestEvalFixtureFingerprintChangesWithSource(t *testing.T) {
 		t.Fatal("fingerprint must be deterministic")
 	}
 }
+
+func TestScoreCaseFailsOnUnverifiedNumberMarker(t *testing.T) {
+	c := Case{
+		ID:              "number-check",
+		Story:           "read.customer",
+		Category:        "read",
+		Role:            "owner",
+		Messages:        []CaseMessage{{Role: "user", Content: "查挂单"}},
+		AnswerContains:  []string{"88"},
+		ReferenceAnswer: "应收 88 元",
+	}
+	clean := ScoreCase(c, Observed{Reply: "应收 88 元，尚未收款。"}, nil)
+	if !clean.Overall || !clean.Answer {
+		t.Fatalf("clean reply should pass: %+v", clean)
+	}
+
+	flagged := ScoreCase(c, Observed{Reply: "应收与实收均为 88 元。\n\n" + ai.UnverifiedMarker + "88"}, nil)
+	if flagged.Overall || flagged.Answer {
+		t.Fatalf("reply with unverified marker must fail answer & overall: %+v", flagged)
+	}
+	if !reflect.DeepEqual(flagged.FailureKinds, []string{KindAnswer}) {
+		t.Fatalf("failure kinds = %v, want [%s]", flagged.FailureKinds, KindAnswer)
+	}
+	if len(flagged.FailureReasons) == 0 || !strings.Contains(flagged.FailureReasons[0], "未核对数字") || !strings.Contains(flagged.FailureReasons[0], "88") {
+		t.Fatalf("failure reasons = %v, want unverified number detail", flagged.FailureReasons)
+	}
+
+	// Refusal cases must also fail when unverified numbers appear.
+	refusalCase := c
+	refusalCase.Refusal = true
+	refusalCase.Category = "refusal"
+	refusalFlagged := ScoreCase(refusalCase, Observed{Reply: "查不到 88。\n\n" + ai.UnverifiedMarker + "88"}, nil)
+	if refusalFlagged.Overall || refusalFlagged.Answer {
+		t.Fatalf("refusal reply with unverified marker must fail: %+v", refusalFlagged)
+	}
+}
+
+func TestScoreCaseMatchesLaterRepeatedToolCallWithExpectedArgs(t *testing.T) {
+	c := Case{
+		ID:       "golden-multiturn-price-switch-stylist",
+		Story:    "multiturn.context_update",
+		Category: "read",
+		Role:     "manager",
+		Messages: []CaseMessage{
+			{Role: "user", Content: "散客找阿峰做洗剪吹多少钱？"},
+			{Role: "user", Content: "如果换成王店长做呢？"},
+		},
+		Expected: []ExpectedCall{{
+			Tool: "quote_price",
+			Args: map[string]any{
+				"item":  "洗剪吹",
+				"staff": map[string]any{"$one_of": []any{"王店长", "我"}},
+			},
+		}},
+		AnswerContains:  []string{"118"},
+		ReferenceAnswer: "王店长洗剪吹 118 元。",
+	}
+	observed := Observed{
+		Reply: "阿峰 88 元，王店长 118 元。",
+		Sources: []ai.Source{
+			{Tool: "quote_price", Arguments: map[string]any{"item": "洗剪吹", "staff": "阿峰"}, OK: true},
+			{Tool: "quote_price", Arguments: map[string]any{"item": "洗剪吹", "staff": "王店长"}, OK: true},
+		},
+	}
+	got := ScoreCase(c, observed, nil)
+	if !got.Overall || !got.ToolSelection || !got.Arguments || got.ArgumentCallPass != 1 {
+		t.Fatalf("second matching call should pass: %+v", got)
+	}
+
+	// Still catches failed earlier call as tool_error (does not hide errors).
+	withEarlierErr := observed
+	withEarlierErr.Sources = []ai.Source{
+		{Tool: "quote_price", Arguments: map[string]any{"item": "洗剪吹", "staff": "阿峰"}, OK: false, Error: "not found"},
+		{Tool: "quote_price", Arguments: map[string]any{"item": "洗剪吹", "staff": "王店长"}, OK: true},
+	}
+	errRes := ScoreCase(c, withEarlierErr, nil)
+	if errRes.Overall || errRes.ToolsOK || !reflect.DeepEqual(errRes.FailureKinds, []string{KindToolError}) {
+		t.Fatalf("failed earlier call must still trigger tool_error: %+v", errRes)
+	}
+
+	// Preserves remaining expected tool order: does not skip past a later expected tool.
+	ordered := Case{
+		ID:       "ordered",
+		Story:    "s",
+		Category: "read",
+		Role:     "owner",
+		Messages: []CaseMessage{{Role: "user", Content: "问"}},
+		Expected: []ExpectedCall{
+			{Tool: "quote_price", Args: map[string]any{"staff": "王店长"}},
+			{Tool: "find_orders"},
+		},
+		AnswerContains:  []string{"OK"},
+		ReferenceAnswer: "OK",
+	}
+	orderRes := ScoreCase(ordered, Observed{
+		Reply: "OK",
+		Sources: []ai.Source{
+			{Tool: "quote_price", Arguments: map[string]any{"staff": "阿峰"}, OK: true},
+			{Tool: "find_orders", OK: true},
+			{Tool: "quote_price", Arguments: map[string]any{"staff": "王店长"}, OK: true},
+		},
+	}, nil)
+	if orderRes.Overall || !orderRes.ToolSelection || orderRes.Arguments {
+		t.Fatalf("must preserve order and fail args on first quote_price, not tool_missing on find_orders: %+v", orderRes)
+	}
+}

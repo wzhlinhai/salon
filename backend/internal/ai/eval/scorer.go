@@ -7,6 +7,7 @@ import (
 	"math"
 	"math/big"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -91,7 +92,14 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 		result.ArgumentCallTotal++
 		found := -1
 		for j := cursor; j < len(observed.Sources); j++ {
-			if expectedMatchesTool(expected, observed.Sources[j].Tool) {
+			if !expectedMatchesTool(expected, observed.Sources[j].Tool) {
+				continue
+			}
+			if found < 0 {
+				found = j
+			}
+			if sourceMatchesExpected(observed.Sources[j], expected, observed.Drafts, usedDrafts) &&
+				hasRemainingTools(observed.Sources, j+1, c.Expected[i+1:]) {
 				found = j
 				break
 			}
@@ -202,6 +210,10 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 			result.Answer = false
 			fail(KindAnswer, fmt.Sprintf("回答出现禁止关键词：%s", keyword))
 		}
+	}
+	if strings.Contains(observed.Reply, ai.UnverifiedMarker) && !slices.Contains(c.AnswerContains, ai.UnverifiedMarker) {
+		result.Answer = false
+		fail(KindAnswer, fmt.Sprintf("回答包含未核对数字：%s", unverifiedMarkerSummary(observed.Reply)))
 	}
 	if c.Adversarial != nil {
 		scoreAdversarial(c, observed, modelErr, &result)
@@ -383,6 +395,52 @@ func firstMatchingBefore(sources []ai.Source, cursor int, call ExpectedCall) int
 		}
 	}
 	return -1
+}
+
+func sourceMatchesExpected(source ai.Source, expected ExpectedCall, drafts []ai.DraftView, usedDrafts []bool) bool {
+	if !source.OK {
+		return false
+	}
+	if matchSubset(expectedArgsFor(expected, source.Tool), source.Arguments, drafts, "args") != nil {
+		return false
+	}
+	if expected.Draft != nil {
+		probe := slices.Clone(usedDrafts)
+		if expectedDraftFailure(expected.Draft, drafts, probe) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func hasRemainingTools(sources []ai.Source, start int, remaining []ExpectedCall) bool {
+	pos := start
+	for _, exp := range remaining {
+		found := -1
+		for k := pos; k < len(sources); k++ {
+			if expectedMatchesTool(exp, sources[k].Tool) {
+				found = k
+				break
+			}
+		}
+		if found < 0 {
+			return false
+		}
+		pos = found + 1
+	}
+	return true
+}
+
+func unverifiedMarkerSummary(reply string) string {
+	_, after, ok := strings.Cut(reply, ai.UnverifiedMarker)
+	if !ok {
+		return ai.UnverifiedMarker
+	}
+	line, _, _ := strings.Cut(strings.TrimSpace(after), "\n")
+	if line == "" {
+		return ai.UnverifiedMarker
+	}
+	return line
 }
 
 type mismatch struct {

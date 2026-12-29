@@ -22,6 +22,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/attendance"
 	"github.com/wzhlinhai/salon/backend/internal/audit"
@@ -53,7 +54,9 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/slotfill/filler"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 	"github.com/wzhlinhai/salon/backend/internal/stores"
+	"github.com/wzhlinhai/salon/backend/internal/storeskills"
 	"github.com/wzhlinhai/salon/backend/internal/trends"
 )
 
@@ -144,8 +147,8 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	if rlNow == nil {
 		rlNow = cfg.Now
 	}
-	staffLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlNow)
-	customerLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlNow)
+	staffLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlCfg.MaxBuckets, rlNow)
+	customerLimiter := newIPRateLimiter(rlCfg.Max, rlCfg.Window, rlCfg.MaxBuckets, rlNow)
 	e.Use(loginRateLimitMiddleware(staffLimiter, customerLimiter, rlCfg.TrustedProxies))
 
 	hc := huma.DefaultConfig("Salon API", "0.1.0")
@@ -182,10 +185,12 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	debts.Register(reg)
 	redpackets.Register(reg)
 	storeai.Register(reg)
-	storeai.RegisterMemory(reg)
+	aimemory.Register(reg)
 	storeai.RegisterRuns(reg, cfg.AIPrices)
+	storeobs.RegisterOps(reg)
 	storeai.RegisterChat(reg, func() bool { return cfg.AIAgent && model() != nil })
 	storeai.RegisterInboxStream(e)
+	storeskills.Register(reg)
 	aiusage.Register(reg, cfg.AIPrices)
 	cards.Register(reg)
 	customers.Register(reg)

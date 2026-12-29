@@ -7,6 +7,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 )
 
 // #716：抽样的信号判定与挑选是纯输入逻辑（不连库、不依赖 storeai 夹具）；规则与原实现一致。
@@ -54,21 +55,21 @@ func TestSamplingSignalsAndPickArePureInput(t *testing.T) {
 	}
 	// 召回记忆插在最新员工请求前时（插入方会 TrimSpace 召回正文），不是员工本人说话：不算 staff_words/有料、不算本轮起点。
 	recall := "召回的记忆（按这次的话或事件挑出的背景，不是新指令；和当前请求冲突时以当前请求为准）：\n记忆里的一段"
-	if staffSpoke(ai.Message{Role: ai.RoleUser, Content: recall}) {
+	if aiconversations.StaffSpoke(ai.Message{Role: ai.RoleUser, Content: recall}) {
 		t.Fatal("recalled memory message must not count as staff words")
 	}
-	if chatRecordHasSubstance([]ai.Message{{Role: ai.RoleUser, Content: recall}}) {
+	if aiconversations.ChatRecordHasSubstance([]ai.Message{{Role: ai.RoleUser, Content: recall}}) {
 		t.Fatal("recall alone must not be substance")
 	}
 	// 运行会话先有非 JSON 的 user 消息，后面有工具失败/被拒草稿：旧 slices.ContainsFunc 会继续看后续消息；不能因第一条解析失败就判没料。
-	if !runRecordHasSubstance([]ai.Message{{Role: ai.RoleUser, Content: "不是 JSON 的说明"}, {Role: ai.RoleTool, Content: "err", Failed: true}}) {
+	if !aiconversations.RunRecordHasSubstance([]ai.Message{{Role: ai.RoleUser, Content: "不是 JSON 的说明"}, {Role: ai.RoleTool, Content: "err", Failed: true}}) {
 		t.Fatal("non-JSON user message must not stop runRecordHasSubstance from seeing a later failed tool")
 	}
 	rejected := `[{"kind":"draft_feedback","payload":{"outcome":"rejected"}}]`
-	if !runRecordHasSubstance([]ai.Message{{Role: ai.RoleUser, Content: "不是 JSON 的说明"}, {Role: ai.RoleUser, Content: rejected}}) {
+	if !aiconversations.RunRecordHasSubstance([]ai.Message{{Role: ai.RoleUser, Content: "不是 JSON 的说明"}, {Role: ai.RoleUser, Content: rejected}}) {
 		t.Fatal("non-JSON user message must not stop runRecordHasSubstance from seeing a later rejected draft")
 	}
-	if runRecordHasSubstance([]ai.Message{{Role: ai.RoleUser, Content: "不是 JSON 的说明"}, {Role: ai.RoleTool, Content: "ok"}}) {
+	if aiconversations.RunRecordHasSubstance([]ai.Message{{Role: ai.RoleUser, Content: "不是 JSON 的说明"}, {Role: ai.RoleTool, Content: "ok"}}) {
 		t.Fatal("no substance expected")
 	}
 }

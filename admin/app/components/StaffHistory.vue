@@ -68,14 +68,14 @@ function open(customer: Schema['StaffRegular'], event: MouseEvent) {
 <template>
   <LoadError v-if="loadError && !history" title="项目和顾客记录加载失败" :hint="loadError" @retry="load()" />
   <div v-else-if="!nothing" class="home-two items-start" data-testid="staff-history">
-    <section class="min-w-0" data-testid="staff-items">
+    <section class="ruled min-w-0" data-testid="staff-items">
       <h2 class="text-lead font-semibold">做过的项目</h2>
       <FigureSkeleton v-if="!history" />
       <EmptyState v-else-if="!items.length" title="还没有做过项目" />
       <template v-else>
         <p class="mt-1 text-meta text-dimmed">{{ timed ? '用时从开单到结账，取最近 30 单的中间值' : '每个项目满 20 单后显示用时，只算单独做这一项的单' }}</p>
         <ul class="mt-2">
-          <li v-for="item in shown" :key="item.item_id" class="flex items-baseline justify-between gap-6 border-b border-line py-2.5 text-base">
+          <li v-for="item in shown" :key="item.item_id" class="flex items-baseline justify-between gap-6 border-b border-line last:border-0 py-2.5 text-base">
             <span class="min-w-0">
               <span class="block truncate font-medium">{{ item.item_name }}</span>
               <span class="block text-meta text-dimmed tabular-nums">{{ staffItemTimes(item) }}</span>
@@ -93,7 +93,7 @@ function open(customer: Schema['StaffRegular'], event: MouseEvent) {
       </template>
     </section>
 
-    <section class="min-w-0" data-testid="staff-customers">
+    <section class="ruled min-w-0" data-testid="staff-customers">
       <h2 class="text-lead font-semibold">服务过的顾客</h2>
       <FigureSkeleton v-if="!history" />
       <EmptyState v-else-if="!history.customers.served" title="还没有主做过留了手机号的顾客" />

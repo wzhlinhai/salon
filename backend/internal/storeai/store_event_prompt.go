@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"strings"
 
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 )
@@ -34,7 +35,7 @@ func storeEventPrompt(events []dbgen.AiInboxEvent) string {
 				slog.Error("invalid periodic_due event payload", "event_id", event.ID, "err", err)
 				continue
 			}
-			payroll = payroll || payload.PeriodicKey == PayrollPrecheck
+			payroll = payroll || payload.PeriodicKey == aibriefs.PayrollPrecheck
 			revisit = revisit || payload.PeriodicKey == RevisitList
 			trend = trend || payload.PeriodicKey == TrendBrief
 			trendDraft = trendDraft || payload.PeriodicKey == TrendDraft

@@ -1,12 +1,12 @@
 // aieval 运行 AI 对话评测集，支持真实模型、离线重放和两份报告对比。
 //
 //	aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json]
-//	aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json]
-//	aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json]
+//	aieval classifier [--repeat N] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json]
+//	aieval agent [--repeat N] [--off 约束名,…] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval replay cassette.json [--out 报告.json]
 //	aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases]
 //	aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json
-//	aieval rescore 报告.json [--out 新报告.json]
+//	aieval rescore 报告.json [--suite default|golden|<文件>] [--out 新报告.json]
 //	aieval samples export|apply|ingest|stats -tenant 租户编号 -store 门店编号 …   线上抽样的待审用例（#637），连 DATABASE_URL 的库
 //
 // run 未指定 --replay 时读取 AI_API_KEY、AI_BASE_URL、AI_MODEL、AI_CONTEXT_WINDOW、AI_EXTRA_HEADERS，与 salon serve 相同；
@@ -37,7 +37,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/langfuse"
 )
 
-const usage = "usage: aieval run [--suite default|golden] [--cases default|golden|<文件>] [--judge] [--langfuse-run 名称] [--langfuse-dataset 名称] [--fail-on-regression] [--baseline 报告.json] [--id 编号,…] [--category 类别,…] [--role 角色,…] [--limit N] [--concurrency N] [--format text|json|md] [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval dataset sync [--suite golden|default] [--langfuse-dataset salon-golden-v1] [--dry-run] | aieval classifier […] | aieval agent […] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] [--fail-on-regression] [--min-pass-k 0..1] [--format text|json|md] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--out 新报告.json] | aieval samples export|apply|ingest|tag|export-case|stats -tenant 租户编号 -store 门店编号 …（详见 aieval samples）"
+const usage = "usage: aieval run [--suite default|golden] [--cases default|golden|<文件>] [--judge] [--langfuse-run 名称] [--langfuse-dataset 名称] [--fail-on-regression] [--baseline 报告.json] [--id 编号,…] [--category 类别,…] [--role 角色,…] [--limit N] [--concurrency N] [--format text|json|md] [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval dataset sync [--suite golden|default] [--langfuse-dataset salon-golden-v1] [--dry-run] | aieval classifier […] | aieval agent [--repeat N] [--off 约束名,…] […] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] [--fail-on-regression] [--min-pass-k 0..1] [--format text|json|md] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--suite default|golden|<文件>] [--out 新报告.json] | aieval samples export|apply|ingest|tag|export-case|stats -tenant 租户编号 -store 门店编号 …（详见 aieval samples）"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {
@@ -157,11 +157,11 @@ func run(args []string) (err error) {
 	case "samples":
 		return samplesCommand(context.Background(), args[1:], os.Stdout)
 	case "rescore":
-		in, out, err := rescoreArgs(args[1:])
+		in, out, suiteName, err := rescoreArgs(args[1:])
 		if err != nil {
 			return err
 		}
-		return rescoreReport(in, out)
+		return rescoreReport(in, out, suiteName)
 	default:
 		return errors.New(usage)
 	}
@@ -190,13 +190,13 @@ func checkRepeat(repeat int, record, replay string) error {
 // toggles 是去留实验的开关：要关掉的约束；零值（全开）是线上的样子。
 type toggles struct{ off ai.ConstraintsOff }
 
-// parseOff 把 --off 的名字表和兼容写法 --no-plan（plan）合成要关的约束；名字不在表里就报错。
+// parseOff 把 --off 的名字表和兼容写法 --no-plan（plan）合成员工对话要关的约束；未知或仅后台运行的约束名直接报错。
 func parseOff(list string, noPlan bool) (ai.ConstraintsOff, error) {
 	names := strings.Split(list, ",")
 	if noPlan {
 		names = append(names, ai.ConstraintPlan)
 	}
-	off, err := ai.NewConstraintsOff(names)
+	off, err := ai.NewChatConstraintsOff(names)
 	if err != nil {
 		return nil, fmt.Errorf("--off：%w", err)
 	}
@@ -616,8 +616,8 @@ func runsText(oldRuns, oldPasses, newRuns, newPasses int, single bool) string {
 	return text
 }
 
-// rescoreReport 用当前用例集和评分器给已有报告重新打分（不调用模型），打印判定变了的用例；给了 out 就写出新报告。
-func rescoreReport(inPath, outPath string) error {
+// rescoreReport 用指定用例集（默认 default，可选 golden 或自定义 JSON 路径）和当前评分器给已有报告重新打分（不调用模型），打印判定变了的用例；给了 out 就写出新报告。
+func rescoreReport(inPath, outPath, suiteName string) error {
 	if outPath != "" && filepath.Clean(outPath) == filepath.Clean(inPath) {
 		return errors.New("--out 不能覆盖原报告")
 	}
@@ -625,7 +625,7 @@ func rescoreReport(inPath, outPath string) error {
 	if err := readJSON(inPath, &old); err != nil {
 		return err
 	}
-	suite, err := eval.LoadSuite()
+	suite, _, err := loadRequestedSuite(suiteName)
 	if err != nil {
 		return err
 	}
@@ -1053,10 +1053,32 @@ func parsePassKThreshold(raw string) (float64, error) {
 	return v, nil
 }
 
-func rescoreArgs(args []string) (in, out string, err error) {
-	files, out, err := parsePositionalOutArgs(args, 1, 1, false, "usage: aieval rescore 报告.json [--out 新报告.json]")
-	if err != nil {
-		return "", "", err
+func rescoreArgs(args []string) (in, out, suite string, err error) {
+	const message = "usage: aieval rescore 报告.json [--suite default|golden|<文件>] [--out 新报告.json]"
+	suite = "default"
+	var files []string
+	for i := 0; i < len(args); i++ {
+		if v, ok, err := takeFlagValue(args, &i, "--out", "--out 需要文件路径"); ok {
+			if err != nil {
+				return "", "", "", err
+			}
+			out = v
+			continue
+		}
+		if v, ok, err := takeFlagValue(args, &i, "--suite", "--suite 需要取值（default、golden 或用例文件路径）"); ok {
+			if err != nil {
+				return "", "", "", err
+			}
+			suite = v
+			continue
+		}
+		if strings.HasPrefix(args[i], "-") {
+			return "", "", "", fmt.Errorf("未知参数 %s", args[i])
+		}
+		files = append(files, args[i])
 	}
-	return files[0], out, nil
+	if len(files) != 1 {
+		return "", "", "", errors.New(message)
+	}
+	return files[0], out, suite, nil
 }

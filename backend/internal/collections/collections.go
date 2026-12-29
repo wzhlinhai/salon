@@ -54,14 +54,14 @@ type CollectionList struct {
 
 // Register 声明收款查询、撤销和退款操作。
 func Register(r *ops.Registry) {
-	ops.Register(r, ops.Operation[ListCollectionsInput, CollectionList]{Name: "list_collections", Summary: "查看单据收款", Kind: ops.Read, Permission: perm.PaymentCollect, AI: ops.AIDirect, Handle: list})
-	ops.Register(r, ops.Operation[GetCollectionInput, Collection]{Name: "get_collection", Summary: "查看一笔收款", Kind: ops.Read, Permission: perm.PaymentCollect, AI: ops.AIDirect, Handle: get})
-	ops.Register(r, ops.Operation[ChangeCollectionInput, Collection]{Name: "cancel_collection", Summary: "登记撤销收款", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, HighRisk: true, Preview: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (any, error) {
+	ops.Register(r, ops.Operation[ListCollectionsInput, CollectionList]{Name: "list_collections", Summary: "查看单据收款", Kind: ops.Read, Permission: perm.PaymentCollect, AI: ops.AIDirect, Deferred: true, Handle: list})
+	ops.Register(r, ops.Operation[GetCollectionInput, Collection]{Name: "get_collection", Summary: "查看一笔收款", Kind: ops.Read, Permission: perm.PaymentCollect, AI: ops.AIDirect, Deferred: true, Compaction: ops.CompactionMeta{Entity: "collection"}, Handle: get})
+	ops.Register(r, ops.Operation[ChangeCollectionInput, Collection]{Name: "cancel_collection", Summary: "登记撤销收款", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, HighRisk: true, Compaction: ops.CompactionMeta{Entity: "collection", Invalidates: []string{"collection_id", "id"}}, Preview: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (any, error) {
 		return previewChange(ctx, env, in, "cancelled")
 	}, Handle: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (*Collection, error) {
 		return change(ctx, env, in, "cancelled")
 	}})
-	ops.Register(r, ops.Operation[ChangeCollectionInput, Collection]{Name: "refund_collection", Summary: "登记收款退款", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, HighRisk: true, Preview: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (any, error) {
+	ops.Register(r, ops.Operation[ChangeCollectionInput, Collection]{Name: "refund_collection", Summary: "登记收款退款", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, HighRisk: true, Compaction: ops.CompactionMeta{Entity: "collection"}, Preview: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (any, error) {
 		return previewChange(ctx, env, in, "refunded")
 	}, Handle: func(ctx context.Context, env ops.Env, in *ChangeCollectionInput) (*Collection, error) {
 		return change(ctx, env, in, "refunded")

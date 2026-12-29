@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -25,7 +26,7 @@ var errRequestRuleFallback = errors.New("store ai: request rule could not settle
 type requestRule struct {
 	kind    string
 	subject Subject
-	payroll PayrollPrecheckInput
+	payroll aibriefs.PayrollPrecheckInput
 }
 
 // requestRuleOf 只处理同一对象的同类事件；混合事件和续跑仍交给原来的模型流程。
@@ -41,13 +42,13 @@ func requestRuleOf(events []dbgen.AiInboxEvent) (requestRule, bool) {
 			next.subject = Subject{Kind: SubjectAftersale, ID: *event.SubjectID}
 		case EventPeriodicDue:
 			outer, err := inboxevent.DecodePayload[inboxevent.PeriodicDuePayload](event.Payload)
-			if err != nil || outer.PeriodicKey != PayrollPrecheck {
+			if err != nil || outer.PeriodicKey != aibriefs.PayrollPrecheck {
 				if err != nil {
 					slog.Error("invalid periodic_due event payload", "event_id", event.ID, "err", err)
 				}
 				return requestRule{}, false
 			}
-			var inner PayrollPrecheckInput
+			var inner aibriefs.PayrollPrecheckInput
 			if err := json.Unmarshal(outer.Payload, &inner); err != nil || inner.Month == "" {
 				return requestRule{}, false
 			}
@@ -186,8 +187,8 @@ func (rc *runContext) planRequests(ctx context.Context, q *dbgen.Queries, rule r
 	return informRequests(rule.subject, staff), nil
 }
 
-func (rc *runContext) planPayrollRequests(ctx context.Context, q *dbgen.Queries, input PayrollPrecheckInput) ([]CreateRequestInput, error) {
-	facts, err := payrollPrecheckFacts(ctx, ops.Env{Q: q, Caller: rc.caller, Now: rc.in.Now}, &input)
+func (rc *runContext) planPayrollRequests(ctx context.Context, q *dbgen.Queries, input aibriefs.PayrollPrecheckInput) ([]CreateRequestInput, error) {
+	facts, err := aibriefs.PayrollPrecheckFactsOf(ctx, ops.Env{Q: q, Caller: rc.caller, Now: rc.in.Now}, &input)
 	if err != nil {
 		return nil, err
 	}
@@ -209,7 +210,7 @@ func (rc *runContext) planPayrollRequests(ctx context.Context, q *dbgen.Queries,
 		recipients = append(recipients, missing.StaffID)
 	}
 	slices.SortFunc(recipients, uuidCompare)
-	return informRequests(Subject{Kind: SubjectPayrollMonth, ID: facts.SubjectID}, slices.Compact(recipients)), nil
+	return informRequests(Subject{Kind: aibriefs.SubjectPayrollMonth, ID: facts.SubjectID}, slices.Compact(recipients)), nil
 }
 
 func (s *handoverStore) activeStaffWithPermission(ctx context.Context, q *dbgen.Queries, permission ops.Permission) ([]uuid.UUID, error) {

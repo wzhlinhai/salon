@@ -8,7 +8,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -67,18 +66,8 @@ const SubjectAppointment = inboxevent.SubjectAppointment
 // SubjectOrder 是单据的对象类别。
 const SubjectOrder = inboxevent.SubjectOrder
 
-// SubjectClosingDay 是日结营业日的对象类别。
-const SubjectClosingDay = "closing_day"
-
 // SubjectCard 是会员卡的对象类别。
 const SubjectCard = "card"
-
-var closingDayNamespace = uuid.MustParse("c2b7b1f0-8a5c-4b84-9f31-1e6c3f4c82d1")
-
-// ClosingDaySubjectID 按门店与营业日生成稳定的日结对象编号，同一营业日的提醒和交办共用这一个编号。
-func ClosingDaySubjectID(storeID uuid.UUID, businessDate time.Time) uuid.UUID {
-	return uuid.NewSHA1(closingDayNamespace, []byte(storeID.String()+":"+businessDate.Format("2006-01-02")))
-}
 
 // DouyinRevokeWindow 是抖音核销后允许撤销的时间；核销事件和分类器共用这一份。
 const DouyinRevokeWindow = inboxevent.DouyinRevokeWindow
@@ -89,12 +78,6 @@ var (
 	ErrInvalidEvent = inboxevent.ErrInvalidEvent
 	// ErrInvalidPayload：payload 不是 JSON 对象。
 	ErrInvalidPayload = inboxevent.ErrInvalidPayload
-	// ErrInvalidMemoryPath：AI 记忆的路径不在允许的几种里。
-	ErrInvalidMemoryPath = errors.New("invalid memory path")
-	// ErrMemoryTooLarge：AI 记忆文件超过 16384 字节。
-	ErrMemoryTooLarge = errors.New("memory content exceeds 16384 bytes")
-	// ErrMemoryLimit：一个收件箱的 AI 记忆文件已有 200 个。
-	ErrMemoryLimit = errors.New("memory file limit reached")
 	// ErrFollowUpDue：跟进时间不晚于现在。
 	ErrFollowUpDue = errors.New("follow-up time must be after now")
 	// ErrInvalidPeriodic：周期定时器的 key 或 repeat 不合法。
@@ -124,6 +107,8 @@ var (
 	// ErrInvalidRunResult：RunFunc 返回了不认识的会话状态。
 	ErrInvalidRunResult = errors.New("invalid run result")
 )
+
+const maskedPhone = "[手机号]"
 
 // Subject 是收件箱事件接缝的结构化对象标识。
 type Subject = inboxevent.Subject
@@ -185,28 +170,4 @@ func pgDate(day time.Time) pgtype.Date { return pgtype.Date{Time: day, Valid: tr
 func dayBounds(day time.Time) (time.Time, time.Time) {
 	start := time.Date(day.Year(), day.Month(), day.Day(), 0, 0, 0, 0, settings.Location)
 	return start, start.AddDate(0, 0, 1)
-}
-
-func periodicKeyOf(event dbgen.AiInboxEvent) string {
-	if event.Kind != EventPeriodicDue {
-		return ""
-	}
-	payload, err := inboxevent.DecodePayload[inboxevent.PeriodicDuePayload](event.Payload)
-	if err != nil {
-		slog.Error("invalid periodic_due event payload", "event_id", event.ID, "err", err)
-		return ""
-	}
-	return payload.PeriodicKey
-}
-
-func allEventsMatch(events []dbgen.AiInboxEvent, pred func(dbgen.AiInboxEvent) bool) bool {
-	if len(events) == 0 {
-		return false
-	}
-	for _, e := range events {
-		if !pred(e) {
-			return false
-		}
-	}
-	return true
 }

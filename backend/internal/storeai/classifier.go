@@ -44,6 +44,17 @@ const (
 // minQuoteRunes 是授权原话（去掉空白后）的最短长度：更短的话（“好”“嗯”）说明不了员工要做哪件事。
 const minQuoteRunes = 4
 
+// classifierModel 按分类器同款配置（没有时用主模型）构造经每日花费上限和去标识包装的模型。
+func (r *Runner) classifierModel(in RunInput) ai.Model {
+	if r.Classifier != nil {
+		return r.deidentify(r.gate(r.Classifier(), in), in)
+	}
+	if r.Model == nil {
+		return nil
+	}
+	return r.deidentify(r.gate(r.Model(), in), in)
+}
+
 // ClassifyTx 在一个租户事务里执行读或写；运行里的 in.Tx 和评测里的 db.InTenant 都符合它。
 type ClassifyTx func(ctx context.Context, fn func(q *dbgen.Queries) error) error
 
@@ -218,8 +229,12 @@ func Classify(ctx context.Context, tx ClassifyTx, model ai.Model, in ClassifyInp
 	}, aiusage.TxRecorder(aiusage.Tx(tx), nil))
 	if err != nil {
 		if in.DirectExecution && ctx.Err() == nil {
-			// 直接执行的失败不放行：模型出错就改为起草，不再让这批事件重试。
-			return recordDirectBlock(ctx, tx, in, args, reasonClassifierUnavailable, nil, 1)
+			// 直接执行的失败不放行：模型出错就改为起草，不再让这批事件重试；上游熔断拦截未发请求，计 0 次模型调用。
+			calls := 1
+			if errors.Is(err, ai.ErrCircuitOpen) {
+				calls = 0
+			}
+			return recordDirectBlock(ctx, tx, in, args, reasonClassifierUnavailable, nil, calls)
 		}
 		return ClassifyResult{}, err
 	}
@@ -425,7 +440,7 @@ func parseClassifierReply(reply ai.Message) (string, string, string, bool) {
 		Reason   string `json:"reason"`
 		Quote    string `json:"quote"`
 	}
-	if !parseJSONReply(reply, &parsed) {
+	if !ai.ParseJSONReply(reply, &parsed) {
 		return "", "", "", false
 	}
 	reason := strings.TrimSpace(parsed.Reason)

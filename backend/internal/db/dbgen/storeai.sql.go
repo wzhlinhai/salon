@@ -359,6 +359,45 @@ func (q *Queries) CreateSession(ctx context.Context, arg CreateSessionParams) (A
 	return i, err
 }
 
+const deferEventsOnCircuitOpen = `-- name: DeferEventsOnCircuitOpen :execrows
+UPDATE ai_inbox_events
+SET status = 'pending',
+    attempts = GREATEST(attempts - 1, 0),
+    attempt_started = false,
+    not_before = $1,
+    last_error = $2,
+    session_id = COALESCE($3, session_id),
+    lease_token = NULL
+WHERE id = ANY($4::uuid[]) AND store_id = $5 AND lease_token = $6
+  AND status = 'running'
+`
+
+type DeferEventsOnCircuitOpenParams struct {
+	NotBefore  pgtype.Timestamptz
+	LastError  *string
+	SessionID  *uuid.UUID
+	Ids        []uuid.UUID
+	StoreID    uuid.UUID
+	LeaseToken *uuid.UUID
+}
+
+// DeferEventsOnCircuitOpen 在上游熔断开启期间把后台事件退回 pending、回滚本次 attempts 消耗并推迟 not_before，
+// 避免短暂上游停服耗尽 MaxAttempts 导致批量永久 failed 与告警轰炸。
+func (q *Queries) DeferEventsOnCircuitOpen(ctx context.Context, arg DeferEventsOnCircuitOpenParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deferEventsOnCircuitOpen,
+		arg.NotBefore,
+		arg.LastError,
+		arg.SessionID,
+		arg.Ids,
+		arg.StoreID,
+		arg.LeaseToken,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const deleteMemoryFile = `-- name: DeleteMemoryFile :exec
 DELETE FROM ai_memory_files WHERE inbox_id = $1 AND path = $2
 `
@@ -1908,16 +1947,27 @@ func (q *Queries) ListInboxEvents(ctx context.Context, inboxID uuid.UUID) ([]AiI
 }
 
 const listInboxesWithPending = `-- name: ListInboxesWithPending :many
-SELECT i.tenant_id, i.store_id, i.id, i.staff_id, i.lease_token, i.lease_until, i.created_at, i.memory_consolidated_until, i.memory_consolidated_done, i.memory_nightly_skips FROM ai_inboxes i
-WHERE i.store_id = $1
+SELECT
+  i.tenant_id, i.store_id, i.id, i.staff_id, i.lease_token, i.lease_until, i.created_at, i.memory_consolidated_until, i.memory_consolidated_done, i.memory_nightly_skips,
+  EXISTS (
+    SELECT 1 FROM ai_inbox_events e
+    WHERE e.tenant_id = i.tenant_id AND e.store_id = i.store_id AND e.inbox_id = i.id
+      AND e.subject_kind = 'ai_conversation'
+      AND (
+        (e.status = 'pending' AND e.not_before <= $1)
+        OR (e.status = 'running' AND (i.lease_until IS NULL OR i.lease_until < $2))
+      )
+  )::boolean AS has_chat
+FROM ai_inboxes i
+WHERE i.store_id = $3
   AND (
     EXISTS (
       SELECT 1 FROM ai_inbox_events e
       WHERE e.tenant_id = i.tenant_id AND e.store_id = i.store_id AND e.inbox_id = i.id
-        AND e.status = 'pending' AND e.not_before <= $2
+        AND e.status = 'pending' AND e.not_before <= $1
     )
     OR (
-      (i.lease_until IS NULL OR i.lease_until < $3)
+      (i.lease_until IS NULL OR i.lease_until < $2)
       AND EXISTS (
         SELECT 1 FROM ai_inbox_events e
         WHERE e.tenant_id = i.tenant_id AND e.store_id = i.store_id AND e.inbox_id = i.id
@@ -1925,24 +1975,38 @@ WHERE i.store_id = $1
       )
     )
   )
-ORDER BY i.id
+ORDER BY has_chat DESC, i.id
 `
 
 type ListInboxesWithPendingParams struct {
-	StoreID       uuid.UUID
 	PendingBefore pgtype.Timestamptz
 	LeaseBefore   pgtype.Timestamptz
+	StoreID       uuid.UUID
 }
 
-func (q *Queries) ListInboxesWithPending(ctx context.Context, arg ListInboxesWithPendingParams) ([]AiInbox, error) {
-	rows, err := q.db.Query(ctx, listInboxesWithPending, arg.StoreID, arg.PendingBefore, arg.LeaseBefore)
+type ListInboxesWithPendingRow struct {
+	TenantID                uuid.UUID
+	StoreID                 uuid.UUID
+	ID                      uuid.UUID
+	StaffID                 *uuid.UUID
+	LeaseToken              *uuid.UUID
+	LeaseUntil              pgtype.Timestamptz
+	CreatedAt               pgtype.Timestamptz
+	MemoryConsolidatedUntil pgtype.Timestamptz
+	MemoryConsolidatedDone  []string
+	MemoryNightlySkips      int32
+	HasChat                 bool
+}
+
+func (q *Queries) ListInboxesWithPending(ctx context.Context, arg ListInboxesWithPendingParams) ([]ListInboxesWithPendingRow, error) {
+	rows, err := q.db.Query(ctx, listInboxesWithPending, arg.PendingBefore, arg.LeaseBefore, arg.StoreID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []AiInbox
+	var items []ListInboxesWithPendingRow
 	for rows.Next() {
-		var i AiInbox
+		var i ListInboxesWithPendingRow
 		if err := rows.Scan(
 			&i.TenantID,
 			&i.StoreID,
@@ -1954,6 +2018,7 @@ func (q *Queries) ListInboxesWithPending(ctx context.Context, arg ListInboxesWit
 			&i.MemoryConsolidatedUntil,
 			&i.MemoryConsolidatedDone,
 			&i.MemoryNightlySkips,
+			&i.HasChat,
 		); err != nil {
 			return nil, err
 		}

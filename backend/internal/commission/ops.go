@@ -23,8 +23,8 @@ import (
 func Register(r *ops.Registry) {
 	registerCommissions(r)
 	ops.Register(r, ops.Operation[SaveCommissionSchemeInput, CommissionSchemeVersionView]{Name: "save_commission_scheme", Summary: "保存提成方案的新版本", Kind: ops.Write, Permission: perm.SettingsManage, AI: ops.AIDraft, HighRisk: true, Preview: previewSaveScheme, Handle: save})
-	ops.Register(r, ops.Operation[ListCommissionSchemeVersionsInput, CommissionSchemeVersionList]{Name: "list_commission_scheme_versions", Summary: "列出提成方案版本", Kind: ops.Read, Permission: perm.SettingsManage, AI: ops.AIDirect, Handle: list})
-	ops.Register(r, ops.Operation[GetCommissionSchemeInput, CommissionSchemeVersionView]{Name: "get_commission_scheme", Summary: "按版本号或营业日查看提成方案", Kind: ops.Read, Permission: perm.SettingsManage, AI: ops.AIDirect, Handle: get})
+	ops.Register(r, ops.Operation[ListCommissionSchemeVersionsInput, CommissionSchemeVersionList]{Name: "list_commission_scheme_versions", Summary: "列出提成方案版本", Kind: ops.Read, Permission: perm.SettingsManage, AI: ops.AIDirect, Deferred: true, Handle: list})
+	ops.Register(r, ops.Operation[GetCommissionSchemeInput, CommissionSchemeVersionView]{Name: "get_commission_scheme", Summary: "按版本号或营业日查看提成方案", Kind: ops.Read, Permission: perm.SettingsManage, AI: ops.AIDirect, Deferred: true, Handle: get})
 }
 
 // VersionInForce 选择营业日执行且可选不晚于指定保存时刻的方案版本，供业绩解释复用。

@@ -431,6 +431,7 @@ const groupbuyTotal = computed(() => checkoutUi.groupbuyTotal(preview.value))
 const countTotal = computed(() => checkoutUi.countPaymentTotal(countPayments.value))
 // 待收只取后端结论：提交次卡抵扣后由 preview_checkout 返回 expected_cash（次卡抵扣在 runPreview 里随 count_payments 发给后端）。
 const expectedCash = computed(() => checkoutUi.expectedCash(preview.value))
+const due = computed(() => moneyParts(expectedCash.value))
 // 收款默认方式：选着的计价卡余额够付要收的钱，默认卡余额，否则为空、等前台自己点。之后换卡不改已点的方式。
 const initialMethod = computed(() => checkoutUi.defaultMethod({ selectedCard: cards.value.find(c => c.id === selectedCardID.value), due: expectedCash.value, methods: paymentMethods.value }))
 
@@ -738,33 +739,38 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               class="group/row border-b border-default py-2 text-sm"
               :data-order-item="item.item_name"
             >
-              <div class="flex flex-wrap items-center gap-x-2 gap-y-1">
-                <span class="font-medium">{{ item.item_name }}</span>
-                <span v-if="item.price_source === 'manual'" class="text-meta text-muted">改价</span>
-                <template v-for="position in [...item.positions].sort((a, b) => a.slot - b.slot)" :key="position.slot">
-                  <USelect
-                    v-if="canOrderEdit"
-                    :model-value="position.staff_id ?? NONE"
-                    :items="[{ label: '未填', value: NONE }, ...staffItems]"
-                    variant="ghost"
-                    size="sm"
-                    class="text-muted"
-                    :aria-label="`${item.item_name} 岗位${position.slot}员工`"
-                    @update:model-value="value => changeStaff(item, position.slot, String(value === NONE ? '' : value))"
-                  />
-                  <span v-else class="text-muted">{{ staffName(position.staff_id) }}</span>
-                  <!-- 必填只在还没填人时提醒，填上了就不占位置。 -->
-                  <span v-if="position.required && !position.staff_id" class="tag bg-tag-yellow">必填</span>
-                </template>
-                <!-- 用次卡、改价、去掉跟在同一行，改价和移除平时收成「···」，移到这一行就原位换成两个按钮；不另起一行，免得每个项目下面空一截。 -->
-                <template v-if="canCollect">
-                  <template v-if="countPaymentFor(item.id)">
-                    <span class="tag bg-tag-gray">已用次卡 {{ countPaymentFor(item.id)?.card_name }}</span>
-                    <UButton size="sm" color="neutral" variant="ghost" @click="removeCountPayment(item.id)">取消次卡扣次</UButton>
+              <!-- 价格总在第一行右边；放不下时选人折到名字下面。 -->
+              <div class="flex items-start gap-x-2">
+                <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
+                  <span class="flex min-h-7 items-center font-medium">{{ item.item_name }}</span>
+                  <span v-if="item.price_source === 'manual'" class="text-meta text-muted">改价</span>
+                  <span v-if="item.positions.length" class="flex flex-wrap items-center gap-x-2">
+                    <template v-for="position in [...item.positions].sort((a, b) => a.slot - b.slot)" :key="position.slot">
+                      <USelect
+                        v-if="canOrderEdit"
+                        :model-value="position.staff_id ?? NONE"
+                        :items="[{ label: '未填', value: NONE }, ...staffItems]"
+                        variant="ghost"
+                        size="sm"
+                        class="text-muted"
+                        :aria-label="`${item.item_name} 岗位${position.slot}员工`"
+                        @update:model-value="value => changeStaff(item, position.slot, String(value === NONE ? '' : value))"
+                      />
+                      <span v-else class="text-muted">{{ staffName(position.staff_id) }}</span>
+                      <!-- 必填只在还没填人时提醒，填上了就不占位置。 -->
+                      <span v-if="position.required && !position.staff_id" class="tag bg-tag-yellow">必填</span>
+                    </template>
+                  </span>
+                  <!-- 用次卡、改价、去掉跟在同一行，改价和移除平时收成「···」，移到这一行就原位换成两个按钮；不另起一行，免得每个项目下面空一截。 -->
+                  <template v-if="canCollect">
+                    <template v-if="countPaymentFor(item.id)">
+                      <span class="tag bg-tag-gray">已用次卡 {{ countPaymentFor(item.id)?.card_name }}</span>
+                      <UButton size="sm" color="neutral" variant="ghost" @click="removeCountPayment(item.id)">取消次卡扣次</UButton>
+                    </template>
+                    <UButton v-else-if="countCardsFor(item.id).length" size="sm" color="neutral" variant="ghost" :disabled="!preview || busy" @click="countBegin(item)">次卡扣次</UButton>
                   </template>
-                  <UButton v-else-if="countCardsFor(item.id).length" size="sm" color="neutral" variant="ghost" :disabled="!preview || busy" @click="countBegin(item)">次卡扣次</UButton>
-                </template>
-                <span class="ms-auto flex items-center gap-1">
+                </div>
+                <span class="flex min-h-7 shrink-0 items-center gap-1">
                   <span v-if="canReprice || canOrderEdit" class="me-1.5 grid items-center justify-items-end">
                     <UIcon name="i-lucide-ellipsis" class="col-start-1 row-start-1 size-4.5 text-muted group-focus-within/row:opacity-0 group-hover/row:opacity-0 any-pointer-coarse:opacity-0" aria-hidden="true" />
                     <span class="col-start-1 row-start-1 flex gap-1 opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100 any-pointer-coarse:opacity-100">
@@ -798,14 +804,17 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <LoadError title="储值卡加载失败" :hint="cardsBlocked ? '重试后结账，或确认按原价收' : cardsFailed" class="justify-between" @retry="retryCards" />
               <UButton v-if="cardsBlocked" size="sm" color="neutral" variant="ghost" :disabled="!preview" data-testid="cards-skip" @click="withoutCards = true">不使用卡，按原价收</UButton>
             </div>
-            <div v-if="!cardsUnread" class="flex flex-wrap items-center gap-2 text-sm">
-              <span class="text-muted">计价卡</span>
-              <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" variant="ghost" size="sm" class="min-w-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
-              <span v-if="selectedCardID === NONE && cardItems.length > 1" class="text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
-              <span v-else-if="preview && selectedCardID !== NONE && !preview.pricing_card_id" class="text-meta text-muted" data-testid="card-price-hint">{{ cardCoversAll ? '卡价已全额抵扣，按原价收取' : '不使用卡余额，按原价收取' }}</span>
-              <span v-if="balanceShort" class="text-meta text-ink-orange" data-testid="card-short">余额不足</span>
-              <UButton v-if="canSell" size="sm" color="neutral" variant="ghost" :disabled="busy" data-testid="cashier-sell-card" @click="sellBegin">{{ rechargeCard ? '充值' : '办卡' }}</UButton>
-              <span v-if="previewLoading" class="text-meta text-muted">试算中…</span>
+            <!-- 一行放得下卡名、余额和充值就放一行；放不下时充值留在「计价卡」这行右边，卡名换到下一行，余额不截断。 -->
+            <div v-if="!cardsUnread" class="@container">
+              <div class="flex flex-wrap items-center gap-2 text-sm">
+                <span class="text-muted">计价卡</span>
+                <USelect v-model="selectedCardID" :items="[{ label: '不使用卡', value: NONE }, ...cardItems]" variant="ghost" size="sm" class="order-1 -ms-2 min-w-0 max-w-full @min-[360px]:order-none @min-[360px]:ms-0" aria-label="计价卡" @update:model-value="() => previewCheckout()" />
+                <span v-if="selectedCardID === NONE && cardItems.length > 1" class="order-1 @min-[360px]:order-none text-meta text-muted" data-testid="pick-card-hint">有 {{ cardItems.length }} 张卡，选一张计价</span>
+                <span v-else-if="preview && selectedCardID !== NONE && !preview.pricing_card_id" class="order-1 @min-[360px]:order-none text-meta text-muted" data-testid="card-price-hint">{{ cardCoversAll ? '卡价已全额抵扣，按原价收取' : '不使用卡余额，按原价收取' }}</span>
+                <span v-if="balanceShort" class="order-1 @min-[360px]:order-none text-meta text-ink-orange" data-testid="card-short">余额不足</span>
+                <UButton v-if="canSell" size="sm" color="neutral" variant="ghost" class="ms-auto" :disabled="busy" data-testid="cashier-sell-card" @click="sellBegin">{{ rechargeCard ? '充值' : '办卡' }}</UButton>
+                <span v-if="previewLoading" class="text-meta text-muted">试算中…</span>
+              </div>
             </div>
             <template v-if="preview">
               <div v-if="discountTotal" class="flex justify-between text-sm text-muted tabular-nums"><span>卡折扣</span><span>−{{ yuanFixed(discountTotal / 100) }}</span></div>
@@ -823,8 +832,8 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <div v-else-if="!cardsBlocked" class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'flex-1' : 'pt-2'">
                 <span class="text-sm font-medium">待收</span>
                 <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
-                <span v-if="preview" class="font-display font-medium tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">¥<span data-testid="cash-expected">{{ amountDigits(expectedCash) }}</span></span>
-                <span v-else class="font-display font-medium text-dimmed tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">{{ yuanFixed(order.net) }}</span>
+                <span v-if="preview" class="money font-display font-semibold tracking-tight tabular-nums" :class="payBar ? 'text-title' : 'text-amount'"><small>¥</small><span data-testid="cash-expected">{{ due.sign }}{{ due.digits }}<small>{{ due.cents }}</small></span></span>
+                <span v-else class="font-display font-semibold tracking-tight text-dimmed tabular-nums" :class="payBar ? 'text-title' : 'text-amount'"><MoneyText :value="order.net" /></span>
               </div>
             </Teleport>
             <template v-if="preview && !cardsBlocked">

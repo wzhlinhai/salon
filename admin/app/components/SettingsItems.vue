@@ -333,7 +333,7 @@ const moreItems = computed<MoreAction[]>(() => [
         <section v-if="inactive.length || stoppedCategories.length" data-testid="inactive-items">
           <button type="button" class="unfold" :aria-expanded="showInactive" @click="showInactive = !showInactive">{{ showInactive ? '收起已停用' : `已停用 ${[inactive.length && `${inactive.length} 个项目`, stoppedCategories.length && `${stoppedCategories.length} 个类别`].filter(Boolean).join('，')}` }}</button>
           <template v-if="showInactive">
-            <div v-for="category in stoppedCategories" :key="category.id" class="flex min-h-13 items-center border-b border-line text-base" :data-stopped-category="category.name">
+            <div v-for="category in stoppedCategories" :key="category.id" class="flex min-h-13 items-center border-b border-line last:border-0 text-base" :data-stopped-category="category.name">
               <span class="flex-1">{{ category.name }}<span class="ms-2 text-meta text-dimmed">类别</span></span>
               <UButton size="sm" color="neutral" variant="ghost" :aria-label="`启用类别 ${category.name}`" @click="restoreCategory(category)">启用</UButton>
             </div>

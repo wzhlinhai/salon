@@ -1,6 +1,10 @@
 package storeai
 
-import "context"
+import (
+	"context"
+
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
+)
 
 // runtimeHandler 是一套收件箱运行的接入点：匹配、追踪名和运行本身在这里成组注册。
 // 调度只按顺序选出第一个匹配的 handler，不再在 Run 和 traceAgent 里各写一份分支。
@@ -25,7 +29,7 @@ func (r *Runner) runtimeHandlers() []runtimeHandler {
 		},
 		{
 			name:  runtimeName("memory_nightly"),
-			match: func(in RunInput) bool { return allMemoryNightlyEvents(in.Events) },
+			match: func(in RunInput) bool { return aimemory.AllNightlyEvents(in.Events) },
 			run:   r.runMemoryNightly,
 		},
 		{
@@ -49,6 +53,26 @@ func (r *Runner) runtimeHandlers() []runtimeHandler {
 			run:   r.runAgent,
 		},
 	}
+}
+
+func (r *Runner) runMemoryNightly(ctx context.Context, in RunInput) (RunResult, error) {
+	model := r.classifierModel(in)
+	res, err := aimemory.RunNightly(ctx, aimemory.NightlyInput{
+		TenantID:    in.TenantID,
+		StoreID:     in.StoreID,
+		Inbox:       in.Inbox,
+		Events:      in.Events,
+		Now:         in.Now,
+		Tx:          in.Tx,
+		Model:       model,
+		MaxAttempts: MaxAttempts,
+		Limits:      r.nightly,
+		Logger:      r.logger(),
+	})
+	if err != nil {
+		return RunResult{}, err
+	}
+	return RunResult{Messages: res.Messages, Status: res.Status}, nil
 }
 
 // runtimeFor 选出本次运行唯一的 handler；最后一项通用运行兜底。

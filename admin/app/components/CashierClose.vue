@@ -322,7 +322,7 @@ defineExpose({ busy: closing })
       <LoadError v-if="failed" :title="knownVersion ? `第 ${knownVersion} 版日结已保存，账目加载不完整` : '当日账目加载失败'" :hint="failed" @retry="load()" />
       <ListSkeleton v-else-if="!figures" :rows="6" />
       <template v-else>
-        <p class="mt-1 flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site">{{ yuanFixed(systemTotal) }}</span><span v-if="nonSite.length" class="text-base text-muted" data-testid="off-site">{{ offSiteText(nonSite) }}</span></p>
+        <p class="mt-1 flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site"><MoneyText :value="systemTotal" /></span><span v-if="nonSite.length" class="text-base text-muted" data-testid="off-site">{{ offSiteText(nonSite) }}</span></p>
         <ReportBrief :parts="brief" plain data-testid="close-brief" />
 
         <div class="mt-5">
@@ -396,7 +396,7 @@ defineExpose({ busy: closing })
         <template v-if="history.length">
           <button type="button" class="unfold mt-4" :aria-expanded="showHistory" data-testid="close-versions-toggle" @click="showHistory = !showHistory">{{ showHistory ? '收起日结记录' : `日结记录 ${history.length} 版` }}</button>
           <ol v-if="showHistory" class="mt-1" data-testid="close-versions">
-            <li v-for="v in history" :key="v.id" class="border-b border-line py-2.5">
+            <li v-for="v in history" :key="v.id" class="border-b border-line last:border-0 py-2.5">
               <p class="flex justify-between gap-4 text-base"><span class="font-medium">第 {{ v.version }} 版</span><span class="text-meta text-dimmed tabular-nums">{{ formatStamp(v.created_at) }}</span></p>
               <p class="mt-0.5 text-meta text-dimmed">{{ offText(v.differences) }}</p>
             </li>

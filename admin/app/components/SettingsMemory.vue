@@ -334,16 +334,16 @@ async function remove() {
           </div>
           <EmptyState v-if="!noted.length" title="暂无记忆条目" />
           <ul v-else>
-            <li v-for="file in allNotes ? noted : noted.slice(0, SHORT)" :key="file.path" class="group border-b border-line py-3" :data-memory-file="file.path">
+            <li v-for="file in allNotes ? noted : noted.slice(0, SHORT)" :key="file.path" class="group border-b border-line last:border-0 py-3" :data-memory-file="file.path">
               <details @toggle="toggle(file, $event)">
                 <summary class="flex cursor-pointer items-center gap-x-2 text-base">
-                  <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed transition-transform group-has-[details[open]]:rotate-90" aria-hidden="true" />
                   <span class="min-w-0 flex-1 truncate font-medium">{{ fileTitle(file) }}</span>
                   <span class="shrink-0 text-meta text-dimmed tabular-nums">
                     <template v-if="file.kind"><span data-testid="memory-file-kind">{{ MEMORY_KIND_LABELS[file.kind] ?? file.kind }}</span>{{ file.durable ? '' : '，临时' }}，</template>{{ noteOrigin(file) }}{{ formatStamp(file.updated_at) }}
                   </span>
+                  <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-dimmed transition-transform group-has-[details[open]]:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
                 </summary>
-                <div class="mt-2 ps-6">
+                <div class="mt-2">
                   <p v-if="reading[file.path]" class="text-meta text-dimmed">加载中…</p>
                   <pre v-else-if="file.path in contents" class="whitespace-pre-wrap break-words font-sans text-sm text-pretty" data-testid="memory-file-content">{{ contents[file.path] }}</pre>
                   <p v-else class="text-meta text-dimmed">加载失败，请收起后重新展开。</p>
@@ -362,15 +362,12 @@ async function remove() {
         </section>
 
         <section data-testid="memory-deleted">
-          <details class="group" @toggle="toggleDeleted">
-            <summary class="flex cursor-pointer list-none items-center gap-1 [&::-webkit-details-marker]:hidden">
-              <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-open:rotate-90" aria-hidden="true" />
-              <h3 class="text-lead font-semibold">已删除（可恢复）</h3>
-            </summary>
+          <details @toggle="toggleDeleted">
+            <summary class="unfold list-none [&::-webkit-details-marker]:hidden">已删除（可恢复）</summary>
             <div class="mt-2">
               <ListView :loading="!deleted && !deletedError" :error="deletedError" :empty="!deleted?.length" error-title="已删除的记忆加载失败" empty-title="暂无已删除的记忆" @retry="loadDeleted()">
                 <ul>
-                  <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 border-b border-line py-3 text-base" :data-memory-deleted="file.path">
+                  <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 border-b border-line last:border-0 py-3 text-base" :data-memory-deleted="file.path">
                     <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>
                     <span class="shrink-0 text-meta text-dimmed tabular-nums">{{ formatStamp(file.last_changed_at) }}</span>
                     <UButton size="sm" color="neutral" variant="ghost" :aria-label="`恢复「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">恢复</UButton>

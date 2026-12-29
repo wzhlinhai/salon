@@ -19,6 +19,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // AI 告警检查（#638）的测试：每小时一次、纯代码读指标；用假时钟一小时一小时地走，不 sleep。
@@ -64,7 +65,7 @@ func (e *alertEnv) alerts(t *testing.T) []string {
 	t.Helper()
 	var bodies []string
 	for _, row := range outboxRows(t, e.shop, e.owner) {
-		if row.SubjectKind == storeai.SubjectAIAlert {
+		if row.SubjectKind == storeobs.SubjectAIAlert {
 			if row.Tier != "now" {
 				t.Fatalf("alert tier = %s", row.Tier)
 			}
@@ -205,7 +206,7 @@ func TestAlertTimerIsHourlyAndRunIsRecorded(t *testing.T) {
 	inbox := storeInbox(t, env.shop)
 	var timer dbgen.AiTimer
 	for _, candidate := range rawTimers(t, env.shop, inbox.ID) {
-		if candidate.PeriodicKey != nil && *candidate.PeriodicKey == storeai.AIAlertCheck {
+		if candidate.PeriodicKey != nil && *candidate.PeriodicKey == storeobs.AIAlertCheck {
 			timer = candidate
 		}
 	}
@@ -214,14 +215,14 @@ func TestAlertTimerIsHourlyAndRunIsRecorded(t *testing.T) {
 	}
 	env.tick(t, alertDay1, 11)
 	for _, candidate := range rawTimers(t, env.shop, inbox.ID) {
-		if candidate.PeriodicKey != nil && *candidate.PeriodicKey == storeai.AIAlertCheck && !candidate.DueAt.Time.Equal(at(alertDay1, 12, 0)) {
+		if candidate.PeriodicKey != nil && *candidate.PeriodicKey == storeobs.AIAlertCheck && !candidate.DueAt.Time.Equal(at(alertDay1, 12, 0)) {
 			t.Fatalf("timer after the check due = %v, want 12:00", candidate.DueAt.Time)
 		}
 	}
 	// 检查本身是一次运行：事件做完，会话里留一句话。
 	var alertEvents int
 	for _, event := range allEventsWithAlerts(t, env.shop, inbox.ID) {
-		if event.Kind == storeai.EventPeriodicDue && strings.Contains(string(event.Payload), storeai.AIAlertCheck) {
+		if event.Kind == storeai.EventPeriodicDue && strings.Contains(string(event.Payload), storeobs.AIAlertCheck) {
 			alertEvents++
 			if event.Status != "done" {
 				t.Fatalf("alert event = %+v", event)
@@ -424,14 +425,14 @@ func TestAlertMemoryNightlyBehind(t *testing.T) {
 	env := newAlertEnv(t)
 	storeID := env.shop.Res.StoreID
 	inbox := env.inboxID(t, storeID)
-	env.exec(t, `UPDATE ai_inboxes SET memory_nightly_skips = $1 WHERE id = $2`, storeai.NightlyBehindAlertNightsForTest-1, inbox)
+	env.exec(t, `UPDATE ai_inboxes SET memory_nightly_skips = $1 WHERE id = $2`, storeobs.NightlyBehindAlertNights-1, inbox)
 	env.tick(t, alertDay1, 11)
 	env.requireAlerts(t, 0)
 
-	env.exec(t, `UPDATE ai_inboxes SET memory_nightly_skips = $1 WHERE id = $2`, storeai.NightlyBehindAlertNightsForTest, inbox)
+	env.exec(t, `UPDATE ai_inboxes SET memory_nightly_skips = $1 WHERE id = $2`, storeobs.NightlyBehindAlertNights, inbox)
 	env.tick(t, alertDay1, 12)
 	bodies := env.requireAlerts(t, 1)
-	if !strings.Contains(bodies[0], fmt.Sprintf("连续 %d 晚", storeai.NightlyBehindAlertNightsForTest)) {
+	if !strings.Contains(bodies[0], fmt.Sprintf("连续 %d 晚", storeobs.NightlyBehindAlertNights)) {
 		t.Fatalf("body = %q", bodies[0])
 	}
 	env.tick(t, alertDay1, 13)
@@ -458,7 +459,7 @@ func TestAlertMemoryNightlyBehindIgnoresDeactivatedStaffInbox(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	env.exec(t, `UPDATE ai_inboxes SET memory_nightly_skips = $1 WHERE id = $2`, storeai.NightlyBehindAlertNightsForTest, staffInbox.ID)
+	env.exec(t, `UPDATE ai_inboxes SET memory_nightly_skips = $1 WHERE id = $2`, storeobs.NightlyBehindAlertNights, staffInbox.ID)
 	env.tick(t, alertDay1, 11)
 	env.requireAlerts(t, 1)
 

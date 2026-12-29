@@ -35,7 +35,7 @@ const (
 )
 
 // ErrAlertWebhookCircuitOpen 表示告警 Webhook 连续失败触发熔断，暂时跳过外发。
-var ErrAlertWebhookCircuitOpen = errors.New("storeai: alert webhook circuit open")
+var ErrAlertWebhookCircuitOpen = errors.New("storeobs: alert webhook circuit open")
 
 // AlertWebhookPayload 是发往外部运维 Webhook 的零隐私告警事件载荷，只包含租户/门店 UUID、指标名与告警轮次。
 type AlertWebhookPayload struct {

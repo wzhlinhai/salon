@@ -15,6 +15,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/aitrace"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -190,14 +191,14 @@ func TestShiftBriefingRoleScopedAndEndOfDaySweep(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		stylistBrief, err := storeai.BuildShiftBriefingFacts(ctx, q, shop.Res.StoreID, day, now, stylistCaller)
+		stylistBrief, err := aibriefs.BuildShiftBriefingFacts(ctx, q, shop.Res.StoreID, day, now, stylistCaller)
 		if err != nil {
 			return err
 		}
 		if stylistBrief == nil || stylistBrief.TodayAppointments != 1 || stylistBrief.ArrivingSafetyAlerts != 1 || stylistBrief.PendingSelfBookings != 0 {
 			t.Fatalf("unexpected stylist briefing: %+v", stylistBrief)
 		}
-		ownerBrief, err := storeai.BuildShiftBriefingFacts(ctx, q, shop.Res.StoreID, day, now, ownerCaller)
+		ownerBrief, err := aibriefs.BuildShiftBriefingFacts(ctx, q, shop.Res.StoreID, day, now, ownerCaller)
 		if err != nil {
 			return err
 		}
@@ -222,7 +223,7 @@ func TestShiftBriefingRoleScopedAndEndOfDaySweep(t *testing.T) {
 		}
 		_, err = q.GetReminderTopicParent(ctx, dbgen.GetReminderTopicParentParams{
 			StoreID: shop.Res.StoreID, RecipientID: shop.Res.OwnerID,
-			SubjectKind: storeai.SubjectClosingDay, SubjectID: storeai.ClosingDaySubjectID(shop.Res.StoreID, day),
+			SubjectKind: aibriefs.SubjectClosingDay, SubjectID: aibriefs.ClosingDaySubjectID(shop.Res.StoreID, day),
 		})
 		if err != nil {
 			t.Fatalf("expected end-of-day sweep reminder for owner: %v", err)

@@ -46,7 +46,7 @@ type ListCustomerSourcesInput struct{}
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[CustomerIDInput, Customer]{
 		Name: "get_customer", Summary: "查看顾客档案和安全提醒", Kind: ops.Read,
-		Permission: perm.CustomerView, AI: ops.AIDirect,
+		Permission: perm.CustomerView, AI: ops.AIDirect, Compaction: ops.CompactionMeta{Entity: "customer"},
 		Handle: func(ctx context.Context, env ops.Env, in *CustomerIDInput) (*Customer, error) {
 			row, err := env.Q.GetCustomer(ctx, in.ID)
 			if err != nil {

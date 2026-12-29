@@ -72,7 +72,7 @@ function deactivateShift() {
       <section data-testid="shifts-table" :aria-busy="loading">
         <ListView :loading="loading" :error="error" :empty="!shifts.length" :rows="3" error-title="班次加载失败" empty-title="暂无班次" @retry="load()">
           <ul>
-            <li v-for="shift in active" :key="shift.id" class="flex min-h-13 items-center gap-6 border-b border-line text-base" :data-shift="shift.name">
+            <li v-for="shift in active" :key="shift.id" class="flex min-h-13 items-center gap-6 border-b border-line last:border-0 text-base" :data-shift="shift.name">
               <span class="min-w-0 flex-1 truncate font-medium">{{ shift.name }}</span>
               <span class="tabular-nums">{{ shift.start_time }}–{{ shift.end_time }}</span>
               <UButton size="sm" color="neutral" variant="ghost" @click="askDeactivate(shift)">停用</UButton>
@@ -81,7 +81,7 @@ function deactivateShift() {
           <template v-if="stopped.length">
             <button type="button" class="unfold mt-2" :aria-expanded="showStopped" @click="showStopped = !showStopped">{{ showStopped ? '收起已停用' : `已停用 ${stopped.length} 个` }}</button>
             <ul v-if="showStopped" class="text-dimmed" data-testid="stopped-shifts">
-              <li v-for="shift in stopped" :key="shift.id" class="flex min-h-13 items-center gap-6 border-b border-line text-base" :data-shift="shift.name">
+              <li v-for="shift in stopped" :key="shift.id" class="flex min-h-13 items-center gap-6 border-b border-line last:border-0 text-base" :data-shift="shift.name">
                 <span class="min-w-0 flex-1 truncate">{{ shift.name }}</span>
                 <span class="tabular-nums">{{ shift.start_time }}–{{ shift.end_time }}</span>
               </li>

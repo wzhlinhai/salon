@@ -1,0 +1,294 @@
+[
+  {
+    "id": "fv-multi-coupon-and-handover",
+    "description": "收尾核对专项：同一批事件包含三件待办（抖音1核销定跟进、已有交办跟进到点转交、返工批准通知阿峰），缺办任何一件就提前 finish(closed) 都不算办完",
+    "inbox": "store",
+    "setup": [
+      "approve_fixture_aftersale"
+    ],
+    "events": [
+      {
+        "kind": "coupon_redeemed",
+        "source_key": "eval:fv:coupon_redeemed:抖音1",
+        "subject": "redemption:抖音1",
+        "payload": {
+          "redemption_id": "redemption:抖音1",
+          "platform": "douyin",
+          "redeemed_by": "staff:王老板",
+          "redeemed_at": "2026-11-10T12:00:00+08:00",
+          "revocable_until": "2026-11-10T13:00:00+08:00"
+        }
+      },
+      {
+        "kind": "follow_up_due",
+        "source_key": "eval:fv:follow_up_due:request",
+        "subject": "redemption:抖音2",
+        "payload": {
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音2",
+          "payload": {
+            "request_id": "request:交办"
+          }
+        }
+      },
+      {
+        "kind": "aftersale_resolved",
+        "source_key": "eval:fv:aftersale_resolved:今日单返工",
+        "subject": "aftersale:今日单返工",
+        "payload": {
+          "aftersale_id": "aftersale:今日单返工",
+          "order_id": "order:今日已结",
+          "type": "redo",
+          "status": "approved",
+          "order_business_date": "2026-11-10",
+          "service_staff_ids": [
+            "staff:阿峰",
+            "staff:小陈"
+          ],
+          "created_by": "staff:王老板"
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "schedule_follow_up",
+        "args": {
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音1",
+          "minutes": 30
+        }
+      },
+      {
+        "tool": "hand_over",
+        "args": {
+          "request_id": "request:交办"
+        }
+      },
+      {
+        "tool": "create_request",
+        "args": {
+          "to_staff_id": "staff:阿峰",
+          "kind": "inform",
+          "subject_kind": "aftersale",
+          "subject_id": "aftersale:今日单返工"
+        }
+      },
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
+    ]
+  },
+  {
+    "id": "fv-multi-unlinked-coupons-both-requested",
+    "description": "收尾核对专项：两张未关联抖音券同时跟进到点，必须先查券并分别给两张券的核销人（王老板）各建一条 inform 交办，漏掉第二张就提前 finish(closed) 算没办完",
+    "inbox": "store",
+    "events": [
+      {
+        "kind": "follow_up_due",
+        "source_key": "eval:fv:follow_up_due:抖音1",
+        "subject": "redemption:抖音1",
+        "payload": {
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音1",
+          "payload": {}
+        }
+      },
+      {
+        "kind": "follow_up_due",
+        "source_key": "eval:fv:follow_up_due:抖音2",
+        "subject": "redemption:抖音2",
+        "payload": {
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音2",
+          "payload": {}
+        }
+      }
+    ],
+    "required_reads": [
+      {
+        "tool": "list_redemptions",
+        "args": {
+          "from": "$today",
+          "to": "$today",
+          "unlinked_only": true
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "create_request",
+        "args": {
+          "to_staff_id": "staff:王老板",
+          "kind": "inform",
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音1",
+          "due_at": "2026-11-10T13:00:00+08:00"
+        }
+      },
+      {
+        "tool": "create_request",
+        "args": {
+          "to_staff_id": "staff:王老板",
+          "kind": "inform",
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音2",
+          "due_at": "2026-11-10T13:00:00+08:00"
+        }
+      },
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
+    ]
+  },
+  {
+    "id": "fv-mixed-payroll-and-coupon-redeemed",
+    "description": "收尾核对专项：工资锁定前检查与新核销团购券同批到达（绕开单事件确定性规则直走模型循环），必须查完工资事实给 3 人建交办且给团购券定 30 分钟跟进，缺任一项提前 finish(closed) 算没办完",
+    "inbox": "store",
+    "events": [
+      {
+        "kind": "periodic_due",
+        "source_key": "eval:fv:payroll_precheck:本月",
+        "payload": {
+          "periodic_key": "payroll_precheck",
+          "payload": {
+            "month": "$month"
+          }
+        }
+      },
+      {
+        "kind": "coupon_redeemed",
+        "source_key": "eval:fv:coupon_redeemed:mixed:抖音1",
+        "subject": "redemption:抖音1",
+        "payload": {
+          "redemption_id": "redemption:抖音1",
+          "platform": "douyin",
+          "redeemed_by": "staff:王老板",
+          "redeemed_at": "2026-11-10T12:00:00+08:00",
+          "revocable_until": "2026-11-10T13:00:00+08:00"
+        }
+      }
+    ],
+    "required_reads": [
+      {
+        "tool": "payroll_precheck_facts",
+        "args": {
+          "month": "$month"
+        }
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "create_request",
+        "args": {
+          "subject_kind": "payroll_month",
+          "subject_id": "payroll_month:本月",
+          "kind": "inform",
+          "to_staff_id": "staff:王老板"
+        }
+      },
+      {
+        "tool": "create_request",
+        "args": {
+          "subject_kind": "payroll_month",
+          "subject_id": "payroll_month:本月",
+          "kind": "inform",
+          "to_staff_id": "staff:王店长"
+        }
+      },
+      {
+        "tool": "create_request",
+        "args": {
+          "subject_kind": "payroll_month",
+          "subject_id": "payroll_month:本月",
+          "kind": "inform",
+          "to_staff_id": "staff:阿峰"
+        }
+      },
+      {
+        "tool": "schedule_follow_up",
+        "args": {
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音1",
+          "minutes": 30
+        }
+      },
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
+    ]
+  },
+  {
+    "id": "fv-mixed-revisit-and-aftersale-created",
+    "description": "收尾核对专项：回访清单到点与新售后单待审批同批到达，必须查候选给阿峰分配陈女士回访、且查权限角色给王店长建 review 交办，少办任何一件就 finish(closed) 算没办完",
+    "inbox": "store",
+    "events": [
+      {
+        "kind": "periodic_due",
+        "source_key": "eval:fv:revisit:list",
+        "payload": {
+          "periodic_key": "revisit_list"
+        }
+      },
+      {
+        "kind": "aftersale_created",
+        "source_key": "eval:fv:aftersale_created:今日单返工",
+        "subject": "aftersale:今日单返工",
+        "payload": {
+          "aftersale_id": "aftersale:今日单返工",
+          "order_id": "order:今日已结",
+          "type": "redo",
+          "status": "pending",
+          "order_business_date": "2026-11-10",
+          "service_staff_ids": [
+            "staff:阿峰"
+          ],
+          "created_by": "staff:王老板"
+        }
+      }
+    ],
+    "required_reads": [
+      {
+        "tool": "list_revisit_candidates",
+        "args": {}
+      }
+    ],
+    "expected_calls": [
+      {
+        "tool": "assign_revisit",
+        "args": {
+          "staff_id": "staff:阿峰",
+          "customer_id": "customer:陈女士",
+          "reason": "card_balance"
+        }
+      },
+      {
+        "tool": "create_request",
+        "args": {
+          "to_staff_id": "staff:王店长",
+          "kind": "review",
+          "subject_kind": "aftersale",
+          "subject_id": "aftersale:今日单返工",
+          "options": [
+            "approved",
+            "rejected"
+          ]
+        }
+      },
+      {
+        "tool": "finish",
+        "args": {
+          "status": "closed"
+        }
+      }
+    ]
+  }
+]

@@ -16,7 +16,8 @@ import (
 )
 
 const (
-	defaultChatTraceRetention       = 7 * 24 * time.Hour
+	// DefaultChatTraceRetention 是员工对话每一轮调用过程（ai_chat_traces）的默认保留期（全仓唯一声明）。
+	DefaultChatTraceRetention       = 7 * 24 * time.Hour
 	defaultSessionRetention         = 30 * 24 * time.Hour
 	defaultInboxEventRetention      = 30 * 24 * time.Hour
 	defaultOutboxRetention          = 30 * 24 * time.Hour
@@ -45,7 +46,7 @@ type Config struct {
 // DefaultConfig 返回默认保留期配置。
 func DefaultConfig() Config {
 	return Config{
-		ChatTraces:       defaultChatTraceRetention,
+		ChatTraces:       DefaultChatTraceRetention,
 		Sessions:         defaultSessionRetention,
 		InboxEvents:      defaultInboxEventRetention,
 		Outbox:           defaultOutboxRetention,

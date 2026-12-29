@@ -248,3 +248,45 @@ func TestNoLoopCheckGuardIgnoresCyclesAndRepeats(t *testing.T) {
 		t.Fatalf("reason = %q, want none", g.Reason())
 	}
 }
+
+func TestAgentConstraintsOffValidation(t *testing.T) {
+	off, err := NewAgentConstraintsOff([]string{"finish-verify", "loop-guard"})
+	if err != nil {
+		t.Fatalf("valid agent constraints failed: %v", err)
+	}
+	if !off.Has(ConstraintFinishVerify) || !off.Has(ConstraintLoopGuard) || !slices.Equal(off.Names(), []string{ConstraintFinishVerify, ConstraintLoopGuard}) {
+		t.Fatalf("got %v", off.Names())
+	}
+	// 仅员工对话适用的约束、业务规矩及未知名字必须拒绝。
+	for _, bad := range []string{"plan", "tool-trim", "number-bounce", "draft-only", "bogus"} {
+		if _, err := NewAgentConstraintsOff([]string{bad}); err == nil {
+			t.Errorf("NewAgentConstraintsOff(%q) succeeded, want error", bad)
+		}
+	}
+}
+
+func TestChatConstraintsOffValidation(t *testing.T) {
+	off, err := NewChatConstraintsOff(ChatConstraints())
+	if err != nil {
+		t.Fatalf("valid chat constraints failed: %v", err)
+	}
+	if len(off.Names()) != len(ChatConstraints()) {
+		t.Fatalf("got %v, want %v", off.Names(), ChatConstraints())
+	}
+	// 仅后台运行适用的约束必须被员工对话开关拒绝，并提示改用 aieval agent --off。
+	if _, err := NewChatConstraintsOff([]string{ConstraintFinishVerify}); err == nil || !strings.Contains(err.Error(), "aieval agent --off") {
+		t.Fatalf("NewChatConstraintsOff(finish-verify) err = %v, want hint to use aieval agent --off", err)
+	}
+	for _, bad := range []string{"draft-only", "bogus"} {
+		if _, err := NewChatConstraintsOff([]string{bad}); err == nil || !strings.Contains(err.Error(), "未知的约束名") {
+			t.Errorf("NewChatConstraintsOff(%q) err = %v, want unknown-name error", bad, err)
+		}
+	}
+	// 整张名字表里的每一项都必须至少归属 chat 或 agent 之一，防止新增约束悬空。
+	chatSet, agentSet := ChatConstraints(), AgentConstraints()
+	for _, c := range Constraints() {
+		if !slices.Contains(chatSet, c.Name) && !slices.Contains(agentSet, c.Name) {
+			t.Errorf("constraint %q is in neither ChatConstraints nor AgentConstraints", c.Name)
+		}
+	}
+}

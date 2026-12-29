@@ -37,8 +37,8 @@ func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[EndRestInput, Rotation]{Name: "end_rest", LowRisk: endRestLowRisk(), Summary: "提前结束临时休息，恢复等待", Kind: ops.Write, Permission: perm.QueueOperate, AI: ops.AIDraft, Handle: endRest})
 	ops.Register(r, ops.Operation[DragTurnInput, Rotation]{Name: "drag_turn", Summary: "手动拖动员工到指定位置并记录原因", Kind: ops.Write, Permission: perm.QueueOperate, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: dragTurn})
 	ops.Register(r, ops.Operation[SetHalfTurnItemsInput, HalfTurnItemList]{Name: "set_half_turn_items", Summary: "设置按项目记半轮的项目清单", Kind: ops.Write, Permission: perm.QueueOperate, AI: ops.AIDraft, RiskTier: ops.TierStandard, Handle: setHalfTurnItems})
-	ops.Register(r, ops.Operation[ListHalfTurnItemsInput, HalfTurnItemList]{Name: "list_half_turn_items", Summary: "列出按项目记半轮的项目清单", Kind: ops.Read, Permission: perm.QueueView, AI: ops.AIDirect, Handle: listHalfTurnItems})
-	ops.Register(r, ops.Operation[ListRotationEventsInput, RotationEventList]{Name: "list_rotation_events", Summary: "按日期范围查看轮牌跳过、拖动、接客和推进记录", Kind: ops.Read, Permission: perm.QueueView, AI: ops.AIDirect, Handle: listEvents})
+	ops.Register(r, ops.Operation[ListHalfTurnItemsInput, HalfTurnItemList]{Name: "list_half_turn_items", Summary: "列出按项目记半轮的项目清单", Kind: ops.Read, Permission: perm.QueueView, AI: ops.AIDirect, Deferred: true, Handle: listHalfTurnItems})
+	ops.Register(r, ops.Operation[ListRotationEventsInput, RotationEventList]{Name: "list_rotation_events", Summary: "按日期范围查看轮牌跳过、拖动、接客和推进记录", Kind: ops.Read, Permission: perm.QueueView, AI: ops.AIDirect, Deferred: true, Handle: listEvents})
 	ops.Register(r, ops.Operation[GetRotationStatsInput, RotationStats]{Name: "get_rotation_stats", Summary: "按员工统计点客和轮牌接客数", Kind: ops.Read, Permission: perm.QueueView, AI: ops.AIDirect, Handle: getStats})
 }
 

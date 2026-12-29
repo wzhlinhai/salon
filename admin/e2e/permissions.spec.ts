@@ -14,7 +14,7 @@ test('老板看到全部页面', async ({ page }) => {
     await page.goto(path)
     await expect(page).toHaveURL(path)
   }
-  await expect.poll(() => sections(page)).toEqual(['门店', '预约', '轮牌', '收银与售后', '项目与价格', '卡与储值', '团购', '岗位与级别', '班次', '业绩与提成', '角色与权限', 'AI 助理', 'AI 记忆', '修改记录'])
+  await expect.poll(() => sections(page)).toEqual(['门店', '预约', '轮牌', '收银与售后', '项目与价格', '卡与储值', '团购', '岗位与级别', '班次', '业绩与提成', '角色与权限', 'AI 助理', 'AI 记忆', '门店流程', '修改记录'])
 })
 
 test('发型师能进收银开单，直接访问管理页面被挡住', async ({ page }) => {
@@ -39,7 +39,7 @@ test('店长能管员工和班次，看不到角色与权限、项目与价格',
   await loginRole(page, '店长')
   expect(await navLabels(page)).toEqual(['今天', '预约', '收银', '顾客', '员工', '经营', '设置'])
   await page.goto('/settings')
-  await expect.poll(() => sections(page)).toEqual(['门店', '预约', '轮牌', '收银与售后', '卡与储值', '岗位与级别', '班次', '业绩与提成', 'AI 助理', 'AI 记忆', '修改记录'])
+  await expect.poll(() => sections(page)).toEqual(['门店', '预约', '轮牌', '收银与售后', '卡与储值', '岗位与级别', '班次', '业绩与提成', 'AI 助理', 'AI 记忆', '门店流程', '修改记录'])
   await page.goto('/roles')
   await expect(page).toHaveURL('/forbidden')
 })

@@ -55,6 +55,11 @@ func DayCloseTarget(id uuid.UUID) Target { return Target{kind: "day_close", id: 
 // ClosingTarget 创建封账或撤销封账事件日志目标。
 func ClosingTarget(id uuid.UUID) Target { return Target{kind: "closing", id: id} }
 
+// StoreSkillProposalTarget 创建门店流程建议日志目标。
+func StoreSkillProposalTarget(id uuid.UUID) Target {
+	return Target{kind: "store_skill_proposal", id: id}
+}
+
 // Record 在业务操作的同一事务中追加日志；nil 表示新建前或删除后不存在；手机号必须用键名 phone 或以 _phone 结尾。
 func Record(ctx context.Context, env ops.Env, action string, target Target, before, after any) error {
 	params, err := prepare(env, action, target, before, after)
@@ -209,7 +214,7 @@ type LogList struct {
 func Register(r *ops.Registry) {
 	ops.Register(r, ops.Operation[ListAuditLogInput, LogList]{
 		Name: "list_audit_log", Summary: "查看业务操作的修改记录：谁、何时、改了什么、改前改后", Kind: ops.Read,
-		Permission: perm.AuditLogView, ScopedBy: perm.CustomerView, AI: ops.AIDirect,
+		Permission: perm.AuditLogView, ScopedBy: perm.CustomerView, AI: ops.AIDirect, Deferred: true,
 		Handle: func(ctx context.Context, env ops.Env, in *ListAuditLogInput) (*LogList, error) {
 			customerView, self := env.Caller.ScopeFilter(perm.CustomerView)
 			limit := in.Limit

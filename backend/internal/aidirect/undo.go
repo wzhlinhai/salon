@@ -26,7 +26,7 @@ func Register(r *ops.Registry) {
 	s := undoService{registry: r}
 	ops.Register(r, ops.Operation[UndoInput, ActionView]{
 		Name: "undo_ai_action", Summary: "撤回 AI 在对话里直接改的一项数据（当天营业日内，只能撤一次）",
-		Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AINone, Handle: s.undo,
+		Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AINone, Compaction: ops.CompactionMeta{Entity: "action", Invalidates: []string{"action_id", "id"}}, Handle: s.undo,
 	})
 }
 

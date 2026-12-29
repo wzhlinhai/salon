@@ -61,10 +61,10 @@ const cells = (t: { amount: string, repaid: string, outstanding: string }) => ({
     <FigureSkeleton v-else-if="!summary" />
     <EmptyState v-else-if="zeroText(summary.amount)" title="暂无欠款" />
     <template v-else>
-      <p class="mt-1 text-sum font-semibold tabular-nums" data-figure="outstanding">{{ yuan(summary.outstanding) }}</p>
+      <p class="mt-1 text-sum font-semibold tabular-nums" data-figure="outstanding"><MoneyText :value="summary.outstanding" whole /></p>
       <p class="text-base text-dimmed tabular-nums">{{ zeroText(summary.outstanding) ? '已全部结清' : ['截至今天', people ? `${people} 位顾客` : '', `累计欠款 ${yuan(summary.amount)}`, `已还 ${yuan(summary.repaid)}`].filter(Boolean).join('，') }}</p>
       <ul v-if="debts?.length" class="mt-6 border-t border-line text-base tabular-nums" data-testid="debt-list">
-        <li v-for="d in shown" :key="d.id" class="border-b border-line">
+        <li v-for="d in shown" :key="d.id" class="border-b border-line last:border-0">
           <NuxtLink :to="`/customers/${d.customer.id}`" class="-mx-3 flex items-center gap-4 rounded-md px-3 py-2.5 hover:bg-row-hover" data-testid="debt-row" :data-kind="d.kind">
             <span class="min-w-0 flex-1"><span class="block truncate font-medium">{{ d.customer.name || UNNAMED_CUSTOMER }}</span><span class="block truncate text-meta text-dimmed">{{ why(d) }}</span></span>
             <span class="shrink-0 text-right"><span class="block" data-col="outstanding">{{ yuanFixed(d.outstanding) }}</span><span class="block text-meta text-dimmed">{{ [age(d), zeroText(d.repaid) ? '' : `已还 ${yuan(d.repaid)}`].filter(Boolean).join('，') }}</span></span>

@@ -32,12 +32,12 @@ func Register(r *ops.Registry) {
 	registerVoid(r)
 	registerReceipt(r)
 	registerFindOrders(r)
-	ops.Register(r, ops.Operation[OpenOrderInput, Order]{Name: "open_order", Summary: "开单并保存规则快照", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, HighRisk: true, Preview: previewOpenOrder, Handle: openOrder})
-	ops.Register(r, ops.Operation[OpenAppointmentOrderInput, Order]{Name: "open_appointment_order", Summary: "预约到店开单：开单并完成、关联同顾客的预约，一起成功或一起失败", Kind: ops.Write, Permission: perm.BookingManage, AlsoRequires: []ops.Permission{perm.OrderCreate}, AI: ops.AINone, Handle: openAppointmentOrder})
-	ops.Register(r, ops.Operation[AddOrderItemInput, Order]{Name: "add_order_item", Summary: "向单添加项目行", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, HighRisk: true, Preview: previewAddOrderItem, Handle: addOrderItem})
+	ops.Register(r, ops.Operation[OpenOrderInput, Order]{Name: "open_order", Summary: "开单并保存规则快照", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, HighRisk: true, Preview: previewOpenOrder, Compaction: ops.CompactionMeta{Entity: "order"}, Handle: openOrder})
+	ops.Register(r, ops.Operation[OpenAppointmentOrderInput, Order]{Name: "open_appointment_order", Summary: "预约到店开单：开单并完成、关联同顾客的预约，一起成功或一起失败", Kind: ops.Write, Permission: perm.BookingManage, AlsoRequires: []ops.Permission{perm.OrderCreate}, AI: ops.AINone, Compaction: ops.CompactionMeta{Entity: "order"}, Handle: openAppointmentOrder})
+	ops.Register(r, ops.Operation[AddOrderItemInput, Order]{Name: "add_order_item", Summary: "向单添加项目行", Kind: ops.Write, Permission: perm.OrderCreate, AI: ops.AIDraft, HighRisk: true, Preview: previewAddOrderItem, Compaction: ops.CompactionMeta{Entity: "order", MutatesAmount: []string{"order_id"}}, Handle: addOrderItem})
 	ops.Register(r, ops.Operation[ListOpenOrdersInput, OrderList]{Name: "list_open_orders", Summary: "列出本店挂单", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Handle: listOpenOrders})
 	ops.Register(r, ops.Operation[ListOrdersInput, OrderPage]{Name: "list_orders", Summary: "按营业日列出本店已结和已撤的单", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Handle: listOrders})
-	ops.Register(r, ops.Operation[GetOrderInput, Order]{Name: "get_order", Summary: "查看本店单据", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Handle: getOrderForViewer})
+	ops.Register(r, ops.Operation[GetOrderInput, Order]{Name: "get_order", Summary: "查看本店单据", Kind: ops.Read, Permission: perm.OrderCreate, AI: ops.AIDirect, Compaction: ops.CompactionMeta{Entity: "order"}, Handle: getOrderForViewer})
 }
 
 // OpenOrder 在调用者事务中按 open_order 的规则开单，供团购核销后开单复用。

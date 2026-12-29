@@ -16,11 +16,11 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // skillStats 以老板身份取技能使用统计；days 为 0 时不传，用默认的 30 个营业日。
-func skillStats(t *testing.T, shop *optest.Shop, days int) storeai.AISkillStats {
+func skillStats(t *testing.T, shop *optest.Shop, days int) storeobs.AISkillStats {
 	t.Helper()
 	args := map[string]any{}
 	if days > 0 {
@@ -30,7 +30,7 @@ func skillStats(t *testing.T, shop *optest.Shop, days int) storeai.AISkillStats 
 	if err != nil {
 		t.Fatal(err)
 	}
-	var stats storeai.AISkillStats
+	var stats storeobs.AISkillStats
 	if err := json.Unmarshal(raw, &stats); err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +38,7 @@ func skillStats(t *testing.T, shop *optest.Shop, days int) storeai.AISkillStats 
 }
 
 // skillRow 取统计里某份技能的一行；找不到就是测试失败。
-func skillRow(t *testing.T, stats storeai.AISkillStats, name string) storeai.AISkillStat {
+func skillRow(t *testing.T, stats storeobs.AISkillStats, name string) storeobs.AISkillStat {
 	t.Helper()
 	for _, row := range stats.Skills {
 		if row.Skill == name {
@@ -46,7 +46,7 @@ func skillRow(t *testing.T, stats storeai.AISkillStats, name string) storeai.AIS
 		}
 	}
 	t.Fatalf("skill %s missing from %+v", name, stats.Skills)
-	return storeai.AISkillStat{}
+	return storeobs.AISkillStat{}
 }
 
 func loadSkillCall(id, name string) ai.ToolCall {
@@ -91,7 +91,7 @@ func insertStatusDraft(t *testing.T, shop *optest.Shop, status string) uuid.UUID
 	return id
 }
 
-func wantOutcomes(t *testing.T, what string, got, want storeai.AISkillOutcomes) {
+func wantOutcomes(t *testing.T, what string, got, want storeobs.AISkillOutcomes) {
 	t.Helper()
 	if got != want {
 		t.Fatalf("%s outcomes = %+v, want %+v", what, got, want)
@@ -148,28 +148,28 @@ func TestSkillStatsCountsRuns(t *testing.T) {
 	if revisit.Loads != 4 || revisit.Runs != 3 {
 		t.Fatalf("revisit = %+v, want 4 loads in 3 runs", revisit)
 	}
-	wantOutcomes(t, "revisit", revisit.Outcomes, storeai.AISkillOutcomes{Finished: 1, Failed: 1, DraftConfirmed: 1})
+	wantOutcomes(t, "revisit", revisit.Outcomes, storeobs.AISkillOutcomes{Finished: 1, Failed: 1, DraftConfirmed: 1})
 	groupbuy := skillRow(t, stats, "groupbuy")
 	if groupbuy.Loads != 2 || groupbuy.Runs != 2 {
 		t.Fatalf("groupbuy = %+v, want 2 loads in 2 runs", groupbuy)
 	}
-	wantOutcomes(t, "groupbuy", groupbuy.Outcomes, storeai.AISkillOutcomes{DraftConfirmed: 1, DraftPending: 1})
+	wantOutcomes(t, "groupbuy", groupbuy.Outcomes, storeobs.AISkillOutcomes{DraftConfirmed: 1, DraftPending: 1})
 	payroll := skillRow(t, stats, "payroll_explain")
 	if payroll.Loads != 2 || payroll.Runs != 2 {
 		t.Fatalf("payroll_explain = %+v, want 2 loads in 2 runs", payroll)
 	}
-	wantOutcomes(t, "payroll_explain", payroll.Outcomes, storeai.AISkillOutcomes{DraftRejected: 1, DraftExpired: 1})
+	wantOutcomes(t, "payroll_explain", payroll.Outcomes, storeobs.AISkillOutcomes{DraftRejected: 1, DraftExpired: 1})
 	retired := skillRow(t, stats, "retired_skill")
 	if retired.Loads != 1 || retired.Runs != 1 {
 		t.Fatalf("retired_skill = %+v", retired)
 	}
-	if untouched := skillRow(t, stats, "aftersale"); untouched.Loads != 0 || untouched.Runs != 0 || untouched.Outcomes != (storeai.AISkillOutcomes{}) {
+	if untouched := skillRow(t, stats, "aftersale"); untouched.Loads != 0 || untouched.Runs != 0 || untouched.Outcomes != (storeobs.AISkillOutcomes{}) {
 		t.Fatalf("a skill nobody loaded = %+v, want an all-zero row", untouched)
 	}
 	if stats.NoSkill.Runs != 3 {
 		t.Fatalf("no-skill runs = %d, want 3", stats.NoSkill.Runs)
 	}
-	wantOutcomes(t, "no skill", stats.NoSkill.Outcomes, storeai.AISkillOutcomes{Finished: 2, Failed: 1})
+	wantOutcomes(t, "no skill", stats.NoSkill.Outcomes, storeobs.AISkillOutcomes{Finished: 2, Failed: 1})
 }
 
 // days 限定时间段：只看最近几个营业日。
@@ -220,7 +220,7 @@ func TestSkillStatsCountsChatAnswers(t *testing.T) {
 		if row.Loads != 1 || row.Runs != 1 {
 			t.Fatalf("%s = %+v, want 1 load in 1 run", name, row)
 		}
-		wantOutcomes(t, name, row.Outcomes, storeai.AISkillOutcomes{Finished: 1})
+		wantOutcomes(t, name, row.Outcomes, storeobs.AISkillOutcomes{Finished: 1})
 	}
 	if stats.NoSkill.Runs != 1 {
 		t.Fatalf("no-skill runs = %d, want 1", stats.NoSkill.Runs)
@@ -261,11 +261,11 @@ func TestSkillStatsChatOutcomes(t *testing.T) {
 	if row.Loads != 3 || row.Runs != 3 {
 		t.Fatalf("order_checkout = %+v, want 3 loads in 3 runs", row)
 	}
-	wantOutcomes(t, "order_checkout", row.Outcomes, storeai.AISkillOutcomes{DraftConfirmed: 1, DraftPending: 1, DraftRejected: 1})
+	wantOutcomes(t, "order_checkout", row.Outcomes, storeobs.AISkillOutcomes{DraftConfirmed: 1, DraftPending: 1, DraftRejected: 1})
 	if stats.NoSkill.Runs != 1 {
 		t.Fatalf("no-skill runs = %d, want 1", stats.NoSkill.Runs)
 	}
-	wantOutcomes(t, "no skill", stats.NoSkill.Outcomes, storeai.AISkillOutcomes{Failed: 1})
+	wantOutcomes(t, "no skill", stats.NoSkill.Outcomes, storeobs.AISkillOutcomes{Failed: 1})
 
 	// 别的门店的回答、草稿不算进来：换一家店，统计是空的。
 	if empty := skillStats(t, optest.OpenShop(t), 0); empty.TotalRuns != 0 || skillRow(t, empty, "order_checkout").Runs != 0 {

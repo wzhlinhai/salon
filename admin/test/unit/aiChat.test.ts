@@ -255,4 +255,50 @@ describe('aiChatSession', () => {
     expect(chat.entries.value[1]).toMatchObject({ role: 'assistant', content: '网络断了', failed: true })
     expect(chat.editing.value).toEqual({ id: 'd1', summary: '开单' })
   })
+
+  it('撤回进行中调用 ask：把话暂存到输入框，不能静默丢消息', async () => {
+    const rewindGate = deferred<ApiResult<{ emptied: boolean }>>()
+    const { adapter } = createFakeAdapter({
+      rewindConversation: vi.fn(() => rewindGate.promise)
+    })
+    const state = ref(createAiChatState())
+    state.value.conversationId = 'c1'
+    state.value.entries = [{ id: 'u1', role: 'user', content: '第一句' }]
+    const chat = createAiChatSession(state, adapter)
+
+    const rewinding = chat.rewind(0)
+    expect(chat.rewinding.value).toBe(true)
+
+    chat.ask('帮我查明天的预约')
+    expect(chat.open.value).toBe(true)
+    expect(adapter.sendMessage).not.toHaveBeenCalled()
+    expect(chat.input.value).toBe('帮我查明天的预约')
+
+    rewindGate.resolve({ data: { emptied: true } })
+    await rewinding
+  })
+
+  it('撤回清空整段对话（emptied=true）时，撤回期间排队的 refresh 不能再对已删对话拉流或覆盖空状态', async () => {
+    const rewindGate = deferred<ApiResult<{ emptied: boolean }>>()
+    const { adapter } = createFakeAdapter({
+      rewindConversation: vi.fn(() => rewindGate.promise)
+    })
+    const state = ref(createAiChatState())
+    state.value.conversationId = 'c1'
+    state.value.entries = [{ id: 'u1', role: 'user', content: '唯一一句' }]
+    const chat = createAiChatSession(state, adapter)
+
+    const rewinding = chat.rewind(0)
+    await chat.refresh()
+
+    rewindGate.resolve({ data: { emptied: true } })
+    expect(await rewinding).toBe(true)
+    await Promise.resolve()
+
+    expect(chat.conversationId.value).toBeNull()
+    expect(chat.entries.value).toEqual([])
+    expect(chat.syncing.value).toBe(false)
+    expect(adapter.followStream).not.toHaveBeenCalled()
+    expect(adapter.getConversation).not.toHaveBeenCalled()
+  })
 })

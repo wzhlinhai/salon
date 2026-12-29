@@ -63,7 +63,12 @@ type Registry struct {
 	httpRequests    map[httpReqKey]uint64
 	httpDurations   map[httpDurKey]*httpDurAgg
 	sseStreams      map[string]int64
+	sseEvictions    map[string]uint64
+	sseSlowDrops    map[string]uint64
 	toolCalls       map[toolCallKey]uint64
+	aiCircuitState  map[string]int
+	aiCircuitTrips  map[string]uint64
+	aiCircuitReject map[string]uint64
 	poolStats       func() PoolStats
 	inboxQueueDepth atomic.Int64
 	leaseLosses     atomic.Uint64
@@ -72,10 +77,15 @@ type Registry struct {
 // New 创建一组独立的指标注册表（便于测试隔离）。
 func New() *Registry {
 	return &Registry{
-		httpRequests:  map[httpReqKey]uint64{},
-		httpDurations: map[httpDurKey]*httpDurAgg{},
-		sseStreams:    map[string]int64{},
-		toolCalls:     map[toolCallKey]uint64{},
+		httpRequests:    map[httpReqKey]uint64{},
+		httpDurations:   map[httpDurKey]*httpDurAgg{},
+		sseStreams:      map[string]int64{},
+		sseEvictions:    map[string]uint64{},
+		sseSlowDrops:    map[string]uint64{},
+		toolCalls:       map[toolCallKey]uint64{},
+		aiCircuitState:  map[string]int{},
+		aiCircuitTrips:  map[string]uint64{},
+		aiCircuitReject: map[string]uint64{},
 	}
 }
 
@@ -149,6 +159,22 @@ func (r *Registry) DecSSEStream(stream string) {
 	r.mu.Unlock()
 }
 
+// IncSSEEviction 将指定类型 SSE 流因单 key 超限触发的最老连接驱逐次数加一。
+func (r *Registry) IncSSEEviction(stream string) {
+	s := normalizeStream(stream)
+	r.mu.Lock()
+	r.sseEvictions[s]++
+	r.mu.Unlock()
+}
+
+// IncSSESlowDrop 将指定类型 SSE 流因慢消费者缓冲满被丢弃断开的次数加一。
+func (r *Registry) IncSSESlowDrop(stream string) {
+	s := normalizeStream(stream)
+	r.mu.Lock()
+	r.sseSlowDrops[s]++
+	r.mu.Unlock()
+}
+
 // SetStoreAIInboxQueueDepth 更新最近一轮扫描看到的待处理收件箱队列深度。
 func (r *Registry) SetStoreAIInboxQueueDepth(depth int64) {
 	if depth < 0 {
@@ -160,6 +186,35 @@ func (r *Registry) SetStoreAIInboxQueueDepth(depth int64) {
 // IncStoreAILeaseLoss 将 storeai 收件箱租约丢失计数加一。
 func (r *Registry) IncStoreAILeaseLoss() {
 	r.leaseLosses.Add(1)
+}
+
+// SetAICircuitState 更新指定上游 AI 模型熔断器的当前状态（0=closed, 1=half_open, 2=open）。
+func (r *Registry) SetAICircuitState(name string, state int) {
+	n := normalizeCircuitName(name)
+	if state < 0 {
+		state = 0
+	} else if state > 2 {
+		state = 2
+	}
+	r.mu.Lock()
+	r.aiCircuitState[n] = state
+	r.mu.Unlock()
+}
+
+// IncAICircuitTrip 将指定上游 AI 模型熔断器的触发熔断次数加一。
+func (r *Registry) IncAICircuitTrip(name string) {
+	n := normalizeCircuitName(name)
+	r.mu.Lock()
+	r.aiCircuitTrips[n]++
+	r.mu.Unlock()
+}
+
+// IncAICircuitRejected 将指定上游 AI 模型熔断器的快速失败拒绝次数加一。
+func (r *Registry) IncAICircuitRejected(name string) {
+	n := normalizeCircuitName(name)
+	r.mu.Lock()
+	r.aiCircuitReject[n]++
+	r.mu.Unlock()
 }
 
 // ObserveToolCall 记录一次 AI 工具调用的成功/失败和错误分类计数。
@@ -234,6 +289,18 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 		sseKeys = append(sseKeys, k)
 		sseVals[k] = v
 	}
+	sseEvictKeys := make([]string, 0, len(r.sseEvictions))
+	sseEvictVals := make(map[string]uint64, len(r.sseEvictions))
+	for k, v := range r.sseEvictions {
+		sseEvictKeys = append(sseEvictKeys, k)
+		sseEvictVals[k] = v
+	}
+	sseDropKeys := make([]string, 0, len(r.sseSlowDrops))
+	sseDropVals := make(map[string]uint64, len(r.sseSlowDrops))
+	for k, v := range r.sseSlowDrops {
+		sseDropKeys = append(sseDropKeys, k)
+		sseDropVals[k] = v
+	}
 	toolRows := make([]struct {
 		k toolCallKey
 		v uint64
@@ -243,6 +310,24 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 			k toolCallKey
 			v uint64
 		}{k: k, v: v})
+	}
+	circuitStateKeys := make([]string, 0, len(r.aiCircuitState))
+	circuitStateVals := make(map[string]int, len(r.aiCircuitState))
+	for k, v := range r.aiCircuitState {
+		circuitStateKeys = append(circuitStateKeys, k)
+		circuitStateVals[k] = v
+	}
+	circuitTripKeys := make([]string, 0, len(r.aiCircuitTrips))
+	circuitTripVals := make(map[string]uint64, len(r.aiCircuitTrips))
+	for k, v := range r.aiCircuitTrips {
+		circuitTripKeys = append(circuitTripKeys, k)
+		circuitTripVals[k] = v
+	}
+	circuitRejectKeys := make([]string, 0, len(r.aiCircuitReject))
+	circuitRejectVals := make(map[string]uint64, len(r.aiCircuitReject))
+	for k, v := range r.aiCircuitReject {
+		circuitRejectKeys = append(circuitRejectKeys, k)
+		circuitRejectVals[k] = v
 	}
 	poolFn := r.poolStats
 	r.mu.RUnlock()
@@ -265,6 +350,11 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 		return a.route < c.route
 	})
 	slices.Sort(sseKeys)
+	slices.Sort(sseEvictKeys)
+	slices.Sort(sseDropKeys)
+	slices.Sort(circuitStateKeys)
+	slices.Sort(circuitTripKeys)
+	slices.Sort(circuitRejectKeys)
 	sort.Slice(toolRows, func(i, j int) bool {
 		a, c := toolRows[i].k, toolRows[j].k
 		if a.tool != c.tool {
@@ -322,11 +412,23 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 	b.WriteString("# TYPE salon_db_pool_max_conns gauge\n")
 	fmt.Fprintf(&b, "salon_db_pool_max_conns %d\n", ps.MaxConns)
 
-	// 3. Active SSE streams
+	// 3. Active SSE streams, evictions & slow drops
 	b.WriteString("# HELP salon_sse_active_streams Currently active SSE streams.\n")
 	b.WriteString("# TYPE salon_sse_active_streams gauge\n")
 	for _, k := range sseKeys {
 		fmt.Fprintf(&b, "salon_sse_active_streams{stream=\"%s\"} %d\n", escapeLabel(k), sseVals[k])
+	}
+
+	b.WriteString("# HELP salon_sse_evictions_total Total SSE connections evicted due to per-key limit.\n")
+	b.WriteString("# TYPE salon_sse_evictions_total counter\n")
+	for _, k := range sseEvictKeys {
+		fmt.Fprintf(&b, "salon_sse_evictions_total{stream=\"%s\"} %d\n", escapeLabel(k), sseEvictVals[k])
+	}
+
+	b.WriteString("# HELP salon_sse_slow_drops_total Total slow SSE consumers dropped due to full buffer.\n")
+	b.WriteString("# TYPE salon_sse_slow_drops_total counter\n")
+	for _, k := range sseDropKeys {
+		fmt.Fprintf(&b, "salon_sse_slow_drops_total{stream=\"%s\"} %d\n", escapeLabel(k), sseDropVals[k])
 	}
 
 	// 4. StoreAI queue depth & lease losses
@@ -344,6 +446,25 @@ func (r *Registry) WritePrometheus(w io.Writer) error {
 	for _, row := range toolRows {
 		fmt.Fprintf(&b, "salon_ai_tool_calls_total{channel=\"%s\",error_kind=\"%s\",ok=\"%s\",tool=\"%s\"} %d\n",
 			escapeLabel(row.k.channel), escapeLabel(row.k.errorKind), escapeLabel(row.k.ok), escapeLabel(row.k.tool), row.v)
+	}
+
+	// 6. AI upstream circuit breaker state & counters
+	b.WriteString("# HELP salon_ai_circuit_state Current AI upstream circuit breaker state (0=closed, 1=half_open, 2=open).\n")
+	b.WriteString("# TYPE salon_ai_circuit_state gauge\n")
+	for _, k := range circuitStateKeys {
+		fmt.Fprintf(&b, "salon_ai_circuit_state{name=\"%s\"} %d\n", escapeLabel(k), circuitStateVals[k])
+	}
+
+	b.WriteString("# HELP salon_ai_circuit_trips_total Total times the AI upstream circuit breaker opened.\n")
+	b.WriteString("# TYPE salon_ai_circuit_trips_total counter\n")
+	for _, k := range circuitTripKeys {
+		fmt.Fprintf(&b, "salon_ai_circuit_trips_total{name=\"%s\"} %d\n", escapeLabel(k), circuitTripVals[k])
+	}
+
+	b.WriteString("# HELP salon_ai_circuit_rejected_total Total AI model calls fast-failed by the circuit breaker.\n")
+	b.WriteString("# TYPE salon_ai_circuit_rejected_total counter\n")
+	for _, k := range circuitRejectKeys {
+		fmt.Fprintf(&b, "salon_ai_circuit_rejected_total{name=\"%s\"} %d\n", escapeLabel(k), circuitRejectVals[k])
 	}
 
 	_, err := io.WriteString(w, b.String())
@@ -410,6 +531,15 @@ func normalizeStream(stream string) string {
 	switch stream {
 	case "inbox", "chat":
 		return stream
+	default:
+		return "other"
+	}
+}
+
+func normalizeCircuitName(name string) string {
+	switch name {
+	case "primary", "judge":
+		return name
 	default:
 		return "other"
 	}

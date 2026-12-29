@@ -180,7 +180,7 @@ onBeforeUnmount(() => {
     <template v-else>
       <p v-if="!state.enabled" class="mb-2 text-sm text-muted" data-testid="platform-disabled">{{ state.disabled_reason || '连接商家后台暂不可用' }}</p>
       <div>
-        <div v-for="c in state.platforms" :key="c.platform" class="border-b border-line flex flex-wrap items-center gap-x-6 gap-y-1 py-3 text-base" :data-platform="c.platform">
+        <div v-for="c in state.platforms" :key="c.platform" class="border-b border-line last:border-0 flex flex-wrap items-center gap-x-6 gap-y-1 py-3 text-base" :data-platform="c.platform">
           <div class="min-w-0 flex-1">
             <p class="flex items-center gap-2 font-medium">
               {{ c.label }}

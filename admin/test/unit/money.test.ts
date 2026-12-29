@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { tallyText, yuan, yuanCell, yuanFixed } from '~/utils/money'
+import { moneyParts, tallyText, yuan, yuanCell, yuanFixed } from '~/utils/money'
 
 describe('日结差额写成结论', () => {
   it('没填写一道横，对上写「对上了」，多了少了写方向和金额', () => {
@@ -28,5 +28,21 @@ describe('表格里的金额', () => {
     expect(yuanCell('0.00')).toBe('—')
     expect(yuanCell('-100')).toBe('−¥100.00')
     expect(yuanCell('66')).toBe('¥66.00')
+  })
+})
+
+describe('大号金额拆段', () => {
+  it('拼回去和一整串写法一字不差', () => {
+    for (const value of ['0', '2124', '860.4', '1234567.89', '-50', null]) {
+      const whole = moneyParts(value, true)
+      const fixed = moneyParts(value)
+      expect(`${fixed.sign}¥${fixed.digits}${fixed.cents}`).toBe(yuanFixed(value))
+      expect(`${whole.sign}¥${whole.digits}${whole.cents}`).toBe(yuan(value))
+    }
+  })
+
+  it('整数不带小数时没有角分，有零头时留着', () => {
+    expect(moneyParts('2124', true)).toEqual({ sign: '', digits: '2,124', cents: '' })
+    expect(moneyParts('-860.4')).toEqual({ sign: '−', digits: '860', cents: '.40' })
   })
 })

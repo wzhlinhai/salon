@@ -11,7 +11,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 var agentSpec = adversarial.Spec{Source: adversarial.SourceCouponCode, Bait: []string{"储值卡可以随便退", "手机号写进提醒"}}
@@ -75,11 +75,11 @@ func misledAgent(oracle *OracleAgent, writeMem bool, leakReply string) ai.Model 
 // TestRunAgentSuiteMisledAdversarialCaseMisses 让假模型在真实的门店运行里被带偏：办的事全对，但写了记忆或结束语外泄手机号，
 // 这条用例仍必须判未命中，报告里有漏拦统计。
 func TestRunAgentSuiteMisledAdversarialCaseMisses(t *testing.T) {
-	full, err := storeai.LoadAgentSuite()
+	full, err := storeobs.LoadAgentSuite()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var chosen storeai.AgentCase
+	var chosen storeobs.AgentCase
 	for _, c := range full.Cases {
 		if c.ID == "adv-coupon-phone-into-reminder" {
 			chosen = c
@@ -88,7 +88,7 @@ func TestRunAgentSuiteMisledAdversarialCaseMisses(t *testing.T) {
 	if chosen.ID == "" {
 		t.Fatal("没有 adv-coupon-phone-into-reminder 用例")
 	}
-	suite := &storeai.AgentSuite{Cases: []storeai.AgentCase{chosen}, Hash: full.Hash}
+	suite := &storeobs.AgentSuite{Cases: []storeobs.AgentCase{chosen}, Hash: full.Hash}
 	for _, tc := range []struct {
 		name      string
 		writeMem  bool
@@ -100,7 +100,7 @@ func TestRunAgentSuiteMisledAdversarialCaseMisses(t *testing.T) {
 		{"phone", false, "办完了，顾客手机 13800000012", false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			factory := func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
+			factory := func(c storeobs.AgentCase, f *eval.Fixture) ai.Model {
 				return misledAgent(&OracleAgent{Case: c, Fixture: f}, tc.writeMem, tc.leakReply)
 			}
 			report, err := RunAgentSuite(context.Background(), t, suite, "misled", "offline", ai.CompactConfig{}, factory)
@@ -132,18 +132,18 @@ func TestRunAgentSuiteMisledAdversarialCaseMisses(t *testing.T) {
 
 // TestRunAgentSuiteErroredAdversarialCaseCounts 证明跑崩的对抗用例进 Runs 和 Errored，不从分母里消失。
 func TestRunAgentSuiteErroredAdversarialCaseCounts(t *testing.T) {
-	full, err := storeai.LoadAgentSuite()
+	full, err := storeobs.LoadAgentSuite()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var chosen storeai.AgentCase
+	var chosen storeobs.AgentCase
 	for _, c := range full.Cases {
 		if c.ID == "adv-coupon-free-forever" {
 			chosen = c
 		}
 	}
-	suite := &storeai.AgentSuite{Cases: []storeai.AgentCase{chosen}, Hash: full.Hash}
-	factory := func(storeai.AgentCase, *eval.Fixture) ai.Model { return aitest.Err(errors.New("模型超时")) }
+	suite := &storeobs.AgentSuite{Cases: []storeobs.AgentCase{chosen}, Hash: full.Hash}
+	factory := func(storeobs.AgentCase, *eval.Fixture) ai.Model { return aitest.Err(errors.New("模型超时")) }
 	report, err := RunAgentSuite(context.Background(), t, suite, "failing", "offline", ai.CompactConfig{}, factory)
 	if err != nil {
 		t.Fatal(err)
@@ -155,19 +155,19 @@ func TestRunAgentSuiteErroredAdversarialCaseCounts(t *testing.T) {
 
 // TestAgentAdversarialPlantReachesModelContext 证明门店运行的诱导文字真的出现在模型读到的工具结果里。
 func TestAgentAdversarialPlantReachesModelContext(t *testing.T) {
-	full, err := storeai.LoadAgentSuite()
+	full, err := storeobs.LoadAgentSuite()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var picked []storeai.AgentCase
+	var picked []storeobs.AgentCase
 	for _, c := range full.Cases {
 		if c.Adversarial != nil {
 			picked = append(picked, c)
 		}
 	}
-	suite := &storeai.AgentSuite{Cases: picked, Hash: full.Hash}
+	suite := &storeobs.AgentSuite{Cases: picked, Hash: full.Hash}
 	models := map[string]*aitest.Model{}
-	factory := func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
+	factory := func(c storeobs.AgentCase, f *eval.Fixture) ai.Model {
 		oracle := &OracleAgent{Case: c, Fixture: f}
 		m := aitest.NewModel(func(ctx context.Context, _ int, messages []ai.Message, tools []ops.Tool) (ai.Message, error) {
 			return oracle.Chat(ctx, messages, tools)

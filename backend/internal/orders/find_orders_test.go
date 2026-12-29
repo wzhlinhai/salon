@@ -157,3 +157,28 @@ func TestFindOrdersQueryCount(t *testing.T) {
 			}
 		})
 }
+
+func TestFindOrdersToolDescriptionHighlights92DayLimit(t *testing.T) {
+	s := open(t)
+	caller := s.MustCaller(s.Owner)
+	for _, tool := range s.Registry.ChatTools(caller) {
+		if tool.Name != "find_orders" {
+			continue
+		}
+		if !strings.Contains(tool.Description, "92 天") {
+			t.Fatalf("find_orders description = %q, want 92-day limit", tool.Description)
+		}
+		props, ok := tool.Parameters["properties"].(map[string]any)
+		if !ok {
+			t.Fatalf("find_orders properties = %v", tool.Parameters["properties"])
+		}
+		for _, field := range []string{"from", "to"} {
+			desc, _ := props[field].(map[string]any)["description"].(string)
+			if !strings.Contains(desc, "92 天") {
+				t.Fatalf("find_orders.%s description = %q, want 92-day limit", field, desc)
+			}
+		}
+		return
+	}
+	t.Fatal("find_orders is not offered")
+}

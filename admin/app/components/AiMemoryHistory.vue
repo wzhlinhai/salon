@@ -94,11 +94,11 @@ async function restore(version: Version) {
           <li v-for="version in versions" :key="version.id" class="group py-2" :data-memory-version="version.id">
             <details @toggle="toggle(version, $event)">
               <summary class="flex cursor-pointer items-center gap-2 text-sm">
-                <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-muted transition-transform group-has-[details[open]]:rotate-90" aria-hidden="true" />
                 <span class="min-w-0 flex-1 truncate">{{ memoryVersionLabel(version) }}</span>
                 <span class="shrink-0 text-meta text-muted tabular-nums">{{ formatStamp(version.created_at) }}</span>
+                <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-dimmed transition-transform group-has-[details[open]]:rotate-180 motion-reduce:transition-none" aria-hidden="true" />
               </summary>
-              <div class="mt-2 ps-6">
+              <div class="mt-2">
                 <p v-if="!version.existed" class="text-meta text-muted">该版本之前文件已删除，无可恢复内容。</p>
                 <p v-else-if="reading[version.id]" class="text-meta text-muted">加载中…</p>
                 <template v-else-if="version.id in contents">

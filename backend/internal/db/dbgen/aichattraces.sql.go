@@ -12,23 +12,6 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const deleteAIChatTracesBefore = `-- name: DeleteAIChatTracesBefore :execrows
-DELETE FROM ai_chat_traces WHERE store_id = $1 AND created_at < $2
-`
-
-type DeleteAIChatTracesBeforeParams struct {
-	StoreID uuid.UUID
-	Before  pgtype.Timestamptz
-}
-
-func (q *Queries) DeleteAIChatTracesBefore(ctx context.Context, arg DeleteAIChatTracesBeforeParams) (int64, error) {
-	result, err := q.db.Exec(ctx, deleteAIChatTracesBefore, arg.StoreID, arg.Before)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
-}
-
 const getAIChatTrace = `-- name: GetAIChatTrace :one
 SELECT tenant_id, store_id, id, conversation_id, run_id, ok, error, messages, created_at FROM ai_chat_traces WHERE store_id = $1 AND conversation_id = $2 AND id = $3
 `

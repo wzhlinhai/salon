@@ -15,10 +15,13 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/aidirect"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/metrics"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 const (
@@ -26,10 +29,27 @@ const (
 	RunInterval = 5 * time.Second
 	// MaxAttempts 是一组事件最多尝试几次，之后置 failed。
 	MaxAttempts = 3
+	// CircuitDeferMinCooldown 是上游熔断开启期间后台事件最短延迟多久再认领。
+	CircuitDeferMinCooldown = ai.DefaultCircuitOpenTimeout
+	// CircuitDeferMaxAge 是单个后台事件因上游熔断最多容忍延后多久（按创建时间计）；超过后恢复正常重试计数与失败告警。
+	CircuitDeferMaxAge = 30 * time.Minute
 
-	storePhaseTimeout = 5 * time.Minute
-	inboxParallelism  = 4
+	storePhaseTimeout    = 5 * time.Minute
+	inboxParallelism     = 4
+	chatInboxParallelism = 4
 )
+
+type inboxLane uint8
+
+const (
+	laneBackground inboxLane = iota
+	laneChat
+)
+
+type pendingInbox struct {
+	inbox dbgen.AiInbox
+	lane  inboxLane
+}
 
 // LeaseDuration 是一个 worker 认领收件箱后的租约时长（按业务时钟算）。开发时钟加速时由
 // ScaleLeaseForClock 放大，使真实时长仍是 5 分钟；其余时候是常量。
@@ -159,7 +179,7 @@ func RunLoop(ctx context.Context, pool *pgxpool.Pool, now func() time.Time, run 
 }
 
 // runStoreSafely 给一家门店的调度器、派发器和选收件箱加超时与 panic 恢复。
-func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, now time.Time, logger *slog.Logger, listInboxes bool) (inboxes []dbgen.AiInbox, err error) {
+func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, now time.Time, logger *slog.Logger, listInboxes bool) (inboxes []pendingInbox, err error) {
 	ctx, cancel := context.WithTimeout(ctx, storePhaseTimeout)
 	defer cancel()
 	defer func() {
@@ -171,7 +191,7 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 	err = db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error {
 		aligners := []func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) (int64, error){
 			alignDigestTimers, alignRevisitTimer, alignPayrollPrecheckTimer, alignTrendBriefTimer,
-			alignMemoryNightlyTimers, alignAIAlertTimerCompat, alignLateArrivalTimer, alignEndOfDaySweepTimer,
+			aimemory.AlignNightlyTimers, storeobs.AlignAIAlertTimer, alignLateArrivalTimer, alignEndOfDaySweepTimer,
 		}
 		for _, align := range aligners {
 			if _, err := align(ctx, q, storeID, now); err != nil {
@@ -189,61 +209,83 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		if !listInboxes {
 			return nil
 		}
-		var err error
-		inboxes, err = q.ListInboxesWithPending(ctx, dbgen.ListInboxesWithPendingParams{
+		rows, err := q.ListInboxesWithPending(ctx, dbgen.ListInboxesWithPendingParams{
 			StoreID: storeID, PendingBefore: timestamp(now), LeaseBefore: timestamp(now),
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		inboxes = make([]pendingInbox, len(rows))
+		for i, row := range rows {
+			lane := laneBackground
+			if row.HasChat {
+				lane = laneChat
+			}
+			inboxes[i] = pendingInbox{
+				inbox: dbgen.AiInbox{
+					TenantID:                row.TenantID,
+					StoreID:                 row.StoreID,
+					ID:                      row.ID,
+					StaffID:                 row.StaffID,
+					LeaseToken:              row.LeaseToken,
+					LeaseUntil:              row.LeaseUntil,
+					CreatedAt:               row.CreatedAt,
+					MemoryConsolidatedUntil: row.MemoryConsolidatedUntil,
+					MemoryConsolidatedDone:  row.MemoryConsolidatedDone,
+					MemoryNightlySkips:      row.MemoryNightlySkips,
+				},
+				lane: lane,
+			}
+		}
+		return nil
 	})
 	if err == nil {
 		notifyInboxBatch(dispatched)
 	}
-	if err == nil && len(inboxes) > 0 {
-		purgeChatTracesAfter(ctx, pool, tenantID, storeID, now, logger)
-	}
 	return inboxes, err
-}
-
-// purgeChatTracesAfter 在门店主事务提交之后另开一个事务清本店超期的对话调用过程（#597）：出错只记日志，不影响本店本轮的调度和收件箱处理。
-func purgeChatTracesAfter(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, now time.Time, logger *slog.Logger) {
-	defer func() {
-		if r := recover(); r != nil {
-			logger.Error("store ai: purge chat traces", "tenant_id", tenantID, "store_id", storeID, "err", fmt.Errorf("panic: %v", r))
-		}
-	}()
-	err := db.InTenant(ctx, pool, tenantID, func(q *dbgen.Queries) error { return chatTracePurge(ctx, q, storeID, now) })
-	if err != nil && !errors.Is(err, context.Canceled) {
-		logger.Error("store ai: purge chat traces", "tenant_id", tenantID, "store_id", storeID, "err", err)
-	}
 }
 
 // inboxTracker 记着哪些收件箱正在被处理，让同一个收件箱同时只有一个在跑。
 // background 为真时（RunLoop）一轮不等收件箱跑完：跑完且处理了事件的收件箱叫醒 worker，这期间到的事件马上接着处理；
-// 同时在跑的收件箱不超过 inboxParallelism（门店收件箱和每个有对话的员工收件箱各占一个名额），
-// 名额满了就跳过这个收件箱、下一轮再取，不阻塞本轮。互斥只是少跑重复的活，真正的互斥靠数据库里的租约。
+// 交互对话车道（chatSlots，容量 chatInboxParallelism）与后台任务车道（bgSlots，容量 inboxParallelism）分离，
+// 防止慢后台巡检/汇总/夜间整理占满名额后饿死实时员工对话；名额满了就跳过该收件箱、下一轮再取，不阻塞本轮。
+// 互斥只是少跑重复的活，真正的互斥靠数据库里的租约。
 type inboxTracker struct {
 	mu         sync.Mutex
 	busy       map[uuid.UUID]bool
 	wg         sync.WaitGroup
 	background bool
-	slots      chan struct{}
+	chatSlots  chan struct{}
+	bgSlots    chan struct{}
 }
 
 func newInboxTracker(background bool) *inboxTracker {
-	return &inboxTracker{busy: map[uuid.UUID]bool{}, background: background, slots: make(chan struct{}, inboxParallelism)}
+	return &inboxTracker{
+		busy:       map[uuid.UUID]bool{},
+		background: background,
+		chatSlots:  make(chan struct{}, chatInboxParallelism),
+		bgSlots:    make(chan struct{}, inboxParallelism),
+	}
 }
 
-// acquire 占一个跨轮共享的名额；满了返回 false，不等待。
-func (t *inboxTracker) acquire() bool {
+func (t *inboxTracker) slotChan(lane inboxLane) chan struct{} {
+	if lane == laneChat {
+		return t.chatSlots
+	}
+	return t.bgSlots
+}
+
+// acquire 占一个跨轮共享的对应车道名额；满了返回 false，不等待。
+func (t *inboxTracker) acquire(lane inboxLane) bool {
 	select {
-	case t.slots <- struct{}{}:
+	case t.slotChan(lane) <- struct{}{}:
 		return true
 	default:
 		return false
 	}
 }
 
-func (t *inboxTracker) release() { <-t.slots }
+func (t *inboxTracker) release(lane inboxLane) { <-t.slotChan(lane) }
 
 func (t *inboxTracker) begin(id uuid.UUID) bool {
 	t.mu.Lock()
@@ -268,42 +310,50 @@ func (t *inboxTracker) end(id uuid.UUID, processed bool) {
 	}
 }
 
-func processInboxes(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inboxes []dbgen.AiInbox, clock func() time.Time, run RunFunc, logger *slog.Logger, tracker *inboxTracker) {
-	sem := make(chan struct{}, inboxParallelism)
+func processInboxes(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, inboxes []pendingInbox, clock func() time.Time, run RunFunc, logger *slog.Logger, tracker *inboxTracker) {
+	chatSem := make(chan struct{}, chatInboxParallelism)
+	bgSem := make(chan struct{}, inboxParallelism)
+	semFor := func(lane inboxLane) chan struct{} {
+		if lane == laneChat {
+			return chatSem
+		}
+		return bgSem
+	}
 	var round sync.WaitGroup
 	for _, inbox := range inboxes {
 		if ctx.Err() != nil {
 			break
 		}
+		sem := semFor(inbox.lane)
 		if tracker.background {
-			if !tracker.acquire() {
+			if !tracker.acquire(inbox.lane) {
 				continue
 			}
 		} else {
 			sem <- struct{}{}
 		}
-		if !tracker.begin(inbox.ID) {
+		if !tracker.begin(inbox.inbox.ID) {
 			if tracker.background {
-				tracker.release()
+				tracker.release(inbox.lane)
 			} else {
 				<-sem
 			}
 			continue
 		}
 		round.Add(1)
-		go func(inbox dbgen.AiInbox) {
+		go func(item pendingInbox, sem chan struct{}) {
 			defer round.Done()
 			processed := false
 			defer func() {
 				if tracker.background {
-					tracker.release()
+					tracker.release(item.lane)
 				} else {
 					<-sem
 				}
-				tracker.end(inbox.ID, processed)
+				tracker.end(item.inbox.ID, processed)
 			}()
-			processed = processInboxSafely(ctx, pool, tenantID, storeID, inbox, clock, run, logger)
-		}(inbox)
+			processed = processInboxSafely(ctx, pool, tenantID, storeID, item.inbox, clock, run, logger)
+		}(inbox, sem)
 	}
 	if !tracker.background {
 		round.Wait()
@@ -392,6 +442,14 @@ func processInbox(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uui
 		group.events = append(group.events[:len(group.events):len(group.events)], queued...)
 		if runErr != nil {
 			runErr = noRetryForConversation(group.subject, runErr)
+			if deferUntil, ok := circuitDeferUntil(group.events, clock(), runErr); ok {
+				if deferErr := deferGroupOnCircuitOpen(ctx, pool, storeID, token, session, group.events, deferUntil, runErr); deferErr != nil {
+					return false, deferErr
+				}
+				logger.Warn("store ai: deferred background run while AI circuit is open",
+					"tenant_id", tenantID, "store_id", storeID, "inbox_id", inbox.ID, "not_before", deferUntil, "err", runErr)
+				continue
+			}
 			failErr := failGroup(ctx, pool, storeID, token, session, group.events, clock(), runErr, result)
 			announceConversationFailed(group, result, runErr, failErr)
 			if failErr != nil {
@@ -556,7 +614,7 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 		} else if digestPeriodicKey(event) != "" {
 			// 汇总事件没有对象；当日和每周可能同一时刻到点，各开一次运行和一条汇总。
 			key = "digest/" + event.ID.String()
-		} else if memoryNightlyEvent(event) {
+		} else if aimemory.IsNightlyEvent(event) {
 			// 夜间整理事件单独一组：它只做记忆，不和别的无对象事件混跑。
 			key = "memory/" + event.ID.String()
 		} else if aiAlertEvent(event) {
@@ -571,6 +629,9 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 		}
 		groups[at].events = append(groups[at].events, event)
 	}
+	sort.SliceStable(groups, func(i, j int) bool {
+		return conversationGroup(groups[i].subject) && !conversationGroup(groups[j].subject)
+	})
 	return groups
 }
 
@@ -584,7 +645,7 @@ func followUpGroup(group eventGroup) bool {
 	if len(group.events) > 0 && aiAlertEvent(group.events[0]) {
 		return false
 	}
-	return !group.subject.Empty() || len(group.events) == 0 || (digestPeriodicKey(group.events[0]) == "" && !memoryNightlyEvent(group.events[0]) && !aiAlertEvent(group.events[0]))
+	return !group.subject.Empty() || len(group.events) == 0 || (digestPeriodicKey(group.events[0]) == "" && !aimemory.IsNightlyEvent(group.events[0]) && !aiAlertEvent(group.events[0]))
 }
 
 // takeFollowUp 取同一分组键的新事件（一次运行属于一个会话，别的对象的事件留给下一轮认领）。
@@ -753,6 +814,60 @@ func saveGroup(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID, inbox
 		return q.FinishEvents(ctx, dbgen.FinishEventsParams{
 			DoneAt: timestamp(now), SessionID: sessionID, Ids: eventIDs(events), StoreID: storeID, LeaseToken: &token,
 		})
+	})
+}
+
+// circuitDeferUntil 在上游熔断开启期间为非对话后台事件计算退回 pending 的下次认领时刻。
+// 交互式员工对话（noRetryError）或已超过最长滞留时长（CircuitDeferMaxAge）的事件不延后，走正常失败与老板告警路径。
+func circuitDeferUntil(events []dbgen.AiInboxEvent, now time.Time, runErr error) (time.Time, bool) {
+	if len(events) == 0 || !errors.Is(runErr, ai.ErrCircuitOpen) {
+		return time.Time{}, false
+	}
+	var fatal *noRetryError
+	if errors.As(runErr, &fatal) {
+		return time.Time{}, false
+	}
+	for _, e := range events {
+		if now.Sub(e.CreatedAt.Time) >= CircuitDeferMaxAge {
+			return time.Time{}, false
+		}
+	}
+	next := now.Add(CircuitDeferMinCooldown)
+	var cbErr *ai.CircuitOpenError
+	if errors.As(runErr, &cbErr) {
+		switch {
+		case cbErr.RetryAfter > 0:
+			if cand := now.Add(cbErr.RetryAfter); cand.After(next) {
+				next = cand
+			}
+		case !cbErr.RetryAt.IsZero() && cbErr.RetryAt.After(next):
+			cand := cbErr.RetryAt
+			if maxAt := now.Add(CircuitDeferMaxAge); cand.After(maxAt) {
+				cand = maxAt
+			}
+			next = cand
+		}
+	}
+	return next, true
+}
+
+// deferGroupOnCircuitOpen 把撞上上游熔断的后台事件退回 pending、回滚本次 attempts 消耗并推迟 not_before。
+func deferGroupOnCircuitOpen(ctx context.Context, pool *pgxpool.Pool, storeID, token uuid.UUID, session dbgen.AiSession, events []dbgen.AiInboxEvent, notBefore time.Time, runErr error) error {
+	message := truncateRunes(runErr.Error(), 200)
+	var sessionID *uuid.UUID
+	if session.ID != uuid.Nil {
+		sessionID = &session.ID
+	}
+	return db.InTenant(ctx, pool, events[0].TenantID, func(q *dbgen.Queries) error {
+		_, err := q.DeferEventsOnCircuitOpen(ctx, dbgen.DeferEventsOnCircuitOpenParams{
+			NotBefore:  timestamp(notBefore),
+			LastError:  &message,
+			SessionID:  sessionID,
+			Ids:        eventIDs(events),
+			StoreID:    storeID,
+			LeaseToken: &token,
+		})
+		return err
 	})
 }
 

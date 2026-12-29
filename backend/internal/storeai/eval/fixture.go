@@ -10,12 +10,14 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy"
 	"github.com/wzhlinhai/salon/backend/internal/groupbuy/fakeprovider"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // caseTB 让每条用例单独收尾，避免评测时堆积数据库资源。
@@ -104,7 +106,7 @@ func seedAgent(t testing.TB) *eval.Fixture {
 	}, 200)
 	// 上个月：没有漏打卡，也没有该月核销的团购券，供“三项全 0”的用例用。
 	f.Refs["$last_month"] = f.Now.AddDate(0, -1, 0).Format("2006-01")
-	f.Refs["payroll_month:本月"] = storeai.PayrollMonthSubjectID(shop.Res.StoreID, f.Now.Format("2006-01")).String()
+	f.Refs["payroll_month:本月"] = aibriefs.PayrollMonthSubjectID(shop.Res.StoreID, f.Now.Format("2006-01")).String()
 
 	staffRef := func(name string) uuid.UUID { return uuid.MustParse(f.Refs["staff:"+name]) }
 	douyin2 := uuid.MustParse(f.Refs["redemption:抖音2"])
@@ -169,7 +171,7 @@ func resolveValue(value any, f *eval.Fixture) (any, error) {
 	}
 }
 
-func insertClassifierReminders(t testing.TB, f *eval.Fixture, recipient, subject uuid.UUID, reminders []storeai.ClassifierCaseReminder) {
+func insertClassifierReminders(t testing.TB, f *eval.Fixture, recipient, subject uuid.UUID, reminders []storeobs.ClassifierCaseReminder) {
 	t.Helper()
 	if len(reminders) == 0 {
 		return

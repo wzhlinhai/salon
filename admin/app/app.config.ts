@@ -76,7 +76,7 @@ export default defineAppConfig({
         root: '-mx-2',
         th: 'h-9 px-2 py-0 text-meta font-medium text-muted',
         td: 'h-10 px-2 py-2 text-sm text-default',
-        tbody: 'border-b border-default [&>tr:has(td+td)]:hover:bg-hover [&>tr]:data-[selectable=true]:hover:bg-hover [&>tr]:data-[selectable=true]:cursor-pointer',
+        tbody: '[&>tr:has(td+td)]:hover:bg-hover [&>tr]:data-[selectable=true]:hover:bg-hover [&>tr]:data-[selectable=true]:cursor-pointer',
         separator: 'bg-(--ui-border)',
         empty: 'text-center text-sm text-muted border-e-0',
         loading: 'p-0'

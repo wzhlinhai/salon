@@ -136,7 +136,7 @@ func Register(r *ops.Registry) {
 	})
 	ops.Register(r, ops.Operation[ListSettingChangesInput, SettingChangeList]{
 		Name: "list_setting_changes", Summary: "查看门店设置的修改记录：谁、何时、改前改后、从哪天生效", Kind: ops.Read,
-		Permission: perm.AuditLogView, AI: ops.AIDirect,
+		Permission: perm.AuditLogView, AI: ops.AIDirect, Deferred: true,
 		Handle: func(ctx context.Context, env ops.Env, in *ListSettingChangesInput) (*SettingChangeList, error) {
 			limit := in.Limit
 			if limit == 0 {

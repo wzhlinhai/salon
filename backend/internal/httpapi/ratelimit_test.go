@@ -188,3 +188,85 @@ func TestLoginRateLimitTrustedProxiesXFF(t *testing.T) {
 	}
 	assertRateLimited(t, postXFF("198.51.100.7:5001", "203.0.113.31"))
 }
+
+func TestLoginRateLimitCapsBucketsAndSetsRetryAfter(t *testing.T) {
+	var now atomic.Int64
+	base := time.Date(2026, 12, 21, 10, 0, 0, 0, time.UTC)
+	now.Store(base.UnixNano())
+	clock := func() time.Time { return time.Unix(0, now.Load()) }
+
+	e, _ := httpapi.New(nil, httpapi.Config{
+		Now: clock,
+		Login: func(ctx context.Context, account, password string) (string, error) {
+			return "tok", nil
+		},
+		LoginRateLimit: &httpapi.LoginRateLimitConfig{
+			Max:        1,
+			Window:     time.Minute,
+			MaxBuckets: 2,
+		},
+	})
+
+	payload := `{"account":"boss","password":"secret"}`
+	if rec := postJSON(e, "/api/auth/login", payload, "10.0.1.1:1001"); rec.Code != http.StatusOK {
+		t.Fatalf("ip1: got %d", rec.Code)
+	}
+	if rec := postJSON(e, "/api/auth/login", payload, "10.0.1.2:1002"); rec.Code != http.StatusOK {
+		t.Fatalf("ip2: got %d", rec.Code)
+	}
+	// 桶数达到上限后，新的未知 IP 被拒绝，防止洪泛耗尽内存；返回 Retry-After。
+	capped := postJSON(e, "/api/auth/login", payload, "10.0.1.3:1003")
+	assertRateLimited(t, capped)
+	if got := capped.Header().Get("Retry-After"); got != "60" {
+		t.Fatalf("capped Retry-After = %q, want 60", got)
+	}
+
+	// 推进 20 秒后，已追踪的 IP 超限时 Retry-After 反映剩余窗口秒数。
+	now.Store(base.Add(20 * time.Second).UnixNano())
+	limited := postJSON(e, "/api/auth/login", payload, "10.0.1.1:1004")
+	assertRateLimited(t, limited)
+	if got := limited.Header().Get("Retry-After"); got != "40" {
+		t.Fatalf("existing IP Retry-After = %q, want 40", got)
+	}
+
+	// 窗口过期后触发清理，新 IP 重新获得额度。
+	now.Store(base.Add(time.Minute).UnixNano())
+	if rec := postJSON(e, "/api/auth/login", payload, "10.0.1.3:1005"); rec.Code != http.StatusOK {
+		t.Fatalf("ip3 after window expiry: got %d %s", rec.Code, rec.Body.String())
+	}
+}
+
+func TestLoginRateLimitCanonicalizesIPv4MappedIPv6(t *testing.T) {
+	proxyPrefix := netip.MustParsePrefix("172.20.0.0/16")
+	e, _ := httpapi.New(nil, httpapi.Config{
+		Login: func(ctx context.Context, account, password string) (string, error) {
+			return "tok", nil
+		},
+		LoginRateLimit: &httpapi.LoginRateLimitConfig{
+			Max:            1,
+			Window:         time.Minute,
+			TrustedProxies: []netip.Prefix{proxyPrefix},
+		},
+	})
+	payload := `{"account":"boss","password":"secret"}`
+	// 直连时 IPv4 与 IPv4-mapped IPv6 归一化到同一桶。
+	if rec := postJSON(e, "/api/auth/login", payload, "[::ffff:192.0.2.10]:1001"); rec.Code != http.StatusOK {
+		t.Fatalf("mapped direct: got %d", rec.Code)
+	}
+	assertRateLimited(t, postJSON(e, "/api/auth/login", payload, "192.0.2.10:1002"))
+
+	// 经受信代理的 X-Forwarded-For 同样归一化。
+	postXFF := func(xff string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/auth/login", strings.NewReader(payload))
+		req.Header.Set("Content-Type", "application/json")
+		req.RemoteAddr = "172.20.0.9:4321"
+		req.Header.Set("X-Forwarded-For", xff)
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec
+	}
+	if rec := postXFF("::ffff:203.0.113.55"); rec.Code != http.StatusOK {
+		t.Fatalf("mapped XFF: got %d", rec.Code)
+	}
+	assertRateLimited(t, postXFF("203.0.113.55"))
+}

@@ -29,6 +29,35 @@ export function reminderUnread(item: MyReminder) {
   return !item.read_at || item.replies.some(reply => !reply.read_at)
 }
 
+// 乐观标已读的占位值：仅作客户端已读/未读状态判定，不取浏览器本地时钟，成功后再以后端时间戳覆盖。
+export const OPTIMISTIC_READ_MARK = 'optimistic'
+
+export interface OptimisticReadSnapshot {
+  read_at: string | null
+  children: Array<string | null>
+}
+
+// 乐观标为已读（保留原本已有的后端 read_at），返回失败时用于回滚的快照。
+export function applyOptimisticReminderRead(item: MyReminder): OptimisticReadSnapshot {
+  const children = [...item.replies, ...item.notifications]
+  const snapshot: OptimisticReadSnapshot = {
+    read_at: item.read_at,
+    children: children.map(child => child.read_at)
+  }
+  item.read_at ??= OPTIMISTIC_READ_MARK
+  for (const child of children) child.read_at ??= OPTIMISTIC_READ_MARK
+  return snapshot
+}
+
+// 保存失败时按快照恢复提醒及其后续、汇总子项的原始 read_at。
+export function restoreOptimisticReminderRead(item: MyReminder, snapshot: OptimisticReadSnapshot) {
+  item.read_at = snapshot.read_at
+  const children = [...item.replies, ...item.notifications]
+  children.forEach((child, i) => {
+    child.read_at = snapshot.children[i] ?? null
+  })
+}
+
 // 交办没处理完，看过了也还是要办的事（工单 #421）。
 export function reminderPending(item: MyReminder) {
   return reminderUnread(item) || !!item.request

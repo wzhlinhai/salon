@@ -16,10 +16,12 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/signal"
 	"slices"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -43,11 +45,11 @@ func main() {
 		flag.Usage()
 		os.Exit(2)
 	}
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	p := newProxy(strings.Split(*allow, ","))
-	p.httpPorts = strings.Split(*httpPorts, ",")
-	p.connectPorts = strings.Split(*connectPorts, ",")
+	p := newProxy(parseList(*allow))
+	p.httpPorts = parseList(*httpPorts)
+	p.connectPorts = parseList(*connectPorts)
 	if *allowPrivate {
 		p.ipBlocked = func(ip net.IP) bool { return blockedIP(ip, true) }
 	}
@@ -103,18 +105,43 @@ func (p *proxy) allows(host string) bool {
 	return false
 }
 
-// cgnat 是共享地址空间 100.64.0.0/10。
-var cgnat = &net.IPNet{IP: net.IPv4(100, 64, 0, 0), Mask: net.CIDRMask(10, 32)}
-
-// blockedIP 判断解析出的地址能不能连：回环、链路本地、未指定地址一律不行；私网和 100.64/10 除非 allowPrivate 也不行。
-func blockedIP(ip net.IP, allowPrivate bool) bool {
-	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
-		return true
+// parseList 拆分逗号分隔的配置项，去掉首尾空白和空项。
+func parseList(raw string) []string {
+	var out []string
+	for _, item := range strings.Split(raw, ",") {
+		if s := strings.TrimSpace(item); s != "" {
+			out = append(out, s)
+		}
 	}
-	return !allowPrivate && (ip.IsPrivate() || cgnat.Contains(ip))
+	return out
 }
 
-// dial 先解析再连：解析出的地址只要有一个被拒就拒绝，不依赖域名的检查；连接用解析出的 IP，不再解析第二次。
+// thisNet 是 RFC 1122 本机网络 0.0.0.0/8（Linux 上 0.x.x.x 会路由到本机）。
+var thisNet = netip.MustParsePrefix("0.0.0.0/8")
+
+// cgnatPrefix 是共享地址空间 100.64.0.0/10。
+var cgnatPrefix = netip.MustParsePrefix("100.64.0.0/10")
+
+// limitedBroadcast 是 IPv4 受限广播地址 255.255.255.255。
+var limitedBroadcast = netip.MustParseAddr("255.255.255.255")
+
+// blockedIP 判断解析出的地址能不能连：非法地址、回环、0.0.0.0/8、链路本地、组播、广播、未指定地址一律不行；
+// 私网（含 IPv6 ULA）和 100.64/10 除非 allowPrivate 也不行。IPv4 映射的 IPv6 地址先解映射再判断。
+func blockedIP(ip net.IP, allowPrivate bool) bool {
+	addr, ok := netip.AddrFromSlice(ip)
+	if !ok {
+		return true
+	}
+	addr = addr.Unmap()
+	if addr.IsLoopback() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() ||
+		addr.IsInterfaceLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() ||
+		thisNet.Contains(addr) || addr == limitedBroadcast {
+		return true
+	}
+	return !allowPrivate && (addr.IsPrivate() || cgnatPrefix.Contains(addr))
+}
+
+// dial 先解析再连：解析出的地址只要有一个被拒就拒绝，不依赖域名的检查；连接逐个尝试已验证的 IP，不再解析第二次。
 func (p *proxy) dial(ctx context.Context, network, addr string) (net.Conn, error) {
 	host, port, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -133,7 +160,18 @@ func (p *proxy) dial(ctx context.Context, network, addr string) (net.Conn, error
 			return nil, fmt.Errorf("address %s of %s is not allowed", ip.IP, host)
 		}
 	}
-	return p.dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
+	var lastErr error
+	for _, ip := range ips {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		conn, err := p.dialer.DialContext(ctx, network, net.JoinHostPort(ip.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	return nil, lastErr
 }
 
 // portOK 判断主机后面的端口在不在放行列表里；没写端口按 defaultPort。
@@ -203,7 +241,16 @@ func (p *proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	_, _ = io.Copy(w, resp.Body)
 }
 
-// tunnel 处理 HTTPS 的 CONNECT：连上白名单里的主机后原样转发字节。
+// closeWrite 在支持半关闭的连接上只关写端，否则关闭整条连接。
+func closeWrite(conn net.Conn) {
+	if cw, ok := conn.(interface{ CloseWrite() error }); ok {
+		_ = cw.CloseWrite()
+		return
+	}
+	_ = conn.Close()
+}
+
+// tunnel 处理 HTTPS 的 CONNECT：连上白名单里的主机后原样转发字节，保留 Hijack 前已缓冲的客户端字节并在两端退出前收尾。
 func (p *proxy) tunnel(w http.ResponseWriter, r *http.Request) {
 	upstream, err := p.dial(r.Context(), "tcp", r.Host)
 	if err != nil {
@@ -217,16 +264,30 @@ func (p *proxy) tunnel(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "cannot hijack", http.StatusInternalServerError)
 		return
 	}
-	client, _, err := hj.Hijack()
+	client, rw, err := hj.Hijack()
 	if err != nil {
 		_ = upstream.Close()
 		return
 	}
-	_, _ = client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n"))
-	go func() {
-		_, _ = io.Copy(upstream, client)
+	defer func() {
+		_ = client.Close()
 		_ = upstream.Close()
+	}()
+	if _, err := client.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
+		return
+	}
+	var clientReader io.Reader = client
+	if rw != nil && rw.Reader != nil && rw.Reader.Buffered() > 0 {
+		clientReader = io.MultiReader(io.LimitReader(rw.Reader, int64(rw.Reader.Buffered())), client)
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, _ = io.Copy(upstream, clientReader)
+		closeWrite(upstream)
 	}()
 	_, _ = io.Copy(client, upstream)
 	_ = client.Close()
+	_ = upstream.Close()
+	<-done
 }

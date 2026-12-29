@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/auth"
 	"github.com/wzhlinhai/salon/backend/internal/closing"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
@@ -109,7 +110,7 @@ func nextEndOfDaySweepDue(now time.Time, rules settings.Rules) (time.Time, error
 }
 
 func scannerPeriodicKey(event dbgen.AiInboxEvent) string {
-	key := periodicKeyOf(event)
+	key := inboxevent.PeriodicKeyOf(event)
 	if key == LateArrivalScan || key == EndOfDaySweep {
 		return key
 	}
@@ -124,7 +125,7 @@ func isProactiveScannerEvent(event dbgen.AiInboxEvent) bool {
 }
 
 func allProactiveScannerEvents(events []dbgen.AiInboxEvent) bool {
-	return allEventsMatch(events, isProactiveScannerEvent)
+	return inboxevent.AllEventsMatch(events, isProactiveScannerEvent)
 }
 
 // runProactiveScanners 零模型执行所有主动预扫描与自动预起草事件（迟到/爽约扫描、自助预约预起草、
@@ -467,7 +468,7 @@ func (r *Runner) runEndOfDaySweep(ctx context.Context, in RunInput) (string, err
 				all = append(all, id)
 			}
 		}
-		subject := Subject{Kind: SubjectClosingDay, ID: ClosingDaySubjectID(in.StoreID, day)}
+		subject := Subject{Kind: aibriefs.SubjectClosingDay, ID: aibriefs.ClosingDaySubjectID(in.StoreID, day)}
 		for _, staffID := range all {
 			var parts []string
 			if isCashier[staffID] || isCloser[staffID] {

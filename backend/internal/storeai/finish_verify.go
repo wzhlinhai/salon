@@ -88,6 +88,9 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 	if rc.kind == RunDigest || runDeadlineHit(ctx) {
 		return nil, nil
 	}
+	if rc.runner != nil && rc.runner.ConstraintsOff.Has(ai.ConstraintFinishVerify) {
+		return nil, nil
+	}
 	wrapUp := rc.guard.Reason() != ""
 	if rc.status == "" && rc.verifyRejects > 0 {
 		if wrapUp {
@@ -112,11 +115,13 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 	}
 	plan := planFromHistory(history)
 	input := rc.verifyInput(history, plan)
-	verdict, ok, err := rc.askVerifier(ctx, input, timeout)
-	if ctx.Err() == nil && !errors.Is(err, ai.ErrDailyLimit) && (err != nil || !ok) {
+	verifyCtx, finishCircuit := ai.BeginCircuitCall(ctx)
+	verdict, ok, err := rc.askVerifier(verifyCtx, input, timeout)
+	if ctx.Err() == nil && !errors.Is(err, ai.ErrDailyLimit) && !errors.Is(err, ai.ErrCircuitOpen) && (err != nil || !ok) {
 		// 没法判断：同一次运行里再核对一次。
-		verdict, ok, err = rc.askVerifier(ctx, input, timeout)
+		verdict, ok, err = rc.askVerifier(verifyCtx, input, timeout)
 	}
+	finishCircuit(ctx, err)
 	if ctx.Err() != nil {
 		if runDeadlineHit(ctx) {
 			// 核对在途时运行期限到了：和别处一样按超时撞上限处理。
@@ -189,7 +194,7 @@ func (rc *runContext) askVerifier(ctx context.Context, input string, timeout tim
 		rc.logger.Warn("store ai: finish verification model", "inbox_id", rc.in.Inbox.ID, "err", err)
 		return verdict, false, err
 	}
-	if !parseJSONReply(reply, &verdict) || verdict.Done == nil {
+	if !ai.ParseJSONReply(reply, &verdict) || verdict.Done == nil {
 		rc.logger.Warn("store ai: finish verification reply unparsable", "inbox_id", rc.in.Inbox.ID)
 		return verdict, false, nil
 	}

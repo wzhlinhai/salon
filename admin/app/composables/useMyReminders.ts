@@ -1,5 +1,5 @@
 import type { components } from '~/utils/api'
-import { reminderUnread } from '~/utils/inbox'
+import { applyOptimisticReminderRead, reminderUnread, restoreOptimisticReminderRead } from '~/utils/inbox'
 
 export type MyReminder = components['schemas']['MyReminder']
 
@@ -56,11 +56,7 @@ export function useMyReminders() {
     if (!staffId || !item || marking.value[id] || !reminderUnread(item)) return
     generation.value++
     marking.value[id] = true
-    const children = [...item.replies, ...item.notifications]
-    const before = { read_at: item.read_at, children: children.map(child => child.read_at) }
-    const now = new Date().toISOString()
-    item.read_at ??= now
-    for (const child of children) child.read_at ??= now
+    const before = applyOptimisticReminderRead(item)
     let ok = false
     try {
       const { data, error } = await api.POST('/api/ops/mark_my_reminder_read', { body: { id } })
@@ -71,10 +67,7 @@ export function useMyReminders() {
     } finally {
       marking.value[id] = false
       if (!ok && state.value?.staffId === staffId) {
-        item.read_at = before.read_at
-        children.forEach((child, i) => {
-          child.read_at = before.children[i] ?? null
-        })
+        restoreOptimisticReminderRead(item, before)
       }
     }
     if (ok) await load({ quiet: true })

@@ -13,6 +13,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -33,12 +34,12 @@ var allowedEscalationIntents = map[string]bool{
 
 // 允许升级的对象类别。
 var allowedEscalationSubjects = map[string]bool{
-	SubjectAppointment:      true,
-	SubjectOrder:            true,
-	SubjectAftersale:        true,
-	SubjectCouponRedemption: true,
-	SubjectClosingDay:       true,
-	SubjectCard:             true,
+	SubjectAppointment:         true,
+	SubjectOrder:               true,
+	SubjectAftersale:           true,
+	SubjectCouponRedemption:    true,
+	aibriefs.SubjectClosingDay: true,
+	SubjectCard:                true,
 }
 
 // 允许的升级结果枚举（门店回调员工对话时使用，不带自由文字）。
@@ -71,7 +72,7 @@ var escalateToStoreTool = ops.Tool{
 			},
 			"subject_kind": map[string]any{
 				"type": "string",
-				"enum": []string{SubjectAppointment, SubjectOrder, SubjectAftersale, SubjectCouponRedemption, SubjectClosingDay, SubjectCard},
+				"enum": []string{SubjectAppointment, SubjectOrder, SubjectAftersale, SubjectCouponRedemption, aibriefs.SubjectClosingDay, SubjectCard},
 			},
 			"subject_id": map[string]any{
 				"type":   "string",
@@ -197,8 +198,8 @@ func loadEscalationFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUI
 			facts["platform"] = row.Platform
 			facts["redeemed_at"] = row.RedeemedAt.Time.In(settings.Location).Format("15:04")
 		}
-	case SubjectClosingDay:
-		if day, closed, found, err := closingDayBySubject(ctx, q, storeID, now, subject.ID); err == nil && found {
+	case aibriefs.SubjectClosingDay:
+		if day, closed, found, err := aibriefs.ClosingDayBySubject(ctx, q, storeID, now, subject.ID); err == nil && found {
 			facts["business_date"] = day.Format(settings.DateLayout)
 			facts["closed"] = closed
 		}

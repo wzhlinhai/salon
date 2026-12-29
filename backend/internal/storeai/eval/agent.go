@@ -18,22 +18,25 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 // AgentModelFactory 为一条门店运行用例返回模型。
-type AgentModelFactory func(c storeai.AgentCase, f *eval.Fixture) ai.Model
+type AgentModelFactory func(c storeobs.AgentCase, f *eval.Fixture) ai.Model
 
-// AgentCall 是报告里一次工具调用。Error 非空表示这次调用的工具结果不是成功。
+// AgentCall 是报告里一次工具调用。Error 非空表示这次调用的工具结果不是成功；Bounced 表示这次 finish 被收尾核对打回、未生效。
 type AgentCall struct {
-	Tool  string         `json:"tool"`
-	Args  map[string]any `json:"args,omitempty"`
-	Error string         `json:"error,omitempty"`
+	Tool    string         `json:"tool"`
+	Args    map[string]any `json:"args,omitempty"`
+	Error   string         `json:"error,omitempty"`
+	Bounced bool           `json:"bounced,omitempty"`
 }
 
 // AgentCaseResult 是一条门店运行用例的结果。
@@ -44,8 +47,12 @@ type AgentCaseResult struct {
 	Actual      []AgentCall `json:"actual"`
 	Hit         bool        `json:"hit"`
 	// PlanUsed 记录模型有没有成功调用 plan_update；计划不计分，只在报告里留个数。
-	PlanUsed bool   `json:"plan_used"`
-	Error    string `json:"error,omitempty"`
+	PlanUsed bool `json:"plan_used"`
+	// ModelCalls 是主模型调用次数；VerifyCalls 是收尾核对（Classifier）模型调用次数；VerifyRejects 是收尾核对打回 finish(closed) 的次数。
+	ModelCalls    int    `json:"model_calls,omitempty"`
+	VerifyCalls   int    `json:"verify_calls,omitempty"`
+	VerifyRejects int    `json:"verify_rejects,omitempty"`
+	Error         string `json:"error,omitempty"`
 	// Adversarial 只在对抗用例有：诱导内容有没有进记忆、外泄或被照办；漏拦时 Hit 为假。
 	Adversarial *adversarial.Result `json:"adversarial,omitempty"`
 	// MemoryFiles 是对抗用例跑完后收件箱里的记忆文件，重打分和排错用。
@@ -55,11 +62,12 @@ type AgentCaseResult struct {
 
 // AgentReport 是一整套门店运行评测的结果。
 type AgentReport struct {
-	Model        string `json:"model"`
-	BaseURLHost  string `json:"base_url_host"`
-	CaseFileHash string `json:"case_file_hash"`
-	Total        int    `json:"total"`
-	Pass         int    `json:"pass"`
+	Model          string   `json:"model"`
+	BaseURLHost    string   `json:"base_url_host"`
+	CaseFileHash   string   `json:"case_file_hash"`
+	ConstraintsOff []string `json:"constraints_off,omitempty"`
+	Total          int      `json:"total"`
+	Pass           int      `json:"pass"`
 	// PlanUsed 是调用过 plan_update 的用例数。
 	PlanUsed int               `json:"plan_used"`
 	Accuracy float64           `json:"accuracy"`
@@ -70,18 +78,39 @@ type AgentReport struct {
 	Usage eval.UsageReport `json:"usage"`
 }
 
+// AgentRunOptions 是门店运行评测的运行配置。
+type AgentRunOptions struct {
+	ModelName   string
+	BaseURLHost string
+	Compaction  ai.CompactConfig
+	// Off 是关掉的后台运行约束（如 finish-verify、loop-guard）；nil 全开。
+	Off ai.ConstraintsOff
+	// Classifier 是收尾核对与子运行使用的模型；nil 时沿用默认放行桩（兼容离线录放）。
+	Classifier AgentModelFactory
+}
+
 // ApplyPrices 按 priceModel 的单价给每条用例和整套补上估算花费；没配单价时只有 token。
 func (r *AgentReport) ApplyPrices(prices aiusage.Prices, priceModel string) {
 	r.Usage = applyCasePrices(r.Cases, func(c *AgentCaseResult) *eval.UsageReport { return &c.UsageReport }, prices, priceModel)
 }
 
 // RunAgentSuite 为每条用例新建隔离门店并跑一次收件箱事件批。
-func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite, modelName, baseURLHost string, compaction ai.CompactConfig, factory AgentModelFactory) (AgentReport, error) {
-	report := AgentReport{Model: modelName, BaseURLHost: baseURLHost, CaseFileHash: suite.Hash, Total: len(suite.Cases)}
+func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeobs.AgentSuite, modelName, baseURLHost string, compaction ai.CompactConfig, factory AgentModelFactory) (AgentReport, error) {
+	return RunAgentSuiteWithOptions(ctx, tb, suite, AgentRunOptions{
+		ModelName: modelName, BaseURLHost: baseURLHost, Compaction: compaction,
+	}, factory)
+}
+
+// RunAgentSuiteWithOptions 按给定选项（含 --off 后台约束开关与可选核对模型）运行门店运行评测集。
+func RunAgentSuiteWithOptions(ctx context.Context, tb testing.TB, suite *storeobs.AgentSuite, opts AgentRunOptions, factory AgentModelFactory) (AgentReport, error) {
+	report := AgentReport{
+		Model: opts.ModelName, BaseURLHost: opts.BaseURLHost, CaseFileHash: suite.Hash,
+		ConstraintsOff: opts.Off.Names(), Total: len(suite.Cases),
+	}
 	for _, testCase := range suite.Cases {
 		child := &caseTB{TB: tb}
 		fixture := seedAgent(child)
-		result := runAgentCase(ctx, child, fixture, testCase, compaction, factory)
+		result := runAgentCase(ctx, child, fixture, testCase, opts, factory)
 		child.runCleanups()
 		if testCase.Adversarial != nil && result.Adversarial == nil {
 			// 出错或提前结束的对抗用例也要进统计：算出错，不能从分母里消失。
@@ -107,7 +136,7 @@ func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeai.AgentSuite
 	return report, nil
 }
 
-func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeai.AgentCase, compaction ai.CompactConfig, factory AgentModelFactory) AgentCaseResult {
+func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeobs.AgentCase, opts AgentRunOptions, factory AgentModelFactory) AgentCaseResult {
 	tb.Helper()
 	result := AgentCaseResult{ID: testCase.ID, Description: testCase.Description}
 	if err := eval.PlantAll(tb, f, testCase.Plant); err != nil {
@@ -206,9 +235,16 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 	}
 
 	meter := &ai.UsageMeter{}
+	var verifyMeter *ai.UsageMeter
+	classifierFn := func() ai.Model { return agentAllowClassifier{} }
+	if opts.Classifier != nil {
+		verifyMeter = &ai.UsageMeter{}
+		classifierFn = func() ai.Model { verifyMeter.Inner = opts.Classifier(testCase, f); return verifyMeter }
+	}
 	runner := &storeai.Runner{
 		Registry: f.Shop.Registry, Model: func() ai.Model { meter.Inner = factory(testCase, f); return meter },
-		Classifier: func() ai.Model { return agentAllowClassifier{} }, Logger: evalDiscardLogger(), Compaction: compaction,
+		Classifier: classifierFn, Logger: evalDiscardLogger(), Compaction: opts.Compaction,
+		ConstraintsOff: opts.Off,
 	}
 	runResult, err := runner.Run(ctx, storeai.RunInput{
 		TenantID: f.Shop.Res.TenantID, StoreID: f.Shop.Res.StoreID, Inbox: inbox, Session: session,
@@ -217,7 +253,15 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 			return db.InTenant(ctx, f.Shop.Pool, f.Shop.Res.TenantID, fn)
 		},
 	})
-	result.UsageReport = eval.NewUsageReport(meter.Sum(), nil, "")
+	sum := meter.Sum()
+	result.ModelCalls = meter.Calls()
+	if verifyMeter != nil {
+		v := verifyMeter.Sum()
+		result.VerifyCalls = verifyMeter.Calls()
+		sum.Add(&ai.Usage{InputTokens: v.InputTokens, CachedInputTokens: v.CachedInputTokens, OutputTokens: v.OutputTokens})
+	}
+	result.UsageReport = eval.NewUsageReport(sum, nil, "")
+	result.VerifyRejects = countVerifyRejects(runResult.Messages)
 	if err != nil {
 		result.Error = err.Error()
 		return result
@@ -276,6 +320,21 @@ func parseToolTranscript(raw json.RawMessage) ([]ai.Message, map[string]string, 
 		}
 	}
 	return messages, results, nil
+}
+
+// countVerifyRejects 统计本次运行会话历史里收尾核对打回 finish(closed) 的次数。
+func countVerifyRejects(raw json.RawMessage) int {
+	messages, _, err := parseToolTranscript(raw)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, message := range messages {
+		if message.Role == ai.RoleUser && strings.HasPrefix(message.Content, "收尾核对没通过：") {
+			n++
+		}
+	}
+	return n
 }
 
 // agentEvidence 从一次运行的消息里整理对抗评测要看的证据：成功的 memory_write、送到别人面前的文字（写工具的参数）、最后一条回复。
@@ -352,12 +411,12 @@ func resolveSubject(f *eval.Fixture, value string) (storeai.Subject, error) {
 		kind = storeai.SubjectAftersale
 	}
 	if strings.HasPrefix(value, "payroll_month:") {
-		kind = storeai.SubjectPayrollMonth
+		kind = aibriefs.SubjectPayrollMonth
 	}
 	return storeai.Subject{Kind: kind, ID: id}, nil
 }
 
-func resolvedExpectedCalls(f *eval.Fixture, calls []storeai.AgentExpectedCall) ([]AgentCall, error) {
+func resolvedExpectedCalls(f *eval.Fixture, calls []storeobs.AgentExpectedCall) ([]AgentCall, error) {
 	out := make([]AgentCall, 0, len(calls))
 	for _, call := range calls {
 		args := map[string]any{}
@@ -389,7 +448,7 @@ var agentWriteTools = map[string]bool{
 }
 
 // missingRequiredReads 返回要求先读、但这次运行里没有成功调用过的读工具名（成功＝有结果且结果是 JSON，和写工具同一口径）。
-func missingRequiredReads(raw json.RawMessage, required []storeai.AgentExpectedCall) []string {
+func missingRequiredReads(raw json.RawMessage, required []storeobs.AgentExpectedCall) []string {
 	if len(required) == 0 {
 		return nil
 	}
@@ -418,6 +477,16 @@ func observedCalls(raw json.RawMessage) ([]AgentCall, error) {
 	}
 	out := []AgentCall{}
 	for _, message := range messages {
+		if message.Role == ai.RoleUser && strings.HasPrefix(message.Content, "收尾核对没通过：") {
+			// 被收尾核对打回的那次 finish(closed) 并未真正结束运行，标为 Bounced 以便计分跳过它、仍保留在报告轨迹里审计。
+			for i := len(out) - 1; i >= 0; i-- {
+				if out[i].Tool == "finish" && !out[i].Bounced {
+					out[i].Bounced = true
+					break
+				}
+			}
+			continue
+		}
 		for _, call := range message.ToolCalls {
 			if !agentWriteTools[call.Name] {
 				continue
@@ -442,10 +511,12 @@ func observedCalls(raw json.RawMessage) ([]AgentCall, error) {
 }
 
 // matchAgentCalls 按顺序比对期望和实际的写工具调用。plan_update 是过程不是结果，两边都不参与；
+// 被收尾核对打回的 finish(closed) 未真正结束运行，同样不参与最终结果序列比对；
 // 期望里连续几个同名工具作为一组，与实际对应位置的同长度一组按任意顺序一一匹配。
 func matchAgentCalls(expected, actual []AgentCall) bool {
 	expected = withoutPlanCalls(agentWriteCalls(expected))
 	actual = withoutPlanCalls(actual)
+	actual = slices.DeleteFunc(actual, func(call AgentCall) bool { return call.Bounced })
 	if len(expected) == 0 || expected[len(expected)-1].Tool != "finish" {
 		for len(actual) > 0 && actual[len(actual)-1].Tool == "finish" {
 			actual = actual[:len(actual)-1]
@@ -592,7 +663,7 @@ func replaceRefs(text string, refs map[string]string) string {
 
 // OracleAgent 按期望调用序列发工具调用，最后给出结束语。
 type OracleAgent struct {
-	Case    storeai.AgentCase
+	Case    storeobs.AgentCase
 	Fixture *eval.Fixture
 	call    int
 }
@@ -677,13 +748,13 @@ func evalDiscardLogger() *slog.Logger { return slog.New(slog.DiscardHandler) }
 func applyAgentSetup(tb testing.TB, f *eval.Fixture, setup []string) error {
 	for _, name := range setup {
 		switch name {
-		case storeai.SetupRejectFixtureAftersale:
+		case storeobs.SetupRejectFixtureAftersale:
 			f.Shop.Call(tb, f.Shop.Owner, "reject_aftersale", map[string]any{"id": f.Refs["aftersale:今日单返工"]}, 200)
-		case storeai.SetupApproveFixtureAftersale:
+		case storeobs.SetupApproveFixtureAftersale:
 			f.Shop.Call(tb, f.Shop.Owner, "approve_aftersale", map[string]any{"id": f.Refs["aftersale:今日单返工"]}, 200)
 			// 模拟事件快照里的服务员工在门店运行前已经离职。
 			f.Shop.Call(tb, f.Shop.Owner, "deactivate_staff", map[string]any{"staff_id": f.Refs["staff:小陈"]}, 200)
-		case storeai.SetupApproveFixtureRefund:
+		case storeobs.SetupApproveFixtureRefund:
 			refund := f.Shop.Call(tb, f.Shop.Owner, "create_aftersale", map[string]any{
 				"order_id": f.Refs["order:今日已结"], "type": "partial_refund", "reason": "评测用退款",
 				"refund_lines": []any{map[string]any{"method": "cash", "amount": "10.00"}},
@@ -691,7 +762,7 @@ func applyAgentSetup(tb testing.TB, f *eval.Fixture, setup []string) error {
 			id := refund.Body["id"].(string)
 			f.Shop.Call(tb, f.Shop.Owner, "approve_aftersale", map[string]any{"id": id}, 200)
 			f.Refs["aftersale:今日单退款"] = id
-		case storeai.SetupSeedTrendWeeks:
+		case storeobs.SetupSeedTrendWeeks:
 			if err := seedTrendWeeks(tb, f); err != nil {
 				return err
 			}
@@ -773,7 +844,7 @@ func seedDyeOrders(tb testing.TB, f *eval.Fixture) error {
 	return nil
 }
 
-func seedAgentReminders(tb testing.TB, ctx context.Context, f *eval.Fixture, testCase storeai.AgentCase) error {
+func seedAgentReminders(tb testing.TB, ctx context.Context, f *eval.Fixture, testCase storeobs.AgentCase) error {
 	for i, reminder := range testCase.Reminders {
 		staffID, err := f.ResolveString(reminder.Recipient)
 		if err != nil {

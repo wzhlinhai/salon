@@ -3,7 +3,6 @@ package storeai_test
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"strings"
 	"testing"
 	"time"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
-	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -157,37 +155,6 @@ func TestChatTraceKeepsTheToolCallsOfAFailedTurn(t *testing.T) {
 	}
 }
 
-// 调用过程只保留 7 天：没到期的留着，过了的被门店轮询清掉（清理只在本轮有待处理收件箱时跑，所以每轮都发一条新消息）。
-func TestChatTraceIsPurgedAfterSevenDays(t *testing.T) {
-	model := &scriptedModel{turns: []ai.Message{finalTurn("好"), finalTurn("好"), finalTurn("好")}}
-	shop, now, _, token := chatShop(t, model)
-	runner := newRunner(shop, model)
-	count := func() int { return countRows(t, shop, `SELECT count(*) FROM ai_chat_traces`) }
-
-	mustSend(t, shop, token, "查一下", nil)
-	runOnce(t, shop, now, runner.Run)
-	if count() != 1 {
-		t.Fatalf("traces = %d, want 1", count())
-	}
-	young := now.Add(storeai.ChatTraceRetention - time.Minute)
-	shop.SetNow(young)
-	mustSend(t, shop, token, "再查一下", nil)
-	runOnce(t, shop, young, runner.Run)
-	if count() != 2 {
-		t.Fatalf("traces = %d, a trace younger than the retention must stay (want 2)", count())
-	}
-	old := now.Add(storeai.ChatTraceRetention + time.Minute)
-	shop.SetNow(old)
-	mustSend(t, shop, token, "又查一下", nil)
-	runOnce(t, shop, old, runner.Run)
-	if count() != 2 {
-		t.Fatalf("traces = %d after the retention, want 2 (the first one purged, the other two kept)", count())
-	}
-	if n := countRows(t, shop, `SELECT count(*) FROM ai_chat_traces WHERE created_at = $1`, now); n != 0 {
-		t.Fatalf("the expired trace is still there")
-	}
-}
-
 // 回答跑到一半 ctx 已经取消（超时或停止）：调用过程照样写进库。
 func TestChatTraceIsWrittenAfterTheContextIsCancelled(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
@@ -235,49 +202,4 @@ func TestChatTraceIsTenantIsolated(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "row-level security") {
 		t.Fatalf("writing into another tenant's conversation: err = %v, want a row-level security violation", err)
 	}
-}
-
-// 清理失败（注入）只记日志：本店本轮的收件箱照常处理，员工的提问照常得到回答。
-func TestChatTracePurgeFailureDoesNotStopTheRound(t *testing.T) {
-	model := &scriptedModel{turns: []ai.Message{finalTurn("好")}}
-	shop, now, _, token := chatShop(t, model)
-	conversationID, _ := mustSend(t, shop, token, "查一下", nil)
-	var purges int
-	restore := storeai.SetChatTracePurgeForTest(func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) error {
-		purges++
-		return errors.New("purge broke")
-	})
-	defer restore()
-	runOnce(t, shop, now, newRunner(shop, model).Run)
-
-	if purges == 0 {
-		t.Fatal("the purge was never attempted")
-	}
-	if got := messageSummary(getConversation(t, shop, token, conversationID)); !sameStrings(got, []string{"user:查一下", "assistant:好"}) {
-		t.Fatalf("conversation = %v, a failing purge must not stop the inbox", got)
-	}
-}
-
-func assertNoChatTracePurge(t *testing.T, run storeai.RunFunc, desc string) {
-	t.Helper()
-	shop, now, _, _ := chatShop(t, nil)
-	var purges int
-	defer storeai.SetChatTracePurgeForTest(func(context.Context, *dbgen.Queries, uuid.UUID, time.Time) error {
-		purges++
-		return nil
-	})()
-	runOnce(t, shop, now, run)
-	if purges != 0 {
-		t.Fatalf("purges = %d %s, want 0", purges, desc)
-	}
-}
-
-// 不处理收件箱的一轮（run 为 nil）不做清理。
-func TestChatTracePurgeOnlyWhenProcessingInboxes(t *testing.T) {
-	assertNoChatTracePurge(t, nil, "in a round that does not process inboxes")
-}
-
-// 有 run 函数、但本轮没有待处理收件箱：不开清理的写事务。
-func TestChatTracePurgeSkippedWhenNoInboxIsPending(t *testing.T) {
-	assertNoChatTracePurge(t, noRun, "in a round with no pending inbox")
 }

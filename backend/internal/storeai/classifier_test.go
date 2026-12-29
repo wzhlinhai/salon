@@ -831,3 +831,29 @@ func TestClassifierDirectFencedReplyDoesNotAllow(t *testing.T) {
 		t.Fatalf("result = %+v json mode = %v", result, model.jsonMode)
 	}
 }
+
+func TestClassifierDirectCircuitOpenRecordsZeroModelCalls(t *testing.T) {
+	shop := open(t)
+	in := directInput(t, shop, "提醒我今天内把这张券关联上单据")
+	model := aitest.Err(&ai.CircuitOpenError{RetryAt: in.Now.Add(time.Minute), RetryAfter: time.Minute})
+	result, err := classifyOnce(t, shop, model, in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Decision != storeai.ClassifierBlock || result.Source != storeai.ClassifierRule || result.ModelCalls != 0 {
+		t.Fatalf("circuit open direct result = %+v, want block/rule/0 calls", result)
+	}
+	var dbSource string
+	var modelCalls int
+	tx := dbtest.AppTx(t, shop.Pool, shop.Res.TenantID)
+	defer dbtest.Rollback(t, tx)
+	if err := tx.QueryRow(context.Background(), `SELECT source FROM ai_classifier_checks ORDER BY created_at DESC LIMIT 1`).Scan(&dbSource); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.QueryRow(context.Background(), `SELECT count(*) FROM ai_model_calls`).Scan(&modelCalls); err != nil {
+		t.Fatal(err)
+	}
+	if dbSource != storeai.ClassifierRule || modelCalls != 0 {
+		t.Fatalf("ai_classifier_checks.source = %q, ai_model_calls = %d, want (%q, 0)", dbSource, modelCalls, storeai.ClassifierRule)
+	}
+}

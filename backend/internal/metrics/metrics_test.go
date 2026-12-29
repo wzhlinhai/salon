@@ -23,12 +23,22 @@ func TestPrometheusExpositionFormatAndAllMetrics(t *testing.T) {
 	reg.IncSSEStream("inbox")
 	reg.IncSSEStream("chat")
 	reg.DecSSEStream("chat")
+	reg.IncSSEEviction("chat")
+	reg.IncSSEEviction("13800138000")
+	reg.IncSSESlowDrop("inbox")
+	reg.IncSSESlowDrop("inbox")
 	reg.SetStoreAIInboxQueueDepth(4)
 	reg.IncStoreAILeaseLoss()
 	reg.IncStoreAILeaseLoss()
 	reg.ObserveToolCall("fill_order", "ai_chat", true, "none")
 	reg.ObserveToolCall("fill_order", "ai_chat", false, "rule")
 	reg.ObserveToolCall("13800138000", "ai_chat", false, "validation")
+	reg.SetAICircuitState("primary", 2)
+	reg.SetAICircuitState("judge", 0)
+	reg.SetAICircuitState("13800138000", 1)
+	reg.IncAICircuitTrip("primary")
+	reg.IncAICircuitRejected("primary")
+	reg.IncAICircuitRejected("primary")
 
 	rec := httptest.NewRecorder()
 	reg.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
@@ -53,11 +63,19 @@ func TestPrometheusExpositionFormatAndAllMetrics(t *testing.T) {
 		"salon_db_pool_max_conns 20",
 		`salon_sse_active_streams{stream="inbox"} 1`,
 		`salon_sse_active_streams{stream="chat"} 0`,
+		`salon_sse_evictions_total{stream="chat"} 1`,
+		`salon_sse_evictions_total{stream="other"} 1`,
+		`salon_sse_slow_drops_total{stream="inbox"} 2`,
 		"salon_storeai_inbox_queue_depth 4",
 		"salon_storeai_lease_losses_total 2",
 		`salon_ai_tool_calls_total{channel="ai_chat",error_kind="none",ok="true",tool="fill_order"} 1`,
 		`salon_ai_tool_calls_total{channel="ai_chat",error_kind="rule",ok="false",tool="fill_order"} 1`,
 		`salon_ai_tool_calls_total{channel="ai_chat",error_kind="validation",ok="false",tool="other"} 1`,
+		`salon_ai_circuit_state{name="primary"} 2`,
+		`salon_ai_circuit_state{name="judge"} 0`,
+		`salon_ai_circuit_state{name="other"} 1`,
+		`salon_ai_circuit_trips_total{name="primary"} 1`,
+		`salon_ai_circuit_rejected_total{name="primary"} 2`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("missing %q in /metrics output:\n%s", want, body)
@@ -87,9 +105,14 @@ func TestRegistryConcurrentAccess(t *testing.T) {
 				reg.ObserveHTTP("POST", "/api/ops/get_ai_health_metrics", 200, time.Millisecond)
 				reg.IncSSEStream("inbox")
 				reg.DecSSEStream("inbox")
+				reg.IncSSEEviction("chat")
+				reg.IncSSESlowDrop("inbox")
 				reg.SetStoreAIInboxQueueDepth(2)
 				reg.IncStoreAILeaseLoss()
 				reg.ObserveToolCall("fill_order", "ai_chat", true, "none")
+				reg.SetAICircuitState("primary", 1)
+				reg.IncAICircuitTrip("primary")
+				reg.IncAICircuitRejected("primary")
 				var sb strings.Builder
 				_ = reg.WritePrometheus(&sb)
 			}

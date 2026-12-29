@@ -110,7 +110,7 @@ async function save() {
           <h4 class="text-base font-semibold">{{ g.label }}</h4>
           <UButton class="ms-auto" size="xs" color="neutral" variant="ghost" :aria-label="`${g.label}${allOn(g.defs) ? '全不选' : '全选'}`" @click="toggleGroup(g.defs)">{{ allOn(g.defs) ? '全不选' : '全选' }}</UButton>
         </div>
-        <div v-for="d in g.defs" :key="d.name" class="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line py-1 transition-colors duration-700" :class="lit === d.name && 'bg-page'" :data-perm="d.name">
+        <div v-for="d in g.defs" :key="d.name" class="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line last:border-0 py-1 transition-colors duration-700" :class="lit === d.name && 'bg-page'" :data-perm="d.name">
           <label :for="`perm-${d.name}`" class="flex-1 text-sm" :class="!rows[d.name]?.on && 'text-muted'">{{ d.label }}</label>
           <template v-if="rows[d.name]?.on">
             <div v-if="d.scoped" class="flex gap-0.5 rounded-full bg-page p-0.5 text-meta" role="group" :aria-label="`${d.label}的范围`">

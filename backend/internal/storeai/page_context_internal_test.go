@@ -15,7 +15,7 @@ func TestPageContextIsNotStaffWords(t *testing.T) {
 	if conversationRequest(page) || !conversationRequest(words) {
 		t.Fatal("page context counted as the request")
 	}
-	if staffSpoke(page) || !staffSpoke(words) {
+	if aiconversations.StaffSpoke(page) || !aiconversations.StaffSpoke(words) {
 		t.Fatal("page context counted as staff speaking")
 	}
 }

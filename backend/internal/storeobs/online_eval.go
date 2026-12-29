@@ -352,11 +352,19 @@ type judgeDayKey struct {
 	day     string
 }
 
-// reserveJudgeSlot 在内存中按 (store_id, business_date) 原子预占当日裁判名额，避免多个 worker 同时读到未满上限后超额调用。
+// reserveJudgeSlot 在内存中按 (store_id, business_date) 原子预占当日裁判名额，避免多个 worker 同时读到未满上限后超额调用；
+// 同时清理早于昨日的历史日期键，防止落库失败保留的预占键在长期运行中滞留内存。
 func (e *OnlineEvaluator) reserveJudgeSlot(storeID uuid.UUID, bdate time.Time, persisted int64) bool {
-	key := judgeDayKey{storeID: storeID, day: bdate.Format("2006-01-02")}
+	day := bdate.Format("2006-01-02")
+	cutoff := bdate.AddDate(0, 0, -1).Format("2006-01-02")
+	key := judgeDayKey{storeID: storeID, day: day}
 	e.judgeMu.Lock()
 	defer e.judgeMu.Unlock()
+	for k := range e.judgeReserved {
+		if k.day < cutoff {
+			delete(e.judgeReserved, k)
+		}
+	}
 	if persisted+e.judgeReserved[key] >= int64(e.cfg.DailyCap) {
 		return false
 	}
@@ -566,7 +574,7 @@ func (e *OnlineEvaluator) processJob(job OnlineEvalJob) {
 			}
 			scores, err := e.runJudge(ctx, job, rawModel)
 			if err != nil {
-				if errors.Is(err, ai.ErrDailyLimit) {
+				if errors.Is(err, ai.ErrDailyLimit) || errors.Is(err, ai.ErrCircuitOpen) {
 					judgeStatus = OnlineEvalJudgeSkipped
 				} else {
 					judgeCalled = true
@@ -598,7 +606,7 @@ func (e *OnlineEvaluator) processJob(job OnlineEvalJob) {
 			AnswerRelevancy:       answerRelevancy,
 			JudgeModel:            judgeModelName,
 			JudgeStatus:           judgeStatus,
-			CreatedAt:             timestamp(job.Now),
+			CreatedAt:             db.Timestamptz(job.Now),
 		})
 	})
 	if reserved {
@@ -693,9 +701,9 @@ func buildOnlineJudgePrompt(messages []ai.Message) string {
 			}
 		}
 	}
-	userText := truncateRunes(strings.Join(userParts, "\n"), onlineEvalMaxPromptRunes)
-	ctxText := truncateRunes(strings.Join(contextParts, "\n---\n"), onlineEvalMaxContextRunes)
-	ansText := truncateRunes(finalAnswer, onlineEvalMaxAnswerRunes)
+	userText := aiconversations.TruncateRunes(strings.Join(userParts, "\n"), onlineEvalMaxPromptRunes)
+	ctxText := aiconversations.TruncateRunes(strings.Join(contextParts, "\n---\n"), onlineEvalMaxContextRunes)
+	ansText := aiconversations.TruncateRunes(finalAnswer, onlineEvalMaxAnswerRunes)
 	if userText == "" {
 		userText = "（无用户文本）"
 	}
@@ -759,11 +767,11 @@ func (b onlineEvalCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text s
 				candidateIDs = append(candidateIDs, id)
 			}
 		}
-		staffSet, err := loadStaffNameSet(ctx, q, b.storeID)
+		staffSet, err := ai.LoadStaffNameSet(ctx, q, b.storeID)
 		if err != nil {
 			return err
 		}
-		mentioned, err := findCustomersMentionedInText(ctx, q, b.storeID, text, staffSet, seen)
+		mentioned, err := ai.FindCustomersMentionedInText(ctx, q, b.storeID, text, staffSet, seen)
 		if err != nil {
 			return err
 		}
@@ -772,11 +780,11 @@ func (b onlineEvalCodeBook) Resolve(ctx context.Context, ids []uuid.UUID, text s
 			return nil
 		}
 		slices.SortFunc(candidateIDs, func(a, c uuid.UUID) int { return bytes.Compare(a[:], c[:]) })
-		names, err := loadCustomerNamesByIDs(ctx, q, b.storeID, candidateIDs)
+		names, err := ai.LoadCustomerNamesByIDs(ctx, q, b.storeID, candidateIDs)
 		if err != nil {
 			return err
 		}
-		aliases, err := loadCustomerAliasesByIDs(ctx, q, b.storeID, candidateIDs, staffSet)
+		aliases, err := ai.LoadCustomerAliasesByIDs(ctx, q, b.storeID, candidateIDs, staffSet)
 		if err != nil {
 			return err
 		}

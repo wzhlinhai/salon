@@ -13,10 +13,10 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/wzhlinhai/salon/backend/internal/aioutcome"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
-	"github.com/wzhlinhai/salon/backend/internal/storeai/outcome"
 )
 
 // 工具调用遥测的渠道取值，对应 ai_tool_calls.channel。
@@ -186,16 +186,16 @@ func ClassifyToolError(err error, blocked bool) string {
 
 // ClassifySlotfillStatus 将填槽位工具结果的 status 映射为 ai_tool_calls.outcome 枚举。
 func ClassifySlotfillStatus(status string) (string, bool) {
-	switch outcome.Kind(status) {
-	case outcome.KindDrafted:
+	switch aioutcome.Kind(status) {
+	case aioutcome.KindDrafted:
 		return ToolOutcomeDraft, true
-	case outcome.KindDirect, outcome.KindExecuted:
+	case aioutcome.KindDirect, aioutcome.KindExecuted:
 		return ToolOutcomeDirect, true
-	case outcome.KindChoose:
+	case aioutcome.KindChoose:
 		return ToolOutcomeChoice, true
-	case outcome.KindMissing:
+	case aioutcome.KindMissing:
 		return ToolOutcomeMissing, true
-	case outcome.KindConflict:
+	case aioutcome.KindConflict:
 		return ToolOutcomeConflict, true
 	default:
 		return ToolOutcomeError, false

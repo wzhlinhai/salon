@@ -8,6 +8,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
@@ -88,8 +89,8 @@ func TestConversationChatGuardTreatsSearchKnowledgeAsReadOnly(t *testing.T) {
 	inbox := staffInbox(t, shop, shop.Res.OwnerID)
 	writeMemory(t, shop, inbox.ID, "notes/vip.md", "# 会员折扣\n储值卡满 3000 打 8.5 折")
 	assertConversationToolReadOnly(t, shop, now, inbox.ID, true, "查一下会员折扣",
-		toolTurn(storeai.SearchKnowledgeName, map[string]any{"query": "会员折扣"}),
-		ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "again", Name: storeai.SearchKnowledgeName, Arguments: `{"query":"会员折扣"}`}}})
+		toolTurn(aimemory.SearchKnowledgeName, map[string]any{"query": "会员折扣"}),
+		ai.Message{Role: ai.RoleAssistant, ToolCalls: []ai.ToolCall{{ID: "again", Name: aimemory.SearchKnowledgeName, Arguments: `{"query":"会员折扣"}`}}})
 }
 
 // 关掉的约束进员工对话的构造：计划、技能、教做法改提示词和工具集（指纹变），数字打回和打转检测不改请求（指纹不变）；
@@ -108,14 +109,14 @@ func TestNewConversationChatOffConstraints(t *testing.T) {
 	}
 	changesRequest := map[string]bool{ai.ConstraintPlan: true, ai.ConstraintSkills: true, ai.ConstraintHowTo: true, ai.ConstraintToolTrim: true}
 	seen := map[string]string{}
-	for _, c := range ai.Constraints() {
-		got := fingerprint(ai.ConstraintsOff{c.Name: true})
-		if (got != base) != changesRequest[c.Name] {
-			t.Errorf("%s：指纹变化 = %v，想要 %v", c.Name, got != base, changesRequest[c.Name])
+	for _, name := range ai.ChatConstraints() {
+		got := fingerprint(ai.ConstraintsOff{name: true})
+		if (got != base) != changesRequest[name] {
+			t.Errorf("%s：指纹变化 = %v，想要 %v", name, got != base, changesRequest[name])
 		}
-		if prev, dup := seen[got]; dup && changesRequest[c.Name] {
-			t.Errorf("%s 和 %s 关掉后指纹相同", c.Name, prev)
+		if prev, dup := seen[got]; dup && changesRequest[name] {
+			t.Errorf("%s 和 %s 关掉后指纹相同", name, prev)
 		}
-		seen[got] = c.Name
+		seen[got] = name
 	}
 }

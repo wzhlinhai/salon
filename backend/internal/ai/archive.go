@@ -108,6 +108,9 @@ func (l *Loop) builtinTool(ctx context.Context, history []Message, call ToolCall
 		return raw, true, err
 	case call.Name == LoadSkillName && l.hasTool(LoadSkillName):
 		raw, err = loadSkill(l.Meta.RunKind, call.Arguments)
+		if err != nil && len(l.ExtraSkills) > 0 {
+			raw, err = loadSkillWithExtra(l.Meta.RunKind, l.ExtraSkills, call.Arguments)
+		}
 		return raw, true, err
 	case call.Name == ToolSearchName && (l.MCP != nil || len(l.Deferred) > 0) && l.hasTool(ToolSearchName):
 		var added []ops.Tool

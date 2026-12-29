@@ -6,5 +6,5 @@ defineProps<{ name: string }>()
 </script>
 
 <template>
-  <span class="grid shrink-0 place-items-center overflow-hidden bg-fill font-medium text-(--color-now) select-none" aria-hidden="true">{{ surname(name) }}</span>
+  <span class="grid shrink-0 place-items-center overflow-hidden bg-fill font-medium text-muted select-none" aria-hidden="true">{{ surname(name) }}</span>
 </template>

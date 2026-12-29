@@ -8,17 +8,18 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	storeaieval "github.com/wzhlinhai/salon/backend/internal/storeai/eval"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 var agentCassettePath = "testdata/agent.cassette.json"
 
 func TestAgentOracleScoresPerfect(t *testing.T) {
-	suite, err := storeai.LoadAgentSuite()
+	suite, err := storeobs.LoadAgentSuite()
 	if err != nil {
 		t.Fatal(err)
 	}
 	recorder := storeai.NewEvalRecorder()
-	factory := func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
+	factory := func(c storeobs.AgentCase, f *eval.Fixture) ai.Model {
 		return recorder.Model(c.ID, f.Refs, &storeaieval.OracleAgent{Case: c, Fixture: f})
 	}
 	report, err := storeaieval.RunAgentSuite(context.Background(), t, suite, "oracle", "offline", ai.CompactConfig{}, factory)
@@ -54,7 +55,7 @@ func TestAgentOracleScoresPerfect(t *testing.T) {
 }
 
 func TestAgentCassetteReplays(t *testing.T) {
-	suite, err := storeai.LoadAgentSuite()
+	suite, err := storeobs.LoadAgentSuite()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +68,7 @@ func TestAgentCassetteReplays(t *testing.T) {
 	}
 	replay := storeai.NewEvalReplay(cassette)
 	models := map[string]ai.Model{}
-	factory := func(c storeai.AgentCase, f *eval.Fixture) ai.Model {
+	factory := func(c storeobs.AgentCase, f *eval.Fixture) ai.Model {
 		model := replay.Model(c.ID, f.Refs)
 		models[c.ID] = model
 		return model

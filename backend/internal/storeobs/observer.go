@@ -47,8 +47,6 @@ type ChatTurn struct {
 	Messages       []ai.Message
 	ContextWindow  int
 	RunErr         error
-	// Trace 是先把调用过程写进 ai_chat_traces 的回调（由 storeai 提供，存失败只记日志）；可为 nil。
-	Trace ai.TraceFunc
 }
 
 // RunOutcome 是后台运行（门店/员工）结束后交给在线评测的数据。
@@ -86,8 +84,6 @@ type Observer struct {
 	AlertWebhook *AlertWebhook
 	// OnlineEval 是可选的异步在线抽样评测器；nil 表示关闭。
 	OnlineEval *OnlineEvaluator
-	// KnownTools 返回本次运行的已登记工具名（告警工具报错率白名单）；nil 表示没有目录。
-	KnownTools func() map[string]bool
 	// Logger 是可观测功能的日志；nil 用 slog.Default()。
 	Logger *slog.Logger
 }
@@ -99,11 +95,8 @@ func (o *Observer) logger() *slog.Logger {
 	return slog.Default()
 }
 
-// ChatTurn 在一次员工对话轮次结束（成功、失败、中止）时调用：先写调用过程（storeai 的 Trace 回调写 AI 表），再非阻塞触发在线抽样评测。
-func (o *Observer) ChatTurn(ctx context.Context, turn ChatTurn) {
-	if turn.Trace != nil {
-		turn.Trace(ctx, turn.Messages, turn.RunErr)
-	}
+// ChatTurn 在一次员工对话轮次结束（成功、失败、中止）时调用：非阻塞触发在线抽样评测。
+func (o *Observer) ChatTurn(_ context.Context, turn ChatTurn) {
 	if o == nil || o.OnlineEval == nil {
 		return
 	}

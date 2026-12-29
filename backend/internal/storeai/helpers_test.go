@@ -11,12 +11,15 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/wzhlinhai/salon/backend/internal/aibriefs"
+	"github.com/wzhlinhai/salon/backend/internal/aimemory"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
+	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
 func open(t *testing.T) *optest.Shop {
@@ -82,7 +85,7 @@ func allEvents(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiInb
 	t.Helper()
 	var events []dbgen.AiInboxEvent
 	for _, event := range allEventsWithAlerts(t, shop, inboxID) {
-		if !strings.Contains(string(event.Payload), storeai.AIAlertCheck) {
+		if !strings.Contains(string(event.Payload), storeobs.AIAlertCheck) {
 			events = append(events, event)
 		}
 	}
@@ -101,7 +104,7 @@ func allTimers(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiTim
 	t.Helper()
 	timers := []dbgen.AiTimer{}
 	for _, timer := range rawTimers(t, shop, inboxID) {
-		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != storeai.PayrollPrecheck && *timer.PeriodicKey != storeai.MemoryNightly && *timer.PeriodicKey != storeai.AIAlertCheck && *timer.PeriodicKey != storeai.TrendBrief && *timer.PeriodicKey != storeai.LateArrivalScan && *timer.PeriodicKey != storeai.EndOfDaySweep) {
+		if timer.PeriodicKey == nil || (*timer.PeriodicKey != storeai.RevisitList && *timer.PeriodicKey != aibriefs.PayrollPrecheck && *timer.PeriodicKey != aimemory.MemoryNightly && *timer.PeriodicKey != storeobs.AIAlertCheck && *timer.PeriodicKey != storeai.TrendBrief && *timer.PeriodicKey != storeai.LateArrivalScan && *timer.PeriodicKey != storeai.EndOfDaySweep) {
 			timers = append(timers, timer)
 		}
 	}
@@ -121,7 +124,7 @@ func allSessions(t *testing.T, shop *optest.Shop, inboxID uuid.UUID) []dbgen.AiS
 	var sessions []dbgen.AiSession
 	alertSessions := map[uuid.UUID]bool{}
 	for _, event := range allEventsWithAlerts(t, shop, inboxID) {
-		if event.SessionID != nil && strings.Contains(string(event.Payload), storeai.AIAlertCheck) {
+		if event.SessionID != nil && strings.Contains(string(event.Payload), storeobs.AIAlertCheck) {
 			alertSessions[*event.SessionID] = true
 		}
 	}
@@ -216,9 +219,57 @@ func skipAlertChecks(run storeai.RunFunc) storeai.RunFunc {
 		return nil
 	}
 	return func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
-		if len(in.Events) > 0 && !slices.ContainsFunc(in.Events, func(e dbgen.AiInboxEvent) bool { return !strings.Contains(string(e.Payload), storeai.AIAlertCheck) }) {
+		if len(in.Events) > 0 && !slices.ContainsFunc(in.Events, func(e dbgen.AiInboxEvent) bool { return !strings.Contains(string(e.Payload), storeobs.AIAlertCheck) }) {
 			return storeai.RunResult{Status: "closed"}, nil
 		}
 		return run(ctx, in)
 	}
+}
+
+func testMeta(path string) aimemory.MemoryMeta {
+	switch {
+	case strings.HasPrefix(path, "notes/"):
+		return aimemory.MemoryMeta{Kind: aimemory.KindPractice, Source: aimemory.SourceChat, Durable: true}
+	case strings.HasPrefix(path, "progress/"):
+		return aimemory.MemoryMeta{Kind: aimemory.KindProgress, Source: aimemory.SourceChat}
+	}
+	return aimemory.MemoryMeta{Source: aimemory.SourceChat, Durable: true}
+}
+
+var testChange = aimemory.MemoryChange{Origin: aimemory.OriginTool}
+
+func writeMemory(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path, content string) {
+	t.Helper()
+	if err := writeMemoryErr(shop, inboxID, path, content, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func writeMemoryErr(shop *optest.Shop, inboxID uuid.UUID, path, content string, now time.Time) error {
+	return db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		return aimemory.WriteMemory(context.Background(), q, now, inboxID, path, content, testMeta(path), testChange)
+	})
+}
+
+func writeMemoryMeta(shop *optest.Shop, inboxID uuid.UUID, path, content string, meta aimemory.MemoryMeta, now time.Time) error {
+	return db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		return aimemory.WriteMemory(context.Background(), q, now, inboxID, path, content, meta, testChange)
+	})
+}
+
+func readMemory(t *testing.T, shop *optest.Shop, inboxID uuid.UUID, path string) string {
+	t.Helper()
+	return inTenant(t, shop, func(q *dbgen.Queries) (string, error) {
+		return aimemory.ReadMemory(context.Background(), q, inboxID, path)
+	})
+}
+
+func listMemory(shop *optest.Shop, inboxID uuid.UUID) ([]aimemory.MemoryFile, error) {
+	var files []aimemory.MemoryFile
+	err := db.InTenant(context.Background(), shop.Pool, shop.Res.TenantID, func(q *dbgen.Queries) error {
+		var err error
+		files, err = aimemory.ListMemory(context.Background(), q, inboxID)
+		return err
+	})
+	return files, err
 }

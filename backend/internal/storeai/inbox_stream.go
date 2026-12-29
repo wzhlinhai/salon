@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"sync"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/ssehub"
 )
 
 // 员工待处理收件箱 SSE 事件的种类，也是 SSE 的 event 名。
@@ -46,21 +46,20 @@ type inboxSubKey struct {
 	staffID  uuid.UUID
 }
 
-type inboxSub struct {
-	events chan InboxEvent
-}
-
 // InboxHub 是进程内按租户、门店和员工严格隔离的待处理收件箱 SSE 分发中心。
 type InboxHub struct {
-	mu        sync.Mutex
-	subs      map[inboxSubKey]map[*inboxSub]struct{}
+	hub       *ssehub.Hub[inboxSubKey, InboxEvent]
 	heartbeat time.Duration
 }
 
 // NewInboxHub 创建一个新的进程内待处理收件箱 SSE 分发中心。
 func NewInboxHub() *InboxHub {
 	return &InboxHub{
-		subs:      map[inboxSubKey]map[*inboxSub]struct{}{},
+		hub: ssehub.New(ssehub.Options[inboxSubKey, InboxEvent]{
+			Buffer:     inboxStreamBuffer,
+			MaxPerKey:  ssehub.DefaultMaxPerKey,
+			StreamName: "inbox",
+		}),
 		heartbeat: inboxStreamHeartbeat,
 	}
 }
@@ -70,15 +69,7 @@ var DefaultInboxHub = NewInboxHub()
 
 // Subscribe 订阅指定租户、门店、员工的待处理收件箱事件，返回带缓冲的通道和可重复调用的取消函数。
 func (h *InboxHub) Subscribe(tenantID, storeID, staffID uuid.UUID) (<-chan InboxEvent, func()) {
-	key := inboxSubKey{tenantID: tenantID, storeID: storeID, staffID: staffID}
-	sub := &inboxSub{events: make(chan InboxEvent, inboxStreamBuffer)}
-	h.mu.Lock()
-	if h.subs[key] == nil {
-		h.subs[key] = map[*inboxSub]struct{}{}
-	}
-	h.subs[key][sub] = struct{}{}
-	h.mu.Unlock()
-	return sub.events, func() { h.remove(key, sub) }
+	return h.hub.Subscribe(inboxSubKey{tenantID: tenantID, storeID: storeID, staffID: staffID})
 }
 
 // Notify 向指定租户、门店、员工的全部在线订阅者推送一条事件；发送从不阻塞，慢订阅者会被关闭并移除。
@@ -86,41 +77,12 @@ func (h *InboxHub) Notify(tenantID, storeID, staffID uuid.UUID, ev InboxEvent) {
 	if tenantID == uuid.Nil || storeID == uuid.Nil || staffID == uuid.Nil || ev.Kind == "" {
 		return
 	}
-	key := inboxSubKey{tenantID: tenantID, storeID: storeID, staffID: staffID}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	for sub := range h.subs[key] {
-		select {
-		case sub.events <- ev:
-		default:
-			h.removeLocked(key, sub)
-		}
-	}
+	h.hub.Publish(inboxSubKey{tenantID: tenantID, storeID: storeID, staffID: staffID}, ev)
 }
 
 // SubscriberCount 返回指定员工当前的活跃订阅数。
 func (h *InboxHub) SubscriberCount(tenantID, storeID, staffID uuid.UUID) int {
-	key := inboxSubKey{tenantID: tenantID, storeID: storeID, staffID: staffID}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return len(h.subs[key])
-}
-
-func (h *InboxHub) remove(key inboxSubKey, sub *inboxSub) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	h.removeLocked(key, sub)
-}
-
-func (h *InboxHub) removeLocked(key inboxSubKey, sub *inboxSub) {
-	if _, ok := h.subs[key][sub]; !ok {
-		return
-	}
-	delete(h.subs[key], sub)
-	if len(h.subs[key]) == 0 {
-		delete(h.subs, key)
-	}
-	close(sub.events)
+	return h.hub.Count(inboxSubKey{tenantID: tenantID, storeID: storeID, staffID: staffID})
 }
 
 // RegisterInboxStream 在 Echo 实例上挂载本人待处理收件箱的 SSE 接口（GET /api/ai/inbox/stream）。
@@ -143,39 +105,9 @@ func (h *InboxHub) streamHandler() echo.HandlerFunc {
 		events, cancel := h.Subscribe(caller.TenantID, caller.StoreID, caller.StaffID)
 		defer cancel()
 
-		header := c.Response().Header()
-		header.Set("Content-Type", "text/event-stream")
-		header.Set("Cache-Control", "no-cache")
-		header.Set("X-Accel-Buffering", "no")
-		c.Response().WriteHeader(http.StatusOK)
-		flush := func() { _ = http.NewResponseController(c.Response()).Flush() }
-		flush()
-
-		interval := h.heartbeat
-		if interval <= 0 {
-			interval = inboxStreamHeartbeat
-		}
-		heartbeat := time.NewTicker(interval)
-		defer heartbeat.Stop()
-
-		for {
-			select {
-			case <-ctx.Done():
-				return nil
-			case <-heartbeat.C:
-				if _, err := fmt.Fprint(c.Response(), ": keep-alive\n\n"); err != nil {
-					return nil
-				}
-			case ev, open := <-events:
-				if !open {
-					return nil
-				}
-				if err := writeInboxSSE(c.Response(), ev); err != nil {
-					return nil
-				}
-			}
-			flush()
-		}
+		return ssehub.Serve(ctx, c.Response(), events, h.heartbeat, func(w http.ResponseWriter, ev InboxEvent) (bool, error) {
+			return false, writeInboxSSE(w, ev)
+		})
 	}
 }
 

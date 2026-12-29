@@ -296,7 +296,7 @@ func (s *Service) Authenticate(r *http.Request) (ops.Caller, bool) {
 		return ops.Caller{}, false
 	}
 	var caller ops.Caller
-	err = db.InTenant(r.Context(), s.pool, tenantID, func(q *dbgen.Queries) error {
+	err = db.InTenantReadOnly(r.Context(), s.pool, tenantID, func(q *dbgen.Queries) error {
 		st, err := q.GetStaff(r.Context(), staffID)
 		if errors.Is(err, pgx.ErrNoRows) {
 			ok = false

@@ -20,7 +20,7 @@ import (
 )
 
 func registerCheckout(r *ops.Registry) {
-	ops.Register(r, ops.Operation[CheckoutOrdersInput, OrderList]{Name: "checkout_orders", Summary: "一张或几张挂单一起结账并登记支付", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, HighRisk: true, Preview: previewCheckoutOrders, Handle: checkoutOrders})
+	ops.Register(r, ops.Operation[CheckoutOrdersInput, OrderList]{Name: "checkout_orders", Summary: "一张或几张挂单一起结账并登记支付", Kind: ops.Write, Permission: perm.PaymentCollect, AI: ops.AIDraft, HighRisk: true, Preview: previewCheckoutOrders, Compaction: ops.CompactionMeta{Entity: "order", MutatesAmount: []string{"order_id", "order_ids"}}, Handle: checkoutOrders})
 }
 
 // checkoutRequest 检查结账请求本身（不重复的单、各单支付字段），返回单 ID 和用到的红包 ID。

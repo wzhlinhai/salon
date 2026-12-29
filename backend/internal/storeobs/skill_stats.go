@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
@@ -96,7 +97,7 @@ func aiSkillStats(ctx context.Context, env ops.Env, in *AISkillStatsInput) (*AIS
 	if err != nil {
 		return nil, err
 	}
-	starts, ends := timestamp(deadlines[0]), timestamp(deadlines[1])
+	starts, ends := db.Timestamptz(deadlines[0]), db.Timestamptz(deadlines[1])
 	runs, err := sessionSkillRuns(ctx, env.Q, storeID, starts, ends)
 	if err != nil {
 		return nil, err

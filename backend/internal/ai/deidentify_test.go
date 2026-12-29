@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
@@ -502,5 +503,43 @@ func TestDeidentifyMasksAlternatePhoneFormats(t *testing.T) {
 		if strings.Contains(got, phone) || !strings.Contains(got, "****") {
 			t.Errorf("phone %q reached the model unmasked: %q", phone, got)
 		}
+	}
+}
+
+// 流式调用中途失败时，去标识流还原器滞留的半截代号前缀（如「顾客」）不能刷给前端；成功时正常还原并刷出。
+func TestDeidentifyStreamDoesNotFlushPartialCodeOnError(t *testing.T) {
+	book := &fakeBook{codes: []ai.CustomerCode{{ID: uuid.New(), Code: "顾客A", Name: "张三"}}}
+	wantErr := &ai.ModelError{Status: 500}
+	inner := aitest.Func(func(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		if delta := ai.DeltaFrom(ctx); delta != nil {
+			delta("你好，顾客")
+		}
+		return ai.Message{}, wantErr
+	})
+	var got strings.Builder
+	ctx := ai.WithDelta(context.Background(), func(s string) { got.WriteString(s) })
+	_, err := ai.Deidentify(inner, book).Chat(ctx, []ai.Message{{Role: ai.RoleUser, Content: "张三"}}, nil)
+	if err != wantErr {
+		t.Fatalf("err = %v, want %v", err, wantErr)
+	}
+	if got.String() != "你好，" {
+		t.Fatalf("streamed deltas on error = %q, want %q (must not flush held code prefix)", got.String(), "你好，")
+	}
+
+	// 成功结束时末尾滞留的代号会正常还原并刷出。
+	okInner := aitest.Func(func(ctx context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		if delta := ai.DeltaFrom(ctx); delta != nil {
+			delta("你好，顾客")
+			delta("A")
+		}
+		return ai.Message{Role: ai.RoleAssistant, Content: "你好，顾客A"}, nil
+	})
+	got.Reset()
+	reply, err := ai.Deidentify(okInner, book).Chat(ctx, []ai.Message{{Role: ai.RoleUser, Content: "张三"}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.String() != "你好，张三" || reply.Content != "你好，张三" {
+		t.Fatalf("streamed=%q reply=%q, want 你好，张三", got.String(), reply.Content)
 	}
 }

@@ -15,8 +15,11 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/aiusage"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
@@ -29,6 +32,9 @@ const SubjectAIAlertCheck = "ai_alert_check"
 
 // alertHistoryMax 是告警检查会话里最多留的结果条数（每小时一条，约两天）。
 const alertHistoryMax = 48
+
+// maxAlertBodyRunes 是告警提醒正文的字数上限，与发件箱正文限制一致。
+const maxAlertBodyRunes = 200
 
 // SubjectAIAlert 是「AI 指标告警」提醒在发件箱里的对象类别；对象编号由门店、指标和第几次告警算出（alertSubject），
 // 所以同一次告警对同一位老板只一条，恢复后再超阈值是新的一次，才再提醒。
@@ -301,23 +307,23 @@ func readAlertCounts(ctx context.Context, q *dbgen.Queries, limit *aiusage.Limit
 	if priced {
 		c.limitYuan, c.spent = limitYuan, spent
 	}
-	if c.tools, err = q.AlertToolCalls(ctx, dbgen.AlertToolCallsParams{StoreID: storeID, Since: timestamp(now.Add(-alertToolWindow)), Until: timestamp(now)}); err != nil {
+	if c.tools, err = q.AlertToolCalls(ctx, dbgen.AlertToolCallsParams{StoreID: storeID, Since: db.Timestamptz(now.Add(-alertToolWindow)), Until: db.Timestamptz(now)}); err != nil {
 		return c, err
 	}
-	if c.failedEvents, err = q.AlertFailedEvents(ctx, dbgen.AlertFailedEventsParams{StoreID: storeID, Since: timestamp(now.Add(-alertFailedEventsWindow))}); err != nil {
+	if c.failedEvents, err = q.AlertFailedEvents(ctx, dbgen.AlertFailedEventsParams{StoreID: storeID, Since: db.Timestamptz(now.Add(-alertFailedEventsWindow))}); err != nil {
 		return c, err
 	}
 	if c.retryingEvents, err = q.AlertRetryingEvents(ctx, dbgen.AlertRetryingEventsParams{StoreID: storeID, MinAttempts: alertRetryAttempts}); err != nil {
 		return c, err
 	}
-	drafts, err := q.AlertDraftCounts(ctx, dbgen.AlertDraftCountsParams{StoreID: storeID, Since: timestamp(now.Add(-alertDraftWindow)), Until: timestamp(now)})
+	drafts, err := q.AlertDraftCounts(ctx, dbgen.AlertDraftCountsParams{StoreID: storeID, Since: db.Timestamptz(now.Add(-alertDraftWindow)), Until: db.Timestamptz(now)})
 	if err != nil {
 		return c, err
 	}
 	c.drafted, c.rejected = drafts.Drafted, drafts.Rejected
 	recentFrom := now.Add(-alertLatencyWindow)
 	c.latency, err = q.AlertChatLatency(ctx, dbgen.AlertChatLatencyParams{
-		StoreID: storeID, BaseFrom: timestamp(recentFrom.Add(-alertLatencyBaseWindow)), RecentFrom: timestamp(recentFrom), Until: timestamp(now),
+		StoreID: storeID, BaseFrom: db.Timestamptz(recentFrom.Add(-alertLatencyBaseWindow)), RecentFrom: db.Timestamptz(recentFrom), Until: db.Timestamptz(now),
 	})
 	if err != nil {
 		return c, err
@@ -326,7 +332,7 @@ func readAlertCounts(ctx context.Context, q *dbgen.Queries, limit *aiusage.Limit
 		return c, err
 	}
 	slotfillRows, err := q.AISlotfillOutcomeSummary(ctx, dbgen.AISlotfillOutcomeSummaryParams{
-		StoreID: storeID, Since: timestamp(now.Add(-alertSlotfillWindow)), Until: timestamp(now),
+		StoreID: storeID, Since: db.Timestamptz(now.Add(-alertSlotfillWindow)), Until: db.Timestamptz(now),
 	})
 	if err != nil {
 		return c, err
@@ -411,9 +417,9 @@ func applyAlerts(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID,
 		switch {
 		case !exists:
 			episode = 1
-			err = q.InsertAlertState(ctx, dbgen.InsertAlertStateParams{TenantID: tenantID, StoreID: storeID, Metric: breach.metric, ChangedAt: timestamp(now)})
+			err = q.InsertAlertState(ctx, dbgen.InsertAlertStateParams{TenantID: tenantID, StoreID: storeID, Metric: breach.metric, ChangedAt: db.Timestamptz(now)})
 		case !state.Active:
-			err = q.SetAlertState(ctx, dbgen.SetAlertStateParams{ID: state.ID, StoreID: storeID, Active: true, Episode: episode, ChangedAt: timestamp(now)})
+			err = q.SetAlertState(ctx, dbgen.SetAlertStateParams{ID: state.ID, StoreID: storeID, Active: true, Episode: episode, ChangedAt: db.Timestamptz(now)})
 		default:
 			report.ongoing = append(report.ongoing, breach.metric)
 			continue
@@ -438,7 +444,7 @@ func applyAlerts(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID,
 		if !state.Active || breached[state.Metric] {
 			continue
 		}
-		if err := q.SetAlertState(ctx, dbgen.SetAlertStateParams{ID: state.ID, StoreID: storeID, Active: false, Episode: state.Episode, ChangedAt: timestamp(now)}); err != nil {
+		if err := q.SetAlertState(ctx, dbgen.SetAlertStateParams{ID: state.ID, StoreID: storeID, Active: false, Episode: state.Episode, ChangedAt: db.Timestamptz(now)}); err != nil {
 			return report, err
 		}
 		report.resolved = append(report.resolved, state.Metric)
@@ -453,12 +459,12 @@ func applyAlerts(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID,
 }
 
 // alertSubject 是某门店某指标第 episode 次告警的提醒对象：同一次告警固定不变，恢复后再超阈值换新的。
-func alertSubject(storeID uuid.UUID, metric string, episode int32) Subject {
-	return Subject{Kind: SubjectAIAlert, ID: uuid.NewSHA1(alertNamespace, fmt.Appendf(nil, "%s/%s/%d", storeID, metric, episode))}
+func alertSubject(storeID uuid.UUID, metric string, episode int32) inboxevent.Subject {
+	return inboxevent.Subject{Kind: SubjectAIAlert, ID: uuid.NewSHA1(alertNamespace, fmt.Appendf(nil, "%s/%s/%d", storeID, metric, episode))}
 }
 
 // notifyAlert 给本店每位在职老板写一条 tier=now 的提醒；同一对象同一位老板已有提醒就跳过（判重同 notifyQuota）。
-func notifyAlert(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID, storeID uuid.UUID, subject Subject, text string) error {
+func notifyAlert(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID, storeID uuid.UUID, subject inboxevent.Subject, text string) error {
 	owners, err := q.ListOwnerIDs(ctx, storeID)
 	if err != nil {
 		return err
@@ -466,9 +472,9 @@ func notifyAlert(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID,
 	if err := q.LockOutboxSubject(ctx, dbgen.LockOutboxSubjectParams{StoreID: storeID, SubjectKind: subject.Kind, SubjectID: subject.ID}); err != nil {
 		return err
 	}
-	body := truncateRunes(text, maxFailureBodyRunes)
+	body := aiconversations.TruncateRunes(text, maxAlertBodyRunes)
 	for _, owner := range owners {
-		if err := notifyOwner(ctx, q, now, tenantID, storeID, subject, owner, body); err != nil {
+		if err := inboxevent.NotifyOwner(ctx, q, now, tenantID, storeID, subject, owner, body); err != nil {
 			return err
 		}
 	}
@@ -476,13 +482,17 @@ func notifyAlert(ctx context.Context, q *dbgen.Queries, now time.Time, tenantID,
 }
 
 // aiAlertEvent 报告事件是不是 AI 告警检查的周期事件。
-func aiAlertEvent(event dbgen.AiInboxEvent) bool { return periodicKeyOf(event) == AIAlertCheck }
+func aiAlertEvent(event dbgen.AiInboxEvent) bool {
+	return inboxevent.PeriodicKeyOf(event) == AIAlertCheck
+}
 
-func allAIAlertEvents(events []dbgen.AiInboxEvent) bool { return allEventsMatch(events, aiAlertEvent) }
+func allAIAlertEvents(events []dbgen.AiInboxEvent) bool {
+	return inboxevent.AllEventsMatch(events, aiAlertEvent)
+}
 
 // alignAIAlertTimer 每轮把门店收件箱的 AI 告警检查定时器对齐到每小时整点：due_at 是严格晚于现在的下一个整点。
 func alignAIAlertTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
-	return ensureStorePeriodicTimer(ctx, q, storeID, now, AIAlertCheck, "hourly", func() (time.Time, error) {
+	return inboxevent.EnsureStorePeriodicTimer(ctx, q, storeID, now, AIAlertCheck, "hourly", func() (time.Time, error) {
 		return now.Truncate(time.Hour).Add(time.Hour), nil
 	})
 }
@@ -505,9 +515,6 @@ func (o *Observer) RunAlertCheck(ctx context.Context, in AlertCheckInput) (Alert
 		return AlertCheckResult{}, err
 	}
 	knownTools := in.KnownTools
-	if knownTools == nil && o != nil && o.KnownTools != nil {
-		knownTools = o.KnownTools()
-	}
 	err = in.Tx(ctx, func(q *dbgen.Queries) error {
 		counts, err := readAlertCounts(ctx, q, in.Limit, in.StoreID, in.Now)
 		if err != nil {
