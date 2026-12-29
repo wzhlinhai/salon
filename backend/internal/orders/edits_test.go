@@ -285,6 +285,19 @@ func (s *fixture) openAt(caller ops.Caller, at time.Time, line orders.OrderItemI
 	return s.call("get_order", orders.GetOrderInput{ID: id(r.Body["id"])}, 200)
 }
 
+func (s *fixture) openCustomerAt(caller ops.Caller, at time.Time, line orders.OrderItemInput) map[string]any {
+	s.t.Helper()
+	s.SetNow(at)
+	defer s.SetNow(time.Time{})
+	in := s.opening(line)
+	in.CustomerID = &s.customer
+	r := s.HTTP(s.t, &caller, "open_order", &in)
+	if r.Status != 200 {
+		s.t.Fatal(r)
+	}
+	return s.call("get_order", orders.GetOrderInput{ID: id(r.Body["id"])}, 200)
+}
+
 func TestEditWindow(t *testing.T) {
 	s := open(t)
 	effective := time.Date(2000, 1, 1, 0, 0, 0, 0, settings.Location)
@@ -300,7 +313,7 @@ func TestEditWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	counter := 100
-	for _, op := range []string{"remove_order_item", "set_order_item_staff"} {
+	for _, op := range []string{"remove_order_item", "set_order_item_staff", "merge_orders"} {
 		for _, tc := range []struct {
 			name          string
 			age           int
@@ -319,7 +332,16 @@ func TestEditWindow(t *testing.T) {
 					at = time.Date(today.Year(), today.Month(), today.Day(), 0, 1, 0, 0, settings.Location)
 				}
 				// 默认营业日结束时间是 02:00，凌晨仍属于昨天。
-				o := s.openAt(s.MustCaller(s.Owner), at, s.line())
+				var o map[string]any
+				var args any
+				if op == "merge_orders" {
+					o = s.openCustomerAt(s.MustCaller(s.Owner), at, s.line())
+					o2 := s.openCustomerAt(s.MustCaller(s.Owner), at, s.line())
+					args = mergeInput(o, o2)
+				} else {
+					o = s.openAt(s.MustCaller(s.Owner), at, s.line())
+					args = editArgs(op, editInput(o))
+				}
 				if o["business_date"] != day.Format(time.DateOnly) {
 					t.Fatal(o, day)
 				}
@@ -327,7 +349,7 @@ func TestEditWindow(t *testing.T) {
 				counter++
 				_, token := s.Hire("改单员工", fmt.Sprint(counter), fmt.Sprint("edit", counter), id(role["id"]))
 				before := s.snapshot()
-				r := s.HTTPWithToken(t, token, op, editArgs(op, editInput(o)))
+				r := s.HTTPWithToken(t, token, op, args)
 				if r.Status != tc.want || tc.want == 403 && r.Detail() != "permission denied" {
 					t.Fatal(r)
 				}
@@ -341,9 +363,9 @@ func TestEditWindow(t *testing.T) {
 
 func TestEditScope(t *testing.T) {
 	s := open(t)
-	role := s.call("create_role", map[string]any{"name": "本人改单", "permissions": []any{map[string]any{"permission": "order.edit", "scope": "self"}, map[string]any{"permission": "order.create"}}}, 200)
+	role := s.call("create_role", map[string]any{"name": "本人改单", "permissions": []any{map[string]any{"permission": "order.edit", "scope": "self"}, map[string]any{"permission": "order.create"}, map[string]any{"permission": "customer.view"}}}, 200)
 	employee, token := s.Hire("本人", "003", "selfedit", id(role["id"]))
-	for _, op := range []string{"remove_order_item", "set_order_item_staff"} {
+	for _, op := range []string{"remove_order_item", "set_order_item_staff", "merge_orders"} {
 		for _, involvement := range []string{"opener", "slot", "removed slot", "none"} {
 			t.Run(op+"/"+involvement, func(t *testing.T) {
 				s := *s
@@ -356,17 +378,30 @@ func TestEditScope(t *testing.T) {
 				if involvement == "slot" || involvement == "removed slot" {
 					line.Staff = []orders.OrderItemStaffInput{{Slot: 2, StaffID: employee}}
 				}
-				o := s.openAt(opener, time.Now(), line)
+				var o map[string]any
+				if op == "merge_orders" {
+					o = s.openCustomerAt(opener, time.Now(), line)
+				} else {
+					o = s.openAt(opener, time.Now(), line)
+				}
 				if involvement == "removed slot" {
 					s.edit("remove_order_item", editInput(o), 200)
 					o = s.call("add_order_item", orders.AddOrderItemInput{OrderID: id(o["id"]), Item: s.line()}, 200)
 				}
-				in := editInput(o)
-				if involvement == "removed slot" {
-					in["order_item_id"] = lines(o)[1].(map[string]any)["id"]
+				var args any
+				if op == "merge_orders" {
+					// 合并的另一张单由本人开出，确保是否放行只取决于被测主单 o 的本人范围判定（OrderInvolvesStaff）。
+					other := s.openCustomerAt(s.MustCaller(token), time.Now(), s.line())
+					args = mergeInput(o, other)
+				} else {
+					in := editInput(o)
+					if involvement == "removed slot" {
+						in["order_item_id"] = lines(o)[1].(map[string]any)["id"]
+					}
+					args = editArgs(op, in)
 				}
 				before := s.snapshot()
-				r := s.HTTPWithToken(t, token, op, editArgs(op, in))
+				r := s.HTTPWithToken(t, token, op, args)
 				want := 200
 				if involvement == "none" {
 					want = 403

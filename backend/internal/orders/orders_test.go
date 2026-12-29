@@ -432,6 +432,39 @@ func TestPermissions(t *testing.T) {
 			t.Fatal("forbidden edit wrote data")
 		}
 	}
+
+	// ops.Register 上的 Permission 在进入 handler（LockOrder / orderActionAllow）前拦住越权调用：
+	// 1) 不存在的单据 ID 也必须直接返回 403，不能先查库返回 404 泄漏单据是否存在或加锁；
+	// 2) AI 通道的 ChatTools 不得向无权限调用者暴露这些起草工具，且直接 AI 调用同样返回 403。
+	assertChatToolAbsent := func(t *testing.T, c ops.Caller, op string) {
+		t.Helper()
+		for _, tool := range s.Registry.ChatTools(c) {
+			if tool.Name == op {
+				t.Fatalf("unauthorized caller should not see chat tool %s", op)
+			}
+		}
+	}
+	missingOrder := map[string]any{"id": uuid.New().String(), "items": []any{map[string]any{"id": uuid.New().String()}}}
+	noCreate := s.MustCaller(s.Owner)
+	delete(noCreate.Permissions, perm.OrderCreate)
+	assertChatToolAbsent(t, noCreate, "add_order_item")
+	missingAdd := orders.AddOrderItemInput{OrderID: uuid.New(), Item: s.line()}
+	if r := s.HTTP(t, &noCreate, "add_order_item", missingAdd); r.Status != 403 || r.Detail() != "permission denied" {
+		t.Fatalf("add_order_item missing order: %v", r)
+	}
+	if r := s.AI(t, noCreate, "add_order_item", missingAdd); r.Status != 403 || r.Detail() != "permission denied" {
+		t.Fatalf("add_order_item ai channel: %v", r)
+	}
+	for _, op := range []string{"remove_order_item", "set_order_item_staff", "reprice_order_item"} {
+		assertChatToolAbsent(t, caller, op)
+		args := editArgs(op, editInput(missingOrder))
+		if r := s.HTTP(t, &caller, op, args); r.Status != 403 || r.Detail() != "permission denied" {
+			t.Fatalf("%s missing order: %v", op, r)
+		}
+		if r := s.AI(t, caller, op, args); r.Status != 403 || r.Detail() != "permission denied" {
+			t.Fatalf("%s ai channel: %v", op, r)
+		}
+	}
 }
 func TestAIWritesRefused(t *testing.T) {
 	s := open(t)
