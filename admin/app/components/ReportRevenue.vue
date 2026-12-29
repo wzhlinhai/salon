@@ -139,7 +139,7 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
               <button v-for="[value, label] in ([[false, '每日'], [true, '近 12 个月']] as const)" :key="label" type="button" class="tap-area hover:text-default" :class="months === value && 'font-medium text-default'" :aria-pressed="months === value" @click="months = value">{{ label }}</button>
             </span>
           </template>
-          <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-figure="service_revenue">{{ yuanFixed((hovered ?? totals).service_revenue) }}</p>
+          <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-figure="service_revenue"><MoneyText :value="(hovered ?? totals).service_revenue" /></p>
           <p class="min-h-6 text-base text-muted tabular-nums" data-testid="revenue-gap">
             <template v-if="hovered">{{ formatGuest(hovered.guest_total) }} 位顾客，结账 {{ hovered.checkout_count }} 单</template>
             <template v-else-if="gap">{{ against.label }}<b class="ms-1.5 font-semibold text-default">{{ gap.amount }}</b><template v-if="gap.pct">，{{ gap.pct }}</template></template>

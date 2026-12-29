@@ -1,5 +1,5 @@
 // 档位守门（DESIGN.md「令牌」）：扫 app/ 下的 .vue、.ts、.css，档外的字号、圆角、阴影、间距直接报错。
-// 档位：字号 xs 12、meta 13、sm 14、base 15、lead 18、figure 20、title 22、section 24、item 26、name 38、amount 和 poster 46、clock 只给登录页钟点；圆角 tick 5、md 8、photo 10、card 12、sheet 16、bubble 20、full、none；
+// 档位：字号 xs 12、meta 13、sm 14、base 15、lead 18、figure 20、title 26、section 24、item 26、name 44、amount 56，tile 照片墙的分钟数、unit 大金额里的 ¥、clock 只给登录页钟点；圆角 tick 5、md 8、photo 10、card 12、sheet 16、bubble 20、full、none；
 // 阴影 line、paper、lift、sheet、picked、dock、none，或只画一道描边的 shadow-[inset_…]（不带逗号，不叠投影）；字重 normal、medium、semibold；
 // 间距固定三组档位：微调 0/0.5/1/1.5/2/2.5/3，组内 4/5/6，区块与栏间 8/10/12/16/18（不写档外数字、半档和任意 [Npx]）。
 // 再加几条「全站一种写法」（DESIGN.md 组件约定、页面骨架）：输入类控件除了 ghost 不另设 variant、次要按钮一律 ghost、钟点不用原生 type="time"；宽度只有铺满、table、narrow 三档，页面不自己写 mx-auto、max-w；
@@ -23,7 +23,7 @@ const rules = [
     v => SPACING_TIERS.has(v)],
   // Nuxt UI 只给 bg- 配了这几档灰，写成 fill-、stroke- 不会生成样式，SVG 就按默认画成纯黑。
   [new RegExp(B + String.raw`(fill|stroke)-(elevated|accented|muted|toned|dimmed|highlighted)` + E, 'g'), '这个类没有样式、会画成纯黑，写成 fill-(--ui-bg-elevated) 这样的变量'],
-  [/font-size:\s*([^;}'"]+)/g, '字号不在档位里', v => /^(12|13|14|15|18|20|22|24|26|38|46|56)px$|^var\(--text-(xs|meta|sm|base|lead|figure|title|section|item|name|amount|poster|clock)\)$/.test(v)],
+  [/font-size:\s*([^;}'"]+)/g, '字号不在档位里', v => /^(12|13|14|15|18|20|22|24|26|38|46|56)px$|^var\(--text-(xs|meta|sm|base|lead|figure|title|section|item|name|amount|tile|unit|clock)\)$/.test(v)],
   [/border-radius:\s*([^;}'"]+)/g, '圆角不在档位里', v => /^(0|4px|8px|9px|0 9px 9px 0|10px|12px|16px|20px|999px|50%|var\(--(ui-radius|radius-(tick|photo|card|sheet|bubble))\))$/.test(v)]
 ]
 

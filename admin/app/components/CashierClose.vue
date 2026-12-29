@@ -322,7 +322,7 @@ defineExpose({ busy: closing })
       <LoadError v-if="failed" :title="knownVersion ? `第 ${knownVersion} 版日结已保存，账目加载不完整` : '当日账目加载失败'" :hint="failed" @retry="load()" />
       <ListSkeleton v-else-if="!figures" :rows="6" />
       <template v-else>
-        <p class="mt-1 flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site">{{ yuanFixed(systemTotal) }}</span><span v-if="nonSite.length" class="text-base text-muted" data-testid="off-site">{{ offSiteText(nonSite) }}</span></p>
+        <p class="mt-1 flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site"><MoneyText :value="systemTotal" /></span><span v-if="nonSite.length" class="text-base text-muted" data-testid="off-site">{{ offSiteText(nonSite) }}</span></p>
         <ReportBrief :parts="brief" plain data-testid="close-brief" />
 
         <div class="mt-5">

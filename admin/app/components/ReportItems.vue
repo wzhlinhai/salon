@@ -45,7 +45,7 @@ function cells(r: Omit<Row, 'item_id' | 'item_kind' | 'item_name'>): Record<stri
     <FigureSkeleton v-else-if="!data" :rows="6" />
     <EmptyState v-else-if="!rows.length" title="所选期间暂无项目收入" />
     <template v-else>
-      <p class="mt-1 text-sum font-semibold tabular-nums" data-figure="paid">{{ yuan(data.totals.paid) }}</p>
+      <p class="mt-1 text-sum font-semibold tabular-nums" data-figure="paid"><MoneyText :value="data.totals.paid" whole /></p>
       <p class="text-base text-dimmed tabular-nums">{{ note }}</p>
       <ReportMix v-if="mix.length > 1" :parts="mix" />
       <ReportRank :rows="ranked" class="mt-6" />

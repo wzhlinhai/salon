@@ -81,12 +81,12 @@ function how(e: Schema['PerformanceEntry']) {
 
 <template>
   <section :class="wide && 'home-two items-start'" data-testid="staff-month">
-    <div class="min-w-0">
+    <div class="ruled min-w-0">
       <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月项目业绩</h2>
       <LoadError v-if="loadError && !report" title="业绩加载失败" :hint="loadError" @retry="load()" />
       <FigureSkeleton v-else-if="!report" :large="lead" :rows="0" />
       <template v-else>
-        <p class="font-semibold tracking-tight tabular-nums" :class="lead ? 'mt-1 text-amount' : 'text-item'" data-testid="staff-performance">{{ yuanFixed(report.item_performance) }}</p>
+        <p class="font-semibold tracking-tight tabular-nums" :class="lead ? 'mt-1 text-amount' : 'text-item'" data-testid="staff-performance"><MoneyText :value="report.item_performance" /></p>
         <dl class="mt-3 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
           <div v-for="fact in facts" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }}</dd></div>
         </dl>

@@ -6,12 +6,12 @@
   <div role="status" data-testid="list-skeleton">
     <div class="animate-pulse motion-reduce:animate-none" aria-hidden="true">
       <div class="home-two items-start pt-2">
-        <div>
+        <div class="ruled">
           <div class="h-5 w-24 rounded-md bg-fill" />
-          <div class="mt-3 h-11 w-60 max-w-full rounded-md bg-fill" />
+          <div class="mt-3 h-15 w-68 max-w-full rounded-md bg-fill" />
           <div class="mt-3 h-4 w-32 rounded-md bg-fill" />
         </div>
-        <div>
+        <div class="ruled">
           <div v-for="i in 3" :key="i" class="flex h-11 items-center justify-between border-b border-line last:border-0"><span class="h-4 w-20 rounded-md bg-fill" /><span class="h-4 w-14 rounded-md bg-fill" /></div>
         </div>
       </div>

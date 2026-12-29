@@ -132,7 +132,7 @@ const right = computed(() => can('attendance.manage') || !!staff.value)
           </div>
           <div v-if="right" class="min-w-0 space-y-12">
             <StaffAttendance v-if="can('attendance.manage')" :month="month" :today="today" :staff-id="id" :active="active" />
-            <section v-if="staff">
+            <section v-if="staff" class="ruled">
               <h2 class="text-lead font-semibold">资料</h2>
               <dl class="mt-1" data-testid="staff-fields">
                 <div v-for="field in fields" :key="field.label" class="flex min-h-12 items-center justify-between gap-6 border-b border-line last:border-0 text-base">

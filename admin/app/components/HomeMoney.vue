@@ -39,7 +39,7 @@ const pays = computed(() => [...(props.totals?.on_site ?? []), ...(props.totals?
     <LoadError v-if="!shown && !totals && failed" class="mt-1" whole title="今天实收加载失败" :hint="failed" data-testid="home-money-error" @retry="retry" />
     <FigureSkeleton v-else-if="!shown && !totals" large :rows="0" />
     <template v-else>
-      <NuxtLink to="/reports" class="mt-1 block w-fit text-amount font-semibold tracking-tight tabular-nums" data-testid="home-today">{{ yuanFixed(shown ? revenue(shown) : totals?.service_revenue) }}</NuxtLink>
+      <NuxtLink to="/reports" class="mt-1 block w-fit text-amount font-semibold tracking-tight tabular-nums" data-testid="home-today"><MoneyText :value="shown ? revenue(shown) : totals?.service_revenue" /></NuxtLink>
       <p class="text-base text-dimmed tabular-nums">
         <template v-if="shown">{{ weekdayOf(shown) }}全天，{{ formatGuest(byDay.get(shown)?.guest_total ?? 0) }} 位</template>
         <template v-else>{{ guests ? `已结 ${formatGuest(guests)} 位` : '暂无结账' }}<template v-if="figures.days.value.length">，上{{ weekdayOf(lastWeek) }}全天 {{ yuan(revenue(lastWeek)) }}</template></template>

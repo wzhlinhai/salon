@@ -7,7 +7,7 @@ const BARS = [52, 34, 70, 26, 48, 60, 88, 40, 36, 42, 55, 33, 24, 30, 38, 45, 58
 <template>
   <div role="status" data-testid="list-skeleton">
     <div class="animate-pulse motion-reduce:animate-none" aria-hidden="true">
-      <div class="mt-2 w-52 max-w-full rounded-md bg-fill" :class="large ? 'h-12' : 'h-7.5'" />
+      <div class="mt-2 w-52 max-w-full rounded-md bg-fill" :class="large ? 'h-16' : 'h-7.5'" />
       <div class="mt-2.5 h-4 w-40 max-w-full rounded-md bg-fill" />
       <div v-if="chart" class="mt-6 flex h-90 items-end gap-1.5 pr-10 pb-6">
         <i v-for="(height, i) in BARS" :key="i" class="flex-1 rounded-tick bg-fill" :style="{ height: `${height}%` }" />

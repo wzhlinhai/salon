@@ -185,7 +185,7 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
 </script>
 
 <template>
-  <section data-testid="attendance-detail" :aria-busy="busy">
+  <section class="ruled" data-testid="attendance-detail" :aria-busy="busy">
     <header class="flex min-h-8 items-center justify-between gap-3">
       <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月考勤</h2>
       <UButton size="sm" color="neutral" variant="ghost" @click="askPunch">补卡</UButton>

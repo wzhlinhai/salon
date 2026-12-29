@@ -155,7 +155,7 @@ const remove = () => removal.post(
 </script>
 
 <template>
-  <section data-testid="payroll-detail" :aria-busy="busy">
+  <section class="ruled" data-testid="payroll-detail" :aria-busy="busy">
     <header class="flex min-h-8 items-center justify-between gap-3">
       <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月工资</h2>
       <UButton v-if="payroll && !locked" size="sm" color="neutral" variant="ghost" @click="addExtra">添加加减项</UButton>
@@ -164,7 +164,7 @@ const remove = () => removal.post(
     <FigureSkeleton v-else-if="!payroll" large />
     <template v-else>
       <p v-if="unset" class="mt-1 text-item font-semibold text-dimmed" data-testid="pay-total">尚无工资</p>
-      <p v-else class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-testid="pay-total">{{ yuanFixed(line?.total ?? 0) }}</p>
+      <p v-else class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-testid="pay-total"><MoneyText :value="line?.total ?? 0" /></p>
       <p class="text-base text-dimmed">{{ unset ? '底薪未设置，本月没有提成' : status }}</p>
       <dl class="mt-5 text-base tabular-nums">
         <div class="pay-row" data-col="base_pay">

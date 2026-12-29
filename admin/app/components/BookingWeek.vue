@@ -33,7 +33,7 @@ onDataChanged(['appointments'], () => void load())
 </script>
 
 <template>
-  <section data-testid="booking-week">
+  <section class="ruled" data-testid="booking-week">
     <h2 class="text-section font-semibold">接下来一周</h2>
     <div class="week mt-4 tabular-nums">
       <button v-for="date in days" :key="date" type="button" class="rounded-card px-4 py-3 text-start transition-colors hover:bg-row-hover" @click="emit('pick', date)">

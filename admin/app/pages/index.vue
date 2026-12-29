@@ -237,10 +237,12 @@ onMounted(loadQueues)
   <div ref="root" class="w-full">
     <div class="px-(--gutter) pt-4 pb-16 sm:pt-6" :inert="!!picked">
       <header class="mb-6 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
-        <h1 data-testid="home-greeting" class="text-title font-semibold whitespace-nowrap">{{ shortDate(titleDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(titleDay) }}</span></h1>
-        <NuxtLink v-if="can('report.view') && totals && !moneyFirst" to="/reports" class="tap-area text-base text-dimmed tabular-nums hover:text-default" data-testid="home-sum">实收 <b class="font-medium text-default">{{ yuanFixed(totals.service_revenue) }}</b></NuxtLink>
-        <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
-        <span v-if="!wholeStore && todayClockIn" class="text-meta text-dimmed tabular-nums" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
+        <div class="flex flex-wrap items-baseline gap-x-3">
+          <h1 data-testid="home-greeting" class="text-title font-semibold whitespace-nowrap">{{ shortDate(titleDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(titleDay) }}</span></h1>
+          <NuxtLink v-if="can('report.view') && totals && !moneyFirst" to="/reports" class="tap-area text-base text-dimmed tabular-nums hover:text-default" data-testid="home-sum">实收 <b class="font-medium text-default">{{ yuanFixed(totals.service_revenue) }}</b></NuxtLink>
+          <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
+          <span v-if="!wholeStore && todayClockIn" class="text-meta text-dimmed tabular-nums" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
+        </div>
         <div class="ms-auto flex flex-wrap items-center gap-2 whitespace-nowrap">
           <UButton v-if="can('attendance.clock') && (punchKnown || attendanceTried) && !todayClockIn" data-testid="home-punch" color="neutral" variant="ghost" :loading="punching" @click="punch">上班打卡</UButton>
           <UButton v-if="can('booking.manage')" :to="{ path: '/bookings', query: { open: 'new' } }" color="neutral" variant="ghost">新建预约</UButton>

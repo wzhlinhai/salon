@@ -13,8 +13,11 @@ export function yuanFixed(value: string | number | null | undefined) {
   return `${n < 0 ? '−' : ''}¥${Math.abs(n).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
 }
 
-// 「¥」和数字分开写时（待收的大字）用：只有千分位和两位小数。
-export const amountDigits = (value: string | number | null | undefined) => yuanFixed(value).replace('¥', '')
+// 大号金额拆成几段分别排（MoneyText）；拼回去和 yuanFixed、yuan 写出来的一字不差。
+export function moneyParts(value: string | number | null | undefined, whole = false) {
+  const [, sign = '', digits = '', cents = ''] = /^(−?)¥([\d,]+)(\.\d+)?$/.exec((whole ? yuan : yuanFixed)(value)) ?? []
+  return { sign, digits, cents }
+}
 
 // 指标是零时数字用浅灰（DESIGN.md 首页）：一早还没开张时，一排黑色的 ¥0 像出了问题。
 export function zeroText(value: string | number | null | undefined) {

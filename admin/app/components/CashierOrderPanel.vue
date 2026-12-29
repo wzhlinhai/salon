@@ -431,6 +431,7 @@ const groupbuyTotal = computed(() => checkoutUi.groupbuyTotal(preview.value))
 const countTotal = computed(() => checkoutUi.countPaymentTotal(countPayments.value))
 // 待收只取后端结论：提交次卡抵扣后由 preview_checkout 返回 expected_cash（次卡抵扣在 runPreview 里随 count_payments 发给后端）。
 const expectedCash = computed(() => checkoutUi.expectedCash(preview.value))
+const due = computed(() => moneyParts(expectedCash.value))
 // 收款默认方式：选着的计价卡余额够付要收的钱，默认卡余额，否则为空、等前台自己点。之后换卡不改已点的方式。
 const initialMethod = computed(() => checkoutUi.defaultMethod({ selectedCard: cards.value.find(c => c.id === selectedCardID.value), due: expectedCash.value, methods: paymentMethods.value }))
 
@@ -831,8 +832,8 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <div v-else-if="!cardsBlocked" class="flex flex-wrap items-baseline justify-between gap-x-2" :class="payBar ? 'flex-1' : 'pt-2'">
                 <span class="text-sm font-medium">待收</span>
                 <!-- 试算回来之前写单上的实收（灰），回来后才是要收的钱（cash-expected）。 -->
-                <span v-if="preview" class="font-display font-medium tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">¥<span data-testid="cash-expected">{{ amountDigits(expectedCash) }}</span></span>
-                <span v-else class="font-display font-medium text-dimmed tabular-nums" :class="payBar ? 'text-title' : 'text-amount'">{{ yuanFixed(order.net) }}</span>
+                <span v-if="preview" class="money font-display font-semibold tracking-tight tabular-nums" :class="payBar ? 'text-title' : 'text-amount'"><small>¥</small><span data-testid="cash-expected">{{ due.sign }}{{ due.digits }}<small>{{ due.cents }}</small></span></span>
+                <span v-else class="font-display font-semibold tracking-tight text-dimmed tabular-nums" :class="payBar ? 'text-title' : 'text-amount'"><MoneyText :value="order.net" /></span>
               </div>
             </Teleport>
             <template v-if="preview && !cardsBlocked">

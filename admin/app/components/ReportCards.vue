@@ -78,7 +78,7 @@ function dayCells(r: StoredRow): Record<string, string> {
     <LoadError v-if="failed && !stored" whole title="储值数据加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!stored" />
     <template v-else>
-      <p class="mt-1 text-sum font-semibold tabular-nums" data-figure="closing">{{ yuan(closing) }}</p>
+      <p class="mt-1 text-sum font-semibold tabular-nums" data-figure="closing"><MoneyText :value="closing" whole /></p>
       <p class="text-base text-dimmed tabular-nums">本金 {{ yuan(stored.totals.closing_principal) }}<template v-if="!zeroText(stored.totals.closing_bonus)">，赠送 {{ yuan(stored.totals.closing_bonus) }}</template></p>
       <ReportRank :rows="flows" class="mt-6" />
     </template>

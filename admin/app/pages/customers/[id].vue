@@ -676,7 +676,7 @@ onBeforeUnmount(() => {
 
         <div class="mt-8 grid gap-x-18 gap-y-12 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] max-xl:gap-x-10">
           <div class="min-w-0 space-y-12">
-            <section v-if="!customer.merged_into" data-testid="customer-last">
+            <section v-if="!customer.merged_into" class="ruled" data-testid="customer-last">
               <div class="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
                 <h2 class="me-auto text-lead font-semibold">上次到店</h2>
                 <template v-if="lastVisit">
@@ -702,7 +702,7 @@ onBeforeUnmount(() => {
               </div>
             </section>
 
-            <section data-testid="customer-memory">
+            <section class="ruled" data-testid="customer-memory">
               <h2 class="text-lead font-semibold">偏好与禁忌</h2>
               <div class="mt-2">
                 <div v-for="field in memoryFields" :key="field.key" :data-memory="field.key">
@@ -743,7 +743,7 @@ onBeforeUnmount(() => {
               <CustomerRedPackets :id="customer.id" ref="redPackets" />
               <CustomerDebts :id="customer.id" ref="debts" :today="today" />
             </div>
-            <section data-testid="customer-summary" @mouseleave="gapAt = null">
+            <section class="ruled" data-testid="customer-summary" @mouseleave="gapAt = null">
               <h2 class="text-lead font-semibold">{{ rhythmTitle }}</h2>
               <p class="mt-1 min-h-5 text-sm text-muted tabular-nums">{{ rhythmLine }}</p>
               <!-- 次数少时每根一样宽、靠左排，不撑满一栏。 -->
@@ -760,7 +760,7 @@ onBeforeUnmount(() => {
           </aside>
         </div>
 
-        <section v-if="earlier.length" class="mt-18" data-testid="customer-history">
+        <section v-if="earlier.length" class="ruled mt-18" data-testid="customer-history">
           <h2 class="text-section font-semibold">历史到店</h2>
           <ul class="mt-2 divide-y divide-line">
             <li v-for="visit in showAll ? earlier : earlier.slice(0, EARLIER_SHOWN)" :key="visit.orderID" class="grid grid-cols-[3rem_minmax(0,1fr)] gap-x-4 gap-y-3 py-4 sm:grid-cols-[3rem_8rem_minmax(0,1fr)_auto]" data-testid="customer-visit">
@@ -788,7 +788,7 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <section class="mt-18">
+        <section class="ruled mt-18">
           <div class="flex flex-wrap items-center gap-2">
             <h2 class="me-auto text-section font-semibold">资料</h2>
             <UButton v-if="can('audit_log.view')" color="neutral" variant="ghost" @click="logsOpen = true">修改记录</UButton>

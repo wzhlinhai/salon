@@ -737,7 +737,7 @@ defineExpose({
 
     <!-- 源码顺序就是窄屏一栏时的顺序（也是键盘顺序）：找顾客 → 进行中 → 当前单 → 已结账 → 右边那一栏。 -->
     <LoadError v-if="initError" whole title="收银台加载失败" :hint="initError" @retry="init()" />
-    <section v-show="!orderShown && !picking && (!initError || openOrders.length)" class="open min-w-0">
+    <section v-show="!orderShown && !picking && (!initError || openOrders.length)" class="open min-w-0" :class="!working && 'ruled'">
       <h2 class="mb-1 text-lead font-semibold">进行中<span v-if="ordersReady || openOrders.length" class="ms-2 text-sm font-normal text-dimmed tabular-nums">{{ openOrders.length }}</span></h2>
       <div class="row-list [--row-inset:12px]" data-testid="open-orders">
         <!-- 营业日还没读到时也算加载中，不能先说「没有进行中的订单」。 -->

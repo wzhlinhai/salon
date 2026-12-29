@@ -76,15 +76,15 @@
   --color-scrim: rgba(35, 38, 47, 0.4);
   --color-field: #f1f3f7;
 
-  /* 字号：标题 22 text-title，分区 18 text-lead，首屏以下的大分区 24 text-section，次级数字 26 text-item，经营页各块的大数 32 text-sum，姓名 38 text-name，
-     数字 20 text-figure，列表主文字 15 text-base，正文 14 text-sm，次要 13 text-meta，注 12 text-xs；主数字 46 text-amount，一屏只出现一次。 */
+  /* 字号：标题 26 text-title，分区 18 text-lead，首屏以下的大分区 24 text-section，次级数字 26 text-item，经营页各块的大数 36 text-sum，姓名 44 text-name，
+     数字 20 text-figure，列表主文字 15 text-base，正文 14 text-sm，次要 13 text-meta，注 12 text-xs；主数字 56 text-amount，一屏只出现一次。这里写的是窄屏的值，标准和宽屏在下面 :root 里各大一档。 */
   --text-meta: 0.8125rem;
   --text-figure: 1.25rem;
   --text-figure--line-height: 1.3;
   --text-lead: 1.125rem;
   --text-lead--line-height: 1.3;
   --text-title: 1.375rem;
-  --text-title--line-height: 1.4;
+  --text-title--line-height: 1.2;
   --text-section: 1.5rem;
   --text-section--line-height: 1.35;
   --text-item: 1.625rem;
@@ -95,10 +95,12 @@
   --text-name--line-height: 1.2;
   --text-amount: 2.875rem;
   --text-amount--line-height: 1.2;
-  /* 画面主角的大字（月度实收）。 */
+  /* 大号金额里的 ¥ 和角分，跟着整数走。 */
+  --text-unit: 0.55em;
+  /* 照片墙上还剩几分钟：跟着照片的宽窄走，三位数也放得下。 */
+  --text-tile: clamp(1.375rem, 30cqi, 3.25rem);
   /* 只有登录页的钟点用。 */
   --text-clock: clamp(4.5rem, 8vw, 8.5rem);
-  --text-poster: 2.875rem;
 
   --font-sans: "MiSans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-sans);
@@ -177,12 +179,18 @@
   :root {
     --side: 200px;
     --gutter: 48px;
+    /* 标准和宽屏：标题、姓名、大数字各大一档，和 15px 的正文拉开。 */
+    --text-title: 1.625rem;
+    --text-sum: 2.25rem;
+    --text-name: 2.75rem;
+    --text-amount: 3.5rem;
   }
 }
 @media (width >= 1700px) {
   :root {
     --side: 216px;
     --gutter: 72px;
+    --text-amount: 4rem;
   }
 }
 
@@ -321,6 +329,22 @@ body {
   padding-block: 10px;
   border-top: 1px solid var(--color-line);
   font-size: var(--text-sm);
+}
+
+/* 分区用一道墨线起头，标题在线下面；左右两栏的线对在同一高度。列表里的分隔线仍是浅灰。 */
+@utility ruled {
+  border-top: 1px solid var(--color-ink);
+  padding-top: 16px;
+}
+
+/* 大号金额里的 ¥ 和角分（MoneyText）。 */
+.money small {
+  font-size: var(--text-unit);
+  font-weight: 500;
+  letter-spacing: 0;
+}
+.money > small:first-child {
+  margin-inline-end: 0.04em;
 }
 
 /* 下一级页面标题上面的「‹ 上一级」。 */

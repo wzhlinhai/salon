@@ -409,7 +409,7 @@ defineExpose({ open: () => cardEdit(null) })
 
 <template>
   <!-- 顾客档案右栏的卡：储值余额是大数字，次卡、赠送次数一项一行，退了的收成灰行。流水类明细从右侧滑出。 -->
-  <section data-testid="customer-cards">
+  <section class="ruled" data-testid="customer-cards">
     <div :data-card="stored.length === 1 ? stored[0]!.id : undefined">
       <div class="flex min-h-7 items-center gap-2">
         <h2 class="me-auto text-lead font-semibold">{{ stored.length ? '储值余额' : '卡项' }}</h2>
@@ -422,7 +422,7 @@ defineExpose({ open: () => cardEdit(null) })
       <ListSkeleton v-if="cardLoading && !cardCards.length" :rows="2" />
       <EmptyState v-else-if="!cardCards.length" class="mt-3" title="暂无卡" />
 
-      <p v-if="stored.length" class="mt-1 text-name font-semibold tabular-nums">{{ yuanFixed(storedTotal) }}</p>
+      <p v-if="stored.length" class="mt-1 text-name font-semibold tabular-nums"><MoneyText :value="storedTotal" /></p>
       <div v-for="card in stored" :key="card.id" :data-card="stored.length > 1 ? card.id : undefined" :class="stored.length > 1 ? 'fact' : ''">
         <div class="min-w-0 flex-1 text-sm text-muted tabular-nums">
           <p v-if="stored.length > 1" class="truncate text-base text-default" :title="card.card_type_name">{{ card.card_type_name }}</p>

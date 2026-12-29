@@ -10,7 +10,7 @@
         <span><span class="block h-9 w-32 rounded-md bg-fill" /><span class="mt-3 block h-4 w-24 rounded-md bg-fill" /></span>
       </div>
       <div class="home-two mt-12 items-start">
-        <div v-for="side in 2" :key="side">
+        <div v-for="side in 2" :key="side" class="ruled">
           <div class="h-5 w-24 rounded-md bg-fill" />
           <div class="mt-3 h-4 w-40 rounded-md bg-fill" />
           <div class="mt-4">
@@ -20,14 +20,14 @@
       </div>
       <div class="mt-16 h-8 w-40 rounded-md bg-fill" />
       <div class="home-two mt-6 items-start">
-        <div>
+        <div class="ruled">
           <div class="h-5 w-24 rounded-md bg-fill" />
-          <div class="mt-3 h-11 w-56 max-w-full rounded-md bg-fill" />
+          <div class="mt-3 h-15 w-64 max-w-full rounded-md bg-fill" />
           <div class="mt-6">
             <div v-for="i in 4" :key="i" class="flex h-11 items-center justify-between border-b border-line last:border-0"><span class="h-4 w-20 rounded-md bg-fill" /><span class="h-4 w-16 rounded-md bg-fill" /></div>
           </div>
         </div>
-        <div>
+        <div class="ruled">
           <div class="h-5 w-16 rounded-md bg-fill" />
           <div class="mt-3 h-4 w-16 rounded-md bg-fill" />
           <div class="mt-6 grid grid-cols-7 justify-items-center gap-y-10"><span v-for="i in 35" :key="i" class="h-4 w-5 rounded-md bg-fill" /></div>

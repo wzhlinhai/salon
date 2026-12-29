@@ -68,7 +68,7 @@ function open(customer: Schema['StaffRegular'], event: MouseEvent) {
 <template>
   <LoadError v-if="loadError && !history" title="项目和顾客记录加载失败" :hint="loadError" @retry="load()" />
   <div v-else-if="!nothing" class="home-two items-start" data-testid="staff-history">
-    <section class="min-w-0" data-testid="staff-items">
+    <section class="ruled min-w-0" data-testid="staff-items">
       <h2 class="text-lead font-semibold">做过的项目</h2>
       <FigureSkeleton v-if="!history" />
       <EmptyState v-else-if="!items.length" title="还没有做过项目" />
@@ -93,7 +93,7 @@ function open(customer: Schema['StaffRegular'], event: MouseEvent) {
       </template>
     </section>
 
-    <section class="min-w-0" data-testid="staff-customers">
+    <section class="ruled min-w-0" data-testid="staff-customers">
       <h2 class="text-lead font-semibold">服务过的顾客</h2>
       <FigureSkeleton v-if="!history" />
       <EmptyState v-else-if="!history.customers.served" title="还没有主做过留了手机号的顾客" />

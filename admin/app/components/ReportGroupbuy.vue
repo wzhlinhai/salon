@@ -75,7 +75,7 @@ const save = () => form.post(
     <FigureSkeleton v-else-if="!data" />
     <div v-else class="tabular-nums" :class="busy && 'opacity-60'">
       <div class="mt-1 flex items-start justify-between gap-4">
-        <p class="text-sum font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount">{{ data.settlement ? yuan(data.settlement.amount) : '未录入结算' }}</p>
+        <p class="text-sum font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount"><MoneyText v-if="data.settlement" :value="data.settlement.amount" whole /><template v-else>未录入结算</template></p>
         <UButton v-if="can('closing.daily')" size="sm" color="neutral" variant="ghost" class="mt-1.5 shrink-0" @click="record">录入结算</UButton>
       </div>
       <p class="text-base text-dimmed">核销购买价 <span data-testid="purchase-total">{{ yuan(data.purchase_total) }}</span><template v-if="data.difference && !zeroText(data.difference)">，差额 <span class="text-default" data-testid="difference">{{ yuan(data.difference) }}</span></template></p>
