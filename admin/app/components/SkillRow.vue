@@ -2,14 +2,13 @@
 import type { SkillProposal } from '~/utils/storeSkills'
 
 // 门店 SOP 的一行：收着时是名称和什么时候用，点开在原处看做法；样子和今天页的待处理一致。
-defineProps<{ item: SkillProposal, open: boolean, meta?: string, urgent?: boolean }>()
+defineProps<{ item: SkillProposal, open: boolean, meta?: string }>()
 defineEmits<{ toggle: [] }>()
 </script>
 
 <template>
   <li class="-mx-3 rounded-md" :class="open ? 'bg-row-hover' : 'hover:bg-row-hover'" :data-skill-proposal="item.id" :data-skill-status="item.status">
-    <button type="button" class="relative flex w-full cursor-pointer items-start gap-4 px-3 py-3 text-start" :aria-expanded="open" data-testid="skill-toggle" @click="$emit('toggle')">
-      <i v-if="urgent" class="absolute top-5 left-0.5 size-1.5 rounded-full bg-error" aria-hidden="true" />
+    <button type="button" class="flex w-full cursor-pointer items-start gap-4 px-3 py-3 text-start" :aria-expanded="open" data-testid="skill-toggle" @click="$emit('toggle')">
       <span class="min-w-0 flex-1">
         <strong class="block text-base font-medium text-pretty">{{ item.title }}</strong>
         <span class="mt-0.5 block text-meta text-muted text-pretty">{{ item.summary }}</span>

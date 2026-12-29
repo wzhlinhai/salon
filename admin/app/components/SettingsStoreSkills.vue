@@ -294,7 +294,6 @@ async function confirmDisable() {
             :item="item"
             :open="opened === item.id"
             :meta="proposalMeta(item)"
-            :urgent="owner"
             @toggle="toggle(item)"
           >
             <p v-if="replacedSkill(grouped.approved, item)" class="text-meta text-muted" data-testid="skill-replaces">批准后替代现在的「{{ replacedSkill(grouped.approved, item)?.title }}」</p>
