@@ -248,3 +248,19 @@ func TestNoLoopCheckGuardIgnoresCyclesAndRepeats(t *testing.T) {
 		t.Fatalf("reason = %q, want none", g.Reason())
 	}
 }
+
+func TestAgentConstraintsOffValidation(t *testing.T) {
+	off, err := NewAgentConstraintsOff([]string{"finish-verify", "loop-guard"})
+	if err != nil {
+		t.Fatalf("valid agent constraints failed: %v", err)
+	}
+	if !off.Has(ConstraintFinishVerify) || !off.Has(ConstraintLoopGuard) || !slices.Equal(off.Names(), []string{ConstraintFinishVerify, ConstraintLoopGuard}) {
+		t.Fatalf("got %v", off.Names())
+	}
+	// 仅员工对话适用的约束、业务规矩及未知名字必须拒绝。
+	for _, bad := range []string{"plan", "tool-trim", "number-bounce", "draft-only", "bogus"} {
+		if _, err := NewAgentConstraintsOff([]string{bad}); err == nil {
+			t.Errorf("NewAgentConstraintsOff(%q) succeeded, want error", bad)
+		}
+	}
+}

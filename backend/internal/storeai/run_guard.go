@@ -51,6 +51,7 @@ func (rc *runContext) newGuard() *ai.Guard {
 		Margin: min(time.Duration(rules.AIWrapUpMarginSeconds())*time.Second, RunTimeout/4),
 		Budget: int64(cents) * aiusage.CostPerCent, Cost: rc.runner.Limit.Cost, Clock: rc.runner.Clock,
 		ReadOnly: rc.readOnly, Mutates: rc.mutates,
+		NoLoopCheck: rc.runner != nil && rc.runner.ConstraintsOff.Has(ai.ConstraintLoopGuard),
 	})
 }
 

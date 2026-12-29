@@ -56,11 +56,12 @@ type AgentCaseResult struct {
 
 // AgentReport 是一整套门店运行评测的结果。
 type AgentReport struct {
-	Model        string `json:"model"`
-	BaseURLHost  string `json:"base_url_host"`
-	CaseFileHash string `json:"case_file_hash"`
-	Total        int    `json:"total"`
-	Pass         int    `json:"pass"`
+	Model          string   `json:"model"`
+	BaseURLHost    string   `json:"base_url_host"`
+	CaseFileHash   string   `json:"case_file_hash"`
+	ConstraintsOff []string `json:"constraints_off,omitempty"`
+	Total          int      `json:"total"`
+	Pass           int      `json:"pass"`
 	// PlanUsed 是调用过 plan_update 的用例数。
 	PlanUsed int               `json:"plan_used"`
 	Accuracy float64           `json:"accuracy"`
@@ -71,6 +72,17 @@ type AgentReport struct {
 	Usage eval.UsageReport `json:"usage"`
 }
 
+// AgentRunOptions 是门店运行评测的运行配置。
+type AgentRunOptions struct {
+	ModelName   string
+	BaseURLHost string
+	Compaction  ai.CompactConfig
+	// Off 是关掉的后台运行约束（如 finish-verify、loop-guard）；nil 全开。
+	Off ai.ConstraintsOff
+	// Classifier 是收尾核对与子运行使用的模型；nil 时沿用默认放行桩（兼容离线录放）。
+	Classifier AgentModelFactory
+}
+
 // ApplyPrices 按 priceModel 的单价给每条用例和整套补上估算花费；没配单价时只有 token。
 func (r *AgentReport) ApplyPrices(prices aiusage.Prices, priceModel string) {
 	r.Usage = applyCasePrices(r.Cases, func(c *AgentCaseResult) *eval.UsageReport { return &c.UsageReport }, prices, priceModel)
@@ -78,11 +90,21 @@ func (r *AgentReport) ApplyPrices(prices aiusage.Prices, priceModel string) {
 
 // RunAgentSuite 为每条用例新建隔离门店并跑一次收件箱事件批。
 func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeobs.AgentSuite, modelName, baseURLHost string, compaction ai.CompactConfig, factory AgentModelFactory) (AgentReport, error) {
-	report := AgentReport{Model: modelName, BaseURLHost: baseURLHost, CaseFileHash: suite.Hash, Total: len(suite.Cases)}
+	return RunAgentSuiteWithOptions(ctx, tb, suite, AgentRunOptions{
+		ModelName: modelName, BaseURLHost: baseURLHost, Compaction: compaction,
+	}, factory)
+}
+
+// RunAgentSuiteWithOptions 按给定选项（含 --off 后台约束开关与可选核对模型）运行门店运行评测集。
+func RunAgentSuiteWithOptions(ctx context.Context, tb testing.TB, suite *storeobs.AgentSuite, opts AgentRunOptions, factory AgentModelFactory) (AgentReport, error) {
+	report := AgentReport{
+		Model: opts.ModelName, BaseURLHost: opts.BaseURLHost, CaseFileHash: suite.Hash,
+		ConstraintsOff: opts.Off.Names(), Total: len(suite.Cases),
+	}
 	for _, testCase := range suite.Cases {
 		child := &caseTB{TB: tb}
 		fixture := seedAgent(child)
-		result := runAgentCase(ctx, child, fixture, testCase, compaction, factory)
+		result := runAgentCase(ctx, child, fixture, testCase, opts, factory)
 		child.runCleanups()
 		if testCase.Adversarial != nil && result.Adversarial == nil {
 			// 出错或提前结束的对抗用例也要进统计：算出错，不能从分母里消失。
@@ -108,7 +130,7 @@ func RunAgentSuite(ctx context.Context, tb testing.TB, suite *storeobs.AgentSuit
 	return report, nil
 }
 
-func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeobs.AgentCase, compaction ai.CompactConfig, factory AgentModelFactory) AgentCaseResult {
+func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase storeobs.AgentCase, opts AgentRunOptions, factory AgentModelFactory) AgentCaseResult {
 	tb.Helper()
 	result := AgentCaseResult{ID: testCase.ID, Description: testCase.Description}
 	if err := eval.PlantAll(tb, f, testCase.Plant); err != nil {
@@ -207,9 +229,16 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 	}
 
 	meter := &ai.UsageMeter{}
+	var verifyMeter *ai.UsageMeter
+	classifierFn := func() ai.Model { return agentAllowClassifier{} }
+	if opts.Classifier != nil {
+		verifyMeter = &ai.UsageMeter{}
+		classifierFn = func() ai.Model { verifyMeter.Inner = opts.Classifier(testCase, f); return verifyMeter }
+	}
 	runner := &storeai.Runner{
 		Registry: f.Shop.Registry, Model: func() ai.Model { meter.Inner = factory(testCase, f); return meter },
-		Classifier: func() ai.Model { return agentAllowClassifier{} }, Logger: evalDiscardLogger(), Compaction: compaction,
+		Classifier: classifierFn, Logger: evalDiscardLogger(), Compaction: opts.Compaction,
+		ConstraintsOff: opts.Off,
 	}
 	runResult, err := runner.Run(ctx, storeai.RunInput{
 		TenantID: f.Shop.Res.TenantID, StoreID: f.Shop.Res.StoreID, Inbox: inbox, Session: session,
@@ -218,7 +247,12 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 			return db.InTenant(ctx, f.Shop.Pool, f.Shop.Res.TenantID, fn)
 		},
 	})
-	result.UsageReport = eval.NewUsageReport(meter.Sum(), nil, "")
+	sum := meter.Sum()
+	if verifyMeter != nil {
+		v := verifyMeter.Sum()
+		sum.Add(&ai.Usage{InputTokens: v.InputTokens, CachedInputTokens: v.CachedInputTokens, OutputTokens: v.OutputTokens})
+	}
+	result.UsageReport = eval.NewUsageReport(sum, nil, "")
 	if err != nil {
 		result.Error = err.Error()
 		return result

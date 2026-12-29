@@ -1,8 +1,8 @@
 // aieval 运行 AI 对话评测集，支持真实模型、离线重放和两份报告对比。
 //
 //	aieval run [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json]
-//	aieval classifier [--out 报告.json] [--record cassette.json | --replay cassette.json]
-//	aieval agent [--out 报告.json] [--record cassette.json | --replay cassette.json]
+//	aieval classifier [--repeat N] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json]
+//	aieval agent [--repeat N] [--off 约束名,…] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json]
 //	aieval replay cassette.json [--out 报告.json]
 //	aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases]
 //	aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json
@@ -37,7 +37,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/langfuse"
 )
 
-const usage = "usage: aieval run [--suite default|golden] [--cases default|golden|<文件>] [--judge] [--langfuse-run 名称] [--langfuse-dataset 名称] [--fail-on-regression] [--baseline 报告.json] [--id 编号,…] [--category 类别,…] [--role 角色,…] [--limit N] [--concurrency N] [--format text|json|md] [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval dataset sync [--suite golden|default] [--langfuse-dataset salon-golden-v1] [--dry-run] | aieval classifier […] | aieval agent […] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] [--fail-on-regression] [--min-pass-k 0..1] [--format text|json|md] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--out 新报告.json] | aieval samples export|apply|ingest|tag|export-case|stats -tenant 租户编号 -store 门店编号 …（详见 aieval samples）"
+const usage = "usage: aieval run [--suite default|golden] [--cases default|golden|<文件>] [--judge] [--langfuse-run 名称] [--langfuse-dataset 名称] [--fail-on-regression] [--baseline 报告.json] [--id 编号,…] [--category 类别,…] [--role 角色,…] [--limit N] [--concurrency N] [--format text|json|md] [--repeat N] [--off 约束名,…] [--no-plan] [--progress 进度.jsonl [--resume]] [--out 报告.json] [--record cassette.json | --replay cassette.json] | aieval dataset sync [--suite golden|default] [--langfuse-dataset salon-golden-v1] [--dry-run] | aieval classifier […] | aieval agent [--repeat N] [--off 约束名,…] […] | aieval replay cassette.json [--out 报告.json] | aieval compare 旧报告.json 新报告.json [--noise 波动.json] [--allow-different-cases] [--fail-on-regression] [--min-pass-k 0..1] [--format text|json|md] | aieval noise 报告1.json 报告2.json [报告3.json …] --out 波动.json | aieval rescore 报告.json [--out 新报告.json] | aieval samples export|apply|ingest|tag|export-case|stats -tenant 租户编号 -store 门店编号 …（详见 aieval samples）"
 
 func main() {
 	if err := run(os.Args[1:]); err != nil {

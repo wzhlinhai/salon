@@ -88,6 +88,9 @@ func (rc *runContext) verifyFinish(ctx context.Context, history []ai.Message) ([
 	if rc.kind == RunDigest || runDeadlineHit(ctx) {
 		return nil, nil
 	}
+	if rc.runner != nil && rc.runner.ConstraintsOff.Has(ai.ConstraintFinishVerify) {
+		return nil, nil
+	}
 	wrapUp := rc.guard.Reason() != ""
 	if rc.status == "" && rc.verifyRejects > 0 {
 		if wrapUp {

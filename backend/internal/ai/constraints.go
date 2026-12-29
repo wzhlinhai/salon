@@ -16,6 +16,7 @@ const (
 	ConstraintNumberBounce = "number-bounce" // 回答里有核对不过的数字时打回让模型改
 	ConstraintLoopGuard    = "loop-guard"    // 来回打转检测和重复只读调用的拦截
 	ConstraintToolTrim     = "tool-trim"     // 员工对话默认只发常用工具，其余起草工具按需用 tool_search 取（#568）
+	ConstraintFinishVerify = "finish-verify" // 门店运行和员工运行结束前的收尾核对打回（finish_verify.go）
 )
 
 // ConstraintsOffEnv 是线上按模型关约束的环境变量：逗号分隔的名字；未设置或为空表示全开（和现在一样）。
@@ -38,6 +39,27 @@ var constraints = []Constraint{
 	{ConstraintNumberBounce, 2, "回答里核对不过的数字不打回，直接在回答末尾标注未核对"},
 	{ConstraintLoopGuard, 2, "不检测来回打转，也不拦重复的只读调用（时间、花费、总期限的收尾照旧）"},
 	{ConstraintToolTrim, 3, "员工对话发调用者有权限的全部工具（不裁剪起草工具，工具说明里没有压进去的用法）"},
+	{ConstraintFinishVerify, 2, "门店运行和员工运行结束时不经收尾核对打回，finish(closed) 直接放行"},
+}
+
+// agentConstraints 是门店运行/员工运行（aieval agent）实际接入开关的约束名，沿用上面同一张名字表。
+var agentConstraints = []string{ConstraintFinishVerify, ConstraintLoopGuard}
+
+// AgentConstraints 返回后台运行（aieval agent）支持关掉的约束名列表（拷贝）。
+func AgentConstraints() []string { return slices.Clone(agentConstraints) }
+
+// NewAgentConstraintsOff 解析后台运行评测（aieval agent --off）的约束名列表；只允许后台运行已接入的约束名。
+func NewAgentConstraintsOff(names []string) (ConstraintsOff, error) {
+	off, err := NewConstraintsOff(names)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range off.Names() {
+		if !slices.Contains(agentConstraints, name) {
+			return nil, fmt.Errorf("约束 %q 不适用于后台运行；aieval agent 可关的约束：%s", name, strings.Join(agentConstraints, "、"))
+		}
+	}
+	return off, nil
 }
 
 // Constraints 返回可关约束的名字表（拷贝）。

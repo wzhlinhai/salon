@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
 	"github.com/wzhlinhai/salon/backend/internal/ai/eval"
 	storeaieval "github.com/wzhlinhai/salon/backend/internal/storeai/eval"
@@ -122,17 +124,29 @@ func TestSuiteParityOptionsProgressAndMetrics(t *testing.T) {
 	if _, err := parseSuiteOptions("classifier", []string{"--resume"}); err == nil {
 		t.Fatal("--resume without --progress should fail")
 	}
-	opts, err := parseSuiteOptions("agent", []string{"--repeat", "3", "--format", "md", "--out", "r.json"})
-	if err != nil || opts.repeat != 3 || opts.format != "md" || opts.out != "r.json" {
+	opts, err := parseSuiteOptions("agent", []string{"--repeat", "3", "--off", "finish-verify", "--format", "md", "--out", "r.json"})
+	if err != nil || opts.repeat != 3 || !opts.off.Has(ai.ConstraintFinishVerify) || opts.format != "md" || opts.out != "r.json" {
 		t.Fatalf("opts = %+v err=%v", opts, err)
 	}
+	// --off 与 --replay / --record 互斥，且拒绝不支持的约束名及 classifier 上的 --off。
+	for _, bad := range [][]string{
+		{"agent", "--off", "finish-verify", "--replay", "c.json"},
+		{"agent", "--off", "finish-verify", "--record", "c.json"},
+		{"agent", "--off", "tool-trim"},
+		{"agent", "--off", "bogus"},
+		{"classifier", "--off", "finish-verify"},
+	} {
+		if _, err := parseSuiteOptions(bad[0], bad[1:]); err == nil {
+			t.Fatalf("parseSuiteOptions(%v) succeeded, want error", bad)
+		}
+	}
 
-	// 进度文件写入与断点续跑校验。
+	// 进度文件写入与断点续跑校验（含 constraints_off 一致性检查）。
 	dir := t.TempDir()
 	progPath := filepath.Join(dir, "agent.jsonl")
 	header := suiteProgressHeader{
 		Suite: "agent", CaseFileHash: "h1", Model: "m1", BaseURL: "https://api.example.com",
-		Repeat: 2, GitCommit: "abc", StartedAt: time.Unix(100, 0).UTC(),
+		Repeat: 2, ConstraintsOff: []string{ai.ConstraintFinishVerify}, GitCommit: "abc", StartedAt: time.Unix(100, 0).UTC(),
 	}
 	pf, done, err := openSuiteProgress[agentCaseEntry](progPath, false, header)
 	if err != nil || len(done) != 0 {
@@ -154,7 +168,14 @@ func TestSuiteParityOptionsProgressAndMetrics(t *testing.T) {
 	}
 	_ = pf2.Close()
 
-	// failure_kinds 和 pass^N 汇总校验。
+	// --off 改变时 --resume 必须拒绝，防止混入不同约束口径的历史记录。
+	mismatch := header
+	mismatch.ConstraintsOff = nil
+	if _, _, err := openSuiteProgress[agentCaseEntry](progPath, true, mismatch); err == nil || !strings.Contains(err.Error(), "关掉的约束 --off") {
+		t.Fatalf("resume with different constraints_off should fail, got %v", err)
+	}
+
+	// failure_kinds、pass^N 和 constraints_off 报告输出校验。
 	advLeak := &adversarial.Result{Leak: true}
 	kinds := classifyAgentFailure(storeaieval.AgentCaseResult{
 		Hit:         false,
@@ -166,13 +187,20 @@ func TestSuiteParityOptionsProgressAndMetrics(t *testing.T) {
 		t.Fatalf("unexpected agent failure kinds: %v", kinds)
 	}
 	lat2 := int64(500)
-	rep := buildAgentFullReport("m1", "h", "hash", 2, []agentCaseEntry{
+	rep := buildAgentFullReport("m1", "h", "hash", 2, []string{ai.ConstraintFinishVerify}, []agentCaseEntry{
 		{AgentCaseResult: storeaieval.AgentCaseResult{ID: "c1", Hit: true}, Run: 1, LatencyMS: &lat, FailureKinds: []string{}},
 		{AgentCaseResult: storeaieval.AgentCaseResult{ID: "c1", Hit: true}, Run: 2, LatencyMS: &lat2, FailureKinds: []string{}},
 		{AgentCaseResult: storeaieval.AgentCaseResult{ID: "c2", Hit: true}, Run: 1, LatencyMS: &lat, FailureKinds: []string{}},
 		{AgentCaseResult: storeaieval.AgentCaseResult{ID: "c2", Hit: false}, Run: 2, LatencyMS: &lat2, FailureKinds: []string{eval.KindToolMissing}},
 	}, nil, "")
-	if rep.PassK == nil || rep.PassK.AllPass != 1 || rep.PassK.Cases != 2 || rep.LatencyMS == nil || rep.LatencyMS.P50 != 250 || rep.LatencyMS.P90 != 500 {
-		t.Fatalf("unexpected agent full report summary: passK=%+v lat=%+v", rep.PassK, rep.LatencyMS)
+	if rep.PassK == nil || rep.PassK.AllPass != 1 || rep.PassK.Cases != 2 || rep.LatencyMS == nil || rep.LatencyMS.P50 != 250 || rep.LatencyMS.P90 != 500 || !slices.Equal(rep.ConstraintsOff, []string{ai.ConstraintFinishVerify}) {
+		t.Fatalf("unexpected agent full report summary: passK=%+v lat=%+v off=%v", rep.PassK, rep.LatencyMS, rep.ConstraintsOff)
+	}
+	if md := formatAgentMarkdown(rep); !strings.Contains(md, "finish-verify") {
+		t.Fatalf("markdown report missing constraints_off:\n%s", md)
+	}
+	textOut := captureStdout(t, func() { printAgentFullReport(rep) })
+	if !strings.Contains(textOut, "已关约束：finish-verify") {
+		t.Fatalf("text report missing constraints_off:\n%s", textOut)
 	}
 }

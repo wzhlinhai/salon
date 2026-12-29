@@ -84,7 +84,8 @@ type Runner struct {
 	Browse aibrowse.Platforms
 	// BrowseGap 是浏览翻页间隔的跨运行记录（进程里一个，#560）；nil 只在每次运行内隔开。
 	BrowseGap *aibrowse.Gap
-	// ConstraintsOff 是员工对话里要关掉的可关约束（AI_CONSTRAINTS_OFF，#577）；nil 全开。只管员工对话，门店运行、员工运行、汇总运行不受影响。
+	// ConstraintsOff 是按模型关掉的可关约束（AI_CONSTRAINTS_OFF，#577）；nil 全开。
+	// 员工对话响应对话约束；门店运行与员工运行响应 finish-verify、loop-guard，汇总运行不受影响。
 	ConstraintsOff ai.ConstraintsOff
 	// Clock 是运行护栏判断「离期限还剩多久」用的时钟；为空用 time.Now，测试注入假时钟。
 	Clock func() time.Time
