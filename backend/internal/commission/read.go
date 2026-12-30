@@ -2,9 +2,11 @@ package commission
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/wzhlinhai/salon/backend/internal/daterange"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/money"
@@ -33,6 +35,8 @@ type CommissionList struct {
 	Entries []Commission            `json:"entries"`
 	Total   string                  `json:"total"`
 	Totals  []CommissionSourceTotal `json:"totals"`
+	// SchemeMissing 只由 list_commissions 填：查询的最后一天还没有生效的提成方案，合计为零是没设置，不是没有提成。
+	SchemeMissing bool `json:"scheme_missing,omitempty"`
 }
 
 // ExplainCommissionInput 是按提成 ID 查看一笔提成来源的参数。
@@ -54,7 +58,15 @@ func listCommissions(ctx context.Context, env ops.Env, in *ListCommissionsInput)
 	if err != nil {
 		return nil, err
 	}
-	return Page(rows, in.Source, q.Limit, in.BeforeID), nil
+	out := Page(rows, in.Source, q.Limit, in.BeforeID)
+	if len(out.Entries) == 0 {
+		_, err := VersionInForce(ctx, env.Q, env.Caller.StoreID, q.To, nil)
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return nil, err
+		}
+		out.SchemeMissing = err != nil
+	}
+	return out, nil
 }
 
 // explainCommission 复用 list_commissions 的计算结果，按一笔提成的 ID 返回同一份结构化来源。

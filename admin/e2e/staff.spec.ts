@@ -328,3 +328,37 @@ test('鼠标停在名册上就先读，点进去每样只读一次', async ({ pa
   const row = page.getByTestId('customer-row').filter({ hasText: customer.name })
   await hoverThenOpen(row, customer.name, ['get_settings', 'get_customer', 'list_customer_overview', 'list_service_history', 'list_customer_cards'])
 })
+
+test('助理看自己的业绩：客数是零不写，写「暂无主做的顾客」；没设提成方案写「未设置」', async ({ page }) => {
+  const { staff } = await seedShop('协助')
+  let missing = true
+  await page.route('**/api/ops/get_staff_report', async (route) => {
+    const response = await route.fetch()
+    const report = await response.json()
+    const row = { ...report.totals, staff: { id: staff.id, name: staff.name }, item_performance: '300.00', commission_total: '0.00', service_item_lines: 1191, guest_total: '0', guest_designated: '0' }
+    await route.fulfill({ response, json: { rows: [row], totals: { ...row, staff: null } } })
+  })
+  await page.route('**/api/ops/list_commissions', async (route) => {
+    const response = await route.fetch()
+    await route.fulfill({ response, json: { ...await response.json(), entries: [], total: '0.00', scheme_missing: missing } })
+  })
+  await page.route('**/api/ops/get_staff_history', route => route.fulfill({ json: {
+    items: [{ item_id: staff.id, item_name: '烫发', lead_count: 0, assist_count: 191, timing: { samples: 0, minutes: null, previous_minutes: null, store_minutes: null } }],
+    customers: { served: 0, designated: 0, repeat: 0 }, regulars: []
+  } }))
+  await login(page, staff.account, staff.password)
+  const today = page.getByTestId('commission-unset')
+  await expect(today).toHaveText(/提成\s*未设置/)
+  await page.goto(`/staff/${staff.id}`)
+  const month = page.getByTestId('staff-month')
+  await expect(month).toContainText(/服务项次\s*1,191 次/)
+  await expect(month).toContainText(/预计提成\s*未设置/)
+  await expect(month).not.toContainText('服务顾客')
+  await expect(month).not.toContainText('指定')
+  await expect(page.getByTestId('staff-history')).toContainText('暂无主做的顾客')
+
+  // 设了方案、这个月确实没有提成：照常写零。
+  missing = false
+  await page.reload()
+  await expect(month).toContainText(/预计提成\s*¥0/)
+})

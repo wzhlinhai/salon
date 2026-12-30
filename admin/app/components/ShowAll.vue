@@ -6,5 +6,5 @@ const all = defineModel<boolean>({ default: false })
 </script>
 
 <template>
-  <button v-if="total > short" type="button" class="unfold mt-2 tabular-nums" :aria-expanded="all" data-testid="show-all" @click="all = !all">{{ all ? '收起' : more ? '展开更多' : `展开全部 ${total} ${unit}` }}</button>
+  <button v-if="total > short" type="button" class="unfold mt-2 tabular-nums" :aria-expanded="all" data-testid="show-all" @click="all = !all">{{ all ? '收起' : more ? '展开更多' : `展开全部 ${countText(total)} ${unit}` }}</button>
 </template>

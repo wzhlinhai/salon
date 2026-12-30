@@ -296,3 +296,13 @@ func TestDigestBodyNumberRules(t *testing.T) {
 		t.Fatalf("chinese quantity = %v", err)
 	}
 }
+
+func TestDigestPayloadOmitsEmptyNotifications(t *testing.T) {
+	raw, err := digestUserPayload(&DigestContent{Key: DigestDaily, Tier: "daily", Closing: &aibriefs.ClosingBriefFacts{Day: "11月26日", HadBusiness: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := `{"closing_yesterday":{"business_date":"11月26日","had_business":true,"closed":false},"digest":"digest_daily"}`; string(raw) != want {
+		t.Fatalf("payload = %s", raw)
+	}
+}

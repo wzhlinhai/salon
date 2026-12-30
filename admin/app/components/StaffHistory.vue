@@ -95,10 +95,10 @@ function open(customer: Schema['StaffRegular'], event: MouseEvent) {
     <section class="ruled min-w-0" data-testid="staff-customers">
       <div class="flex items-center gap-1"><h2 class="text-lead font-semibold">服务过的顾客</h2><BasisTip v-if="history?.customers.served" text="只算主做过、留了手机号的顾客。" /></div>
       <FigureSkeleton v-if="!history" />
-      <EmptyState v-else-if="!history.customers.served" title="暂无留手机号的顾客" />
+      <EmptyState v-else-if="!history.customers.served" :title="items.some(item => item.lead_count) ? '暂无留手机号的顾客' : '暂无主做的顾客'" />
       <template v-else>
         <dl class="mt-3 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
-          <div v-for="fact in people" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }} 位</dd></div>
+          <div v-for="fact in people" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ countText(fact.value) }} 位</dd></div>
         </dl>
         <ul v-if="can('customer.view') && regulars.length" class="mt-4" aria-label="常找这位员工的顾客">
           <li v-for="customer in regulars" :key="customer.customer_id">

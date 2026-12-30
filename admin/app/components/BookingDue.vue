@@ -39,7 +39,7 @@ onDataChanged(['appointments', 'orders', 'customers'], load)
     <div class="flex items-baseline justify-between gap-4 text-sm">
       <!-- empty-state-exempt: 下面的表还要能点，这里只说一句 -->
       <p class="text-dimmed" data-testid="booking-day-empty">暂无预约<template v-if="rows.length">，这几位到了该来的时候，点一位直接约</template></p>
-      <NuxtLink v-if="rows.length" to="/customers?segment=due" class="tap-area shrink-0 text-muted hover:text-default">全部待回访 {{ total }} 位</NuxtLink>
+      <NuxtLink v-if="rows.length" to="/customers?segment=due" class="tap-area shrink-0 text-muted hover:text-default">全部待回访 {{ countText(total) }} 位</NuxtLink>
     </div>
     <!-- 读的时候先占住位置，下面的排班表不跳。 -->
     <div v-if="state === 'loading'" class="mt-2 h-15" aria-hidden="true" />

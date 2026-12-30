@@ -38,8 +38,8 @@ const kinds = computed(() => (cards.value?.rows ?? [])
     return {
       id: r.card_type.id,
       name: r.card_type.name,
-      moves: [r.open_count ? `开 ${r.open_count} 张` : '', sold ? `收 ${yuan(sold)}` : '', used ? `用 ${yuan(used)}` : '', r.count_used ? `扣 ${r.count_used} 次` : '', r.refund_count ? `退 ${r.refund_count} 张` : ''].filter(Boolean).join('，') || '无变动',
-      left: [Number(r.ending_balance) ? yuanFixed(r.ending_balance) : '', r.ending_counts ? `${r.ending_counts} 次` : ''].filter(Boolean).join('，') || '—'
+      moves: [r.open_count ? `开 ${r.open_count} 张` : '', sold ? `收 ${yuan(sold)}` : '', used ? `用 ${yuan(used)}` : '', r.count_used ? `扣 ${countText(r.count_used)} 次` : '', r.refund_count ? `退 ${r.refund_count} 张` : ''].filter(Boolean).join('，') || '无变动',
+      left: [Number(r.ending_balance) ? yuanFixed(r.ending_balance) : '', r.ending_counts ? `${countText(r.ending_counts)} 次` : ''].filter(Boolean).join('，') || '—'
     }
   }))
 

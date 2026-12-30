@@ -1,12 +1,13 @@
 import type { components } from './api'
+import { countText } from './money'
 
 type Schema = components['schemas']
 
 // 做过多少次：主做和协助分开写，协助的人不等于会做这个项目。
 export function staffItemTimes(item: Pick<Schema['StaffItemHistory'], 'lead_count' | 'assist_count'>) {
   return [
-    item.lead_count ? `主做 ${item.lead_count} 次` : '',
-    item.assist_count ? `协助 ${item.assist_count} 次` : ''
+    item.lead_count ? `主做 ${countText(item.lead_count)} 次` : '',
+    item.assist_count ? `协助 ${countText(item.assist_count)} 次` : ''
   ].filter(Boolean).join('，')
 }
 

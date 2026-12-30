@@ -95,7 +95,7 @@ function remove(row: OrderItemRow) {
         <UInput v-if="items.length > COMMON_ITEMS" v-model="query" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" @keydown.enter.prevent />
         <!-- 高度留够三行：边打字边变少时，下面的内容不跟着跳。 -->
         <div class="-mx-3 grid max-h-72 content-start gap-x-2 gap-y-0.5 overflow-y-auto sm:grid-cols-2" :class="items.length > COMMON_ITEMS && 'sm:min-h-29'" role="group" aria-label="选择项目">
-          <ItemOption v-for="(item, index) in shown" :key="item.id" :item="item" :checked="isPicked(item.id)" :data-first-field="index === 0 ? '' : undefined" @toggle="toggle(item.id)">{{ yuan(item.price) }}</ItemOption>
+          <ItemOption v-for="(item, index) in shown" :key="item.id" :item="item" :checked="isPicked(item.id)" :data-first-field="index === 0 ? '' : undefined" @toggle="toggle(item.id)">{{ priceText(item.price) }}</ItemOption>
           <EmptyState v-if="!shown.length" class="px-3" title="未找到项目" />
         </div>
       </div>
@@ -134,7 +134,7 @@ function remove(row: OrderItemRow) {
                 </USelect>
               </span>
             </div>
-            <span class="tabular-nums">{{ yuanFixed(itemOf(row.item_id)?.price ?? 0) }}</span>
+            <span class="tabular-nums">{{ priceText(itemOf(row.item_id)?.price, yuanFixed) }}</span>
             <UButton size="sm" variant="ghost" color="neutral" icon="i-lucide-x" :aria-label="`移除${itemOf(row.item_id)?.name ?? ''}`" @click="remove(row)" />
           </div>
         </template>

@@ -6895,6 +6895,7 @@ export interface components {
         };
         CommissionList: {
             entries: components["schemas"]["Commission"][];
+            scheme_missing?: boolean;
             total: string;
             totals: components["schemas"]["CommissionSourceTotal"][];
         };

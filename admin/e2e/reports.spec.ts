@@ -343,3 +343,19 @@ test('营业数据读不出来时原地写明，点「重试」重新读，别�
   await expect(error).toHaveCount(0)
   await expect(page.getByTestId('report-revenue').locator('[data-figure="service_revenue"]')).toBeVisible()
 })
+
+test('项目收入：占比不足百分之一写「不到 1%」，次数过千加逗号', async ({ page }) => {
+  const { itemId } = await seedCheckout()
+  await page.route('**/api/ops/get_item_report', async (route) => {
+    const response = await route.fetch()
+    const report = await response.json()
+    const row = report.rows.find((r: { item_id: string }) => r.item_id === itemId)
+    const big = { ...row, item_kind: 'service', paid: '99999.00', times: 1097 }
+    const small = { ...row, item_id: '00000000-0000-4000-8000-000000000001', item_kind: 'goods', item_name: '小样', paid: '1.00', times: 1 }
+    await route.fulfill({ response, json: { rows: [big, small], totals: { ...row, paid: '100000.00', times: 1098 } } })
+  })
+  await loginOwner(page, '/reports')
+  const section = page.getByTestId('report-items')
+  await expect(section.locator('[data-figure="times"]')).toHaveText('1,098')
+  await expect(section.getByTestId('report-mix').getByRole('listitem')).toHaveText([/100%/, /不到 1%/])
+})

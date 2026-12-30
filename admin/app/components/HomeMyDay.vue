@@ -58,7 +58,8 @@ const orders = computed(() => {
     <p class="text-base text-dimmed tabular-nums">{{ orders ? `${orders} 单` : '暂无结账' }}<template v-if="change !== null">，较上周同日{{ change >= 0 ? '多' : '少' }} {{ Math.abs(change) }}%</template></p>
     <ul class="mt-6 text-base tabular-nums">
       <li v-if="commissions" class="border-b border-line">
-        <button type="button" data-testid="home-my-commission" class="flex w-full items-baseline gap-3 py-2.5 text-start" @click="showCommissions = true">
+        <p v-if="commissions.scheme_missing && zeroText(commissions.total)" class="flex items-baseline justify-between py-2.5" data-testid="commission-unset"><span class="text-dimmed">提成</span><span class="text-dimmed">未设置</span></p>
+        <button v-else type="button" data-testid="home-my-commission" class="flex w-full items-baseline gap-3 py-2.5 text-start" @click="showCommissions = true">
           <span class="text-dimmed">提成</span>
           <small v-if="tiered" class="text-meta text-dimmed">含阶梯提成，月末确定</small>
           <b class="ms-auto font-medium">{{ yuan(commissions.total) }}</b>
