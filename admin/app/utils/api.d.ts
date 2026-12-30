@@ -2146,6 +2146,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/identify_customer": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 给未识别顾客补手机号：新号码留在原档案，已有档案的号码归入那位顾客 */
+        post: operations["identify_customer"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/issue_red_packet": {
         parameters: {
             query?: never;
@@ -3296,6 +3313,23 @@ export interface paths {
         put?: never;
         /** 列出行业趋势追踪的关键词名单 */
         post: operations["list_trend_keywords"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/list_unidentified_orders": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 按单列出未识别顾客的已结单 */
+        post: operations["list_unidentified_orders"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7596,6 +7630,13 @@ export interface components {
             /** Format: int64 */
             count: number;
         };
+        CustomerSegmentUnidentified: {
+            /**
+             * Format: int64
+             * @description 没留手机号的顾客已结的单数，不是人数
+             */
+            orders: number;
+        };
         CustomerSegments: {
             all: components["schemas"]["CustomerSegmentAll"];
             balance: components["schemas"]["CustomerSegmentBalance"];
@@ -7603,6 +7644,7 @@ export interface components {
             new: components["schemas"]["CustomerSegmentNew"];
             sleeping: components["schemas"]["CustomerSegmentSleeping"];
             today: components["schemas"]["CustomerSegmentToday"];
+            unidentified: components["schemas"]["CustomerSegmentUnidentified"];
         };
         CustomerSegmentsInput: {
             responsible_staff_id?: string;
@@ -8490,6 +8532,15 @@ export interface components {
         };
         IDInput: {
             id: string;
+        };
+        IdentifyCustomerInput: {
+            /** @description 号码已有档案时，核对后要归入的顾客 */
+            existing_id?: string;
+            /** @description 未识别顾客 */
+            id: string;
+            /** @description 怎么称呼；归入已有顾客时不用 */
+            name?: string;
+            phone: string;
         };
         ImportBatch: {
             /** Format: date-time */
@@ -11645,6 +11696,36 @@ export interface components {
         UndoInput: {
             /** @description 对话里那条「已改」的记录 ID */
             id: string;
+        };
+        UnidentifiedOrder: {
+            /** @description 项目实收，不扣售后退款 */
+            amount: string;
+            /** Format: date */
+            business_date: string;
+            customer_id: string;
+            /** @enum {string} */
+            gender: "male" | "female";
+            /** @description 这张单用了团购券 */
+            groupbuy: boolean;
+            /** @description 项目名，按加入顺序 */
+            items: string[];
+            /** Format: date-time */
+            opened_at: string;
+            order_id: string;
+            /** @description 做的人，按岗位顺序 */
+            staff: string[];
+        };
+        UnidentifiedOrderList: {
+            items: components["schemas"]["UnidentifiedOrder"][];
+            /** Format: int64 */
+            total: number;
+        };
+        UnidentifiedOrdersInput: {
+            /** Format: int32 */
+            limit?: number;
+            /** Format: int32 */
+            offset?: number;
+            responsible_staff_id?: string;
         };
         UnlinkCouponOrderInput: {
             redemption_id: string;
@@ -16208,6 +16289,39 @@ export interface operations {
             };
         };
     };
+    identify_customer: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["IdentifyCustomerInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Customer"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     issue_red_packet: {
         parameters: {
             query?: never;
@@ -18439,6 +18553,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["KeywordList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    list_unidentified_orders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UnidentifiedOrdersInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UnidentifiedOrderList"];
                 };
             };
             /** @description Error */

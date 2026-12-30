@@ -86,6 +86,52 @@ func checkMergeAliases(ctx context.Context, env ops.Env, in *MergeCustomersInput
 	return nil
 }
 
+// absorb 把并入方的资料空缺补给保留方，并改挂它名下的全部记录；两位顾客都已由调用方锁住。
+func absorb(ctx context.Context, env ops.Env, merged, keep *dbgen.Customer) error {
+	if keep.Name == nil || *keep.Name == "" {
+		keep.Name = merged.Name
+	}
+	// 按手机号预约会持有号码锁直到写完预约。即使保留方已有号码，
+	// 也等并入方号码上的写入先完成，再统一改挂，不能反过来在号码锁内等顾客行锁。
+	if merged.Phone != nil {
+		if err := env.Q.LockCustomerPhone(ctx, *merged.Phone); err != nil {
+			return err
+		}
+		if keep.Phone == nil {
+			keep.Phone = merged.Phone
+			merged.Phone = nil
+		}
+	}
+	if keep.Gender == nil {
+		keep.Gender = merged.Gender
+	}
+	if keep.SourceID == nil {
+		keep.SourceID = merged.SourceID
+	}
+	if keep.ResponsibleStaffID == nil {
+		keep.ResponsibleStaffID = merged.ResponsibleStaffID
+	}
+	if keep.Note == nil || *keep.Note == "" {
+		keep.Note = merged.Note
+	}
+	if keep.HairTexture == nil || *keep.HairTexture == "" {
+		keep.HairTexture = merged.HairTexture
+	}
+	if keep.Preferences == nil || *keep.Preferences == "" {
+		keep.Preferences = merged.Preferences
+	}
+	if keep.Dislikes == nil || *keep.Dislikes == "" {
+		keep.Dislikes = merged.Dislikes
+	}
+	merged.MergedInto = &keep.ID
+	for _, ref := range customerReferences {
+		if err := ref.move(ctx, env.Q, merged.ID, keep.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func registerMerge(r *ops.Registry) {
 	ops.Register(r, ops.Operation[MergeCustomersInput, MergeCustomersResult]{
 		Name: "merge_customers", Summary: "不可撤销地合并重复顾客及其关联记录", Kind: ops.Write,
@@ -100,48 +146,7 @@ func registerMerge(r *ops.Registry) {
 					return err
 				}
 				merged, keep := &rows[0], &rows[1]
-				if keep.Name == nil || *keep.Name == "" {
-					keep.Name = merged.Name
-				}
-				// 按手机号预约会持有号码锁直到写完预约。即使保留方已有号码，
-				// 也等并入方号码上的写入先完成，再统一改挂，不能反过来在号码锁内等顾客行锁。
-				if merged.Phone != nil {
-					if err := env.Q.LockCustomerPhone(ctx, *merged.Phone); err != nil {
-						return err
-					}
-					if keep.Phone == nil {
-						keep.Phone = merged.Phone
-						merged.Phone = nil
-					}
-				}
-				if keep.Gender == nil {
-					keep.Gender = merged.Gender
-				}
-				if keep.SourceID == nil {
-					keep.SourceID = merged.SourceID
-				}
-				if keep.ResponsibleStaffID == nil {
-					keep.ResponsibleStaffID = merged.ResponsibleStaffID
-				}
-				if keep.Note == nil || *keep.Note == "" {
-					keep.Note = merged.Note
-				}
-				if keep.HairTexture == nil || *keep.HairTexture == "" {
-					keep.HairTexture = merged.HairTexture
-				}
-				if keep.Preferences == nil || *keep.Preferences == "" {
-					keep.Preferences = merged.Preferences
-				}
-				if keep.Dislikes == nil || *keep.Dislikes == "" {
-					keep.Dislikes = merged.Dislikes
-				}
-				merged.MergedInto = &keep.ID
-				for _, ref := range customerReferences {
-					if err := ref.move(ctx, env.Q, merged.ID, keep.ID); err != nil {
-						return err
-					}
-				}
-				return nil
+				return absorb(ctx, env, merged, keep)
 			})
 			if err != nil {
 				return nil, err

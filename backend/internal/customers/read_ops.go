@@ -139,6 +139,7 @@ func Register(r *ops.Registry) {
 	registerProfiles(r)
 	registerAliases(r)
 	registerMerge(r)
+	registerUnidentified(r)
 	registerSafety(r)
 	registerAssignments(r)
 	registerSources(r)
