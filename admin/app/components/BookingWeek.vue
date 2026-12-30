@@ -34,8 +34,8 @@ onDataChanged(['appointments'], () => void load())
 
 <template>
   <section class="ruled" data-testid="booking-week">
-    <h2 class="text-section font-semibold">接下来一周</h2>
-    <div class="week mt-4 tabular-nums">
+    <h2 class="text-lead font-semibold">接下来一周</h2>
+    <div class="week mt-1 tabular-nums">
       <button v-for="date in days" :key="date" type="button" class="rounded-card px-4 py-3 text-start transition-colors hover:bg-row-hover" @click="emit('pick', date)">
         <span class="block text-sm text-dimmed">{{ weekdayOf(date) }}</span>
         <b class="my-1 block text-title" :class="counts?.[date] ? 'font-semibold' : 'font-normal text-dimmed'">{{ counts ? counts[date] : '–' }}</b>

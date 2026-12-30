@@ -58,6 +58,22 @@ export function servingText(who: string, endsAt: string, now?: number): string {
   return left < 0 ? [`超时 ${-left} 分钟`, who].filter(Boolean).join('，') : head
 }
 
+// 一张单上几个人各做到几点，写成几行：同一时间做完的并成一行（「林小雨、丁丁 预计 15:30 完成」），超时的在最前；没有时间的只列姓名、放最后。
+export function servingRows(people: { name: string, endsAt?: string }[], now: number): string[] {
+  const over = (at?: string) => !!at && now - Date.parse(at) >= 60_000
+  const groups = new Map<string, { names: string[], endsAt?: string }>()
+  for (const { name, endsAt } of people) {
+    const key = endsAt ? servingText('', endsAt, over(endsAt) ? now : undefined) : ''
+    const group = groups.get(key) ?? { names: [], endsAt }
+    group.names.push(name)
+    groups.set(key, group)
+  }
+  const rank = (at?: string) => at ? Date.parse(at) : Infinity
+  return [...groups.values()]
+    .toSorted((a, b) => rank(a.endsAt) - rank(b.endsAt))
+    .map(({ names, endsAt }) => endsAt ? servingText(names.join('、'), endsAt, over(endsAt) ? now : undefined) : names.join('、'))
+}
+
 // 这张单上谁在做、各做到几点（取在岗状态里的挂单）：一人做几段取最晚的。
 export function orderServing(floor: StaffFloor | null | undefined, orderID: string): Map<string, string> {
   const ends = new Map<string, string>()

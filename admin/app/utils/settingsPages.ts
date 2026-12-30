@@ -226,5 +226,6 @@ export function ruleValueText(setting: ValueShape & { key: string }, value: unkn
   if (!unit) return settingValueText(setting, value)
   if (unit === '%') return `${n}%`
   if (n === 0 && setting.key === 'ai_daily_cost_limit_yuan') return '不限'
+  if (setting.key === 'points_per_recharge_yuan') return n ? `每 ${n} 元积 1 分` : '不积分'
   return `${n} ${unit}`
 }

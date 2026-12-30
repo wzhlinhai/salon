@@ -76,7 +76,7 @@ export default defineAppConfig({
         root: '-mx-2',
         th: 'h-9 px-2 py-0 text-meta font-medium text-muted',
         td: 'h-10 px-2 py-2 text-sm text-default',
-        tbody: '[&>tr:has(td+td)]:hover:bg-hover [&>tr]:data-[selectable=true]:hover:bg-hover [&>tr]:data-[selectable=true]:cursor-pointer',
+        tbody: '[&>tr:has(td+td)]:hover:bg-row-hover [&>tr]:data-[selectable=true]:hover:bg-row-hover [&>tr]:data-[selectable=true]:cursor-pointer',
         separator: 'bg-(--ui-border)',
         empty: 'text-center text-sm text-muted border-e-0',
         loading: 'p-0'
@@ -149,7 +149,7 @@ export default defineAppConfig({
         title: 'text-lead font-semibold text-highlighted',
         description: 'mt-1 text-sm text-muted',
         body: 'px-6 py-5 sm:px-6 sm:py-5',
-        footer: 'justify-end gap-2 border-t border-default px-6 py-3 sm:px-6'
+        footer: 'justify-end gap-2 border-t border-line px-6 py-3 sm:px-6'
       },
       // 侧滑宽 480，和弹窗默认宽一样。
       variants: {

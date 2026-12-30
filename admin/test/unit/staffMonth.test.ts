@@ -31,6 +31,8 @@ describe('员工页每人一行', () => {
   it('身兼几职全列出来，同名的只写一次', () => {
     const staff = { ...ref('a'), level: ref('首席'), position: ref('助理'), roles: [ref('助理'), ref('收银')] }
     expect(staffJobs(staff as unknown as Parameters<typeof staffJobs>[0])).toEqual(['岗位 助理', '级别 首席', '角色 收银'])
+    // 只有一样时不带前缀。
+    expect(staffJobs({ ...staff, level: null, roles: [] } as unknown as Parameters<typeof staffJobs>[0])).toEqual(['助理'])
   })
 
   it('业绩高的在前', () => {

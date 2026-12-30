@@ -180,7 +180,7 @@ onBeforeUnmount(() => {
     <template v-else>
       <p v-if="!state.enabled" class="mb-2 text-sm text-muted" data-testid="platform-disabled">{{ state.disabled_reason || '连接商家后台暂不可用' }}</p>
       <div>
-        <div v-for="c in state.platforms" :key="c.platform" class="border-b border-line last:border-0 flex flex-wrap items-center gap-x-6 gap-y-1 py-3 text-base" :data-platform="c.platform">
+        <div v-for="c in state.platforms" :key="c.platform" class="border-b border-line last:border-0 flex flex-wrap items-center gap-x-6 gap-y-1 py-2.5 text-base" :data-platform="c.platform">
           <div class="min-w-0 flex-1">
             <p class="flex items-center gap-2 font-medium">
               {{ c.label }}
@@ -219,7 +219,7 @@ onBeforeUnmount(() => {
             v-else-if="login.shot"
             type="button"
             aria-label="远程商家后台画面，点击定位操作；键盘用户可使用下方按键和输入框操作"
-            class="mx-auto block cursor-pointer overflow-hidden rounded-md border border-default p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            class="mx-auto block cursor-pointer overflow-hidden rounded-md border border-line p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
             :class="login.busy ? 'opacity-70' : ''"
             @click="clickShot"
           >

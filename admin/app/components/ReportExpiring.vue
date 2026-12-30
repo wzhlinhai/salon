@@ -62,13 +62,13 @@ function left(row: Row) {
 <template>
   <HomeWidget id="expiring" :title="title" data-testid="report-expiring" :aria-busy="busy">
     <template #aside>
-      <span class="flex gap-4" role="group" aria-label="到期时间"><button v-for="[key, label] in choices" :key="key" type="button" class="tap-area hover:text-default" :class="within === key && 'text-default'" :aria-pressed="within === key" @click="within = key">{{ label }}</button></span>
+      <ViewTabs v-model="within" small label="到期时间" :items="choices.map(([key, label]) => ({ key, label }))" />
     </template>
     <LoadError v-if="failed" whole title="持卡数据加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!report" />
     <EmptyState v-else-if="!report.rows.length" title="暂无到期的卡" />
     <div v-else :class="busy && 'opacity-60'">
-      <p class="mt-1 text-sum font-semibold tabular-nums"><span data-figure="cards">{{ report.totals.cards }}</span> 张<template v-if="noneLeft">已过期</template></p>
+      <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="cards">{{ report.totals.cards }}</span> 张<template v-if="noneLeft">已过期</template></p>
       <p class="text-base text-dimmed tabular-nums">剩余价值 {{ yuan(report.totals.remaining_value) }}，不含赠送<template v-if="noneLeft">，{{ within }} 天内没有新到期的</template><template v-if="report.truncated">，仅列最近 {{ report.rows.length }} 张</template></p>
       <ul v-if="listed.length" class="mt-6 border-t border-line text-base tabular-nums">
         <li v-for="row in listed" :key="row.card_id" class="border-b border-line last:border-0">
@@ -78,7 +78,7 @@ function left(row: Row) {
           </NuxtLink>
         </li>
       </ul>
-      <button v-if="live.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="show-all" @click="all = !all">{{ all ? '收起' : `展开全部 ${live.length} 张` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+      <ShowAll v-model="all" :total="live.length" :short="SHORT" unit="张" />
       <button v-if="expired.length" type="button" class="unfold mt-2 tabular-nums" :aria-expanded="showExpired" data-testid="show-expired" @click="showExpired = !showExpired">{{ showExpired ? '收起已过期的卡' : noneLeft ? '查看已过期的卡' : `已过期 ${expired.length} 张，剩余价值 ${yuan(expiredValue)}` }}</button>
     </div>
   </HomeWidget>

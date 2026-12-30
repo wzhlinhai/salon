@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import { SCAN_INTENT_LABEL, scanIntent, scanQuery } from '~/utils/scanInput'
-import { orderServing, servingText } from '~/utils/staffFloor'
+import { orderServing, servingRows } from '~/utils/staffFloor'
 
 // 收银页「今天」这一天的柜台：找顾客和验券、进行中的单、今天已结的单；选中一张单，右边换成这张单收款。
 // 当前单、团购券面板、未关联券、开单弹窗各是一个组件，这里只管它们之间的联动（开了单就选中、关联了券就刷新挂单等）。
@@ -191,12 +191,7 @@ const isOver = (endsAt: string) => now.value - Date.parse(endsAt) >= 60_000
 const overOrders = computed(() => new Set(openOrders.value.filter(order => [...orderServing(staffFloor.floor.value, order.id).values()].some(isOver)).map(order => order.id)))
 const servingLines = computed(() => new Map(openOrders.value.map((order) => {
   const ends = orderServing(staffFloor.floor.value, order.id)
-  // 超时的人排最前：窄屏截断时先看到的是超时。
-  const late = (id: string) => isOver(ends.get(id) ?? '')
-  return [order.id, orderStaffIDs(order).toSorted((a, b) => Number(late(b)) - Number(late(a))).map((id) => {
-    const endsAt = ends.get(id)
-    return endsAt ? servingText(staffName(id), endsAt, isOver(endsAt) ? now.value : undefined) : staffName(id)
-  }).join('，')]
+  return [order.id, servingRows(orderStaffIDs(order).map(id => ({ name: staffName(id), endsAt: ends.get(id) })), now.value)]
 })))
 
 function staffName(id: string | null | undefined) {
@@ -655,7 +650,7 @@ defineExpose({
           <UButton type="submit" color="neutral" variant="ghost">确认</UButton>
         </div>
         <span v-if="scanLoading" class="text-meta text-muted">搜索中…</span>
-        <span v-if="scanKind" data-testid="scan-kind" class="tag bg-tag-gray">识别为{{ scanKind }}</span>
+        <span v-if="scanKind" data-testid="scan-kind" class="tag">识别为{{ scanKind }}</span>
       </form>
 
       <!-- 找到的顾客一组、券一组（券的面板在下面）：只找到一位时回车已经直接选上了，这里是同名、同尾号要点的。 -->
@@ -689,12 +684,12 @@ defineExpose({
         </div>
         <LoadError v-if="ordersError && !ordersLoading" title="挂单加载失败" :hint="ordersError" @retry="loadOrders()" />
         <ListSkeleton v-else-if="!ordersReady && !initError" :rows="2" />
-        <div v-else-if="ordersReady && pickedOpenOrders.length" class="divide-y divide-default">
+        <div v-else-if="ordersReady && pickedOpenOrders.length" class="divide-y divide-line">
           <button
             v-for="order in pickedOpenOrders"
             :key="order.id"
             type="button"
-            class="-mx-2 flex min-h-14 w-[calc(100%+16px)] items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-(--color-row-hover)"
+            class="-mx-2 flex min-h-14 w-[calc(100%+16px)] items-center gap-2 rounded-md px-2 py-2 text-left hover:bg-row-hover"
             :data-resume-order="order.id"
             data-pick-action
             :disabled="checkoutSaving || checkingOriginal"
@@ -703,9 +698,9 @@ defineExpose({
             <span class="grid min-w-0 flex-1 sm:grid-cols-[2fr_3fr] sm:items-baseline sm:gap-4">
               <span class="break-all text-base font-medium">{{ orderItemNames(order) }}</span>
               <span class="text-meta text-muted tabular-nums">
-                <span v-if="order.backfill" class="tag bg-tag-yellow">补录 {{ order.business_date }}</span>
+                <span v-if="order.backfill" class="tag tag-notice">补录 {{ dayLabel(order.business_date) }}</span>
                 <span class="inline-block">{{ formatStamp(order.opened_at) }} 开单</span>
-                <template v-if="servingLines.get(order.id)">，<span :class="overOrders.has(order.id) && 'text-error'">{{ servingLines.get(order.id) }}</span></template>
+                <template v-for="line in servingLines.get(order.id)" :key="line">，<span class="inline-block" :class="line.startsWith('超时') && 'text-error'">{{ line }}</span></template>
                 <span v-if="orderHints.showID.has(order.id)" class="inline-block">，单号 {{ order.id.slice(0, 8) }}</span>
               </span>
             </span>
@@ -749,7 +744,7 @@ defineExpose({
           v-for="order in shownOrders"
           :key="order.id"
           class="-mx-3 rounded-md px-3"
-          :class="order.id === selectedOrderID ? 'bg-fill' : 'hover:bg-(--color-row-hover)'"
+          :class="order.id === selectedOrderID ? 'bg-fill' : 'hover:bg-row-hover'"
         >
           <button
             type="button"
@@ -766,11 +761,11 @@ defineExpose({
               <span v-if="orderHints.namesakes.has(customerName(order.customer_id)) && phoneTail(order.customer_id)" class="shrink-0 tabular-nums">尾号 {{ phoneTail(order.customer_id) }}</span>
             </span>
             <span class="what flex min-w-0 items-center gap-2">
-              <span v-if="order.backfill" data-testid="backfill-badge" class="tag shrink-0 bg-tag-yellow">补录 {{ order.business_date }}</span>
+              <span v-if="order.backfill" data-testid="backfill-badge" class="tag shrink-0 tag-notice">补录 {{ dayLabel(order.business_date) }}</span>
               <span class="truncate" :title="orderItemNames(order)">{{ orderItemNames(order) }}</span>
             </span>
-            <span v-if="servingLines.get(order.id) || clashText(order) || orderHints.showID.has(order.id)" class="doing min-w-0">
-              <span v-if="servingLines.get(order.id)" class="block truncate" :class="overOrders.has(order.id) && 'text-error'" :title="servingLines.get(order.id)" data-testid="open-order-serving">{{ servingLines.get(order.id) }}</span>
+            <span v-if="servingLines.get(order.id)?.length || clashText(order) || orderHints.showID.has(order.id)" class="doing min-w-0">
+              <span v-for="line in servingLines.get(order.id)" :key="line" class="block truncate" :class="line.startsWith('超时') && 'text-error'" :title="line" data-testid="open-order-serving">{{ line }}</span>
               <span v-if="orderHints.showID.has(order.id)" class="block truncate tabular-nums">单号 {{ order.id.slice(0, 8) }}</span>
               <span v-if="clashText(order)" data-testid="clash" class="block truncate text-default" :title="clashText(order)">{{ clashText(order) }}</span>
             </span>
@@ -779,9 +774,9 @@ defineExpose({
           </button>
         </div>
       </div>
-      <button v-if="openOrders.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="allOpen" data-testid="open-orders-toggle" @click="allOpen = !allOpen">{{ allOpen ? '收起' : `展开全部 ${openOrders.length} 单` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="allOpen && 'rotate-180'" aria-hidden="true" /></button>
+      <ShowAll v-model="allOpen" :total="openOrders.length" :short="SHORT" unit="单" data-testid="open-orders-toggle" />
       <div v-if="canCollect && lastReceipt" class="mt-2 flex items-center gap-2 text-meta text-muted" data-testid="last-receipt">
-        <span>最近一次结账 {{ yuanFixed(lastReceipt.total) }}</span>
+        <span>最近一次结账 {{ yuan(lastReceipt.total) }}</span>
         <UButton size="xs" color="neutral" variant="ghost" class="ms-auto" @click="receipt = lastReceipt">补打小票</UButton>
       </div>
     </section>
@@ -846,6 +841,6 @@ defineExpose({
 @media (width >= 64rem) {
   .order-row-wide { grid-template: "who what sum" auto "when doing sum" auto / minmax(0, 1fr) minmax(0, 1.6fr) 5.5rem; column-gap: 20px; }
   .order-row-wide .what { font-size: var(--text-base); color: var(--ui-text); }
-  .order-row-wide .when { text-align: left; }
+  .order-row-wide .when { align-self: start; text-align: left; }
 }
 </style>

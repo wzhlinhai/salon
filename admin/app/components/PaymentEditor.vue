@@ -167,7 +167,8 @@ function remove(index: number) {
     </template>
     <!-- 金额是预填的。这里只说录入情况，结账成功由收银台收到回执后提示。 -->
     <div class="flex items-center justify-between gap-2">
-      <p role="status" class="text-meta tabular-nums" :class="paymentIssue && !unpicked ? 'text-ink-orange' : 'text-muted'" data-testid="payment-status">
+      <!-- 选好了方式、金额也对时，下面的结账按钮已经写明，这句只留给读屏。 -->
+      <p role="status" class="text-meta tabular-nums" :class="collapsed && counter && !submitting && !unpicked && !paymentIssue && total ? 'sr-only' : paymentIssue && !unpicked ? 'text-ink-orange' : 'text-muted'" data-testid="payment-status">
         <template v-if="submitting">结账中…</template>
         <template v-else-if="unpicked">请选择收款方式</template>
         <template v-else-if="paymentIssue">{{ paymentIssue }}</template>
@@ -175,7 +176,7 @@ function remove(index: number) {
         <template v-else-if="!total">无需补款，待结账</template>
         <template v-else>{{ collapsed ? '待结账' : '金额已配齐，待结账' }}</template>
       </p>
-      <UButton v-if="collapsed && cents(expected) > 0" color="neutral" variant="ghost" size="sm" class="shrink-0" @click="split">拆分支付</UButton>
+      <UButton v-if="collapsed && cents(expected) > 0" color="neutral" variant="ghost" size="sm" class="ms-auto shrink-0" @click="split">拆分支付</UButton>
     </div>
   </div>
 </template>

@@ -173,6 +173,12 @@ function validityText(item: CardType) {
   return item.validity_kind === 'fixed_date' ? item.validity_date : item.validity_kind === 'days_after_open' ? `开卡后 ${item.validity_days} 天` : ''
 }
 
+// 卡名里已经写了几折的不再写一遍。
+function discountText(item: CardType) {
+  const text = item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : ''
+  return item.name.replace(/\s/g, '').includes(text.replace(' ', '')) ? '' : text
+}
+
 // 次卡、套餐里有什么：「剪发 10 次、护理 2 次」。
 const itemNames = computed(() => new Map(catalog.value.map(i => [i.id, i.name])))
 const contentText = (item: CardType) => item.items.map(x => `${itemNames.value.get(x.item_id) ?? '项目'} ${x.paid_count + x.gift_count} 次`).join('、')
@@ -237,7 +243,7 @@ async function saveRule() {
       <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="3" error-title="卡类型加载失败" empty-title="暂无卡类型" @retry="load()">
         <div class="space-y-12">
           <section v-for="group in groups" :key="group.key" :data-card-kind="group.key">
-            <h3 class="flex min-h-9 items-center gap-2 text-lead font-semibold">{{ group.label }}<span class="text-sm font-normal text-dimmed">{{ group.items.length }} 种</span></h3>
+            <h3 class="flex min-h-8 items-center gap-2 text-lead font-semibold">{{ group.label }}</h3>
             <table class="roster lines">
               <thead class="sr-only"><tr><th scope="col">名称</th><th scope="col">有效期</th><th scope="col">折扣</th></tr></thead>
               <tbody>
@@ -247,7 +253,7 @@ async function saveRule() {
                     <p v-if="contentText(item)">{{ contentText(item) }}</p>
                   </td>
                   <td class="text-right whitespace-nowrap text-muted">{{ validityText(item) }}</td>
-                  <td class="text-right font-medium whitespace-nowrap">{{ item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : '' }}</td>
+                  <td class="text-right font-medium whitespace-nowrap">{{ discountText(item) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -263,18 +269,18 @@ async function saveRule() {
                     <p v-if="contentText(item)">{{ contentText(item) }}</p>
                   </td>
                   <td class="text-right whitespace-nowrap text-muted">{{ validityText(item) }}</td>
-                  <td class="text-right font-medium whitespace-nowrap">{{ item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : '' }}</td>
+                  <td class="text-right font-medium whitespace-nowrap">{{ discountText(item) }}</td>
                 </tr>
               </tbody>
             </table>
           </section>
           <section aria-label="升级规则">
-            <header class="mb-1 flex min-h-9 items-center gap-2">
+            <header class="flex min-h-8 items-center gap-2">
               <h3 class="me-auto text-lead font-semibold">充值升级</h3>
               <UButton size="sm" color="neutral" variant="ghost" @click="editRule(null)">新建升级规则</UButton>
             </header>
             <EmptyState v-if="!upgradeRules.length" title="暂无升级规则" />
-            <button v-for="rule in upgradeRules" :key="rule.id" type="button" data-testid="upgrade-rule" class="-mx-3 flex min-h-13 w-[calc(100%+24px)] items-center gap-6 border-b border-line last:border-0 px-3 py-2.5 text-start text-base hover:bg-row-hover" :class="!rule.active && 'text-dimmed'" @click="editRule(rule)">
+            <button v-for="rule in upgradeRules" :key="rule.id" type="button" data-testid="upgrade-rule" class="-mx-3 flex min-h-11 w-[calc(100%+24px)] items-center gap-6 border-b border-line last:border-0 px-3 py-2.5 text-start text-base hover:bg-row-hover" :class="!rule.active && 'text-dimmed'" @click="editRule(rule)">
               <span class="min-w-0 flex-1 font-medium">{{ rule.from_type_name }} 升 {{ rule.to_type_name }}</span>
               <span class="tabular-nums">{{ rule.condition_kind === 'single_recharge' ? '单次' : '累计' }}充值满 {{ yuan(rule.threshold) }}{{ rule.active ? '' : '，停用' }}</span>
             </button>

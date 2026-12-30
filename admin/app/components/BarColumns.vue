@@ -10,6 +10,10 @@ const peak = computed(() => Math.max(0, ...props.bars.map(bar => bar.value)))
 const ticks = computed(() => chartTicks(peak.value))
 const height = (value: number) => peak.value > 0 ? value / peak.value : 0
 
+// 日子多时只写第 1、5、10……根和当前那根的名字，紧挨着当前的让开；其余移上去看。
+const named = (i: number) => props.bars.length <= 15 || !!props.bars[i]!.current
+  || ((i === 0 || (i + 1) % 5 === 0) && !props.bars[i - 1]?.current && !props.bars[i + 1]?.current)
+
 function step(event: KeyboardEvent) {
   const move = event.key === 'ArrowLeft' ? -1 : event.key === 'ArrowRight' ? 1 : 0
   if (!move) return
@@ -26,7 +30,7 @@ const spoken = computed(() => (props.bars.find(bar => bar.key === at.value) ?? p
 <template>
   <div
     class="columns relative flex items-stretch tabular-nums"
-    :class="[labels && 'with-labels', bars.length > 15 && 'dense']"
+    :class="labels && 'with-labels'"
     role="slider"
     tabindex="0"
     aria-label="按柱查看"
@@ -39,9 +43,9 @@ const spoken = computed(() => (props.bars.find(bar => bar.key === at.value) ?? p
     @keydown="step"
   >
     <span v-for="tick in ticks" :key="tick" class="tick" :style="{ '--at': height(tick) }" aria-hidden="true">{{ tickLabel(tick) }}</span>
-    <span v-for="bar in bars" :key="bar.key" class="slot" @pointerenter="at = bar.future ? null : bar.key">
+    <span v-for="(bar, i) in bars" :key="bar.key" class="slot" @pointerenter="at = bar.future ? null : bar.key">
       <i :class="bar.current ? 'bg-ink' : at === bar.key ? 'bg-bar-hover' : 'bg-bar'" :style="{ '--at': height(bar.value) }" :hidden="bar.future || bar.value <= 0" />
-      <small v-if="labels" class="text-meta text-dimmed" :class="bar.current && 'text-default'">{{ bar.label }}</small>
+      <small v-if="labels" class="text-meta text-dimmed" :class="[bar.current && 'text-default', !named(i) && 'invisible']">{{ bar.label }}</small>
     </span>
   </div>
 </template>
@@ -56,8 +60,4 @@ const spoken = computed(() => (props.bars.find(bar => bar.key === at.value) ?? p
 .slot small { flex: none; height: var(--foot); padding-top: 8px; line-height: 20px; white-space: nowrap; }
 .tick { position: absolute; left: 3px; right: 3px; bottom: calc(var(--foot) + (100% - var(--foot)) * var(--at)); height: 0; line-height: 0; text-align: right; font-size: 12px; color: var(--ui-text-dimmed); pointer-events: none; }
 .tick::before { content: ""; position: absolute; left: 0; right: 37px; top: 0; border-top: 1px solid var(--color-line); }
-/* 日子多、柱子窄时隔一个写一个。 */
-@media (width < 60rem) {
-  .dense .slot:nth-child(3n) small, .dense .slot:nth-child(3n + 1) small { visibility: hidden; }
-}
 </style>

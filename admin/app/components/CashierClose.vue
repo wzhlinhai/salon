@@ -163,8 +163,10 @@ const brief = computed(() => {
       bold(sum ? gap(sum) : '持平', 'down')
     }
     if (matched.length) say(`${off.length ? '；' : ''}${matched.map(label).join('和')}与系统一致`)
-    if (blank.length) say(`${off.length || matched.length ? '；' : ''}${blank.map(label).join('、')}未填写`)
-    if (off.length || matched.length || blank.length) say('。')
+    // 一项都还没填时，表里的「未填」已经说明了，不再列一遍。
+    const some = blank.length > 0 && blank.length < onSite.value.length
+    if (some) say(`${off.length || matched.length ? '；' : ''}${blank.map(label).join('、')}未填写`)
+    if (off.length || matched.length || some) say('。')
   }
   if (!sealed.value && saved.value && changed.value) say('日结后账目有变动，须重新日结。')
   return parts
@@ -322,7 +324,7 @@ defineExpose({ busy: closing })
       <LoadError v-if="failed" :title="knownVersion ? `第 ${knownVersion} 版日结已保存，账目加载不完整` : '当日账目加载失败'" :hint="failed" @retry="load()" />
       <ListSkeleton v-else-if="!figures" :rows="6" />
       <template v-else>
-        <p class="mt-1 flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site"><MoneyText :value="systemTotal" /></span><span v-if="nonSite.length" class="text-base text-muted" data-testid="off-site">{{ offSiteText(nonSite) }}</span></p>
+        <p class="mt-2 flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site"><MoneyText :value="systemTotal" /></span><span v-if="nonSite.length" class="text-base text-muted" data-testid="off-site">{{ offSiteText(nonSite) }}</span></p>
         <ReportBrief :parts="brief" plain data-testid="close-brief" />
 
         <div class="mt-5">

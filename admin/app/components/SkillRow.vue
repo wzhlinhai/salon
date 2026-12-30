@@ -8,10 +8,10 @@ defineEmits<{ toggle: [] }>()
 
 <template>
   <li class="-mx-3 rounded-md" :class="open ? 'bg-row-hover' : 'hover:bg-row-hover'" :data-skill-proposal="item.id" :data-skill-status="item.status">
-    <button type="button" class="flex w-full cursor-pointer items-start gap-4 px-3 py-3 text-start" :aria-expanded="open" data-testid="skill-toggle" @click="$emit('toggle')">
+    <button type="button" class="flex w-full cursor-pointer items-start gap-4 px-3 py-2.5 text-start" :aria-expanded="open" data-testid="skill-toggle" @click="$emit('toggle')">
       <span class="min-w-0 flex-1">
         <strong class="block text-base font-medium text-pretty">{{ item.title }}</strong>
-        <span class="mt-0.5 block text-meta text-muted text-pretty">{{ item.summary }}</span>
+        <span class="block text-meta text-muted text-pretty">{{ item.summary }}</span>
       </span>
       <span v-if="meta" class="shrink-0 pt-0.5 text-meta text-muted tabular-nums">{{ meta }}</span>
       <UIcon name="i-lucide-chevron-down" class="mt-1 size-4 shrink-0 text-dimmed transition-transform motion-reduce:transition-none" :class="open && 'rotate-180'" aria-hidden="true" />

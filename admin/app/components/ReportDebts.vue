@@ -61,7 +61,7 @@ const cells = (t: { amount: string, repaid: string, outstanding: string }) => ({
     <FigureSkeleton v-else-if="!summary" />
     <EmptyState v-else-if="zeroText(summary.amount)" title="暂无欠款" />
     <template v-else>
-      <p class="mt-1 text-sum font-semibold tabular-nums" data-figure="outstanding"><MoneyText :value="summary.outstanding" whole /></p>
+      <p class="mt-2 text-sum font-semibold tabular-nums" data-figure="outstanding"><MoneyText :value="summary.outstanding" whole /></p>
       <p class="text-base text-dimmed tabular-nums">{{ zeroText(summary.outstanding) ? '已全部结清' : ['截至今天', people ? `${people} 位顾客` : '', `累计欠款 ${yuan(summary.amount)}`, `已还 ${yuan(summary.repaid)}`].filter(Boolean).join('，') }}</p>
       <ul v-if="debts?.length" class="mt-6 border-t border-line text-base tabular-nums" data-testid="debt-list">
         <li v-for="d in shown" :key="d.id" class="border-b border-line last:border-0">
@@ -71,7 +71,7 @@ const cells = (t: { amount: string, repaid: string, outstanding: string }) => ({
           </NuxtLink>
         </li>
       </ul>
-      <button v-if="(debts?.length ?? 0) > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="show-all" @click="all = !all">{{ all ? '收起' : `展开全部 ${debts!.length} 笔` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+      <ShowAll v-model="all" :total="debts?.length ?? 0" :short="SHORT" unit="笔" />
       <ReportTable title="按来源对账" first="来源" :columns="columns" :rows="[{ key: 'order', label: '结账挂账', cells: cells(summary.order) }, { key: 'historical', label: '历史欠款', cells: cells(summary.historical) }]" :totals="cells(summary)" testid="debt-table" />
     </template>
   </HomeWidget>

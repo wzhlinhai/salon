@@ -65,12 +65,12 @@ function askAiToHandle() {
   <article :data-reminder="reminder.id" data-testid="inbox-reminder">
     <p class="flex flex-wrap items-center gap-x-2 text-meta text-muted tabular-nums">
       <span v-if="unread" class="size-1.5 shrink-0 rounded-full bg-error"><span class="sr-only">未读</span></span>
-      <span v-if="reminder.subject_kind === 'digest'" class="tag bg-tag-gray">{{ digestLabel(reminder) }}</span>
-      <span v-else-if="reminder.tier === 'now'" class="tag bg-tag-yellow">紧急</span>
+      <span v-if="reminder.subject_kind === 'digest'" class="tag">{{ digestLabel(reminder) }}</span>
+      <span v-else-if="reminder.tier === 'now'" class="tag tag-urgent">紧急</span>
       <span>门店 AI，{{ formatStamp(reminder.sent_at) }}</span>
     </p>
     <p class="mt-1 max-w-180 text-base text-pretty" :class="unread ? 'font-medium' : 'text-muted'">{{ reminder.body }}</p>
-    <ol v-if="reminder.replies.length" class="mt-2 space-y-2 border-s border-default ps-4">
+    <ol v-if="reminder.replies.length" class="mt-2 space-y-2 border-s border-line ps-4">
       <li v-for="reply in reminder.replies" :key="reply.id" class="text-sm">
         <span class="block text-meta text-muted tabular-nums">{{ formatStamp(reply.sent_at) }}</span>
         <span class="text-pretty" :class="reply.read_at ? '' : 'font-medium'">{{ reply.body }}</span>
@@ -78,7 +78,7 @@ function askAiToHandle() {
     </ol>
     <details v-if="reminder.notifications.length" class="mt-2" data-testid="digest-notifications">
       <summary class="unfold">原通知 {{ reminder.notifications.length }} 条</summary>
-      <ol class="mt-2 space-y-2 border-s border-default ps-4">
+      <ol class="mt-2 space-y-2 border-s border-line ps-4">
         <li v-for="n in reminder.notifications" :key="n.id" class="text-sm">
           <span class="block text-meta text-muted tabular-nums">{{ formatStamp(n.sent_at) }}</span>
           <span class="text-pretty">{{ n.body }}</span>
@@ -87,7 +87,7 @@ function askAiToHandle() {
     </details>
     <ul v-if="waiting.length" class="mt-2 space-y-1" data-testid="reminder-waiting-drafts">
       <li v-for="draft in waiting" :key="draft.id" class="flex flex-wrap items-center gap-x-2 text-meta text-muted">
-        <span class="tag bg-tag-pink">草稿</span>
+        <span class="tag tag-notice">草稿</span>
         <button type="button" class="text-default hover:underline" @click="emit('open', draft.id)">{{ draft.summary }}</button>
         <span>待店长确认</span>
       </li>

@@ -61,7 +61,7 @@ const bars = computed<Bar[]>(() => {
   const rows = shown.value?.rows ?? []
   return rows.map((r) => {
     const day = Number(r.period.slice(8))
-    const label = months.value ? `${Number(r.period.slice(5))}月` : rows.length <= 31 ? String(day) : day === 1 || day === 15 ? monthDay(r.period) : ''
+    const label = months.value ? `${Number(r.period.slice(5))}月` : rows.length <= 31 ? String(day) : day === 1 || day === 15 ? chartDay(r.period) : ''
     return { key: r.period, label, value: Math.max(0, Number(r.service_revenue)), title: `${periodName(r.period)}，${yuan(r.service_revenue)}`, current: r.period === (months.value ? props.today.slice(0, 7) : props.today) }
   })
 })
@@ -73,7 +73,6 @@ const facts = computed(() => {
   return [
     { label: '客数', value: `${formatGuest(t.guest_total)} 位` },
     { label: '客单价', value: guests >= 1 ? yuan(Math.round(Number(t.service_revenue) / guests)) : '' },
-    { label: '办卡充值', value: zeroText(t.sales_revenue) ? '' : yuan(t.sales_revenue) },
     { label: '撤单', value: t.void_count ? `${t.void_count} 单` : '' }
   ].filter(fact => fact.value)
 })
@@ -83,17 +82,15 @@ const methods = computed(() => {
   const t = hovered.value ?? totals.value
   if (!t) return []
   return [...t.on_site, ...t.non_site]
-    .filter(m => Number(m.amount) > 0)
+    .filter(m => Number(m.amount))
     .sort((a, b) => Number(b.amount) - Number(a.amount))
     .map(m => ({ key: m.method, name: m.label, value: Number(m.amount), display: yuanFixed(m.amount) }))
 })
-const extras = computed(() => {
+// 收款合计不只是左边的实收时（含正好抵平的），把由哪几样组成写出来；只有实收就不重复。
+const sources = computed(() => {
   const t = hovered.value ?? totals.value
-  if (!t) return []
-  return [
-    { label: '挂账还款', value: t.debt_repayment },
-    { label: '售后退款', value: t.aftersale_refund }
-  ].filter(row => !zeroText(row.value))
+  const all = t && moneySources(t)
+  return all && (all.total !== Number(t.service_revenue) || all.parts.length > 1) ? [{ label: '收款合计', value: all.total }, ...all.parts] : []
 })
 
 const columns = computed(() => [
@@ -135,11 +132,9 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
       <div class="home-two items-start min-[60rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]!">
         <HomeWidget :title="title">
           <template #aside>
-            <span class="flex gap-4">
-              <button v-for="[value, label] in ([[false, '每日'], [true, '近 12 个月']] as const)" :key="label" type="button" class="tap-area hover:text-default" :class="months === value && 'font-medium text-default'" :aria-pressed="months === value" @click="months = value">{{ label }}</button>
-            </span>
+            <ViewTabs :model-value="months ? 'months' : 'days'" small label="实收的看法" :items="[{ key: 'days', label: '每日' }, { key: 'months', label: '近 12 个月' }]" @update:model-value="months = $event === 'months'" />
           </template>
-          <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-figure="service_revenue"><MoneyText :value="(hovered ?? totals).service_revenue" /></p>
+          <p class="mt-2 text-amount font-semibold tracking-tight tabular-nums" data-figure="service_revenue"><MoneyText :value="(hovered ?? totals).service_revenue" /></p>
           <p class="min-h-6 text-base text-muted tabular-nums" data-testid="revenue-gap">
             <template v-if="hovered">{{ formatGuest(hovered.guest_total) }} 位顾客，结账 {{ hovered.checkout_count }} 单</template>
             <template v-else-if="gap">{{ against.label }}<b class="ms-1.5 font-semibold text-default">{{ gap.amount }}</b><template v-if="gap.pct">，{{ gap.pct }}</template></template>
@@ -149,9 +144,11 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
         <HomeWidget title="收款方式">
           <EmptyState v-if="!methods.length" title="暂无收款" />
           <ReportRank v-else :rows="methods" />
+          <dl v-if="sources.length" class="mt-4 tabular-nums" data-testid="money-sources">
+            <div v-for="(row, i) in sources" :key="row.label" class="flex items-center justify-between text-base" :class="i ? 'min-h-9 ps-4 text-muted' : 'min-h-11 border-t border-line font-medium'"><dt>{{ row.label }}</dt><dd>{{ yuanFixed(row.value) }}</dd></div>
+          </dl>
           <dl class="mt-4">
             <div v-for="fact in facts" :key="fact.label" class="flex min-h-11 items-center justify-between border-t border-line text-base"><dt class="text-muted">{{ fact.label }}</dt><dd class="font-medium tabular-nums">{{ fact.value }}</dd></div>
-            <div v-for="row in extras" :key="row.label" class="flex min-h-11 items-center justify-between border-t border-line text-base"><dt class="text-muted">{{ row.label }}</dt><dd class="tabular-nums">{{ yuanFixed(row.value) }}</dd></div>
           </dl>
         </HomeWidget>
       </div>

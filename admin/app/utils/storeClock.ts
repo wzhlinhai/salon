@@ -81,6 +81,9 @@ export function storeInstant(day: string, time: string) {
   return `${day}T${time}:00${STORE_OFFSET}`
 }
 
+// 顾客过了点还没来，全站一句：不写「迟到」（那是员工考勤）、不写「超时」（那是服务做过了时间），也不写「未到 12 分钟」（会看成不满 12 分钟）。
+export const lateCustomerText = (minutes: number) => `过点 ${minutes} 分钟未到`
+
 // 到点没来：过了开始时间 5 分钟还没开单，该打个电话；过了 90 分钟多半不来了，不再提醒。
 // 首页「接下来」和预约页用同一个口径。
 const LATE_AFTER_MINUTES = 5

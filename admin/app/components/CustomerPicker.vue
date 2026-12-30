@@ -84,7 +84,7 @@ async function loadVisits(value: string) {
   if (!namesakes.value.size || !can('customer.view')) return
   const { data } = await api.POST('/api/ops/list_customer_overview', { body: { query: scanQuery(value), segment: 'all', sort: 'last_visit', limit: 50, offset: 0 } })
   if (!data || searched.value !== value) return
-  visits.value = Object.fromEntries(data.items.map(row => [row.customer.id, row.last_visit_date ? `${monthDay(row.last_visit_date)}来过` : '未到过店']))
+  visits.value = Object.fromEntries(data.items.map(row => [row.customer.id, row.last_visit_date ? `${dayLabel(row.last_visit_date)}来过` : '未到过店']))
 }
 
 function step(event: KeyboardEvent, offset: number) {

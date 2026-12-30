@@ -81,16 +81,16 @@ const emptyTitle = computed(() => status.value === 'voided' ? '暂无撤单' : p
   <section class="min-w-0" data-testid="settled-orders" :aria-busy="busy">
     <HomeWidget title="已结账">
       <template #aside>
-        <span class="flex gap-4" role="group" aria-label="单据状态"><button v-for="[key, label] in ([['all', '全部'], ['voided', '已撤单']] as const)" :key="key" type="button" class="tap-area hover:text-default" :class="status === key && 'text-default'" :aria-pressed="status === key" @click="status = key">{{ label }}</button></span>
+        <ViewTabs v-model="status" small label="单据状态" :items="[{ key: 'all', label: '全部' }, { key: 'voided', label: '已撤单' }]" />
       </template>
       <LoadError v-if="failed && !ready" whole title="单据加载失败" :hint="failed" @retry="load()" />
       <ListSkeleton v-else-if="!ready" :rows="4" />
       <EmptyState v-else-if="!orders.length" :title="emptyTitle" />
-      <p v-if="ready && orders.length && listedDay !== day" class="mt-1 text-base text-muted" data-testid="settled-earlier">今日未结账，以下是 {{ dayLabel(listedDay) }}</p>
-      <div v-if="ready && orders.length" class="mt-1" :class="busy && 'opacity-60'">
+      <p v-if="ready && orders.length && listedDay !== day" class="text-base text-muted" data-testid="settled-earlier">今日未结账，以下是 {{ dayLabel(listedDay) }}</p>
+      <div v-if="ready && orders.length" :class="busy && 'opacity-60'">
         <SettledOrders :orders="shown" :customer-name="customerName" :staff-items="staffItems" :staff-name="staffName" :aftersale-since="addDays(today, -windowDays)" @changed="emit('changed')" @voided="order => emit('voided', order)" @aftersale="order => emit('aftersale', order)" />
-        <div v-if="total > SHORT" class="mt-1 flex items-center gap-4">
-          <button type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="settled-toggle" @click="all = !all">{{ all ? '收起' : `展开全部 ${total} 单` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+        <div v-if="total > SHORT" class="mt-2 flex items-center gap-4">
+          <ShowAll v-model="all" :total="total" :short="SHORT" unit="单" class="mt-0!" data-testid="settled-toggle" />
           <UButton v-if="all && total > orders.length" size="sm" color="neutral" variant="ghost" :loading="busy" data-testid="settled-more" @click="load(true)">再看 {{ Math.min(PAGE, total - orders.length) }} 单</UButton>
         </div>
       </div>

@@ -583,7 +583,7 @@ test('老顾客开单照上次的项目预填，可以改；散客开着认出�
   const rows = dialog.getByTestId('order-item-row')
 
   await page.goto(`/cashier?open=customer&customer=${s.customer.id}`)
-  await expect(dialog.getByTestId('open-order-last')).toHaveText(`已按上次（${month}/${day}）的项目预填`)
+  await expect(dialog.getByTestId('open-order-last')).toHaveText(`已按上次（${month}月${day}日）的项目预填`)
   await expect(rows).toHaveCount(2)
   await expect(rows.nth(0)).toHaveAttribute('data-item', s.item.name)
   await expect(rows.nth(1)).toHaveAttribute('data-item', second.name)
@@ -1972,9 +1972,16 @@ test('现场收款旁边写另有多少不进钱箱', async ({ page }) => {
     const json = await response.json()
     await route.fulfill({ response, json: { ...json, on_site: json.on_site.map((line: { method: string }) => ({ ...line, amount: line.method === 'cash' ? '50.00' : '0.00' })), non_site: [{ method: 'groupbuy', label: '团购', amount: '74.70' }] } })
   })
+  await page.route('**/api/ops/get_business_report', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    await route.fulfill({ response, json: { ...json, totals: { ...json.totals, on_site: [{ method: 'cash', label: '现金', amount: '50.00' }], non_site: [], service_revenue: '40.00', sales_revenue: '30.00', debt_repayment: '0.00', aftersale_refund: '0.00' } } })
+  })
   await page.goto('/cashier')
   const money = page.getByTestId('cashier-money')
   await expect(money.getByRole('heading', { name: '今日现场收款' })).toBeVisible()
   await expect(money.locator('[data-figure="on_site"]')).toHaveText('¥50.00')
   await expect(money.getByTestId('off-site')).toHaveText('另有团购 ¥74.70')
+  // 充值进、退卡出：和今天实收差在哪，写出来。
+  await expect(money).toContainText('含办卡充值 ¥30、退卡 −¥20')
 })

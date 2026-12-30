@@ -35,7 +35,8 @@ const counted = computed(() => active.value.filter(card => card.kind === 'count'
 const refunded = computed(() => cardCards.value.filter(card => card.status !== 'active'))
 const cardSum = (card: CustomerCard) => ((cents(card.principal) + cents(card.bonus)) / 100).toFixed(2)
 const storedTotal = computed(() => (stored.value.reduce((sum, card) => sum + cents(card.principal) + cents(card.bonus), 0) / 100).toFixed(2))
-const expiryText = (card: CustomerCard) => card.expires_on ? `有效期至 ${card.expires_on}` : '长期有效'
+// 只写有期限的，不限期的不提。
+const expiryText = (card: CustomerCard) => card.expires_on ? `有效期至 ${card.expires_on}` : ''
 
 // 开卡、充值弹窗和收银结账时共用（CardSellModal）。
 const sell = useTemplateRef<{ begin: (customer: string, card: CustomerCard | null) => Promise<void> }>('sell')
@@ -420,17 +421,17 @@ defineExpose({ open: () => cardEdit(null) })
         <UButton v-else-if="!active.length && !cardLoading && can('card.sell')" size="sm" color="neutral" variant="ghost" @click="cardEdit(null)">开卡</UButton>
       </div>
       <ListSkeleton v-if="cardLoading && !cardCards.length" :rows="2" />
-      <EmptyState v-else-if="!cardCards.length" class="mt-3" title="暂无卡" />
+      <EmptyState v-else-if="!cardCards.length" title="暂无卡" />
 
-      <p v-if="stored.length" class="mt-1 text-name font-semibold tabular-nums"><MoneyText :value="storedTotal" /></p>
+      <p v-if="stored.length" class="mt-2 text-name font-semibold tabular-nums"><MoneyText :value="storedTotal" /></p>
       <div v-for="card in stored" :key="card.id" :data-card="stored.length > 1 ? card.id : undefined" :class="stored.length > 1 ? 'fact' : ''">
         <div class="min-w-0 flex-1 text-sm text-muted tabular-nums">
           <p v-if="stored.length > 1" class="truncate text-base text-default" :title="card.card_type_name">{{ card.card_type_name }}</p>
-          <p>本金 {{ yuanFixed(card.principal) }}，赠送金 {{ yuanFixed(card.bonus) }}</p>
-          <p>{{ [stored.length === 1 && card.card_type_name, `积分 ${card.points}`, expiryText(card)].filter(Boolean).join('，') }}</p>
+          <p>本金 {{ yuan(card.principal) }}，赠送金 {{ yuan(card.bonus) }}</p>
+          <p>{{ [stored.length === 1 && card.card_type_name, card.points && `积分 ${card.points}`, expiryText(card)].filter(Boolean).join('，') }}</p>
           <div v-if="card.items.length" class="mt-2">
             <p v-for="item in card.items" :key="item.item_id" class="count" data-testid="remaining-counts"><span class="me-auto">{{ item.item_name }}</span>{{ ' ' }}<b>剩 {{ item.paid_remaining + item.gift_remaining }} 次</b>{{ ' ' }}<span class="text-meta">购买 {{ item.paid_remaining }}，赠送 {{ item.gift_remaining }}</span></p>
-            <p class="text-meta">次数售价 {{ yuanFixed(card.counts_price) }}</p>
+            <p class="text-meta">次数售价 {{ yuan(card.counts_price) }}</p>
           </div>
         </div>
         <template v-if="stored.length > 1">
@@ -444,13 +445,13 @@ defineExpose({ open: () => cardEdit(null) })
     <div class="facts" :class="counted.length || refunded.length ? 'mt-3' : ''">
       <div v-for="card in counted" :key="card.id" :data-card="card.id" class="fact">
         <div class="min-w-0 flex-1 text-sm">
-          <p class="text-muted">{{ [card.card_type_name, expiryText(card)].join('，') }}</p>
+          <p class="text-muted">{{ [card.card_type_name, expiryText(card)].filter(Boolean).join('，') }}</p>
           <p v-if="hasInvalidCountBalance(card)" class="text-meta text-error">
-            次卡余额异常：本金 {{ yuanFixed(card.principal) }}，赠送金 {{ yuanFixed(card.bonus) }}。
+            次卡余额异常：本金 {{ yuan(card.principal) }}，赠送金 {{ yuan(card.bonus) }}。
             {{ can('card.adjust') ? '请在「调整」中核对并更正。' : '请联系有调卡权限的同事核对。' }}
           </p>
           <p v-for="item in card.items" :key="item.item_id" class="count" data-testid="remaining-counts"><span class="me-auto text-base text-default">{{ item.item_name }}</span>{{ ' ' }}<b>剩 {{ item.paid_remaining + item.gift_remaining }} 次</b>{{ ' ' }}<span class="text-meta">购买 {{ item.paid_remaining }}，赠送 {{ item.gift_remaining }}</span></p>
-          <p v-if="card.items.length" class="text-meta text-muted tabular-nums">次数售价 {{ yuanFixed(card.counts_price) }}</p>
+          <p v-if="card.items.length" class="text-meta text-muted tabular-nums">次数售价 {{ yuan(card.counts_price) }}</p>
         </div>
         <MoreMenu :items="cardMenu(card)" :aria-label="`${card.card_type_name} 的操作`" />
       </div>
@@ -501,12 +502,12 @@ defineExpose({ open: () => cardEdit(null) })
         <p v-for="item in refundQuote.items" :key="item.item.id" class="flex justify-between gap-4"><span class="text-muted">{{ item.item.name }}，购买次数 {{ item.paid_remaining }} × 单次金额 {{ item.unit_price }}</span>{{ ' ' }}<span>{{ item.amount }}</span></p>
         <p v-if="refundQuote.bonus_policy === 'deduct_used'" class="flex justify-between gap-4"><span class="text-muted">扣回赠送金</span>{{ ' ' }}<span>{{ refundQuote.bonus_deducted }}</span></p>
         <p class="flex justify-between gap-4"><span class="text-muted">手续费 {{ refundQuote.fee_percent }}%</span>{{ ' ' }}<span>{{ refundQuote.fee }}</span></p>
-        <p data-testid="refund-amount" class="flex justify-between gap-4 border-t border-default pt-3 text-sm font-semibold text-highlighted"><span>退款金额</span>{{ ' ' }}<span>{{ refundQuote.amount }}</span></p>
+        <p data-testid="refund-amount" class="flex justify-between gap-4 border-t border-line pt-3 text-sm font-semibold text-highlighted"><span>退款金额</span>{{ ' ' }}<span>{{ refundQuote.amount }}</span></p>
       </div>
       <UFormField label="退款方式" required><MethodPicker v-model="refundMethod" :items="refundMethods" label="退款方式" /></UFormField>
     </template>
     <template v-if="refundBlocked || refundQuote" #leading>
-      <span class="text-meta text-muted tabular-nums">{{ refundBlocked || (Number(refundQuote?.amount) > 0 ? `将退回 ${yuanFixed(refundQuote!.amount)}，退卡后不可恢复` : '退卡后不可恢复') }}</span>
+      <span class="text-meta text-muted tabular-nums">{{ refundBlocked || (Number(refundQuote?.amount) > 0 ? `将退回 ${yuan(refundQuote!.amount)}，退卡后不可恢复` : '退卡后不可恢复') }}</span>
     </template>
   </FormModal>
   <FormModal
@@ -543,7 +544,7 @@ defineExpose({ open: () => cardEdit(null) })
       <UFormField label="赠送金"><UInput v-model="adjustBonus" inputmode="decimal" class="w-full" /></UFormField>
     </div>
     <div v-else-if="adjustTarget && hasInvalidCountBalance(adjustTarget)" class="space-y-2">
-      <p class="text-sm text-error">次卡不应有余额。请先核对原始单据，确认本金 {{ yuanFixed(adjustTarget.principal) }} 和赠送金 {{ yuanFixed(adjustTarget.bonus) }} 是误记的。</p>
+      <p class="text-sm text-error">次卡不应有余额。请先核对原始单据，确认本金 {{ yuan(adjustTarget.principal) }} 和赠送金 {{ yuan(adjustTarget.bonus) }} 是误记的。</p>
       <UCheckbox v-model="clearCountBalance" label="已核对，保存时将本金和赠送金清零" />
     </div>
     <div v-for="row in adjustCounts" :key="row.item_id" class="grid grid-cols-2 gap-4" data-testid="adjust-count-item">

@@ -153,7 +153,7 @@ function reject(row: Aftersale) {
     <template v-for="group in [{ key: 'pending', rows: pending }, { key: 'done', rows: showDone ? done ?? [] : [] }]" :key="group.key">
       <button v-if="group.key === 'done'" type="button" class="unfold mt-2" :aria-expanded="showDone" data-testid="aftersales-done" @click="showDone = !showDone">{{ showDone ? '收起已处理' : '近 90 天已处理' }}</button>
       <EmptyState v-if="group.key === 'done' && showDone && done && !done.length" title="近 90 天暂无售后" />
-      <ul v-if="group.rows.length" class="row-list mt-1 [--row-inset:12px]">
+      <ul v-if="group.rows.length" class="row-list [--row-inset:12px]">
         <li v-for="row in group.rows" :key="row.id" class="-mx-3 rounded-md" :class="opened === row.id ? 'bg-row-hover' : 'hover:bg-row-hover'" :data-aftersale-id="row.id" :data-status="row.status" data-testid="aftersale-card">
           <button type="button" class="flex w-full items-center gap-4 px-3 py-2.5 text-start" :aria-expanded="opened === row.id" @click="toggle(row)">
             <span class="min-w-0 flex-1">

@@ -133,32 +133,32 @@ watch(() => pending.value.map(draft => draft.id), (now, before) => {
     <template v-if="groups.count" #aside>{{ groups.count }} 项</template>
     <LoadError v-if="!loaded && loadError" class="mt-3" whole title="待处理加载失败" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="!loaded" :rows="3" />
-    <EmptyState v-else-if="!rows.length" class="mt-3" title="暂无待处理" data-testid="inbox-empty" />
-    <ul v-else class="row-list mt-1 [--row-inset:12px]" data-testid="inbox-rows">
+    <EmptyState v-else-if="!rows.length" title="暂无待处理" data-testid="inbox-empty" />
+    <ul v-else class="row-list [--row-inset:12px]" data-testid="inbox-rows">
       <li v-for="row in shown" :key="row.id" class="-mx-3 rounded-md" :class="opened === row.id ? 'bg-row-hover' : 'hover:bg-row-hover'" :data-inbox="row.id">
-        <div v-if="opened === row.id" class="px-3 py-3" data-testid="inbox-detail">
+        <div v-if="opened === row.id" class="px-3 py-2.5" data-testid="inbox-detail">
           <button type="button" class="tap-area float-right ms-4 flex items-center gap-1 text-meta text-muted hover:text-default" aria-expanded="true" @click="toggle(row)">收起<UIcon name="i-lucide-chevron-up" class="size-4" aria-hidden="true" /></button>
           <DraftCard v-if="row.entry.kind === 'draft'" :key="details[row.entry.draft.id]?.version" :draft="details[row.entry.draft.id] ?? row.entry.draft" :solid="!!details[row.entry.draft.id]" inline @open="toggle(row)" />
           <InboxReminder v-else :reminder="row.entry.reminder" :drafts="row.entry.drafts" :details="details" inline @open="loadDetail" />
         </div>
         <div v-else class="flex items-start gap-4 px-3">
-          <button type="button" class="relative min-w-0 flex-1 py-3 text-start" aria-expanded="false" @click="toggle(row)">
-            <i v-if="row.urgent" class="absolute top-5 -left-2.5 size-1.5 rounded-full bg-error" aria-hidden="true" />
+          <button type="button" class="relative min-w-0 flex-1 py-2.5 text-start" aria-expanded="false" @click="toggle(row)">
+            <i v-if="row.urgent" class="absolute top-4.5 -left-2.5 size-1.5 rounded-full bg-error" aria-hidden="true" />
             <strong class="line-clamp-2 text-base font-medium text-pretty">{{ row.text }}</strong>
-            <span class="mt-0.5 block text-meta text-muted tabular-nums">{{ [row.tag, row.meta].filter(Boolean).join('，') }}</span>
+            <span class="block text-meta text-muted tabular-nums">{{ [row.tag, row.meta].filter(Boolean).join('，') }}</span>
           </button>
-          <UButton v-if="row.confirmDraft" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-confirm" :loading="confirming[row.confirmDraft.id]" @click="confirm(row.confirmDraft, { quietReload: true })">确认</UButton>
-          <UButton v-else-if="row.readReminderId" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-read" :loading="marking[row.readReminderId]" @click="markRead(row.readReminderId)">标为已读</UButton>
-          <UButton v-else-if="row.link" :to="row.link.to" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-go">{{ row.link.label }}</UButton>
-          <UButton v-else-if="row.review" size="sm" color="neutral" variant="ghost" class="mt-3 shrink-0" data-testid="home-inbox-review" @click="toggle(row)">{{ row.review }}</UButton>
+          <UButton v-if="row.confirmDraft" size="sm" color="neutral" variant="ghost" class="mt-2.5 shrink-0" data-testid="home-inbox-confirm" :loading="confirming[row.confirmDraft.id]" @click="confirm(row.confirmDraft, { quietReload: true })">确认</UButton>
+          <UButton v-else-if="row.readReminderId" size="sm" color="neutral" variant="ghost" class="mt-2.5 shrink-0" data-testid="home-inbox-read" :loading="marking[row.readReminderId]" @click="markRead(row.readReminderId)">标为已读</UButton>
+          <UButton v-else-if="row.link" :to="row.link.to" size="sm" color="neutral" variant="ghost" class="mt-2.5 shrink-0" data-testid="home-inbox-go">{{ row.link.label }}</UButton>
+          <UButton v-else-if="row.review" size="sm" color="neutral" variant="ghost" class="mt-2.5 shrink-0" data-testid="home-inbox-review" @click="toggle(row)">{{ row.review }}</UButton>
         </div>
       </li>
     </ul>
 
-    <div v-if="loaded" class="mt-1 flex flex-wrap items-center gap-x-5 text-sm text-muted">
-      <button v-if="rows.length > SHORT" type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="all" data-testid="inbox-all" @click="all = !all">{{ all ? '收起' : `展开全部 ${rows.length} 项` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
-      <button v-if="groups.seen.length" type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="seenOpen" data-testid="inbox-seen-toggle" @click="seenOpen = !seenOpen">已读 {{ groups.seen.length }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="seenOpen && 'rotate-180'" aria-hidden="true" /></button>
-      <button type="button" class="flex h-10 items-center gap-1.5 hover:text-default" :aria-expanded="doneOpen" data-testid="inbox-done-toggle" @click="toggleDone">已处理<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="doneOpen && 'rotate-180'" aria-hidden="true" /></button>
+    <div v-if="loaded" class="mt-2 flex flex-wrap items-center gap-x-5">
+      <ShowAll v-model="all" :total="rows.length" :short="SHORT" unit="项" data-testid="inbox-all" class="mt-0!" />
+      <button v-if="groups.seen.length" type="button" class="unfold" :aria-expanded="seenOpen" data-testid="inbox-seen-toggle" @click="seenOpen = !seenOpen">已读 {{ groups.seen.length }}</button>
+      <button type="button" class="unfold" :aria-expanded="doneOpen" data-testid="inbox-done-toggle" @click="toggleDone">已处理</button>
     </div>
     <ul v-if="seenOpen && groups.seen.length" class="row-list" data-testid="inbox-seen">
       <template v-for="entry in groups.seen" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id">

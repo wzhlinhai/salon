@@ -43,7 +43,7 @@ watch(open, (value) => {
           <SafetyNote :labels="glance.customer.active_safety_labels" class="mt-3" />
           <div class="mt-4 space-y-1.5">
             <template v-if="glance.last">
-              <p class="text-meta text-dimmed">上次，{{ monthDay(glance.last.date) }}<template v-if="glance.last.staff">，{{ glance.last.staff }}</template></p>
+              <p class="text-meta text-dimmed">上次，{{ dayLabel(glance.last.date) }}<template v-if="glance.last.staff">，{{ glance.last.staff }}</template></p>
               <p>{{ glance.last.items }}<template v-if="glance.last.result">，{{ glance.last.result }}</template></p>
             </template>
             <p v-else-if="!glance.missing.includes('到店记录')" class="text-muted">新客</p>

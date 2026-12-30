@@ -183,14 +183,17 @@ async function saveProfile() {
 }
 
 // 记住的事：点一条就地改，保存只改这一条。
-const memoryFields: { key: MemoryField, label: string, empty: string }[] = [
-  { key: 'hair_texture', label: '发质', empty: '未记录' },
-  { key: 'preferences', label: '偏好', empty: '未记录' },
-  { key: 'dislikes', label: '禁忌', empty: '未记录' },
-  { key: 'note', label: '备注', empty: '无备注' }
+const memoryFields: { key: MemoryField, label: string }[] = [
+  { key: 'hair_texture', label: '发质' },
+  { key: 'preferences', label: '偏好' },
+  { key: 'dislikes', label: '禁忌' },
+  { key: 'note', label: '备注' }
 ]
 const memoryEditing = ref<MemoryField | null>(null)
 const memoryDraft = ref('')
+// 记过的一项一行；没记的并成一行，点哪项就记哪项。
+const memoryShown = computed(() => memoryFields.filter(field => customer.value?.[field.key] || memoryEditing.value === field.key))
+const memoryBlank = computed(() => memoryFields.filter(field => !memoryShown.value.includes(field)))
 
 function editMemory(key: MemoryField) {
   memoryDraft.value = customer.value?.[key] ?? ''
@@ -670,7 +673,7 @@ onBeforeUnmount(() => {
           </div>
         </div>
         <div v-if="!customer.merged_into && !customer.active_safety_labels.some(l => l.kind === 'allergy')" class="mt-3 flex min-h-8 flex-wrap items-center gap-3 text-base">
-          <span>未记录过敏信息，烫染前须确认</span>
+          <span>{{ ASK_ALLERGY }}</span>
           <UButton v-if="can('customer.safety_label') && today" size="sm" color="neutral" variant="ghost" @click="openLabel">添加安全标签</UButton>
         </div>
 
@@ -681,13 +684,12 @@ onBeforeUnmount(() => {
                 <h2 class="me-auto text-lead font-semibold">上次到店</h2>
                 <template v-if="lastVisit">
                   <span class="text-sm text-muted tabular-nums">{{ dayText(lastVisit.date) }}</span>
-                  <StaffFace v-if="lastVisit.lead" :name="lastVisit.lead" class="ms-2 size-7 rounded-full text-meta" />
                   <span class="text-sm text-muted">{{ lastVisit.staff }}</span>
                 </template>
               </div>
               <ListSkeleton v-if="historyLoading && !visits.length" :rows="2" />
-              <EmptyState v-else-if="!lastVisit" class="mt-3" title="暂无服务记录" />
-              <div v-else class="mt-3 space-y-5" data-testid="customer-open-visit">
+              <EmptyState v-else-if="!lastVisit" title="暂无服务记录" />
+              <div v-else class="mt-2 space-y-5" data-testid="customer-open-visit">
                 <ServiceNote
                   v-for="(item, i) in lastVisit.items"
                   :key="item.order_item_id"
@@ -704,8 +706,8 @@ onBeforeUnmount(() => {
 
             <section class="ruled" data-testid="customer-memory">
               <h2 class="text-lead font-semibold">偏好与禁忌</h2>
-              <div class="mt-2">
-                <div v-for="field in memoryFields" :key="field.key" :data-memory="field.key">
+              <div class="mt-1">
+                <div v-for="field in memoryShown" :key="field.key" :data-memory="field.key">
                   <div v-if="memoryEditing === field.key" class="py-2">
                     <p class="mb-1 text-sm text-muted">{{ field.label }}</p>
                     <UTextarea v-model="memoryDraft" :aria-label="field.label" autoresize :rows="2" autofocus class="w-full" @keydown.esc.stop="memoryEditing = null" />
@@ -719,11 +721,11 @@ onBeforeUnmount(() => {
                     type="button"
                     class="group/mem -mx-3 grid w-[calc(100%+1.5rem)] grid-cols-[3.5rem_minmax(0,1fr)_auto] items-baseline rounded-md px-3 py-1 text-start transition-colors enabled:cursor-pointer enabled:hover:bg-row-hover disabled:cursor-default"
                     :disabled="!can('customer.edit') || !!customer.merged_into"
-                    :aria-label="`编辑${field.label}：${customer[field.key] || field.empty}`"
+                    :aria-label="`编辑${field.label}：${customer[field.key]}`"
                     @click="editMemory(field.key)"
                   >
                     <span class="text-sm text-muted">{{ field.label }}</span>
-                    <span class="text-base whitespace-pre-wrap wrap-anywhere" :class="customer[field.key] ? field.key === 'dislikes' && 'font-semibold' : 'text-muted'">{{ customer[field.key] || field.empty }}</span>
+                    <span class="text-base whitespace-pre-wrap wrap-anywhere" :class="field.key === 'dislikes' && 'font-semibold'">{{ customer[field.key] }}</span>
                     <UIcon
                       v-if="can('customer.edit') && !customer.merged_into"
                       name="i-lucide-pencil"
@@ -731,6 +733,13 @@ onBeforeUnmount(() => {
                       aria-hidden="true"
                     />
                   </button>
+                </div>
+                <div v-if="memoryBlank.length" class="flex min-h-8 flex-wrap items-center gap-2 text-sm" data-testid="memory-blank">
+                  <span class="me-1 text-muted">未记录</span>
+                  <template v-for="field in memoryBlank" :key="field.key">
+                    <UButton v-if="can('customer.edit') && !customer.merged_into" size="sm" color="neutral" variant="ghost" :aria-label="`编辑${field.label}：未记录`" @click="editMemory(field.key)">{{ field.label }}</UButton>
+                    <span v-else class="text-muted">{{ field.label }}</span>
+                  </template>
                 </div>
               </div>
             </section>
@@ -761,10 +770,10 @@ onBeforeUnmount(() => {
         </div>
 
         <section v-if="earlier.length" class="ruled mt-18" data-testid="customer-history">
-          <h2 class="text-section font-semibold">历史到店</h2>
-          <ul class="mt-2 divide-y divide-line">
-            <li v-for="visit in showAll ? earlier : earlier.slice(0, EARLIER_SHOWN)" :key="visit.orderID" class="grid grid-cols-[3rem_minmax(0,1fr)] gap-x-4 gap-y-3 py-4 sm:grid-cols-[3rem_8rem_minmax(0,1fr)_auto]" data-testid="customer-visit">
-              <StaffFace :name="visit.lead" class="size-12 rounded-photo text-lead" />
+          <h2 class="text-lead font-semibold">历史到店</h2>
+          <ul class="mt-1 divide-y divide-line">
+            <li v-for="visit in showAll ? earlier : earlier.slice(0, EARLIER_SHOWN)" :key="visit.orderID" class="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-4 gap-y-3 py-4 sm:grid-cols-[3.25rem_8rem_minmax(0,1fr)_auto]" data-testid="customer-visit">
+              <StaffFace :name="visit.lead" class="size-13 rounded-photo text-lead" />
               <div class="min-w-0">
                 <p class="text-base font-medium tabular-nums">{{ dayText(visit.date) }}</p>
                 <p class="text-sm wrap-anywhere text-muted">{{ visit.staff }}</p>
@@ -782,19 +791,19 @@ onBeforeUnmount(() => {
               <UButton v-if="can('order.create')" size="sm" color="neutral" variant="ghost" class="self-start justify-self-start max-sm:col-span-2" :to="againLink(visit)" :aria-label="`按${dayText(visit.date)}的项目开单`">按此开单</UButton>
             </li>
           </ul>
-          <div class="mt-1 flex items-center gap-5">
-            <button v-if="earlier.length > EARLIER_SHOWN" type="button" class="unfold" :aria-expanded="showAll" @click="showAll = !showAll">{{ showAll ? '收起' : historyHasMore ? '展开更多' : `展开全部 ${earlier.length} 次` }}</button>
+          <div class="mt-2 flex items-center gap-5">
+            <ShowAll v-model="showAll" :total="earlier.length" :short="EARLIER_SHOWN" :more="historyHasMore" unit="次" class="mt-0!" />
             <UButton v-if="showAll && historyHasMore" :loading="historyLoading" size="sm" color="neutral" variant="ghost" @click="fetchHistory(historyItems.length)">加载更多</UButton>
           </div>
         </section>
 
         <section class="ruled mt-18">
           <div class="flex flex-wrap items-center gap-2">
-            <h2 class="me-auto text-section font-semibold">资料</h2>
+            <h2 class="me-auto text-lead font-semibold">资料</h2>
             <UButton v-if="can('audit_log.view')" color="neutral" variant="ghost" @click="logsOpen = true">修改记录</UButton>
             <UButton v-if="!customer.merged_into && can('customer.edit')" color="neutral" variant="ghost" @click="edit">修改资料</UButton>
           </div>
-          <dl class="mt-4 grid grid-cols-2 gap-x-10 gap-y-5 text-base tabular-nums md:grid-cols-3">
+          <dl class="mt-2 grid grid-cols-2 gap-x-10 gap-y-5 text-base tabular-nums md:grid-cols-3">
             <div>
               <dt class="text-sm text-muted">负责人</dt>
               <dd class="mt-0.5" data-testid="customer-responsible">
@@ -813,7 +822,7 @@ onBeforeUnmount(() => {
       <template #body>
         <div data-testid="customer-logs" class="text-sm">
           <EmptyState v-if="!logs.items.value.length" title="暂无修改记录" />
-          <div v-for="{ entry, changes } in logEntries" :key="entry.id" data-testid="customer-log-entry" class="space-y-1 border-t border-default py-2 first:border-t-0">
+          <div v-for="{ entry, changes } in logEntries" :key="entry.id" data-testid="customer-log-entry" class="space-y-1 border-t border-line py-2 first:border-t-0">
             <p class="flex flex-wrap items-center gap-x-2 text-meta text-muted">
               <span class="font-medium text-default">{{ actions[entry.action] || entry.action }}</span>
               <span>{{ entry.actor?.name ?? '系统' }}</span>
@@ -919,7 +928,7 @@ onBeforeUnmount(() => {
             :data-customer-id="c.id"
             :aria-pressed="other?.id === c.id"
             class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
-            :class="other?.id === c.id ? 'bg-selected' : ''"
+            :class="other?.id === c.id ? 'bg-picked' : ''"
             @click="selectCandidate(c)"
           >
             <span class="min-w-0 flex-1 truncate">{{ customerName(c) }}</span>
@@ -947,7 +956,7 @@ onBeforeUnmount(() => {
                 <span v-for="l in c.active_safety_labels" :key="l.id" class="mr-2 text-ink-red">{{ safetyLabelNames[l.kind] }}</span>
               </dd>
             </dl>
-            <UButton class="mt-3" color="neutral" variant="ghost" :icon="keepID === c.id ? 'i-lucide-check' : undefined" :class="keepID === c.id && 'bg-selected'" :aria-pressed="keepID === c.id" @click="keepID = c.id">保留该顾客</UButton>
+            <UButton class="mt-3" color="neutral" variant="ghost" :icon="keepID === c.id ? 'i-lucide-check' : undefined" :class="keepID === c.id && 'bg-picked'" :aria-pressed="keepID === c.id" @click="keepID = c.id">保留该顾客</UButton>
           </div>
         </div>
       </div>

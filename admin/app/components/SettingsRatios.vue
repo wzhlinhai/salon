@@ -39,7 +39,7 @@ async function save() {
 
 <template>
   <section v-if="ratios.length" data-setting="performance_ratios">
-    <header class="mb-1 flex min-h-9 items-center gap-2">
+    <header class="flex min-h-8 items-center gap-2">
       <h3 class="me-auto text-lead font-semibold">各支付方式计入业绩</h3>
       <UButton v-if="editable && !open" size="sm" color="neutral" variant="ghost" aria-label="修改各支付方式业绩比例" @click="edit">修改</UButton>
     </header>
@@ -56,7 +56,7 @@ async function save() {
       </div>
     </form>
     <dl v-else class="grid grid-cols-2 gap-x-12 sm:grid-cols-2" data-testid="ratio-table">
-      <div v-for="s in ratios" :key="s.key" :data-setting="s.key" class="flex min-h-13 items-center justify-between gap-6 border-b border-line py-2.5 text-base" :class="flash === s.key && 'bg-row-hover'">
+      <div v-for="s in ratios" :key="s.key" :data-setting="s.key" class="flex min-h-11 items-center justify-between gap-6 border-b border-line py-2.5 text-base" :class="flash === s.key && 'bg-row-hover'">
         <dt class="font-medium">{{ ratioName(s.label) }}</dt>
         <dd class="text-end tabular-nums">{{ s.value }}%<span v-for="u in s.upcoming" :key="u.effective_from" class="block text-meta text-dimmed">{{ u.effective_from }} 起改为 {{ u.value }}%</span></dd>
       </div>

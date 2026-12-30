@@ -30,7 +30,7 @@ watch(flash, (key) => {
         <SettingRow v-for="s in group.items" :key="s.key" :setting="s" :open="opened === s.key" @toggle="toggle(s.key)" />
       </section>
       <section v-if="limits" data-ai-subgroup="budget">
-        <button type="button" class="flex min-h-9 w-full items-center gap-2 text-start" :aria-expanded="showLimits" data-testid="ai-advanced-toggle" @click="showLimits = !showLimits">
+        <button type="button" class="flex min-h-8 w-full items-center gap-2 text-start" :aria-expanded="showLimits" data-testid="ai-advanced-toggle" @click="showLimits = !showLimits">
           <h3 class="text-lead font-semibold">{{ limits.label }}</h3>
           <span class="text-sm text-dimmed">{{ limits.items.length }} 项</span>
           <UIcon name="i-lucide-chevron-down" class="ms-auto size-4 text-dimmed transition-transform" :class="showLimits && 'rotate-180'" aria-hidden="true" />

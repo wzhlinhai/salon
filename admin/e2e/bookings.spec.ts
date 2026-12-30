@@ -221,7 +221,7 @@ test('代约搜项目：摆在前面的常用项目也搜得到，已选的一�
   await openSlot(page, staff.id, clockAt(hours, 60))
   const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
   const search = booking.getByLabel('搜索项目', { exact: true })
-  const missing = booking.getByText('未找到该项目')
+  const missing = booking.getByText('未找到项目')
 
   const common = (await booking.getByRole('checkbox').first().getByTestId('item-option-name').innerText()).trim()
   await search.fill(common)
@@ -285,8 +285,7 @@ test('代约、改约、完成后显示全部状态变化', async ({ page }) => 
   const confirmedEntry = entry(page, staff.id, customer.name)
   await expect(confirmedEntry).toHaveAttribute('data-entry-status', 'confirmed')
   await expect(confirmedEntry).toContainText(item.name)
-  // 列头：姓名 + 当天没取消的预约数。
-  await expect(page.locator(`[data-staff-column="${staff.id}"]`).getByTestId('booking-column-head')).toContainText(`${staff.name}1 约`)
+  await expect(page.locator(`[data-staff-column="${staff.id}"]`).getByTestId('booking-column-head')).toHaveText(new RegExp(`${staff.name}$`))
   const detail = await openEntry(page, staff.id, customer.name)
   await expect(detail.locator('[data-event-kind="create"]')).toHaveCount(1)
 
@@ -472,8 +471,6 @@ test('私约占位可以新增和取消', async ({ page }) => {
   await expect(block).not.toBeVisible()
   await reload
 
-  // 私约占位不算预约数。
-  await expect(page.locator(`[data-staff-column="${staff.id}"]`).getByTestId('booking-column-head')).not.toContainText('约')
   const detail = await openEntry(page, staff.id, '占位')
   await expect(detail.locator('[data-appointment-detail]')).toHaveAttribute('data-detail-status', 'confirmed')
   await detail.getByRole('button', { name: '取消占位', exact: true }).click()
@@ -490,7 +487,7 @@ test('已停用员工的列不能新增预约', async ({ page }) => {
   await openBookingsDay(page, tomorrow, today)
 
   const column = page.locator(`[data-staff-column="${staff.id}"]`)
-  await expect(column).toContainText(`${staff.name}1 约，离职`)
+  await expect(column).toContainText(`${staff.name}离职`)
   await expect(column.locator('[data-slot-staff]')).toHaveCount(0)
   await expect(entry(page, staff.id, customer.name)).toBeVisible()
 })
@@ -689,11 +686,11 @@ test('今天写约了几位；过时没到的排进待处理，过了 90 分钟�
   await loginOwner(page, '/bookings')
   await expect(page.getByTestId('booking-day-summary')).toHaveText('预约 4')
   const alerts = page.getByTestId('booking-alerts')
-  await expect(alerts.getByRole('button').filter({ hasText: '迟到顾客' })).toContainText('超时未到 30 分钟')
+  await expect(alerts.getByRole('button').filter({ hasText: '迟到顾客' })).toContainText('过点 30 分钟未到')
   await expect(alerts).toContainText('稍后顾客')
   await expect(alerts).not.toContainText('早约顾客')
-  await expect(entry(page, staff.id, '迟到顾客')).toContainText('超时未到 30 分钟')
-  await expect(entry(page, staff.id, '早约顾客')).not.toContainText('超时')
+  await expect(entry(page, staff.id, '迟到顾客')).toContainText('过点 30 分钟未到')
+  await expect(entry(page, staff.id, '早约顾客')).not.toContainText('过点')
   await expect(entry(page, staff.id, '在做顾客')).toContainText('服务中')
   await expect(page.getByTestId('booking-now')).toHaveText(clockAt(hours, 200))
 })
@@ -1144,7 +1141,7 @@ test('预约到店开单：顾客、项目和发型师带过去，开好单挂�
 
   await loginOwner(page, '/bookings')
   // 待确认的先确认，不给到店开单。
-  // 过了钟点色块改写「超时未到」，所以按顾客名找。
+  // 过了钟点色块改写「过点几分钟未到」，所以按顾客名找。
   const pendingDetail = await openEntry(page, staff.id, waiting.customer.name)
   await expect(pendingDetail.getByTestId('booking-arrive')).toHaveCount(0)
   await dismissDialog(page, pendingDetail)

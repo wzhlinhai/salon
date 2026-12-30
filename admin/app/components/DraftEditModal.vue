@@ -134,7 +134,7 @@ defineExpose({ begin })
     v-model:open="open"
     :title="isOrder ? '修改开单草稿' : '修改新建顾客草稿'"
     :ui="{ content: isOrder ? 'sm:max-w-[600px]' : undefined }"
-    submit-label="保存修改"
+    submit-label="保存"
     submit-testid="draft-edit-save"
     :loading="saving"
     :disabled="loading"
@@ -151,7 +151,7 @@ defineExpose({ begin })
           </div>
           <MethodPicker v-model="gender" label="顾客性别" :items="genderItems" />
         </div>
-        <div class="border-t border-default pt-3">
+        <div class="border-t border-line pt-3">
           <UCheckbox v-model="designated" label="顾客指定" />
         </div>
       </div>

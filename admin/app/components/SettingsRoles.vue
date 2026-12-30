@@ -155,11 +155,11 @@ async function confirmRemove() {
 
       <section aria-label="角色">
         <RoleEditor v-if="editing === 'new'" :role="null" :groups="groups" :changed="load" class="mb-3" @close="editing = ''" />
-        <div v-if="owner" class="flex min-h-15 items-center gap-6 border-b border-line text-base">
+        <div v-if="owner" class="flex min-h-11 items-center gap-6 border-b border-line text-base">
           <span class="w-40 font-medium">{{ owner.name }}</span><span class="flex-1 text-muted">拥有全部权限</span>
         </div>
         <div v-for="r in columns" :key="r.id" class="border-b border-line last:border-0" :data-role="r.name">
-          <button type="button" class="-mx-3 flex min-h-15 w-[calc(100%+24px)] items-center gap-6 px-3 py-2.5 text-start text-base hover:bg-row-hover" :aria-expanded="editing === r.id" :aria-label="`编辑角色${r.name}`" @click="openEditor(r.id)">
+          <button type="button" class="-mx-3 flex min-h-11 w-[calc(100%+24px)] items-center gap-6 px-3 py-2.5 text-start text-base hover:bg-row-hover" :aria-expanded="editing === r.id" :aria-label="`编辑角色${r.name}`" @click="openEditor(r.id)">
             <span class="flex w-40 shrink-0 items-baseline gap-2"><span class="truncate font-medium">{{ r.name }}</span><span v-if="staffCount" class="shrink-0 text-sm text-dimmed tabular-nums">{{ staffCount[r.id] ?? 0 }} 人</span></span>
             <span class="min-w-0 flex-1 truncate text-muted">{{ roleSentence(r.permissions, groups) }}</span>
             <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-dimmed transition-transform" :class="editing === r.id && 'rotate-180'" aria-hidden="true" />
@@ -175,7 +175,7 @@ async function confirmRemove() {
           <div class="overflow-x-auto">
             <table class="w-full border-collapse text-base" data-testid="role-matrix">
               <thead>
-                <tr class="border-b border-default">
+                <tr class="border-b border-line">
                   <th scope="col" class="sticky left-0 z-10 w-[36%] min-w-40 bg-page py-2 pe-3 text-start align-bottom text-meta font-normal text-muted">权限</th>
                   <th v-for="r in columns" :key="r.id" scope="col" class="min-w-24 px-1 pb-2 align-bottom font-normal">
                     <span class="mx-auto block max-w-28 truncate text-center text-base font-medium">{{ r.name }}</span>

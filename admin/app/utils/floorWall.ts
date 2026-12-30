@@ -6,6 +6,9 @@ import { storeTime } from './storeClock'
 // 轮到谁只认后端的 next_staff_id。不碰接口、不碰 Vue，单元测试直接引。
 type StaffFloor = components['schemas']['StaffFloor']
 
+// 名字下面这句没有别的可说时写它；墙上不显示，点开才写。
+export const NO_BOOKING = '暂无预约'
+
 export interface WallPerson {
   id: string
   name: string
@@ -23,7 +26,7 @@ export interface WallPerson {
   // 正在做的这位走到哪了，0 到 1；没在做就没有。照片底色按它从下往上涨。
   progress?: number
   current: DayBlock | null
-  // 同时在做的其他几位，和已经超时还没到的。
+  // 同时在做的其他几位，和过了点还没到的。
   others: DayBlock[]
   next: DayBlock | null
   rank: number
@@ -84,13 +87,13 @@ export function floorWall({ floor, day, now, me, customerName }: WallInput): Wal
     const turns = (floor?.queues ?? []).flatMap(queue => queue.entries.filter(turn => turn.staff_id === person.id).map(turn => ({ queue, turn })))
     const turn = (floor?.queues ?? []).some(queue => queue.next_staff_id === person.id)
     const upcoming = next?.startsAt ?? person.floor?.next_appointment_at ?? null
-    const later = upcoming ? `${storeTime(upcoming)} 有约` : '暂无预约'
+    const later = upcoming ? `${storeTime(upcoming)} 有约` : NO_BOOKING
     const base = { id: person.id, name: person.name, current, others, next, turn, hot: false, off: false, idle: false }
     const mine = person.id === me
     const place = (rank: number) => mine ? -1 : rank
 
     if (late && !serving) {
-      return { ...base, cover: '顾客未到', line: `迟到 ${-minutesUntil(late.startsAt, now)} 分，${late.title}`, hot: true, rank: place(0) }
+      return { ...base, cover: '顾客未到', line: `${late.title}，过点 ${-minutesUntil(late.startsAt, now)} 分`, hot: true, rank: place(0) }
     }
     const endsAt = serving?.endsAt ?? order?.ends_at
     if (endsAt) {

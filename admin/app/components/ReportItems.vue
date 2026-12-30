@@ -23,7 +23,7 @@ const note = computed(() => {
   const t = data.value?.totals
   if (!t) return ''
   const off = (cents(t.line_price) - cents(t.paid)) / 100
-  return [`${t.times} 次`, t.designated ? `指定 ${t.designated} 次` : '', off > 0 ? `折扣 ${yuan(off)}` : ''].filter(Boolean).join('，')
+  return [t.designated ? `指定 ${t.designated} 次` : '', off > 0 ? `折扣 ${yuan(off)}` : ''].filter(Boolean).join('，')
 })
 
 const columns = [
@@ -45,8 +45,9 @@ function cells(r: Omit<Row, 'item_id' | 'item_kind' | 'item_name'>): Record<stri
     <FigureSkeleton v-else-if="!data" :rows="6" />
     <EmptyState v-else-if="!rows.length" title="所选期间暂无项目收入" />
     <template v-else>
-      <p class="mt-1 text-sum font-semibold tabular-nums" data-figure="paid"><MoneyText :value="data.totals.paid" whole /></p>
-      <p class="text-base text-dimmed tabular-nums">{{ note }}</p>
+      <!-- 合计金额就是上面的实收，这里只写做了多少次。 -->
+      <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="times">{{ data.totals.times }}</span> 次</p>
+      <p v-if="note" class="text-base text-dimmed tabular-nums">{{ note }}</p>
       <ReportMix v-if="mix.length > 1" :parts="mix" />
       <ReportRank :rows="ranked" class="mt-6" />
       <ReportTable :title="`全部项目 ${rows.length} 个`" first="项目" :columns="columns" :rows="rows.map(r => ({ key: r.item_id, label: r.item_name, cells: cells(r) }))" :totals="cells(data.totals)" testid="item-table" />

@@ -96,14 +96,14 @@ function remove(row: OrderItemRow) {
         <!-- 高度留够三行：边打字边变少时，下面的内容不跟着跳。 -->
         <div class="-mx-3 grid max-h-72 content-start gap-x-2 gap-y-0.5 overflow-y-auto sm:grid-cols-2" :class="items.length > COMMON_ITEMS && 'sm:min-h-29'" role="group" aria-label="选择项目">
           <ItemOption v-for="(item, index) in shown" :key="item.id" :item="item" :checked="isPicked(item.id)" :data-first-field="index === 0 ? '' : undefined" @toggle="toggle(item.id)">{{ yuan(item.price) }}</ItemOption>
-          <EmptyState v-if="!shown.length" class="px-3" title="未找到该项目" />
+          <EmptyState v-if="!shown.length" class="px-3" title="未找到项目" />
         </div>
       </div>
     </div>
 
     <div v-if="picked.length">
       <p class="mb-1 text-sm text-muted">服务人员</p>
-      <div class="divide-y divide-default border-b border-default">
+      <div class="divide-y divide-line border-b border-line">
         <template v-for="(row, index) in picked" :key="keyOf(row)">
           <!-- 宽屏一行：项目名 · 各岗位选人 · 标价 · ×；手机宽度（设计审查 P2-20）项目名、标价、× 一行，选人折到第二行占满。 -->
           <div class="grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-4 gap-y-2 py-2 sm:grid-cols-[8rem_minmax(0,1fr)_auto_auto]" data-testid="order-item-row" :data-item="itemOf(row.item_id)?.name">

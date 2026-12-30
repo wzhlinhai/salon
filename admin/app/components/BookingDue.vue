@@ -45,7 +45,7 @@ onDataChanged(['appointments', 'orders', 'customers'], load)
     <div v-if="state === 'loading'" class="mt-2 h-15" aria-hidden="true" />
     <ul v-else-if="rows.length" class="-mx-3 mt-2 grid grid-cols-2 lg:grid-cols-4" aria-label="待回访的顾客" data-testid="booking-due">
       <li v-for="row in rows" :key="row.customer.id" class="min-w-0">
-        <button type="button" class="w-full rounded-md px-3 py-2 text-start transition-colors hover:bg-fill" @click="emit('pick', row.customer)">
+        <button type="button" class="w-full rounded-md px-3 py-2 text-start transition-colors hover:bg-row-hover" @click="emit('pick', row.customer)">
           <span class="block truncate text-base font-medium">{{ row.customer.name || row.customer.phone || '未填姓名' }}</span>
           <span class="mt-0.5 block truncate text-meta text-dimmed tabular-nums">{{ row.days_since_last_visit }} 天没来，平时 {{ row.cycle_days }} 天一次</span>
         </button>

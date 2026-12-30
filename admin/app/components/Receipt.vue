@@ -95,7 +95,7 @@ onBeforeUnmount(() => {
       <!-- 屏幕上预览时底边打一排齿孔，像刚撕下来的小票；打印时去掉。 -->
       <div class="receipt-drop mx-auto" :style="{ width }">
         <div class="receipt-paper perforated bg-white pb-4 text-default" :style="{ width }" data-testid="receipt-paper">
-          <div class="no-print flex items-center justify-between gap-2 border-b border-default px-3 py-2" :style="{ width }">
+          <div class="no-print flex items-center justify-between gap-2 border-b border-line px-3 py-2" :style="{ width }">
             <span class="text-sm font-medium">小票预览</span>
             <div class="flex gap-2">
               <UButton size="sm" @click="print">打印</UButton>

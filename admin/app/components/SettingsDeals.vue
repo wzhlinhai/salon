@@ -85,7 +85,7 @@ async function save() {
     <ListView v-if="canManage" :loading="loading" :error="loadError" :empty="!deals.length" :rows="3" error-title="团购商品加载失败" empty-title="暂无团购商品" @retry="load()">
       <div class="space-y-12">
         <section v-for="group in groups" :key="group.title">
-          <h3 class="flex min-h-9 items-center gap-2 text-lead font-semibold">{{ group.title }}<span class="text-sm font-normal text-dimmed">{{ group.rows.length }} 个</span></h3>
+          <h3 class="flex min-h-8 items-center gap-2 text-lead font-semibold">{{ group.title }}</h3>
           <table class="roster lines">
             <thead class="sr-only"><tr><th scope="col">商品</th><th scope="col">对应项目</th><th scope="col">平台购买价</th></tr></thead>
             <tbody>

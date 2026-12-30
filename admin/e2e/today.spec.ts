@@ -1,7 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { createCustomer, getBusinessDate, openOrder, seedShop } from './fixtures/seed'
+import { checkoutOrder, createCustomer, getBusinessDate, openOrder, seedShop } from './fixtures/seed'
 import { loginOwner, payWith, pickItem, stubPrint } from './fixtures/ui'
-import { api, uniquePhone } from './helpers'
+import { api, cash, uniquePhone } from './helpers'
 
 // 今天的照片墙、一位客人、今天和本月实收。库里可能还有别的用例的客人和员工，所以都按本用例的名字找。
 
@@ -165,9 +165,12 @@ test('今天：手机上照片一排三张，整页不横着滚', async ({ page 
   await loginOwner(page)
   const tiles = page.getByTestId('floor-row')
   await expect(tiles.nth(3)).toBeVisible()
-  const tops = await tiles.evaluateAll(all => all.slice(0, 4).map(el => Math.round(el.getBoundingClientRect().top)))
-  expect(tops[2]).toBe(tops[0])
-  expect(tops[3]).toBeGreaterThan(tops[0]!)
+  // 员工、单子、预约先后读到，照片会重排一次，等排稳了再量。
+  await expect(async () => {
+    const tops = await tiles.evaluateAll(all => all.slice(0, 4).map(el => Math.round(el.getBoundingClientRect().top)))
+    expect(tops[2]).toBe(tops[0])
+    expect(tops[3]).toBeGreaterThan(tops[0]!)
+  }).toPass()
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
@@ -230,16 +233,82 @@ test('今天、收银：顾客资料没读到时写明安全提醒没显示，�
   }
 })
 
-test('今天：稍后到店在首屏，标题旁写今天实收', async ({ page }) => {
+test('今天、收银：没记过敏的顾客做染烫时提醒先问，记了过敏或只剪发时不提醒；选人的地方写岗位名', async ({ page }) => {
+  const shop = await seedShop('染前问', { price: '88.00' })
+  const order = await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id })
+  let color = 'dye'
+  await page.route('**/api/ops/list_item_colors', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json() as { items: { item_id: string }[] }
+    await route.fulfill({ response, json: { items: json.items.map(row => row.item_id === shop.item.id ? { ...row, color } : row) } })
+  })
+  await loginOwner(page)
+  const places = [[`/?order=${order.id}`, 'customer-stage'], [`/cashier?order=${order.id}`, 'selected-order']] as const
+  for (const [path, scope] of places) {
+    await page.goto(path)
+    await expect(page.getByTestId(scope).getByTestId('ask-allergy')).toHaveText('未记录过敏信息，烫染前须确认')
+    await expect(page.getByTestId(scope).getByTestId('position-name').first()).not.toHaveText(/^岗位/)
+  }
+  color = 'cut'
+  for (const [path, scope] of places) {
+    await page.goto(path)
+    await expect(page.getByTestId(scope)).toContainText(shop.phone)
+    await expect(page.getByTestId('ask-allergy')).toHaveCount(0)
+  }
+  color = 'dye'
+  await api(shop.token, 'add_safety_label', { customer_id: shop.customer.id, kind: 'allergy', source: 'customer_said', observed_on: await getBusinessDate(shop.token), note: '染膏' })
+  for (const [path, scope] of places) {
+    await page.goto(path)
+    await expect(page.getByTestId(scope).getByTestId('safety-note')).toHaveText('过敏：染膏')
+  }
+})
+
+test('今天：稍后到店和今天实收都在首屏；待处理多了，标题旁才补一个实收', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   // 有人在做，才是平常的排法；全店空着另有一条。
   const shop = await seedShop('首屏')
   await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id })
+  const paid = await openOrder(shop.token, { customerId: shop.customer.id, itemId: shop.item.id, staffId: shop.staff.id })
+  await checkoutOrder(shop.token, paid.id, cash(paid.net))
+  await page.route('**/api/ops/list_drafts', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json()
+    for (const key of Object.keys(json)) if (Array.isArray(json[key])) json[key] = []
+    await route.fulfill({ response, json })
+  })
+  // 测试库里员工多，照片墙会排成两排：先只留这一位（手上有单），再换成 13 位。
+  await noGuests(page)
+  let crew = 1
+  await page.route('**/api/ops/get_staff_floor', async (route) => {
+    const response = await route.fetch()
+    const json = await response.json() as { staff: { position_id: string | null, staff: { id: string, name: string } }[] }
+    const own = json.staff.filter(row => row.staff.id === shop.staff.id)
+    const staff = Array.from({ length: crew }, (_, i) => own.map(row => ({ ...row, position_id: shop.position.id })).map(row => i ? { ...row, open_orders: [], next_appointment_at: null, staff: { id: `0195b000-0000-7000-8000-0000000002${10 + i}`, name: `同事${i}` } } : row)).flat()
+    await route.fulfill({ response, json: { ...json, queues: [], staff } })
+  })
+  let waiting = 0
+  await page.route('**/api/ops/list_my_reminders', route => route.fulfill({ json: {
+    unread_count: waiting,
+    items: Array.from({ length: waiting }, (_, i) => ({
+      id: `0195b000-0000-7000-8000-0000000001a${i}`, tier: 'daily', subject_kind: 'coupon_redemption', subject_id: '0195b000-0000-7000-8000-0000000001ff',
+      body: `第 ${i + 1} 件事`, sent_at: new Date(Date.now() - 600_000).toISOString(), read_at: null, replies: [], notifications: []
+    }))
+  } }))
   await loginOwner(page)
-  await expect(page.getByTestId('home-sum')).toContainText('实收 ¥')
+  await expect(page.getByTestId('home-today')).toBeInViewport({ ratio: 1 })
+  await expect(page.getByTestId('home-sum')).toHaveCount(0)
   await expect(page.getByTestId('home-next').getByRole('heading', { name: '稍后到店' })).toBeInViewport()
   const [next, money] = await Promise.all([page.getByTestId('home-next').boundingBox(), page.getByTestId('home-today').boundingBox()])
   expect(next!.y).toBeLessThan(money!.y)
+
+  waiting = 3
+  await page.reload()
+  await expect(page.getByTestId('home-sum')).toContainText('实收 ¥')
+
+  waiting = 0
+  crew = 13
+  await page.reload()
+  await expect(page.getByTestId('home-sum')).toContainText('实收 ¥')
 })
 
 // 全店都空着：没有预约、没有在做的单，也没开轮牌。

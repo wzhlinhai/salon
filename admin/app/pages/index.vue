@@ -3,7 +3,7 @@ import { colorDay, type DayBlock } from '~/utils/colorDay'
 import { floorWall, onWall, withAbsent } from '~/utils/floorWall'
 import type { components } from '~/utils/api'
 
-// 今天：照片墙说每位员工此刻在做什么、轮到谁，点开就地看顾客、派轮牌，点进去收款；往下是稍后到店和待处理、今天实收和回访。标题旁写今天实收，首屏就看得到。
+// 今天：照片墙说每位员工此刻在做什么、轮到谁，点开就地看顾客、派轮牌，点进去收款；往下是稍后到店和待处理、今天实收和回访。待处理多时标题旁补一个今天实收。
 // 管店、收银、派轮牌的人看全店；其余员工看自己的，钱的部分换成本人今天的业绩提成。有打卡权限的没打卡时最上面提醒一句。
 definePageMeta({ title: '今天', canvas: true })
 
@@ -140,6 +140,9 @@ const moneyFirst = computed(() => quiet.value && !all.value.some(block => ['late
 const pageFailed = computed(() => settingsError.value || day.failed.value)
 
 const figures = useShopFigures(() => businessDate.value)
+// 待处理多了，或员工多到照片墙排成两排，会把今天实收挤出首屏，这时才在日期旁补一个。
+const { groups: inbox } = useInbox()
+const buried = computed(() => inbox.value.confirm.length + inbox.value.reminders.length + inbox.value.mine.length > 2 || shownPeople.value.length > 12)
 const moneyShown = computed(() => can('report.view') && !!businessDate.value)
 const moneyProps = computed(() => ({ date: businessDate.value, totals: totals.value, figures, now: day.now.value, failed: day.totalsFailed.value }))
 
@@ -239,7 +242,7 @@ onMounted(loadQueues)
       <header class="mb-6 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
         <div class="flex flex-wrap items-baseline gap-x-3">
           <h1 data-testid="home-greeting" class="text-title font-semibold whitespace-nowrap">{{ shortDate(titleDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(titleDay) }}</span></h1>
-          <NuxtLink v-if="can('report.view') && totals && !moneyFirst" to="/reports" class="tap-area text-base text-dimmed tabular-nums hover:text-default" data-testid="home-sum">实收 <b class="font-medium text-default">{{ yuanFixed(totals.service_revenue) }}</b></NuxtLink>
+          <NuxtLink v-if="can('report.view') && totals && !zeroText(totals.service_revenue) && !moneyFirst && buried" to="/reports" class="tap-area text-base text-dimmed tabular-nums hover:text-default" data-testid="home-sum">实收 <b class="font-medium text-default">{{ yuan(totals.service_revenue) }}</b></NuxtLink>
           <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
           <span v-if="!wholeStore && todayClockIn" class="text-meta text-dimmed tabular-nums" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
         </div>
@@ -256,7 +259,7 @@ onMounted(loadQueues)
         <LoadError v-if="pageFailed" class="mb-8" whole title="今日安排加载失败" :hint="pageFailed" @retry="settingsError ? retrySettings() : day.load()" />
 
         <section v-if="people.length || !pageFailed" aria-label="店里现在" data-testid="home-floor" :data-quiet="quiet || undefined" class="mb-12">
-          <header v-if="quiet" class="mb-4 flex min-h-7 items-baseline gap-x-4">
+          <header v-if="quiet" class="mb-2 flex min-h-7 items-baseline gap-x-4">
             <h2 class="text-lead font-semibold tabular-nums">{{ people.length }} 人空闲</h2>
             <p v-if="noQueue" class="ms-auto flex items-baseline gap-3 text-meta text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
           </header>
@@ -272,7 +275,7 @@ onMounted(loadQueues)
           </ul>
           <!-- 展开员工和接客记录并在一行；没有轮牌时只剩前一个。 -->
           <RotationLog v-if="people.length" class="mt-5" :queues="queues" :orders="orders">
-            <button v-if="people.length > WALL" type="button" class="flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="everyone" data-testid="wall-toggle" @click="everyone = !everyone">{{ everyone ? '收起' : `展开全部 ${people.length} 位` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="everyone && 'rotate-180'" aria-hidden="true" /></button>
+            <ShowAll v-model="everyone" :total="people.length" :short="WALL" unit="位" data-testid="wall-toggle" class="mt-0!" />
           </RotationLog>
           <p v-if="noQueue && !quiet" class="mt-5 flex items-center gap-3 text-base text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
         </section>
@@ -287,11 +290,16 @@ onMounted(loadQueues)
           </div>
         </div>
         <div v-else class="home-two rows">
-          <HomeNext v-if="businessDate && can('booking.manage')" :staff-id="mine" :day="day" :blocks="all" :staff-name="staffName" @pick="openBlock" />
-          <HomeInbox />
-          <HomeMoney v-if="moneyShown" v-bind="moneyProps" @retry="day.load()" />
-          <HomeMyDay v-else-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />
-          <HomeRevisits v-if="can('customer.view') && businessDate" :date="businessDate" />
+          <!-- 左边是人（稍后到店、回访），右边是事和钱：待处理空着时，今天实收自己升到首屏。两栏各排各的，不留空格子。 -->
+          <div v-if="businessDate && (can('booking.manage') || can('customer.view'))" class="column">
+            <HomeNext v-if="can('booking.manage')" :staff-id="mine" :day="day" :blocks="all" :staff-name="staffName" @pick="openBlock" />
+            <HomeRevisits v-if="can('customer.view')" class="last" :date="businessDate" />
+          </div>
+          <div class="column">
+            <HomeInbox />
+            <HomeMoney v-if="moneyShown" v-bind="moneyProps" @retry="day.load()" />
+            <HomeMyDay v-else-if="!wholeStore && can('performance.view') && me && businessDate" :date="businessDate" :staff-id="me.staff.id" />
+          </div>
         </div>
       </ErrorGroup>
     </div>
@@ -327,5 +335,8 @@ onMounted(loadQueues)
 }
 @media (width < 60rem) { .wall { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
 @media (width < 40rem) { .wall { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
-@media (width > 1150px) { .rows { row-gap: 72px; } }
+/* 窄屏排成一列，回访仍在最后。 */
+.column { display: contents; }
+.last { order: 1; }
+@media (width >= 60rem) { .column { display: grid; align-content: start; gap: 48px; min-width: 0; } }
 </style>

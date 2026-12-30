@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { components } from '~/utils/api'
-import { orderServing, servingText, staffCandidates, staffStatus } from '~/utils/staffFloor'
+import { orderServing, servingRows, servingText, staffCandidates, staffStatus } from '~/utils/staffFloor'
 
 type StaffFloor = components['schemas']['StaffFloor']
 type FloorStaff = components['schemas']['FloorStaff']
@@ -93,6 +93,17 @@ describe('servingText', () => {
     expect(servingText('阿杰', ends, Date.parse('2026-12-12T07:00:00Z'))).toBe('阿杰 预计 15:50 完成，剩余 50 分钟')
     expect(servingText('阿杰', ends, Date.parse('2026-12-12T08:00:30Z'))).toBe('超时 10 分钟，阿杰')
     expect(servingText('', ends, Date.parse('2026-12-12T07:50:20Z'))).toBe('预计 15:50 完成')
+  })
+})
+
+describe('servingRows', () => {
+  const now = Date.parse('2026-12-12T08:00:00Z')
+  it('同一时间做完的并成一行，时间不同的各一行，超时的在最前，没有时间的只列姓名', () => {
+    expect(servingRows([{ name: '甲', endsAt: '2026-12-12T08:30:00Z' }, { name: '乙', endsAt: '2026-12-12T08:30:00Z' }], now)).toEqual(['甲、乙 预计 16:30 完成'])
+    expect(servingRows([{ name: '甲', endsAt: '2026-12-12T08:30:00Z' }, { name: '丙' }, { name: '乙', endsAt: '2026-12-12T07:54:00Z' }, { name: '丁', endsAt: '2026-12-12T07:54:00Z' }], now))
+      .toEqual(['超时 6 分钟，乙、丁', '甲 预计 16:30 完成', '丙'])
+    expect(servingRows([{ name: '甲' }, { name: '乙' }], now)).toEqual(['甲、乙'])
+    expect(servingRows([], now)).toEqual([])
   })
 })
 

@@ -46,6 +46,12 @@ export function dayLabel(value: string) {
   return `${Number(month)}月${Number(day)}日`
 }
 
+// 只给图表刻度用的短写法：12/15。别处一律 dayLabel。
+export function chartDay(value: string) {
+  const [, month, day] = value.split('-')
+  return `${Number(month)}/${Number(day)}`
+}
+
 // 营业日 YYYY-MM-DD 加减天数，按日历算，不受时区影响。
 export function addDays(value: string, delta: number) {
   const [year, month, day] = value.split('-').map(Number)

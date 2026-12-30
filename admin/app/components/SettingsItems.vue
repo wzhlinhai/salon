@@ -297,12 +297,12 @@ const moreItems = computed<MoreAction[]>(() => [
       <EmptyState v-if="!groups.length && search.trim()" title="未找到项目" />
       <div class="space-y-12">
         <section v-for="group in groups" :key="group.key" :data-category="group.name" :class="!group.items.length && 'not-first:mt-2'">
-          <button v-if="group.category" type="button" class="-mx-3 flex min-h-9 items-center gap-2 rounded-md px-3 text-start hover:bg-row-hover" :aria-expanded="categoryOpen && categoryEditing?.id === group.key" :aria-label="`修改类别 ${group.name}`" @click="editCategory(group.category)">
+          <button v-if="group.category" type="button" class="group/cat -mx-3 flex min-h-8 items-center gap-2 rounded-md px-3 text-start hover:bg-row-hover" :aria-expanded="categoryOpen && categoryEditing?.id === group.key" :aria-label="`修改类别 ${group.name}`" @click="editCategory(group.category)">
             <h3 class="text-lead font-semibold">{{ group.name }}</h3>
-            <span class="text-sm text-dimmed tabular-nums">{{ group.items.length }} 个{{ group.category.performance_ratio === 100 ? '' : `，业绩按 ${group.category.performance_ratio}% 计` }}{{ group.category.active ? '' : '，类别已停用' }}</span>
-            <UIcon name="i-lucide-pencil" class="size-3.5 text-dimmed" aria-hidden="true" />
+            <span class="text-sm text-dimmed tabular-nums empty:hidden">{{ [group.category.performance_ratio === 100 ? '' : `业绩按 ${group.category.performance_ratio}% 计`, group.category.active ? '' : '类别已停用'].filter(Boolean).join('，') }}</span>
+            <UIcon name="i-lucide-pencil" class="size-3.5 text-dimmed opacity-0 transition-opacity group-hover/cat:opacity-100 group-focus-visible/cat:opacity-100 any-pointer-coarse:opacity-100" aria-hidden="true" />
           </button>
-          <h3 v-else class="flex min-h-9 items-center gap-2 text-lead font-semibold">{{ group.name }}<span class="text-sm font-normal text-dimmed">{{ group.items.length }} 个</span></h3>
+          <h3 v-else class="flex min-h-8 items-center gap-2 text-lead font-semibold">{{ group.name }}</h3>
           <form v-if="categoryOpen && categoryEditing?.id === group.key" class="edit-panel my-2" :aria-label="categoryEditing ? `修改类别 ${categoryEditing.name}` : '新建类别'" @submit.prevent="saveCategory" @keydown.esc.stop.prevent="categoryOpen = false">
             <div class="flex flex-wrap items-start gap-4">
               <UFormField label="类别名称" class="w-64"><UInput v-model="categoryDraft.name" :maxlength="40" class="w-full" aria-label="类别名称" /></UFormField>
@@ -322,8 +322,8 @@ const moreItems = computed<MoreAction[]>(() => [
                   <button type="button" class="block max-w-full truncate text-start font-medium" @click.stop="openEditor(item)">{{ item.name }}</button>
                   <p v-if="itemMeta(item)">{{ itemMeta(item) }}</p>
                 </td>
-                <td class="whitespace-nowrap" :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `约 ${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '' }}</td>
-                <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `${times.get(item.id)} 次` : '' }}</td>
+                <td class="whitespace-nowrap" :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '' }}</td>
+                <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `本月 ${times.get(item.id)} 次` : '' }}</td>
                 <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ yuanFixed(item.price) }}</td>
               </tr>
             </tbody>
@@ -333,7 +333,7 @@ const moreItems = computed<MoreAction[]>(() => [
         <section v-if="inactive.length || stoppedCategories.length" data-testid="inactive-items">
           <button type="button" class="unfold" :aria-expanded="showInactive" @click="showInactive = !showInactive">{{ showInactive ? '收起已停用' : `已停用 ${[inactive.length && `${inactive.length} 个项目`, stoppedCategories.length && `${stoppedCategories.length} 个类别`].filter(Boolean).join('，')}` }}</button>
           <template v-if="showInactive">
-            <div v-for="category in stoppedCategories" :key="category.id" class="flex min-h-13 items-center border-b border-line last:border-0 text-base" :data-stopped-category="category.name">
+            <div v-for="category in stoppedCategories" :key="category.id" class="flex min-h-11 items-center border-b border-line last:border-0 text-base" :data-stopped-category="category.name">
               <span class="flex-1">{{ category.name }}<span class="ms-2 text-meta text-dimmed">类别</span></span>
               <UButton size="sm" color="neutral" variant="ghost" :aria-label="`启用类别 ${category.name}`" @click="restoreCategory(category)">启用</UButton>
             </div>
@@ -344,8 +344,8 @@ const moreItems = computed<MoreAction[]>(() => [
                     <button type="button" class="block max-w-full truncate text-start font-medium" @click.stop="openEditor(item)">{{ item.name }}</button>
                     <p v-if="itemMeta(item)">{{ itemMeta(item) }}</p>
                   </td>
-                  <td class="whitespace-nowrap" :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `约 ${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '' }}</td>
-                  <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `${times.get(item.id)} 次` : '' }}</td>
+                  <td class="whitespace-nowrap" :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '' }}</td>
+                  <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `本月 ${times.get(item.id)} 次` : '' }}</td>
                   <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ yuanFixed(item.price) }}</td>
                 </tr>
               </tbody>

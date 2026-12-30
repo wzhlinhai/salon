@@ -16,6 +16,9 @@ const note = computed(() => {
   if (!t?.new_customers) return ''
   return [t.returning ? `${t.returning} 位再次到店，回头率 ${percent(t.returning, t.new_customers)}` : '暂无回头客', Number(t.revenue) ? `人均消费 ${yuan(Math.round(Number(t.revenue) / t.new_customers))}` : ''].filter(Boolean).join('，')
 })
+// 只有一种来源时画一根满条没有意思，写成一句。
+const known = computed(() => rows.value.filter(r => r.new_customers))
+const only = computed(() => known.value.length === 1 ? known.value[0]!.source_name === null ? '均未填来源' : `均来自${known.value[0]!.source_name}` : '')
 const columns = [
   { key: 'new', label: '新客', always: true }, { key: 'share', label: '占比', always: true }, { key: 'returning', label: '回头客', always: true }, { key: 'rate', label: '回头率', always: true }, { key: 'revenue', label: '新客消费', always: true }
 ]
@@ -30,9 +33,9 @@ function cells(r: { new_customers: number, returning: number, revenue: string })
     <LoadError v-if="failed && !data" whole title="新客来源加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" />
     <template v-else>
-      <p class="mt-1 text-sum font-semibold tabular-nums"><span data-figure="new_customers">{{ data.totals.new_customers }}</span> 位新客</p>
-      <p class="text-base text-dimmed tabular-nums">{{ note }}</p>
-      <ReportRank class="mt-6" :rows="rows.filter(r => r.new_customers).map(r => ({ key: r.source_id ?? '', name: nameOf(r.source_name), value: r.new_customers, display: `${r.new_customers} 位` }))" />
+      <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="new_customers">{{ data.totals.new_customers }}</span> 位新客</p>
+      <p class="text-base text-dimmed tabular-nums">{{ [note, only].filter(Boolean).join('，') }}</p>
+      <ReportRank v-if="!only" class="mt-6" :rows="known.map(r => ({ key: r.source_id ?? '', name: nameOf(r.source_name), value: r.new_customers, display: `${r.new_customers} 位` }))" />
       <p v-if="data.unidentified_orders" class="mt-3 text-meta text-dimmed" data-testid="unidentified-orders">另有 {{ data.unidentified_orders }} 单顾客无手机号，无法判定是否新客，未计入</p>
       <ReportTable title="来源明细" first="来源" :columns="columns" :rows="rows.map(r => ({ key: r.source_id ?? '', label: nameOf(r.source_name), cells: cells(r) }))" :totals="cells(data.totals)" testid="source-table" />
     </template>

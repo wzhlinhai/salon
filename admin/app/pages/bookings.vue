@@ -76,7 +76,7 @@ function toneOf(entry: Appointment): BoardTone {
 function stateText(entry: Appointment) {
   if (entry.kind === 'block') return entry.status === 'cancelled' ? '已取消' : ''
   if (serving(entry)) return servingText(entry)
-  if (lateMinutes(entry)) return `超时未到 ${lateMinutes(entry)} 分钟`
+  if (lateMinutes(entry)) return lateCustomerText(lateMinutes(entry))
   if (entry.status === 'completed') return entry.order_id ? linkedOrderText(entry) : '已完成'
   return statusLabels[entry.status]
 }
@@ -136,16 +136,12 @@ const clockMinutes = (value: string) => {
   const [hour, minute] = value.split(':').map(Number)
   return (hour ?? 0) * 60 + (minute ?? 0)
 }
-const dateTimeText = (iso: string) => {
-  const value = storeClock(iso)
-  return `${value.day} ${value.time}`
-}
 
-// 同一天的起止只写一次日期：「2026-11-25 14:00–15:30」。
+// 同一天的起止只写一次日期：「11月25日 14:00–15:30」。
 function rangeText(start: string, end: string) {
   const a = storeClock(start)
   const b = storeClock(end)
-  return a.day === b.day ? `${a.day} ${a.time}–${b.time}` : `${dateTimeText(start)}–${dateTimeText(end)}`
+  return a.day === b.day ? `${storeDateTime(start)}–${b.time}` : `${storeDateTime(start)}–${storeDateTime(end)}`
 }
 
 const openMinutes = computed(() => clockMinutes(hours.value.open))
@@ -239,7 +235,7 @@ function agendaAttrs(item: AgendaItem) {
   return { 'data-walkin': order, ...(can('order.create') ? { to: `/cashier?order=${order}` } : {}) }
 }
 
-// 列头的「N 约」：这位员工当天没取消的预约数，占位不算。
+// 每位员工当天没取消的预约数，占位不算：合计写在表下面，手机上写在选人的按钮里。
 const bookedCount = computed(() => {
   const counts = new Map<string, number>()
   for (const entry of entries.value) {
@@ -345,13 +341,12 @@ const rows = computed(() => staffColumns.value.map((person): BoardRow => {
   ])
   const lane = (key: string) => lanes.get(key) ?? { lane: 0, lanes: 1 }
   const duty = person.active ? dutyOf(person.id) : '离职'
-  const booked = bookedCount.value.get(person.id) ?? 0
   const upcoming = mine.some(entry => ['booked', 'pending', 'late'].includes(toneOf(entry)))
   return {
     id: person.id,
     name: person.name,
     active: person.active,
-    note: [booked ? `${booked} 约` : '', duty].filter(Boolean).join('，'),
+    note: duty,
     urgent: duty === '未到岗' && upcoming,
     blocks: [
       ...mine.map(entry => ({
@@ -463,11 +458,18 @@ const alerts = computed(() => {
 const legend: { tone: BoardTone, label: string }[] = [
   { tone: 'settled', label: '完成' },
   { tone: 'serving', label: '服务中' },
-  { tone: 'late', label: '超时' },
+  { tone: 'late', label: '未到' },
   { tone: 'booked', label: '已约' },
   { tone: 'pending', label: '待确认' },
   { tone: 'hold', label: '占位' }
 ]
+
+// 图例只列这天表上有的几种；没有取消的，也不放「显示已取消」。
+const shownLegend = computed(() => {
+  const tones = new Set(rows.value.flatMap(row => row.blocks.map(block => block.tone)))
+  return legend.filter(item => tones.has(item.tone))
+})
+const anyCancelled = computed(() => entries.value.some(entry => entry.status === 'cancelled'))
 
 function entryTitle(entry: Appointment) {
   if (entry.kind === 'block') return '占位'
@@ -920,6 +922,9 @@ let nowTimer: ReturnType<typeof setInterval> | undefined
 // 顾客的安全提醒、上次配方、卡余额，照收银台那份取。
 const { load: loadGlance } = useCustomerGlance()
 const glance = ref<CustomerGlance | null>(null)
+// 还没做的预约里有烫染：没记过敏的写一句先问清楚。
+const { kinds: itemKinds } = useItemKinds()
+const detailChemical = computed(() => !!detail.value && ['pending', 'confirmed'].includes(detail.value.status) && isChemical(itemKinds.value, detail.value.items.map(item => item.item_id)))
 const glanceFailed = ref(false)
 const glanceID = computed(() => detail.value?.kind === 'appointment' ? detail.value.customer?.id : undefined)
 
@@ -1212,9 +1217,9 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         </template>
 
         <div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-meta text-dimmed">
-          <span v-for="item in legend" :key="item.tone" class="flex items-center gap-2 max-sm:hidden"><i class="size-3.5 rounded-tick" :class="item.tone" aria-hidden="true" />{{ item.label }}</span>
+          <span v-for="item in shownLegend" :key="item.tone" class="flex items-center gap-2 max-sm:hidden"><i class="size-3.5 rounded-tick" :class="item.tone" aria-hidden="true" />{{ item.label }}</span>
           <span v-if="appointments" class="tabular-nums sm:ms-auto" data-testid="booking-day-summary">{{ daySummary }}</span>
-          <USwitch v-model="showCancelled" size="sm" label="显示已取消" class="shrink-0" />
+          <USwitch v-if="anyCancelled || showCancelled" v-model="showCancelled" size="sm" label="显示已取消" class="shrink-0" />
         </div>
 
         <QueueWall v-if="viewingToday && can('queue.view')" class="mt-16" :floor="floor" @changed="loadFloor" />
@@ -1240,7 +1245,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       <UFormField label="项目" :hint="lastVisit ? `按上次到店 ${lastVisit}` : undefined" data-testid="booking-items">
         <div v-if="bookableItems.length" class="space-y-2">
           <UInput v-if="bookableItems.length > COMMON_ITEMS" v-model="itemQuery" icon="i-lucide-search" placeholder="搜全部项目" aria-label="搜索项目" class="w-full" />
-          <EmptyState v-if="itemQuery.trim() && !itemMatches.length" title="未找到该项目" />
+          <EmptyState v-if="itemQuery.trim() && !itemMatches.length" title="未找到项目" />
           <div class="-mx-3 space-y-0.5">
             <ItemOption v-for="item in shownItems" :key="item.id" :item="item" :checked="itemChecked(item.id)" @toggle="toggleItem(item.id, !itemChecked(item.id))" />
           </div>
@@ -1281,19 +1286,19 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
             <LoadError v-if="glanceFailed" title="顾客资料加载失败" hint="过敏等安全提醒未显示" class="mt-2" data-testid="glance-error" @retry="readGlance" />
             <LoadError v-if="glance?.missing.length" :title="`${glance.missing.join('、')}加载失败`" class="mt-2" data-testid="glance-partial" @retry="readGlance" />
             <dl class="props -mx-2 mt-4">
-              <template v-if="glance?.customer.active_safety_labels.length">
+              <template v-if="glance && (glance.customer.active_safety_labels.length || detailChemical)">
                 <dt>安全提醒</dt>
-                <dd><SafetyNote :labels="glance.customer.active_safety_labels" /></dd>
+                <dd><SafetyNote :labels="glance.customer.active_safety_labels" :chemical="detailChemical" /></dd>
               </template>
               <template v-if="detail.customer?.phone"><dt>电话</dt><dd class="tabular-nums">{{ detail.customer.phone }}</dd></template>
-              <template v-if="glance?.last"><dt>上次到店</dt><dd>{{ [monthDay(glance.last.date), glance.last.staff, glance.last.items, glance.last.result].filter(Boolean).join('，') }}</dd></template>
+              <template v-if="glance?.last"><dt>上次到店</dt><dd>{{ [dayLabel(glance.last.date), glance.last.staff, glance.last.items, glance.last.result].filter(Boolean).join('，') }}</dd></template>
               <template v-if="glance?.formula"><dt>上次配方</dt><dd>{{ glance.formula.formula }}</dd></template>
               <template v-if="glance?.balance"><dt>卡余额</dt><dd class="tabular-nums">{{ yuan(money(glance.balance)) }}</dd></template>
               <template v-if="glance?.counts"><dt>次卡剩余</dt><dd class="tabular-nums">{{ glance.counts }} 次</dd></template>
               <template v-if="glance?.customer.preferences"><dt>偏好</dt><dd class="said">{{ glance.customer.preferences }}</dd></template>
               <template v-if="detail.note"><dt>备注</dt><dd class="said">{{ detail.note }}</dd></template>
               <dt>预约人</dt>
-              <dd data-detail-created-by :data-actor-kind="detail.created_by.kind">{{ actorLabel(detail.created_by) }}<span class="ms-2 text-dimmed tabular-nums">{{ dateTimeText(detail.created_at) }}</span></dd>
+              <dd data-detail-created-by :data-actor-kind="detail.created_by.kind">{{ actorLabel(detail.created_by) }}<span class="ms-2 text-dimmed tabular-nums">{{ storeDateTime(detail.created_at) }}</span></dd>
               <template v-if="detail.order_id">
                 <dt>收银单</dt>
                 <dd>
@@ -1307,11 +1312,11 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
 
             <section class="mt-6">
               <h3 class="text-sm font-medium">变更记录</h3>
-              <ol class="mt-1 divide-y divide-default">
+              <ol class="mt-1 divide-y divide-line">
                 <li v-for="event in detail.events" :key="event.id" class="py-2 text-meta" data-event-row :data-event-kind="event.kind">
                   <p data-event-actor :data-actor-kind="event.actor.kind">
                     <span class="font-medium">{{ eventLabels[event.kind] }}</span>
-                    <span class="ms-2 text-dimmed">{{ actorLabel(event.actor) }}</span><span class="ms-2 text-dimmed tabular-nums">{{ dateTimeText(event.created_at) }}</span>
+                    <span class="ms-2 text-dimmed">{{ actorLabel(event.actor) }}</span><span class="ms-2 text-dimmed tabular-nums">{{ storeDateTime(event.created_at) }}</span>
                   </p>
                   <p v-if="event.kind === 'create' || event.from_starts_at" class="text-muted tabular-nums">
                     <template v-if="event.from_starts_at">{{ eventRange(event) }} → </template>{{ eventToRange(event) }}
@@ -1390,7 +1395,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               :aria-pressed="complete.order_id === order.id"
               :data-order-id="order.id"
               class="flex w-full items-center gap-3 rounded-md px-2 py-2 text-start text-sm hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary"
-              :class="complete.order_id === order.id ? 'bg-selected' : ''"
+              :class="complete.order_id === order.id ? 'bg-picked' : ''"
               @click="complete.order_id = complete.order_id === order.id ? '' : order.id"
             >
               <UIcon :name="complete.order_id === order.id ? 'i-lucide-circle-check' : 'i-lucide-circle'" class="size-4 shrink-0" :class="complete.order_id === order.id ? 'text-default' : 'text-dimmed'" aria-hidden="true" />

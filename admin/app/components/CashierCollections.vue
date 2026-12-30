@@ -17,7 +17,7 @@ const { busy: loading } = listAction
 
 const channelNames: Record<string, string> = { cash: '现金', unionpay_register: '银联登记' }
 const statusNames: Record<Status, string> = { pending: '待收', processing: '收款中', succeeded: '已收', failed: '失败', cancelled: '已撤销', refunded: '已退款' }
-const statusTags: Record<Status, string> = { pending: 'bg-tag-yellow', processing: 'bg-tag-yellow', succeeded: 'bg-tag-gray', failed: 'bg-tag-red', cancelled: 'bg-tag-gray', refunded: 'bg-tag-gray' }
+const statusTags: Record<Status, string> = { pending: 'tag-notice', processing: 'tag-notice', succeeded: '', failed: 'tag-urgent', cancelled: '', refunded: '' }
 // 与 backend/internal/collections/channels.go 的 transitions 一致。
 const canCancel = (c: Collection) => ['pending', 'processing', 'succeeded'].includes(c.status)
 const canRefund = (c: Collection) => c.status === 'succeeded'
@@ -96,7 +96,7 @@ async function submitChange() {
         <p class="rounded-card bg-side px-3 py-2 text-sm">{{ summary }}</p>
         <div data-testid="collections" class="box overflow-hidden p-0">
           <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="2" error-title="收款记录加载失败" empty-class="px-3" empty-title="本单无现金或银联收款记录" @retry="load()">
-            <div v-for="c in items" :key="c.id" :data-collection="c.id" class="border-t border-default px-3 py-2 text-sm first:border-t-0">
+            <div v-for="c in items" :key="c.id" :data-collection="c.id" class="border-t border-line px-3 py-2 text-sm first:border-t-0">
               <p class="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span>{{ channelNames[c.channel] ?? c.channel }}</span>
                 <span class="font-medium tabular-nums">{{ yuanFixed(c.amount) }}</span>

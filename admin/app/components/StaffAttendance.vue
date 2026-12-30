@@ -187,13 +187,13 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
 <template>
   <section class="ruled" data-testid="attendance-detail" :aria-busy="busy">
     <header class="flex min-h-8 items-center justify-between gap-3">
-      <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月考勤</h2>
+      <h2 class="text-lead font-semibold">考勤</h2>
       <UButton size="sm" color="neutral" variant="ghost" @click="askPunch">补卡</UButton>
     </header>
     <LoadError v-if="loadError && !attendance" title="考勤加载失败" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="!attendance" :rows="5" />
     <template v-else>
-      <p class="mt-1 text-base text-muted tabular-nums" data-testid="attendance-summary-line">{{ summary }}</p>
+      <p class="text-base text-muted tabular-nums" data-testid="attendance-summary-line">{{ summary }}</p>
 
       <div class="days mt-4 tabular-nums" role="group" :aria-label="`${monthLabel(month)}考勤`">
         <span v-for="name in '一二三四五六日'" :key="name" class="pb-1 text-center text-meta text-dimmed" aria-hidden="true">{{ name }}</span>
@@ -233,7 +233,7 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
         </ul>
       </div>
 
-      <div v-if="active" class="mt-3 flex min-h-12 items-center justify-between gap-4 text-base" data-field="班次">
+      <div v-if="active" class="mt-3 flex min-h-11 items-center justify-between gap-4 text-base" data-field="班次">
         <span class="text-muted">班次</span>
         <span class="flex items-center gap-3 tabular-nums">
           <span class="text-right" :class="!shiftEntry?.current && 'text-dimmed'">{{ shiftEntry?.current ? shiftText(shiftEntry.current.shift) : '未指定' }}<span v-for="next in shiftEntry?.upcoming" :key="next.effective_from" class="block text-meta text-dimmed">{{ dayLabel(next.effective_from) }}起 {{ shiftText(next.shift) }}</span></span>
@@ -257,7 +257,7 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
       <UFormField label="原因"><UInput v-model="approvalReason" :maxlength="100" class="w-full" /></UFormField>
     </FormModal>
     <FormModal v-model:open="revokeOpen" title="撤销核准" body-class="" submit-label="撤销" submit-color="error" :loading="revokeSaving" @submit="saveRevoke">
-      <p>撤销 {{ revokeTarget?.business_date }} 的核准？撤销后当日异常重新计入统计。</p>
+      <p>撤销 {{ dayLabel(revokeTarget?.business_date ?? '') }} 的核准？撤销后当日异常重新计入统计。</p>
     </FormModal>
     <FormModal v-model:open="assignOpen" title="指定班次" submit-label="指定" :loading="assignSaving" :blocked="assignLoading ? '正在读取班次' : assign.shift_id ? '' : '请选择班次'" @submit="saveAssign">
       <UFormField label="班次"><USelect v-model="assign.shift_id" :items="shiftItems" placeholder="选择班次" aria-label="班次" class="w-full" /></UFormField>

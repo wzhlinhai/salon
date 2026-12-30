@@ -79,7 +79,7 @@ const chart = computed(() => {
 
 <template>
   <ListSkeleton v-if="loading && request" :rows="2" />
-  <section v-else-if="report && reportBody" class="space-y-2 border-t border-default pt-3" data-testid="ai-result-card" data-kind="report">
+  <section v-else-if="report && reportBody" class="space-y-2 border-t border-line pt-3" data-testid="ai-result-card" data-kind="report">
     <p class="text-xs text-muted">营业报表，{{ periodText(reportBody) }}</p>
     <p class="text-sm text-highlighted tabular-nums">
       实收 <span class="font-semibold" data-testid="ai-card-service-revenue">{{ yuan(report.totals.service_revenue) }}</span>
@@ -88,19 +88,19 @@ const chart = computed(() => {
     <ReportChart v-if="chart" :label="`${periodText(reportBody)} 的实收和办卡充值走势`" :categories="chart.categories" :series="chart.series" />
     <NuxtLink :to="businessReportLink(reportBody)" class="tap-area inline-flex items-center text-sm hover:underline">打开营业报表<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
   </section>
-  <section v-else-if="glance" class="space-y-2 border-t border-default pt-3 text-sm" data-testid="ai-result-card" data-kind="customer">
+  <section v-else-if="glance" class="space-y-2 border-t border-line pt-3 text-sm" data-testid="ai-result-card" data-kind="customer">
     <div class="min-w-0">
       <p class="truncate text-base font-semibold">{{ customerLabel(glance.customer) }}</p>
       <p class="truncate text-meta text-muted tabular-nums">
         {{ [glance.customer.phone, glance.balance ? `储值卡余 ${yuan(money(glance.balance))}` : '', glance.counts ? `次卡剩 ${glance.counts} 次` : ''].filter(Boolean).join('，') || '未留手机号' }}
       </p>
     </div>
-    <p v-if="glance.last" class="text-muted">上次，{{ monthDay(glance.last.date) }}<template v-if="glance.last.staff">，{{ glance.last.staff }}</template>，{{ glance.last.items }}</p>
+    <p v-if="glance.last" class="text-muted">上次，{{ dayLabel(glance.last.date) }}<template v-if="glance.last.staff">，{{ glance.last.staff }}</template>，{{ glance.last.items }}</p>
     <p v-else-if="!glance.missing.includes('到店记录')" class="text-muted">新客</p>
     <p v-if="glance.missing.length" class="text-error">{{ glance.missing.join('、') }}加载失败</p>
     <NuxtLink :to="`/customers/${glance.customer.id}`" class="tap-area inline-flex items-center hover:underline">查看档案<UIcon name="i-lucide-chevron-right" class="size-4" aria-hidden="true" /></NuxtLink>
   </section>
-  <section v-else-if="customers" class="space-y-1 border-t border-default pt-3 text-sm" data-testid="ai-result-card" data-kind="customer_list">
+  <section v-else-if="customers" class="space-y-1 border-t border-line pt-3 text-sm" data-testid="ai-result-card" data-kind="customer_list">
     <p class="text-xs text-muted"><template v-if="customers.length > LIST_ROWS">匹配超过 {{ LIST_ROWS }} 位顾客，已列出 {{ LIST_ROWS }} 位，其余请在顾客页查询</template><template v-else>找到 {{ customers.length }} 位顾客</template></p>
     <ul v-if="customers.length">
       <li v-for="customer in customers.slice(0, LIST_ROWS)" :key="customer.id">
