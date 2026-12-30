@@ -31,8 +31,8 @@ import (
 const (
 	// MemoryNightly 是夜间整理的周期定时器 key，也是事件载荷里的 periodic_key。
 	MemoryNightly = "memory_nightly"
-	// memoryNightlyAt 是营业日结束的整理时刻：每个自然日的这个钟点之前算前一个营业日，窗口是两个这样的时刻之间。
-	memoryNightlyAt = "03:00"
+	// nightlyDelay 是营业日结束（设置 business_day_end）后等多久开始整理，让收尾的操作先存完；整理的内容仍只到营业日结束那一刻。
+	nightlyDelay = 30 * time.Minute
 	// maxBatchBytes 是分析一批送给模型的字节上限（#646）：原来整晚只调一次模型时它是单次上限，超了整晚跳过（#635）；
 	// 现在记录多就分多批。单条记录（maxRecordBytes）和单份笔记加它的调用过程（MaxMemoryFileBytes 加 maxEvidenceBytes）都远小于它，一条总能装进一批。
 	maxBatchBytes = 64000
@@ -71,26 +71,34 @@ func AllNightlyEvents(events []dbgen.AiInboxEvent) bool {
 	return inboxevent.AllEventsMatch(events, IsNightlyEvent)
 }
 
-func nextDailyClockDue(now time.Time, clock string) (time.Time, error) {
-	local := now.In(settings.Location)
-	at, err := time.ParseInLocation("15:04", clock, settings.Location)
+// lastDayEnd 返回 now 之前最近一个营业日的结束时刻，和 now 所在营业日的结束时刻。
+func lastDayEnd(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (last, next time.Time, err error) {
+	day, err := settings.BusinessDate(ctx, q, storeID, now)
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	return settings.BusinessDayRange(ctx, q, storeID, day, day)
+}
+
+// nextNightlyDue 返回严格晚于 now 的下一次整理时刻：营业日结束后 nightlyDelay。
+func nextNightlyDue(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (time.Time, error) {
+	last, next, err := lastDayEnd(ctx, q, storeID, now)
 	if err != nil {
 		return time.Time{}, err
 	}
-	due := time.Date(local.Year(), local.Month(), local.Day(), at.Hour(), at.Minute(), 0, 0, settings.Location)
-	if !due.After(now) {
-		due = due.AddDate(0, 0, 1)
+	if due := last.Add(nightlyDelay); due.After(now) {
+		return due, nil
 	}
-	return due, nil
+	return next.Add(nightlyDelay), nil
 }
 
-// AlignNightlyTimers 每轮把本店门店收件箱和每位在职员工收件箱的夜间整理定时器对齐到每天 memoryNightlyAt。
+// AlignNightlyTimers 每轮把本店门店收件箱和每位在职员工收件箱的夜间整理定时器对齐到营业日结束后 nightlyDelay。
 func AlignNightlyTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
 	tenantID, err := q.StoreTenant(ctx, storeID)
 	if err != nil {
 		return 0, err
 	}
-	due, err := nextDailyClockDue(now, memoryNightlyAt)
+	due, err := nextNightlyDue(ctx, q, storeID, now)
 	if err != nil {
 		return 0, err
 	}
@@ -120,24 +128,15 @@ func AlignNightlyTimers(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID
 	return writes, nil
 }
 
-// nightlyWindow 是这次夜间整理要看的时间窗口 [from, to)：to 是 now 之前最近的一个营业日结束点；
-// from 是这个收件箱上次整理处理到的时间，漏跑的日子并在一个窗口里补；从没整理过的收件箱从保留期的起点开始。
-// from 最早到 DefaultChatTraceRetention 之前：更早的调用过程已经清掉，核对不了。
-func nightlyWindow(now time.Time, until *time.Time) (from, to time.Time) {
-	local := now.In(settings.Location)
-	at, err := time.ParseInLocation("15:04", memoryNightlyAt, settings.Location)
-	if err != nil {
-		at = time.Date(0, 1, 1, 3, 0, 0, 0, settings.Location)
-	}
-	to = time.Date(local.Year(), local.Month(), local.Day(), at.Hour(), at.Minute(), 0, 0, settings.Location)
-	if to.After(now) {
-		to = to.AddDate(0, 0, -1)
-	}
-	from = now.Add(-airetention.DefaultChatTraceRetention)
+// nightlyFrom 是这次夜间整理从哪里看起，看到最近一个营业日结束为止：从这个收件箱上次整理处理到的时间接着看，
+// 漏跑的日子并在一个窗口里补；从没整理过的收件箱从保留期的起点开始。
+// 最早到 DefaultChatTraceRetention 之前：更早的调用过程已经清掉，核对不了。
+func nightlyFrom(now time.Time, until *time.Time) time.Time {
+	from := now.Add(-airetention.DefaultChatTraceRetention)
 	if until != nil && until.After(from) {
-		from = *until
+		return *until
 	}
-	return from, to
+	return from
 }
 
 // nightlyNote 是一份窗口内自动写下、还没处理过的非人手写笔记和写下它那一轮的调用过程（已去掉手机号并截短；拿不到时为空，只归并不核对）。
@@ -182,7 +181,10 @@ func loadNightly(ctx context.Context, q *dbgen.Queries, in NightlyInput) (nightl
 		done[key] = true
 	}
 	load := nightlyLoad{skips: inbox.MemoryNightlySkips}
-	load.from, load.to = nightlyWindow(in.Now, until)
+	load.from = nightlyFrom(in.Now, until)
+	if load.to, _, err = lastDayEnd(ctx, q, in.StoreID, in.Now); err != nil {
+		return load, err
+	}
 	rows, err := q.ListRecallMemoryFiles(ctx, inbox.ID)
 	if err != nil {
 		return load, err

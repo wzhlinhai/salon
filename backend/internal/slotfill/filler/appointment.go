@@ -128,7 +128,11 @@ func (f *apptFill) create(ctx context.Context, env ops.Env, registry *ops.Regist
 	if out, err := f.conflict(ctx, env, customerID, startsAt, endsAt, nil); out != nil || err != nil {
 		return out, err
 	}
-	params := booking.CreateAppointmentInput{StaffID: f.staffID, StartsAt: startsAt, EndsAt: f.slots.EndsAt}
+	overtime, err := booking.IsOvertime(ctx, env, startsAt, endsAt)
+	if err != nil {
+		return nil, err
+	}
+	params := booking.CreateAppointmentInput{StaffID: f.staffID, StartsAt: startsAt, EndsAt: f.slots.EndsAt, Overtime: overtime}
 	if f.customer != nil {
 		params.CustomerID = idPtr(f.customer.ID)
 	} else {
@@ -148,7 +152,7 @@ func (f *apptFill) create(ctx context.Context, env ops.Env, registry *ops.Regist
 	if len(f.itemLabels) > 0 {
 		summary += "，" + strings.Join(f.itemLabels, "、")
 	}
-	return f.draft(ctx, env, registry, "create_appointment", params, summary)
+	return f.draft(ctx, env, registry, "create_appointment", params, summary+overtimeMark(overtime))
 }
 
 // resolveStaff 解析约哪位员工。没说时在对话里问；员工在卡片上点过（onCard）就在卡片上列出在职员工点选，
@@ -225,7 +229,14 @@ func (f *apptFill) reschedule(ctx context.Context, env ops.Env, registry *ops.Re
 	if out, err := f.conflict(ctx, env, *appt.CustomerID, startsAt, endsAt, &appt.ID); out != nil || err != nil {
 		return out, err
 	}
-	params := booking.RescheduleAppointmentInput{ID: appt.ID, StartsAt: f.slots.StartsAt, EndsAt: f.slots.EndsAt}
+	overtime := false
+	if f.slots.StartsAt != nil || f.slots.EndsAt != nil {
+		var err error
+		if overtime, err = booking.IsOvertime(ctx, env, startsAt, endsAt); err != nil {
+			return nil, err
+		}
+	}
+	params := booking.RescheduleAppointmentInput{ID: appt.ID, StartsAt: f.slots.StartsAt, EndsAt: f.slots.EndsAt, Overtime: overtime}
 	if f.staffID != uuid.Nil {
 		params.StaffID = idPtr(f.staffID)
 	}
@@ -233,7 +244,7 @@ func (f *apptFill) reschedule(ctx context.Context, env ops.Env, registry *ops.Re
 		params.Reason = &reason
 	}
 	summary := "改约：" + f.customerName() + " " + clock(appt.StartsAt.Time) + " 改到 " + clock(startsAt) + "（" + f.staffName + "）"
-	return f.draft(ctx, env, registry, "reschedule_appointment", params, summary)
+	return f.draft(ctx, env, registry, "reschedule_appointment", params, summary+overtimeMark(overtime))
 }
 
 // resolveAppointment 找要改的那个预约：给了编号只认它；否则在这位顾客还没到的预约里找，员工说了原来那天就只看那天的。
@@ -389,6 +400,14 @@ func (f *apptFill) cancel(ctx context.Context, env ops.Env, registry *ops.Regist
 	}
 	summary := "取消预约：" + f.customerName() + " " + clock(f.appt.StartsAt.Time) + "（" + reason + "）"
 	return f.draft(ctx, env, registry, "cancel_appointment", params, summary)
+}
+
+// overtimeMark 在摘要末尾写明这是加班，店员确认前看得到。
+func overtimeMark(overtime bool) string {
+	if overtime {
+		return "，加班"
+	}
+	return ""
 }
 
 // draft 用解析好的参数起草或交由直接执行器处理；摘要员工给了就用员工的。

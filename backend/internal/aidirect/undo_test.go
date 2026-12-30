@@ -157,6 +157,26 @@ func TestLeaveWhileRestingAndNewCustomerAppointmentFallBackToDrafts(t *testing.T
 	}
 }
 
+// 加班预约要店员确认：老顾客的也不直接办。
+func TestOvertimeAppointmentDrafts(t *testing.T) {
+	f := open(t)
+	customer := f.Call(t, f.Owner, "create_customer", map[string]any{"name": "老客", "phone": "13900000003"}, 200).Body["customer"].(map[string]any)["id"]
+	at := func(hour int) time.Time { return time.Date(2026, 6, 12, hour, 0, 0, 0, settings.Location) }
+	before := f.snapshot(t)
+	res := f.execute(t, f.manager, allow(), "create_appointment", map[string]any{
+		"customer_id": customer, "staff_id": f.wang, "starts_at": at(22), "ends_at": at(23), "overtime": true,
+	}, "给老客约小王十点")
+	if res.Executed || f.actions(t) != 0 || f.snapshot(t) != before || !strings.Contains(res.Note, "加班") {
+		t.Fatalf("an overtime appointment must draft and leave no trace: %+v", res)
+	}
+	booked := f.Call(t, f.Owner, "create_appointment", map[string]any{"customer_id": customer, "staff_id": f.wang, "starts_at": at(15), "ends_at": at(16)}, 200).Body
+	before = f.snapshot(t)
+	res = f.execute(t, f.manager, allow(), "reschedule_appointment", map[string]any{"id": booked["id"], "starts_at": at(22), "overtime": true}, "改到十点")
+	if res.Executed || f.actions(t) != 0 || f.snapshot(t) != before {
+		t.Fatalf("moving into overtime must draft: %+v", res)
+	}
+}
+
 func TestUndoIsRefusedWhenTheObjectWasChangedAfterwards(t *testing.T) {
 	const refused = "执行之后又被改过，不能撤回，请手动改"
 	start := time.Date(2026, 6, 12, 15, 0, 0, 0, settings.Location)

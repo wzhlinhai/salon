@@ -82,6 +82,18 @@ test.fixme('手机上规则从右上角菜单里进，下面的页顶条是返�
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390)
 })
 
+test('登录页的问候跟着钟点换，开着过夜到早上不还是晚上好', async ({ browser }) => {
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } })
+  const page = await context.newPage()
+  await page.clock.install({ time: new Date('2026-12-30T23:10:00+08:00') })
+  await page.goto('/login')
+  const greeting = page.getByTestId('login-greeting')
+  await expect(greeting).toHaveText('晚上好，夜猫子')
+  await page.clock.fastForward('09:00:00')
+  await expect(greeting).toHaveText('早，新的一天')
+  await context.close()
+})
+
 test('个人菜单可以打卡、打开我的考勤并退出登录', async ({ page }) => {
   const front = await hire('前台')
   const businessDate = await getBusinessDate(await ownerToken())

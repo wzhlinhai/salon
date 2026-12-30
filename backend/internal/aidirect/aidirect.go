@@ -159,7 +159,7 @@ func (e *Executor) Execute(ctx context.Context, caller ops.Caller, call Call) (R
 		return err
 	})
 	if errors.Is(err, ops.ErrNotRevertible) {
-		return Result{Note: "这次的数据撤回不了，不能直接办，已改为起草：" + err.Error()}, nil
+		return Result{Note: "这次不能直接办，已改为起草：" + err.Error()}, nil
 	}
 	if err != nil {
 		// 并发的重放（同一运行）已经先写入了记录：唯一索引挡住第二次业务写入（整个事务回滚），这里读回先写的那条结果。

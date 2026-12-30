@@ -34,8 +34,10 @@ func (f *ShiftBriefingFacts) empty() bool {
 // 店长/前台（拥有全店预约管理或日结权限）额外看全店待确认自助预约与今日到店顾客中 14 天内到期卡数。
 func BuildShiftBriefingFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, businessDate, now time.Time, caller ops.Caller) (*ShiftBriefingFacts, error) {
 	businessDate = settings.Date(businessDate)
-	dayStart := time.Date(businessDate.Year(), businessDate.Month(), businessDate.Day(), 0, 0, 0, 0, settings.Location)
-	dayEnd := dayStart.AddDate(0, 0, 1)
+	dayStart, dayEnd, err := settings.BusinessDayRange(ctx, q, storeID, businessDate, businessDate)
+	if err != nil {
+		return nil, err
+	}
 
 	facts := &ShiftBriefingFacts{
 		BusinessDate: businessDate.Format(settings.DateLayout),

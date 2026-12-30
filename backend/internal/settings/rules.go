@@ -424,6 +424,15 @@ func BusinessDayDeadlines(ctx context.Context, q *dbgen.Queries, storeID uuid.UU
 	return out, nil
 }
 
+// BusinessDayRange 返回营业日 from 到 to（含）覆盖的时刻范围 [开始, 结束)。
+func BusinessDayRange(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, from, to time.Time) (time.Time, time.Time, error) {
+	bounds, err := BusinessDayDeadlines(ctx, q, storeID, []time.Time{from.AddDate(0, 0, -1), to})
+	if err != nil {
+		return time.Time{}, time.Time{}, err
+	}
+	return bounds[0], bounds[1], nil
+}
+
 // BackfillMaxDays 返回可补录的营业日天数，0 表示只能补录当天。
 func (r Rules) BackfillMaxDays() int {
 	return r.integer(KeyBackfillMaxDays)

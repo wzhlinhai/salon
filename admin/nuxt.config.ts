@@ -21,7 +21,10 @@ export default defineNuxtConfig({
   app: {
     head: {
       htmlAttrs: { lang: 'zh-CN' },
-      link: ['Regular', 'Medium', 'Demibold'].map(weight => ({ rel: 'stylesheet', href: `/fonts/MiSans-${weight}.min.css` }))
+      link: [
+        { rel: 'icon', type: 'image/svg+xml', href: '/favicon.svg' },
+        ...['Regular', 'Medium', 'Demibold'].map(weight => ({ rel: 'stylesheet' as const, href: `/fonts/MiSans-${weight}.min.css` }))
+      ]
     }
   },
   css: ['~/assets/css/main.css'],

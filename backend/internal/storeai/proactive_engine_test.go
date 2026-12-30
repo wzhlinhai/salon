@@ -170,6 +170,36 @@ func TestLateArrivalScannerPreDraftsNoShowAndNotifiesHook(t *testing.T) {
 	}
 }
 
+// 关门后还有没到的加班预约时接着扫迟到，过点 30 分钟后停；没有就等明天开门。
+func TestLateArrivalScanFollowsOvertimeAppointments(t *testing.T) {
+	shop := open(t)
+	shop.SetNow(at("2026-06-12", 12, 0))
+	shop.Call(t, shop.Owner, "change_setting", map[string]any{"key": settings.KeyBusinessDayEnd, "value": "05:00", "effective_from": "2026-06-13"}, 200)
+	due := func(now time.Time) string {
+		return inTenant(t, shop, func(q *dbgen.Queries) (string, error) {
+			_, rules, err := settings.CurrentRules(t.Context(), q, shop.Res.StoreID, now)
+			if err != nil {
+				return "", err
+			}
+			next, err := storeai.LateArrivalDueForTest(t.Context(), q, shop.Res.StoreID, now, rules)
+			return next.In(settings.Location).Format("01-02 15:04"), err
+		})
+	}
+	expect := func(now time.Time, want string) {
+		t.Helper()
+		if got := due(now); got != want {
+			t.Fatalf("next scan after %s = %s, want %s", now.Format("01-02 15:04"), got, want)
+		}
+	}
+	expect(at("2026-06-13", 22, 5), "06-14 09:10")
+	custID := seedProactiveCustomer(t, shop, "加班客", "13800001003")
+	seedProactiveAppointment(t, shop, shop.Res.OwnerID, custID, at("2026-06-14", 0, 30), "confirmed", false)
+	expect(at("2026-06-13", 22, 5), "06-13 22:10")
+	expect(at("2026-06-14", 0, 55), "06-14 01:00")
+	expect(at("2026-06-14", 1, 5), "06-14 09:10")
+	expect(at("2026-06-14", 8, 0), "06-14 09:10")
+}
+
 func TestShiftBriefingRoleScopedAndEndOfDaySweep(t *testing.T) {
 	shop := open(t)
 	ctx := context.Background()

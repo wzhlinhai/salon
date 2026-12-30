@@ -253,6 +253,8 @@ func newNightlyEnv(t *testing.T) *nightlyEnv {
 	t.Helper()
 	shop := optest.OpenShop(t)
 	day := at("2026-11-27", 10, 0)
+	shop.SetNow(day.AddDate(0, 0, -1))
+	shop.Call(t, shop.Owner, "change_setting", map[string]any{"key": "business_day_end", "value": "03:00", "effective_from": "2026-11-27"}, 200)
 	shop.SetNow(day)
 	staffID, token := shop.Hire("测试发型师", "002", "stylist01", shop.Role("发型师"))
 	_ = storeInbox(t, shop)

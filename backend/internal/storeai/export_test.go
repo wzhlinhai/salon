@@ -114,3 +114,6 @@ func StaffNamesForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeI
 	}
 	return book.StaffNames(ctx)
 }
+
+// LateArrivalDueForTest 是下一次迟到扫描的时刻。
+var LateArrivalDueForTest = lateArrivalDue

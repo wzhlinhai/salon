@@ -102,7 +102,10 @@ func listRevisitCandidates(ctx context.Context, env ops.Env, _ *struct{}) (*Revi
 		return out, nil
 	}
 	cooldown := rules.AIRevisitCooldownDays()
-	dayStart, dayEnd := dayBounds(day)
+	dayStart, dayEnd, err := settings.BusinessDayRange(ctx, env.Q, storeID, day, day)
+	if err != nil {
+		return nil, err
+	}
 	todayDate := pgDate(day)
 	rows, err := env.Q.ListRevisitCandidates(ctx, dbgen.ListRevisitCandidatesParams{
 		PerStaff: int32(out.PerStaff), CardIdleDays: int32(rules.AIRevisitCardIdleDays()), MaxRows: maxRevisitCandidates + 1, StoreID: storeID, Today: todayDate,
@@ -302,8 +305,10 @@ func recentNotNeededCustomers(ctx context.Context, q *dbgen.Queries, storeID uui
 	extended := revisitCooldownForReaction(cooldown, "not_needed")
 	fromDay := today.AddDate(0, 0, -(extended - 1))
 	toDay := today.AddDate(0, 0, -cooldown)
-	fromAt, _ := dayBounds(fromDay)
-	_, toAt := dayBounds(toDay)
+	fromAt, toAt, err := settings.BusinessDayRange(ctx, q, storeID, fromDay, toDay)
+	if err != nil {
+		return nil, err
+	}
 	hasAny, err := q.HasRevisitsBetween(ctx, dbgen.HasRevisitsBetweenParams{
 		StoreID: storeID, FromAt: timestamp(fromAt), ToAt: timestamp(toAt),
 	})
@@ -322,7 +327,10 @@ func recentNotNeededCustomers(ctx context.Context, q *dbgen.Queries, storeID uui
 // noAnswerRetryCandidates 找出 7 天前反馈为 no_answer、今天可重试回访的顾客。
 func noAnswerRetryCandidates(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, today time.Time, selfID *uuid.UUID, seen, excluded map[uuid.UUID]bool) ([]RevisitCandidate, error) {
 	retryDay := today.AddDate(0, 0, -revisitNoAnswerRetryDays)
-	retryStart, retryEnd := dayBounds(retryDay)
+	retryStart, retryEnd, err := settings.BusinessDayRange(ctx, q, storeID, retryDay, retryDay)
+	if err != nil {
+		return nil, err
+	}
 	hasAny, err := q.HasRevisitsBetween(ctx, dbgen.HasRevisitsBetweenParams{
 		StoreID: storeID, FromAt: timestamp(retryStart), ToAt: timestamp(retryEnd),
 	})

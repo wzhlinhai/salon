@@ -187,10 +187,10 @@ func TestSamplingRunsOncePerBusinessDayAndNeverRepeatsASource(t *testing.T) {
 	env := newSampleEnv(t)
 	env.addTrace(t, env.staffID, uuid.New(), correctionTrace("以后叫顾客大名", "好的"))
 
-	if n := env.sample(t, at("2026-11-27", 23, 0)); n != 0 {
+	if n := env.sample(t, at("2026-11-28", 2, 59)); n != 0 {
 		t.Fatalf("sampled %d before the business day ended", n)
 	}
-	if n := env.sample(t, at("2026-11-28", 0, 0)); n != 1 {
+	if n := env.sample(t, at("2026-11-28", 3, 0)); n != 1 {
 		t.Fatalf("sampled %d at the day end, want 1", n)
 	}
 	if n := env.sample(t, afterDay); n != 0 {

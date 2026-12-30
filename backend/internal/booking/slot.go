@@ -53,6 +53,19 @@ func PlannedEnd(ctx context.Context, env ops.Env, startsAt time.Time, itemIDs []
 	return plannedEnd(rules, startsAt, total, endsAt), nil
 }
 
+// IsOvertime 说这段预约有没有超过那天的关门时间：超过的要店员确认加班。
+func IsOvertime(ctx context.Context, env ops.Env, startsAt, endsAt time.Time) (bool, error) {
+	rules, err := rulesFor(ctx, env, startsAt)
+	if err != nil {
+		return false, err
+	}
+	s, err := loadSchedule(ctx, env.Q, env.Caller.StoreID, rules, env.Now, startsAt)
+	if err != nil {
+		return false, err
+	}
+	return s.overtime(endsAt), nil
+}
+
 // FindSlotConflict 查这位员工这段时间有没有被占，判断和 create_appointment / reschedule_appointment 相同：
 // 待确认、已确认的预约和私约占位不能重叠（相切可以，exclude 是改约时自己那条），也不能和服务到店顾客重叠（customerID 自己的挂单不算）。
 // 不冲突返回 nil。

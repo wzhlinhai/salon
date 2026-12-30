@@ -21,6 +21,9 @@ import (
 // undoNote 是撤回建预约时写进取消说明的话。
 const undoNote = "AI 直接执行后员工撤回"
 
+// overtimeNeedsStaff 是加班预约不直接办、改成起草的原因。
+const overtimeNeedsStaff = "超过关门时间算加班，要店员确认"
+
 func clock(t time.Time) string { return t.In(settings.Location).Format("1月2日 15:04") }
 
 func span(starts, ends time.Time) string {
@@ -157,6 +160,9 @@ func createAppointmentLowRisk() *ops.LowRisk[CreateAppointmentInput, Appointment
 		},
 		// 没指定已有顾客会按名字手机号新建顾客，撤回取消预约时撤不掉这个顾客，不直接办。
 		Capture: func(_ context.Context, _ ops.Env, in *CreateAppointmentInput) (json.RawMessage, error) {
+			if in.Overtime {
+				return nil, ops.NotRevertible(overtimeNeedsStaff)
+			}
 			if in.CustomerID == nil {
 				return nil, ops.NotRevertible("没有指定已有顾客，会新建顾客档案，撤回不了")
 			}
@@ -203,6 +209,9 @@ func rescheduleLowRisk() *ops.LowRisk[RescheduleAppointmentInput, Appointment] {
 			return fmt.Sprintf("把%s改到 %s（%s）", who, clock(starts), name), nil
 		},
 		Capture: func(ctx context.Context, env ops.Env, in *RescheduleAppointmentInput) (json.RawMessage, error) {
+			if in.Overtime {
+				return nil, ops.NotRevertible(overtimeNeedsStaff)
+			}
 			return readPlacement(ctx, env, in.ID)
 		},
 		State: func(ctx context.Context, env ops.Env, in *RescheduleAppointmentInput, _ *Appointment, _ json.RawMessage) (any, error) {
@@ -213,8 +222,9 @@ func rescheduleLowRisk() *ops.LowRisk[RescheduleAppointmentInput, Appointment] {
 			if err := json.Unmarshal(before, &p); err != nil {
 				return nil, err
 			}
+			// 原来就是加班的预约也要能改回去。
 			reason := "AI 直接执行后员工撤回"
-			return RescheduleAppointmentInput{ID: in.ID, StaffID: &p.StaffID, StartsAt: &p.StartsAt, EndsAt: &p.EndsAt, Reason: &reason}, nil
+			return RescheduleAppointmentInput{ID: in.ID, StaffID: &p.StaffID, StartsAt: &p.StartsAt, EndsAt: &p.EndsAt, Overtime: true, Reason: &reason}, nil
 		},
 	}
 }

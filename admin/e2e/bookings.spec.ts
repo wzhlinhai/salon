@@ -927,7 +927,64 @@ test('到店开的单在做的人那一列画成占用，点开去收银', async
   await expect(page.getByTestId('selected-order')).toContainText(item.name)
 })
 
-test('打烊后开的单贴着表的右边画，看得见也点得到', async ({ page }) => {
+test('加班：关门后照样能约，先写明再确认；表延到那时候，拖进加班段也存得上', async ({ page }) => {
+  const { token, staff, customer, tomorrow, hours, today } = await seedTomorrow()
+  await openBookingsDay(page, tomorrow, today)
+  const axis = page.getByTestId('booking-time-axis')
+  await expect(page.getByTestId('booking-overtime')).toHaveCount(0)
+  await expect(page.locator(`[data-slot-staff="${staff.id}"][data-slot-time="${hours.close}"]`)).toHaveCount(0)
+
+  await openSlot(page, staff.id, clockAt(hours, 60))
+  const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
+  await booking.getByRole('button', { name: '新顾客', exact: true }).click()
+  await booking.getByLabel('姓名', { exact: true }).fill(`加班客${customer.name}`)
+  await booking.getByLabel('手机号', { exact: true }).fill(uniquePhone())
+  await expect(booking.getByTestId('overtime-note')).toHaveCount(0)
+  const late = clockMinutes(hours.close)
+  await booking.getByLabel('开始时间', { exact: true }).fill(clockText(late))
+  await booking.getByLabel('结束时间', { exact: true }).fill(clockText(late + 45))
+  await expect(booking.getByTestId('overtime-note')).toHaveText(`超过营业时间（${hours.close} 关门），算加班`)
+  await booking.getByRole('button', { name: '加班预约', exact: true }).click()
+  await expect(booking).not.toBeVisible()
+  await expect(entry(page, staff.id, '加班客')).toBeVisible()
+  await expect(page.getByTestId('booking-overtime')).toHaveText('加班')
+  await expect(axis).toContainText(String(Math.floor(late / 60) + 1))
+
+  // 拖进加班段：带上加班标记存好，提示里写明。
+  await dragTo(page, entry(page, staff.id, '加班客'), staff.id, clockText(late + 15))
+  const saved = page.waitForResponse('**/api/ops/reschedule_appointment')
+  await page.mouse.up()
+  expect((await saved).ok()).toBe(true)
+  const day = await api<{ entries: { staff: { id: string }, starts_at: string }[] }>(token, 'list_appointments', { from: tomorrow, to: tomorrow })
+  expect(day.entries.filter(row => row.staff.id === staff.id).map(row => Date.parse(row.starts_at))).toEqual([Date.parse(`${tomorrow}T${clockText(late + 15)}:00+08:00`)])
+})
+
+test('加班到后半夜：凌晨的预约还在前一天的表上，排在 24 点以后', async ({ page }) => {
+  const { token, staff } = await seed()
+  const { businessDate: today, hours } = await settings(token)
+  await page.route('**/api/ops/get_settings', async (route) => {
+    const response = await route.fetch()
+    const data = await response.json() as { settings: { key: string, value: unknown }[] }
+    await route.fulfill({ response, json: { ...data, settings: data.settings.map(row => row.key === 'business_day_end' ? { ...row, value: '05:00' } : row) } })
+  })
+  const next = addDays(today, 1)
+  await mockListAppointments(page, [{
+    ...mockAppointment(today, hours, { id: 'late', staff, customerName: '后半夜的客人' }),
+    starts_at: `${next}T00:30:00+08:00`,
+    ends_at: `${next}T01:30:00+08:00`
+  }])
+  await loginOwner(page, '/bookings')
+  const block = entry(page, staff.id, '后半夜的客人')
+  await expect(block).toHaveAttribute('title', /00:30 到 01:30/)
+  const [box, row] = await Promise.all([block.boundingBox(), page.locator(`[data-staff-column="${staff.id}"] .line`).boundingBox()])
+  // 表从开门画到次日 2 点：块的左右两边正好落在 24:30 和 25:30。
+  const at = (minutes: number) => row!.x + (minutes - clockMinutes(hours.open)) / (26 * 60 - clockMinutes(hours.open)) * row!.width
+  expect(Math.abs(box!.x - at(24.5 * 60))).toBeLessThan(3)
+  expect(Math.abs(box!.x + box!.width - at(25.5 * 60))).toBeLessThan(3)
+  await expect(page.getByTestId('booking-overtime')).toHaveText('加班')
+})
+
+test('打烊后开的单表往后延着画，看得见也点得到', async ({ page }) => {
   const { token, staff } = await seed()
   const { businessDate: today, hours } = await settings(token)
   const starts = Date.parse(`${today}T22:50:00+08:00`)

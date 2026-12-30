@@ -140,8 +140,9 @@ func TestBookingScheduleRules(t *testing.T) {
 		text string
 	}{
 		{"before open", map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "08:30")}, "预约时间要在营业时段（09:00–22:00）内"},
-		{"after close", map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "21:30"), "ends_at": s.at(0, "22:30")}, "预约时间要在营业时段（09:00–22:00）内"},
-		{"crosses midnight", map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "21:00"), "ends_at": s.at(1, "01:00")}, "预约不能跨天"},
+		{"after close", map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "21:30"), "ends_at": s.at(0, "22:30")}, "超过营业时间（22:00 关门），要按加班预约"},
+		{"crosses midnight", map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "21:00"), "ends_at": s.at(1, "01:00"), "overtime": true}, "预约不能跨天"},
+		{"after midnight", map[string]any{"staff_id": s.staff, "starts_at": s.at(1, "00:30"), "overtime": true}, "预约时间要在营业时段（09:00–22:00）内"},
 		{"too far", map[string]any{"staff_id": s.staff, "starts_at": s.at(31, "13:00")}, "最多只能预约 30 天内的时段"},
 		{"yesterday", map[string]any{"staff_id": s.staff, "starts_at": s.at(-1, "13:00")}, "预约日期不能早于今天"},
 		{"past beyond grace", map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "11:50")}, "不能预约已经过去的时段"},
@@ -160,6 +161,39 @@ func TestBookingScheduleRules(t *testing.T) {
 	s.setSetting(settings.KeyBusinessHours, map[string]any{"open": "10:00", "close": "21:00"})
 	optest.RequireRejected(t, s.appointment(map[string]any{"staff_id": s.staff, "starts_at": s.at(1, "09:30")}, 0), http.StatusConflict, "预约时间要在营业时段（10:00–21:00）内")
 	s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(1, "20:30"), "ends_at": s.at(1, "21:00")})
+}
+
+// 加班：带 overtime 才能晚过关门，最晚到这个营业日结束；过了零点的预约还算前一天。
+func TestBookingOvertime(t *testing.T) {
+	s := openBooking(t)
+	s.call("change_setting", map[string]any{"key": settings.KeyBusinessDayEnd, "value": "05:00", "effective_from": s.at(1, "00:00").Format(settings.DateLayout)}, 200)
+	s.SetNow(s.at(1, "12:00"))
+	late := func(day int, from string, to time.Time, overtime bool) map[string]any {
+		return map[string]any{"staff_id": s.staff, "starts_at": s.at(day, from), "ends_at": to, "overtime": overtime}
+	}
+	needs := "超过营业时间（22:00 关门），要按加班预约"
+	optest.RequireRejected(t, s.appointment(late(0, "23:30", s.at(1, "01:30"), false), 0), http.StatusConflict, needs)
+	optest.RequireRejected(t, s.appointment(late(1, "00:30", s.at(1, "01:30"), false), 0), http.StatusConflict, needs)
+	optest.RequireRejected(t, s.appointment(late(1, "04:00", s.at(1, "05:30"), true), 0), http.StatusConflict, "预约最晚到次日 05:00")
+	optest.RequireRejected(t, s.appointment(late(1, "05:00", s.at(1, "06:00"), true), 0), http.StatusConflict, "预约时间要在营业时段（09:00–22:00）内")
+	s.booked(late(0, "21:00", s.at(0, "22:00"), false))
+	booked := s.booked(late(0, "23:30", s.at(1, "01:30"), true))
+	small := s.booked(late(1, "02:00", s.at(1, "03:00"), true))
+	today, tomorrow := s.at(0, "12:00").Format(settings.DateLayout), s.at(1, "12:00").Format(settings.DateLayout)
+	if a, b := s.appointmentCount(today), s.appointmentCount(tomorrow); a != 3 || b != 0 {
+		t.Fatalf("listed %d today and %d tomorrow, want 3 and 0", a, b)
+	}
+
+	// 只换发型师、时间没动的不用再说加班；挪了时间的要。
+	s.call("reschedule_appointment", map[string]any{"id": booked["id"], "staff_id": s.other}, 200)
+	move := map[string]any{"id": small["id"], "starts_at": s.at(1, "02:30")}
+	optest.RequireRejected(t, s.fail("reschedule_appointment", move), http.StatusConflict, needs)
+	move["overtime"] = true
+	s.call("reschedule_appointment", move, 200)
+
+	// 凌晨 1 点还是昨天这个营业日，还能约当晚的。
+	s.SetNow(s.at(1, "01:00"))
+	s.booked(map[string]any{"staff_id": s.staff, "starts_at": s.at(0, "01:30"), "ends_at": s.at(0, "02:00"), "overtime": true})
 }
 
 func TestLeadTimeCheck(t *testing.T) {
