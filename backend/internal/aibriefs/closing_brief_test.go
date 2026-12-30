@@ -2,6 +2,7 @@ package aibriefs_test
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -141,5 +142,20 @@ func TestClosingBriefBusinessDayBoundary(t *testing.T) {
 	facts := buildClosingFacts(t, shop, now, now)
 	if facts == nil || facts.Actions.AdjustCard != 1 || facts.Actions.RepriceOrderItem != 0 {
 		t.Fatalf("actions = %+v", facts)
+	}
+}
+
+// 给模型的事实里不带为零的次数和金额，日期写成「11月26日」。
+func TestClosingBriefJSONOmitsZeros(t *testing.T) {
+	shop := open(t)
+	createDigestBusinessDay(t, shop, "2026-11-26", "90.00")
+	now := closingBusinessDate(t)
+	raw, err := json.Marshal(buildClosingFacts(t, shop, now, now))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `{"business_date":"11月26日","had_business":true,"closed":true,"differences":[{"method":"cash","label":"现金","amount":"-10.00"}]}`
+	if string(raw) != want {
+		t.Fatalf("facts = %s", raw)
 	}
 }

@@ -24,7 +24,7 @@ const shown = computed(() => {
     <ul class="mt-4 flex flex-wrap gap-x-8 gap-y-3 tabular-nums">
       <li v-for="(p, i) in shown" :key="i">
         <span class="flex items-center gap-1.5 text-meta text-muted"><i class="size-2 rounded-tick" :style="{ background: p.color }" aria-hidden="true" />{{ p.label }}</span>
-        <b class="block text-base font-medium">{{ p.pct }}%</b>
+        <b class="block text-base font-medium">{{ p.pct ? `${p.pct}%` : '不到 1%' }}</b>
       </li>
     </ul>
   </div>

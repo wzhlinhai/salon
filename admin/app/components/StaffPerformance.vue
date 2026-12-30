@@ -44,17 +44,29 @@ watch(() => [props.month, props.staffId], () => {
 })
 onDataChanged(['orders'], load)
 
+// 看不到工资的人在这里看预计提成：是 0 时问一声是不是还没设提成方案，不让人以为这个月没有提成。
+const noScheme = ref(false)
+const schemeGuard = useRequestGuard()
+watch([() => props.lead && report.value?.commission_total, range], async ([total]) => {
+  const current = schemeGuard.next()
+  noScheme.value = false
+  if (!total || !zeroText(total)) return
+  const { data } = await api.POST('/api/ops/list_commissions', { body: { date_from: range.value.from, date_to: range.value.to, staff_id: props.staffId, limit: 1 } })
+  if (current()) noScheme.value = !!data?.scheme_missing
+}, { immediate: true })
+
 const facts = computed(() => {
   const r = report.value
   if (!r) return []
   return [
-    { label: '服务顾客', value: `${formatGuest(r.guest_total)} 位` },
-    { label: '指定', value: `${formatGuest(r.guest_designated)} 位` },
-    { label: '服务项次', value: r.service_item_lines ? `${r.service_item_lines} 次` : '' },
+    // 客数只算主做的人：只做协助的是 0，不写，免得和下面的项次对不上。
+    { label: '服务顾客', value: Number(r.guest_total) ? `${formatGuest(r.guest_total)} 位` : '' },
+    { label: '指定', value: Number(r.guest_designated) ? `${formatGuest(r.guest_designated)} 位` : '' },
+    { label: '服务项次', value: r.service_item_lines ? `${countText(r.service_item_lines)} 次` : '' },
     { label: '其中卡金', value: zeroText(r.card_performance) ? '' : yuan(r.card_performance) },
     { label: '耗卡业绩', value: zeroText(r.consume_performance) ? '' : yuan(r.consume_performance) },
     { label: '销售业绩', value: zeroText(r.sale_performance) ? '' : yuan(r.sale_performance) },
-    { label: '预计提成', value: props.lead ? yuan(r.commission_total) : '' }
+    { label: '预计提成', value: !props.lead ? '' : noScheme.value && zeroText(r.commission_total) ? '未设置' : yuan(r.commission_total) }
   ].filter(fact => fact.value)
 })
 

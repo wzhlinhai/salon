@@ -173,10 +173,10 @@ function validityText(item: CardType) {
   return item.validity_kind === 'fixed_date' ? item.validity_date : item.validity_kind === 'days_after_open' ? `开卡后 ${item.validity_days} 天` : ''
 }
 
-// 卡名里已经写了几折的不再写一遍。
+// 储值卡都写明几折：卡名里带几折的也照写，名字是名字，收银按这里设的打折。
 function discountText(item: CardType) {
-  const text = item.discount_percent ? `${Number(item.discount_percent) / 10} 折` : ''
-  return item.name.replace(/\s/g, '').includes(text.replace(' ', '')) ? '' : text
+  if (item.discount_percent) return `${Number(item.discount_percent) / 10} 折`
+  return item.kind === 'stored_value' ? '无折扣' : ''
 }
 
 // 次卡、套餐里有什么：「剪发 10 次、护理 2 次」。
@@ -253,7 +253,7 @@ async function saveRule() {
                     <p v-if="contentText(item)">{{ contentText(item) }}</p>
                   </td>
                   <td class="text-right whitespace-nowrap text-muted">{{ validityText(item) }}</td>
-                  <td class="text-right font-medium whitespace-nowrap">{{ discountText(item) }}</td>
+                  <td class="text-right font-medium whitespace-nowrap" :class="!item.discount_percent && 'text-dimmed'">{{ discountText(item) }}</td>
                 </tr>
               </tbody>
             </table>
@@ -269,7 +269,7 @@ async function saveRule() {
                     <p v-if="contentText(item)">{{ contentText(item) }}</p>
                   </td>
                   <td class="text-right whitespace-nowrap text-muted">{{ validityText(item) }}</td>
-                  <td class="text-right font-medium whitespace-nowrap">{{ discountText(item) }}</td>
+                  <td class="text-right font-medium whitespace-nowrap" :class="!item.discount_percent && 'text-dimmed'">{{ discountText(item) }}</td>
                 </tr>
               </tbody>
             </table>

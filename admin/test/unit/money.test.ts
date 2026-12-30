@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { moneyParts, tallyText, yuan, yuanCell, yuanFixed } from '~/utils/money'
+import { countText, moneyParts, priceText, tallyText, yuan, yuanCell, yuanFixed } from '~/utils/money'
 
 describe('日结差额写成结论', () => {
   it('没填写一道横，对上写「对上了」，多了少了写方向和金额', () => {
@@ -44,5 +44,18 @@ describe('大号金额拆段', () => {
   it('整数不带小数时没有角分，有零头时留着', () => {
     expect(moneyParts('2124', true)).toEqual({ sign: '', digits: '2,124', cents: '' })
     expect(moneyParts('-860.4')).toEqual({ sign: '−', digits: '860', cents: '.40' })
+  })
+})
+
+describe('没填和零、次数', () => {
+  it('没填的标准价写未定价，填了的照常写', () => {
+    for (const value of ['0', '0.00', null, undefined]) expect(priceText(value)).toBe('未定价')
+    expect(priceText('68.00')).toBe('¥68')
+    expect(priceText('68.00', yuanFixed)).toBe('¥68.00')
+  })
+
+  it('次数过千加逗号', () => {
+    expect(countText(999)).toBe('999')
+    expect(countText(1097)).toBe('1,097')
   })
 })

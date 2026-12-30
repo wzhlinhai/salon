@@ -23,7 +23,7 @@ const note = computed(() => {
   const t = data.value?.totals
   if (!t) return ''
   const off = (cents(t.line_price) - cents(t.paid)) / 100
-  return [t.designated ? `指定 ${t.designated} 次` : '', off > 0 ? `折扣 ${yuan(off)}` : ''].filter(Boolean).join('，')
+  return [t.designated ? `指定 ${countText(t.designated)} 次` : '', off > 0 ? `折扣 ${yuan(off)}` : ''].filter(Boolean).join('，')
 })
 
 const columns = [
@@ -33,7 +33,7 @@ const columns = [
 
 function cells(r: Omit<Row, 'item_id' | 'item_kind' | 'item_name'>): Record<string, string> {
   return {
-    times: r.times ? String(r.times) : '', designated: r.designated ? String(r.designated) : '', line_price: yuanCell(r.line_price), paid: yuanCell(r.paid),
+    times: r.times ? countText(r.times) : '', designated: r.designated ? countText(r.designated) : '', line_price: yuanCell(r.line_price), paid: yuanCell(r.paid),
     card_paid: yuanCell(r.card_paid), groupbuy_paid: yuanCell(r.groupbuy_paid), count_paid: yuanCell(r.count_paid), performance: yuanCell(r.performance)
   }
 }
@@ -46,7 +46,7 @@ function cells(r: Omit<Row, 'item_id' | 'item_kind' | 'item_name'>): Record<stri
     <EmptyState v-else-if="!rows.length" title="所选期间暂无项目收入" />
     <template v-else>
       <!-- 合计金额就是上面的实收，这里只写做了多少次。 -->
-      <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="times">{{ data.totals.times }}</span> 次</p>
+      <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="times">{{ countText(data.totals.times) }}</span> 次</p>
       <p v-if="note" class="text-base text-dimmed tabular-nums">{{ note }}</p>
       <ReportMix v-if="mix.length > 1" :parts="mix" />
       <ReportRank :rows="ranked" class="mt-6" />

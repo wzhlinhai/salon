@@ -15,7 +15,8 @@ import (
 
 // ShiftBriefingFacts 是当日汇总里按员工角色与权限生成的班前简报事实，全部由代码计算且不含顾客姓名与手机号。
 type ShiftBriefingFacts struct {
-	BusinessDate         string `json:"business_date"`
+	BusinessDate         string `json:"-"`
+	Day                  string `json:"business_date"`
 	TodayAppointments    int    `json:"today_appointments,omitempty"`
 	ArrivingSafetyAlerts int    `json:"arriving_safety_alerts,omitempty"`
 	PendingRevisits      int    `json:"pending_revisits,omitempty"`
@@ -38,6 +39,7 @@ func BuildShiftBriefingFacts(ctx context.Context, q *dbgen.Queries, storeID uuid
 
 	facts := &ShiftBriefingFacts{
 		BusinessDate: businessDate.Format(settings.DateLayout),
+		Day:          dayText(businessDate),
 	}
 
 	appts, err := q.ListAppointments(ctx, dbgen.ListAppointmentsParams{

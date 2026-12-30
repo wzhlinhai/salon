@@ -34,6 +34,16 @@ export function dimZero(value: string | number | null | undefined) {
   return !value || zeroText(value) || Number(value) === 0 ? 'text-dimmed' : ''
 }
 
+// 项目的标准价：没填价是 0，写「未定价」，不写成一个 ¥0.00 的免费项目。
+export function priceText(value: string | number | null | undefined, write = yuan) {
+  return !value || zeroText(value) ? '未定价' : write(value)
+}
+
+// 次数、张数、单数：过千加逗号，和旁边的金额、客数一个写法（1,097 次）。
+export function countText(value: number) {
+  return value.toLocaleString('zh-CN')
+}
+
 // 日结一行的结论（设计审查 P1-11）：实点减系统，对上写「对上了」，多了少了写方向和金额；没填写一道横。
 export function tallyText(difference: number | null) {
   if (difference === null) return '—'

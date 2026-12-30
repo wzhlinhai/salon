@@ -333,3 +333,15 @@ test('新建项目空着保存：哪格不对写在哪格下面，光标落到�
   await expect(dialog.getByText('请填写项目名称', { exact: true })).toHaveCount(0)
   expect(sent).toBe(0)
 })
+
+test('没填价格的项目写「未定价」，不写成 ¥0.00', async ({ page }) => {
+  const token = await ownerToken()
+  const suffix = uniqueSuffix()
+  const name = `没定价${suffix}`
+  const category = await api<{ id: string }>(token, 'create_item_category', { name: `待定价${suffix}` })
+  await api(token, 'create_item', { name, price: '0.00', discountable: true, labor_fee_amount: null, labor_fee_percent: null, positions: [], level_prices: [], category_id: category.id })
+  await loginOwner(page, '/settings/items')
+  const row = page.locator(`[data-item="${name}"]`)
+  await expect(row).toContainText('未定价')
+  await expect(row).not.toContainText('¥0')
+})

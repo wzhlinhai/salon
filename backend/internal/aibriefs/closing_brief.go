@@ -2,6 +2,7 @@ package aibriefs
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/google/uuid"
@@ -25,15 +26,22 @@ func ClosingDaySubjectID(storeID uuid.UUID, businessDate time.Time) uuid.UUID {
 	return uuid.NewSHA1(closingDayNamespace, []byte(storeID.String()+":"+businessDate.Format("2006-01-02")))
 }
 
+// dayText 是给模型看的日期写法，汇总照抄时员工读得顺；内部计算仍用 BusinessDate。
+func dayText(day time.Time) string {
+	return fmt.Sprintf("%d月%d日", day.Month(), day.Day())
+}
+
 // ClosingBriefFacts 是当日汇总里昨日日结部分的事实，全部由代码计算。
+// 为零的次数和金额不给模型，免得汇总里写「作废0，未入账0笔」。
 type ClosingBriefFacts struct {
-	BusinessDate string                   `json:"business_date"`
+	BusinessDate string                   `json:"-"`
+	Day          string                   `json:"business_date"`
 	HadBusiness  bool                     `json:"had_business"`
 	Closed       bool                     `json:"closed"`
 	Differences  []ClosingBriefDifference `json:"differences,omitempty"`
-	VoidCount    int64                    `json:"void_count"`
-	Unrecorded   ClosingBriefUnrecorded   `json:"unrecorded"`
-	Actions      ClosingBriefActionCounts `json:"actions"`
+	VoidCount    int64                    `json:"void_count,omitempty"`
+	Unrecorded   ClosingBriefUnrecorded   `json:"unrecorded,omitzero"`
+	Actions      ClosingBriefActionCounts `json:"actions,omitzero"`
 }
 
 // ClosingBriefDifference 是一种收款方式的不为零差额。
@@ -49,12 +57,15 @@ type ClosingBriefUnrecorded struct {
 	Amount money.Change `json:"amount"`
 }
 
+// IsZero 供 omitzero 判断：没有未记收款方式的就整项不给。
+func (u ClosingBriefUnrecorded) IsZero() bool { return u.Count == 0 }
+
 // ClosingBriefActionCounts 是昨天营业日内几类操作日志的次数。
 type ClosingBriefActionCounts struct {
-	AdjustCard       int `json:"adjust_card"`
-	RepriceOrderItem int `json:"reprice_order_item"`
-	RemoveOrderItem  int `json:"remove_order_item"`
-	SetPaidItemStaff int `json:"set_paid_item_staff"`
+	AdjustCard       int `json:"adjust_card,omitempty"`
+	RepriceOrderItem int `json:"reprice_order_item,omitempty"`
+	RemoveOrderItem  int `json:"remove_order_item,omitempty"`
+	SetPaidItemStaff int `json:"set_paid_item_staff,omitempty"`
 }
 
 func (c ClosingBriefActionCounts) any() bool {
@@ -99,6 +110,7 @@ func BuildClosingBriefFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.
 	}
 	return &ClosingBriefFacts{
 		BusinessDate: yesterday.Format(settings.DateLayout),
+		Day:          dayText(yesterday),
 		HadBusiness:  hadBusiness,
 		Closed:       closed,
 		Differences:  differences,

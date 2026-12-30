@@ -6,6 +6,7 @@ describe('staffItemTimes', () => {
     expect(staffItemTimes({ lead_count: 12, assist_count: 3 })).toBe('主做 12 次，协助 3 次')
     expect(staffItemTimes({ lead_count: 12, assist_count: 0 })).toBe('主做 12 次')
     expect(staffItemTimes({ lead_count: 0, assist_count: 3 })).toBe('协助 3 次')
+    expect(staffItemTimes({ lead_count: 1097, assist_count: 0 })).toBe('主做 1,097 次')
   })
 })
 

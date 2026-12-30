@@ -323,8 +323,8 @@ const moreItems = computed<MoreAction[]>(() => [
                   <p v-if="itemMeta(item)">{{ itemMeta(item) }}</p>
                 </td>
                 <td class="whitespace-nowrap" :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '' }}</td>
-                <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `本月 ${times.get(item.id)} 次` : '' }}</td>
-                <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ yuanFixed(item.price) }}</td>
+                <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `本月 ${countText(times.get(item.id)!)} 次` : '' }}</td>
+                <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ priceText(item.price, yuanFixed) }}</td>
               </tr>
             </tbody>
           </table>
@@ -345,8 +345,8 @@ const moreItems = computed<MoreAction[]>(() => [
                     <p v-if="itemMeta(item)">{{ itemMeta(item) }}</p>
                   </td>
                   <td class="whitespace-nowrap" :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '' }}</td>
-                  <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `本月 ${times.get(item.id)} 次` : '' }}</td>
-                  <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ yuanFixed(item.price) }}</td>
+                  <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `本月 ${countText(times.get(item.id)!)} 次` : '' }}</td>
+                  <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ priceText(item.price, yuanFixed) }}</td>
                 </tr>
               </tbody>
             </table>

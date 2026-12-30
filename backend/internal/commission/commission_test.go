@@ -243,3 +243,17 @@ func TestCommissionAllowedBases(t *testing.T) {
 		}
 	}
 }
+
+// 合计为零时要分得清「没设提成方案」和「设了但没有提成」。
+func TestCommissionListTellsMissingScheme(t *testing.T) {
+	s := optest.OpenShop(t)
+	day := today(t, s)
+	input := map[string]any{"date_from": day.Format(time.DateOnly), "date_to": day.Format(time.DateOnly)}
+	if body := s.Call(t, s.Owner, "list_commissions", input, 200).Body; body["scheme_missing"] != true {
+		t.Fatalf("without scheme = %v", body)
+	}
+	save(t, s, day, emptyScheme())
+	if body := s.Call(t, s.Owner, "list_commissions", input, 200).Body; body["scheme_missing"] != nil {
+		t.Fatalf("with scheme = %v", body)
+	}
+}

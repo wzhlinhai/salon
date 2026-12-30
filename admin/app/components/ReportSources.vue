@@ -33,10 +33,10 @@ function cells(r: { new_customers: number, returning: number, revenue: string })
     <LoadError v-if="failed && !data" whole title="新客来源加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" />
     <template v-else>
-      <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="new_customers">{{ data.totals.new_customers }}</span> 位新客</p>
+      <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="new_customers">{{ countText(data.totals.new_customers) }}</span> 位新客</p>
       <p class="text-base text-dimmed tabular-nums">{{ [note, only].filter(Boolean).join('，') }}</p>
       <ReportRank v-if="!only" class="mt-6" :rows="known.map(r => ({ key: r.source_id ?? '', name: nameOf(r.source_name), value: r.new_customers, display: `${r.new_customers} 位` }))" />
-      <p v-if="data.unidentified_orders" class="mt-3 text-meta text-dimmed" data-testid="unidentified-orders">另有 {{ data.unidentified_orders }} 单顾客无手机号，无法判定是否新客，未计入</p>
+      <p v-if="data.unidentified_orders" class="mt-3 text-meta text-dimmed" data-testid="unidentified-orders">另有 {{ countText(data.unidentified_orders) }} 单顾客无手机号，无法判定是否新客，未计入</p>
       <ReportTable title="来源明细" first="来源" :columns="columns" :rows="rows.map(r => ({ key: r.source_id ?? '', label: nameOf(r.source_name), cells: cells(r) }))" :totals="cells(data.totals)" testid="source-table" />
     </template>
   </HomeWidget>

@@ -115,9 +115,10 @@ func digestUserPayload(content *DigestContent) (json.RawMessage, error) {
 		item.Body = maskMobilePhones(item.Body)
 		notifications[i] = item
 	}
-	body := map[string]any{
-		"digest":        content.Key,
-		"notifications": notifications,
+	body := map[string]any{"digest": content.Key}
+	// 没有攒下的通知就不给这一项，免得汇总里写「暂无通知」。
+	if len(notifications) > 0 {
+		body["notifications"] = notifications
 	}
 	if content.Closing != nil {
 		body["closing_yesterday"] = content.Closing

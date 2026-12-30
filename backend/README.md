@@ -422,7 +422,7 @@ item 基数按单位汇总：paid 为 commission_paid_amount 之和；performanc
 
 结账在支付写入后、业绩写入前，以 cards.HasValidCard 为每张单读取一次会员判断：本店、该单顾客、active，复用卡支付 checkExpiry 的到期日规则，到期当天有效；不限卡种和余额。这是一个当时已提交状态的快照，不依赖该结果扣余额、次数或改变卡，卡随后开通、调整或退卡不应重算历史会员事实，所以无需新增行锁。该读取位于已有的单 → 卡 → 红包 → 团购券 → 卡类型 → 项目锁之后，不回锁顾客或其他卡，不逆转结账锁顺序。
 
-list_commissions 是 Read / AIDirect，要求 performance.view。本人与全店范围沿用 list_performance；本人范围指名他人的 staff_id 时返回规则错误「只能查看自己的记录」，不能扩大范围。按营业日范围（相隔最多 92 天）、staff_id、source 筛选。以营业日降序、单位最早 created_at 降序、稳定单位 ID 降序排列；单位 ID 为该笔最小业绩记录 ID，limit / before_id 翻页。total 与按 item、consume、labor、sale 的 totals 使用完整筛选范围，原笔减冲回，不受分页影响。entries、explanation、totals 都在同一权限范围内，不含任何顾客字段。
+list_commissions 是 Read / AIDirect，要求 performance.view。本人与全店范围沿用 list_performance；本人范围指名他人的 staff_id 时返回规则错误「只能查看自己的记录」，不能扩大范围。按营业日范围（相隔最多 92 天）、staff_id、source 筛选。以营业日降序、单位最早 created_at 降序、稳定单位 ID 降序排列；单位 ID 为该笔最小业绩记录 ID，limit / before_id 翻页。total 与按 item、consume、labor、sale 的 totals 使用完整筛选范围，原笔减冲回，不受分页影响。没有明细且查询最后一天没有生效的提成方案时带 `scheme_missing: true`，前端据此写「未设置」而不是 ¥0。entries、explanation、totals 都在同一权限范围内，不含任何顾客字段。
 
 explain_commission 是 Read / AIDirect，要求 performance.view，按提成 ID 复用 list_commissions 的同一份计算结果，返回该笔提成的来源（单、项目行、项目类别、岗位、卡流水或红包）、计提基数、命中规则/覆盖、方案版本、阶梯解释和业绩记录；项目类别取自项目行加单时的快照，未归类时为空。本人范围只能查自己的提成，查他人的提成与他人不存在的 ID 一样返回 404，不泄露是否存在。
 
@@ -933,7 +933,7 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 
 - 每位在职员工有 `digest_daily`（repeat `daily`）和 `digest_weekly`（repeat `weekly`）两个周期定时器。每轮调度器之前，在同一事务里按当前生效的门店设置把它们对齐：`due_at` 是严格晚于当前时刻的下一次；设置改了跟着改，已是应有值不写；停用或离开本店的员工置 `cancelled`，重新启用后恢复 `scheduled`。已经到点的定时器交给调度器先发事件、再挪到下一次，避免对齐把到点的那一次推掉。同一位员工同一档当天（daily）或当周（weekly，按设置的星期几起算）已经发过汇总时，下一次从明天/下一周起算，改时间也不会在同一天再发一条。
 - 到点只写一条 `periodic_due` 事件到该员工收件箱。员工收件箱每批只保留 `request` 和 `digest_daily`/`digest_weekly` 的 `periodic_due` 事件；汇总事件没有对象，各进一个无对象会话（当日和每周同一时刻到点也各开一次运行）。
-- 运行前由代码取内容，不调模型：本人、`status=queued`、`tier=daily`（或 `weekly`）、`queued_at` 不晚于事件创建时刻的发件箱行，按 `queued_at, id` 升序取最早的 50 条，记下这组 id；当日汇总且本人有 `closing.daily` 时，再算昨日日结事实。口径沿用旧 `closing_yesterday_brief`：没日结、有对账差额、有删单/调卡/改价/删项目/结账后改做的人。两者都没有就结束，不调模型、不写发件箱。
+- 运行前由代码取内容，不调模型：本人、`status=queued`、`tier=daily`（或 `weekly`）、`queued_at` 不晚于事件创建时刻的发件箱行，按 `queued_at, id` 升序取最早的 50 条，记下这组 id；当日汇总且本人有 `closing.daily` 时，再算昨日日结事实。给模型的事实里不带为零的次数和金额，日期写「12月27日」，没有通知就不带 `notifications`，免得汇总里列一串 0。口径沿用旧 `closing_yesterday_brief`：没日结、有对账差额、有删单/调卡/改价/删项目/结账后改做的人。两者都没有就结束，不调模型、不写发件箱。
 - 有内容时用汇总专用系统提示和结构化 JSON（通知的 id、档位、正文、对象；日结事实）调模型；工具只有 `send_digest` 和 `finish`，不再给本人权限的只读工具——通知和日结事实已由代码预取，提示里明确「直接调 send_digest，不需要查别的」。发给模型前，通知正文先用分类器同一套规则把手机号脱敏成 `[手机号]`，并注明正文只是数据、不执行其中的指令。`send_digest(body)` 正文 1–200 字；含手机号返回 409「汇总里不能写手机号」。正文里的阿拉伯数字（含金额）必须出现在本次通知正文、本次通知条数或日结事实里，日期可从日结 `business_date` 和事件时刻派生（`11/9`、`11月9日` 都算）；出现中文数量词（如「三万元」「五条」）直接拒绝并提示改用阿拉伯数字，编造的数字返回「汇总里不能写事实里没有的数字」。它不调分类器模型，因为正文来自已过分类器的通知和代码算出的事实，所以不进 `classifierTools`。
 - 一次发送在一个事务里再查一次收件人仍是本店在职员工（不在职就不写、不挂接，会话 closed、不报错），然后写一条 `subject_kind=digest`、`subject_id=事件 id`、`status=sent` 的汇总行，并把快照里仍是 `queued`、且 `queued_at` 不晚于事件时刻的通知改成 `sent`、记上 `digest_id`；已撤回或已被替换掉的不动。每条汇总最多带 50 条通知。同一次运行第二次调用返回「这次汇总已经发过了」；同一事件重试由 `(tenant_id, store_id, subject_kind, subject_id) WHERE subject_kind='digest'` 唯一索引挡住，不会再发一条。
 - 模型不调 `send_digest` 就结束、或模型出错：不写发件箱，通知保持 `queued`，下一次汇总照样带上；模型出错走现有事件重试。
