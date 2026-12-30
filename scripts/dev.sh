@@ -3,7 +3,8 @@
 #
 #   scripts/dev.sh up      启动全部（数据库已存在则沿用其数据）；首次启动时开店
 #   scripts/dev.sh down    按 pid 停止后端和管理后台，停止数据库容器
-#   scripts/dev.sh reset   删除数据库后重新 up（全新数据）
+#   scripts/dev.sh reset   删除数据库后重新 up（全新数据）。数据库容器挂的是命名卷或本机目录时拒绝执行、什么都不动：
+#                          本脚本自建的库只用匿名卷，手工挂命名卷的是要保留的真实数据。跑测试请用 DEV_DB_PORT 等换一套端口。
 #   scripts/dev.sh reset --real   同 reset，再把本店在美管加存档里的基础资料（门店名、员工和账号、岗位、级别、项目和分类、卡种、
 #                          顾客来源、顾客、储值卡、次卡）导入；存档用 MGJ_ARCHIVE 指定，默认主仓库旁 nice-salon/mgj-cli/data/readable.sqlite，
 #                          不存在就在重建前报错退出。员工开发账号写到 .dev/real-accounts.json。
@@ -478,6 +479,20 @@ real_visits() {
     --account "$OWNER_ACCOUNT" --password "$OWNER_PASSWORD" --container "$DB_CONTAINER" "${extra[@]}")
 }
 
+# 只有匿名卷（64 位十六进制名）的库才是本脚本自建、可以随时重来的；读不到挂载信息也按要保留处理。
+refuse_kept_db() {
+  local names mounts line
+  names=$(docker ps -a --format '{{.Names}}') || { log "reset 已停止：连不上 docker，无法确认 $DB_CONTAINER 里是不是要保留的数据"; exit 1; }
+  if ! grep -qxF "$DB_CONTAINER" <<<"$names"; then return; fi
+  mounts=$(docker inspect -f '{{range .Mounts}}{{.Type}} {{.Name}} {{.Source}}{{println}}{{end}}' "$DB_CONTAINER") || { log "reset 已停止：读不到 $DB_CONTAINER 的数据卷"; exit 1; }
+  while IFS= read -r line; do
+    if [ -z "$line" ] || [[ "$line" =~ ^volume\ [0-9a-f]{64}\  ]]; then continue; fi
+    log "reset 已拒绝：$DB_CONTAINER（端口 $DB_PORT）挂的是要保留的数据：$line"
+    log "跑测试请换端口：DEV_DB_PORT=55542 DEV_BACKEND_ADDR=127.0.0.1:8190 DEV_ADMIN_PORT=3097 scripts/dev.sh reset"
+    exit 1
+  done <<<"$mounts"
+}
+
 reset() {
   local real=0 visits=0 with_payments=0 arg
   for arg in "$@"; do
@@ -490,6 +505,7 @@ reset() {
   done
   if [ "$visits" = 1 ] && [ "$real" != 1 ]; then log "--visits 只能和 --real 一起用：scripts/dev.sh reset --real --visits"; exit 2; fi
   if [ "$with_payments" = 1 ] && [ "$visits" != 1 ]; then log "--with-payments 只能和 --visits 一起用：scripts/dev.sh reset --real --visits --with-payments"; exit 2; fi
+  refuse_kept_db
   # 存档找不到就在删库前报错，不退回假数据。
   if [ "$real" = 1 ]; then (cd "$ROOT/scripts" && python3 -m mgj real --check-archive); fi
   down
