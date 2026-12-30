@@ -157,14 +157,14 @@ const remove = () => removal.post(
 <template>
   <section class="ruled" data-testid="payroll-detail" :aria-busy="busy">
     <header class="flex min-h-8 items-center justify-between gap-3">
-      <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月工资</h2>
+      <h2 class="text-lead font-semibold">工资</h2>
       <UButton v-if="payroll && !locked" size="sm" color="neutral" variant="ghost" @click="addExtra">添加加减项</UButton>
     </header>
     <LoadError v-if="loadError && !payroll" title="工资加载失败" :hint="loadError" @retry="load()" />
     <FigureSkeleton v-else-if="!payroll" large />
     <template v-else>
-      <p v-if="unset" class="mt-1 text-item font-semibold text-dimmed" data-testid="pay-total">尚无工资</p>
-      <p v-else class="mt-1 text-amount font-semibold tracking-tight tabular-nums" data-testid="pay-total"><MoneyText :value="line?.total ?? 0" /></p>
+      <p v-if="unset" class="mt-2 text-item font-semibold text-dimmed" data-testid="pay-total">尚无工资</p>
+      <p v-else class="mt-2 text-amount font-semibold tracking-tight tabular-nums" data-testid="pay-total"><MoneyText :value="line?.total ?? 0" /></p>
       <p class="text-base text-dimmed">{{ unset ? '底薪未设置，本月没有提成' : status }}</p>
       <dl class="mt-5 text-base tabular-nums">
         <div class="pay-row" data-col="base_pay">
@@ -187,10 +187,10 @@ const remove = () => removal.post(
         <ListSkeleton v-if="commissions.loading.value && !commissions.items.value.length" :rows="3" />
         <EmptyState v-else-if="!commissions.items.value.length" title="本月暂无提成" />
         <ul v-else>
-          <li v-for="c in commissions.items.value" :key="c.id" class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 border-b border-line py-3 text-base last:border-0" data-testid="payroll-commission">
-            <span class="min-w-0 truncate">{{ c.explanation.origin.item?.name ?? commissionSourceNames[c.source] }}<span v-if="c.reversal" class="tag ms-2 bg-tag-gray">冲回</span></span>
+          <li v-for="c in commissions.items.value" :key="c.id" class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 border-b border-line py-2.5 text-base last:border-0" data-testid="payroll-commission">
+            <span class="min-w-0 truncate">{{ c.explanation.origin.item?.name ?? commissionSourceNames[c.source] }}<span v-if="c.reversal" class="tag ms-2">冲回</span></span>
             <span class="tabular-nums" :class="c.reversal && 'text-dimmed'">{{ yuanFixed(c.amount) }}</span>
-            <span class="col-span-2 text-meta text-dimmed tabular-nums">{{ monthDay(c.business_date) }}，{{ commissionExplanation(c) }}</span>
+            <span class="col-span-2 text-meta text-dimmed tabular-nums">{{ dayLabel(c.business_date) }}，{{ commissionExplanation(c) }}</span>
           </li>
         </ul>
         <UButton v-if="commissions.hasMore.value" :loading="commissions.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="commissions.loadMore">加载更多</UButton>
@@ -211,7 +211,7 @@ const remove = () => removal.post(
 </template>
 
 <style scoped>
-.pay-row { display: flex; min-height: 48px; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--color-line); padding-block: 6px; }
+.pay-row { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--color-line); padding-block: 6px; }
 .pay-row dt { color: var(--ui-text-muted); }
 .pay-row dd { display: flex; flex-shrink: 0; align-items: center; gap: 12px; }
 </style>

@@ -110,15 +110,15 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
 </script>
 
 <template>
-  <HomeWidget v-if="loaded" title="今日回访" data-testid="home-revisits">
+  <HomeWidget v-if="loaded && items.length" title="今日回访" data-testid="home-revisits">
     <template v-if="handled" #aside>已处理 {{ handled }}</template>
-    <EmptyState v-if="!open.length" class="mt-3" :title="items.length ? '今日回访已全部处理' : '暂无回访'" />
-    <ul v-else class="mt-1">
-      <li v-for="item in open" :key="item.id" class="border-b border-line py-3 last:border-0" :data-revisit="item.id">
+    <EmptyState v-if="!open.length" title="今日回访已全部处理" />
+    <ul v-else>
+      <li v-for="item in open" :key="item.id" class="border-b border-line py-2.5 last:border-0" :data-revisit="item.id">
         <div class="flex items-start gap-4">
           <div class="min-w-0 flex-1">
             <NuxtLink :to="`/customers/${item.customer_id}`" class="tap-area text-base font-medium underline-offset-4 hover:underline">{{ item.customer_name }}</NuxtLink>
-            <p class="mt-0.5 text-meta text-dimmed tabular-nums">{{ fact(item) }}</p>
+            <p class="text-meta text-dimmed tabular-nums">{{ fact(item) }}</p>
           </div>
           <UButton size="sm" color="neutral" variant="ghost" class="shrink-0" :aria-expanded="unfolded === item.id" @click="unfolded = unfolded === item.id ? '' : item.id">{{ unfolded === item.id ? '收起' : '查看话术' }}</UButton>
         </div>

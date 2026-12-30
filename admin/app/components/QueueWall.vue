@@ -44,14 +44,14 @@ async function assign() {
 <template>
   <section v-if="turns.length || absent.length" data-testid="booking-queue">
     <header class="flex flex-wrap items-center gap-x-4 gap-y-2">
-      <h2 class="text-section font-semibold">轮牌</h2>
+      <h2 class="text-lead font-semibold">轮牌</h2>
       <ViewTabs v-if="queues.length > 1" :model-value="queue!.id" :items="queues.map(item => ({ key: item.id, label: item.name }))" label="轮牌队列" @update:model-value="queueId = $event" />
       <div class="ms-auto flex gap-2">
         <UButton v-if="next && can('queue.operate')" size="sm" color="neutral" variant="ghost" :loading="busy" @click="assign">{{ next.name }}接散客</UButton>
         <UButton v-if="can('queue.operate')" to="/" size="sm" color="neutral" variant="ghost">调整轮牌</UButton>
       </div>
     </header>
-    <ol class="mt-3 flex flex-wrap items-baseline gap-x-6 gap-y-2 text-base">
+    <ol class="mt-2 flex flex-wrap items-baseline gap-x-6 gap-y-2 text-base">
       <li v-for="(turn, i) in turns" :key="turn.id" class="tabular-nums" :class="turn.pause && 'text-dimmed'">
         <span class="me-1.5 text-meta" :class="turn.next ? 'text-default' : 'text-dimmed'">{{ turn.next ? '轮到' : i + 1 }}</span><span :class="turn.next && 'font-semibold'">{{ turn.name }}</span><span v-if="turn.pause" class="ms-1.5 text-meta">{{ turn.pause }}</span>
       </li>

@@ -85,7 +85,7 @@ describe('全站一种空状态', () => {
 
 describe('原有档位', () => {
   it('档外字号照旧拦', () => {
-    expect(why('components/A.vue', '<p class="text-lg">x</p>')).toContain('字号不在档位里（xs meta sm base lead figure title section item name amount）')
+    expect(why('components/A.vue', '<p class="text-lg">x</p>')).toContain('字号不在档位里（xs meta sm base lead figure title item name amount）')
   })
 
   it('间距只放行固定档位，档外数字、大半档和任意像素都拦', () => {
@@ -125,5 +125,45 @@ describe('SVG 填色', () => {
     expect(why('components/A.vue', '<rect class="fill-elevated" />')).toContain('这个类没有样式、会画成纯黑，写成 fill-(--ui-bg-elevated) 这样的变量')
     expect(why('components/A.vue', '<path class="stroke-muted" />')).toHaveLength(1)
     expect(why('components/A.vue', '<rect class="fill-(--ui-bg-elevated)" /><path class="fill-page" />')).toEqual([])
+  })
+})
+
+describe('统一写法', () => {
+  it('分隔线、选中底色只留一个名字', () => {
+    expect(why('components/A.vue', '<div class="border-b border-default">x</div>')).toContain('分隔线只写 border-line、divide-line')
+    expect(why('components/A.vue', '<ul class="divide-y divide-default" />')).toContain('分隔线只写 border-line、divide-line')
+    expect(why('utils/a.ts', 'const late = \'超时未到\'')).toHaveLength(1)
+    expect(why('utils/a.ts', 'const over = \'超时 12 分钟\'')).toEqual([])
+    expect(why('components/A.vue', '<div class="bg-selected" />')).toContain('选中底色只有 bg-picked')
+    expect(why('components/A.vue', '<div class="hover:bg-(--color-row-hover)" />')).toHaveLength(1)
+    expect(why('components/A.vue', '<div class="border-b border-line text-default bg-picked hover:bg-row-hover" />')).toEqual([])
+  })
+
+  it('分区标题没有 24 号那一档', () => {
+    expect(why('pages/bookings.vue', '<h2 class="text-section font-semibold">轮牌</h2>')).toHaveLength(1)
+    expect(why('pages/bookings.vue', '<h2 class="text-lead font-semibold">轮牌</h2>')).toEqual([])
+  })
+
+  it('状态字不画底', () => {
+    expect(why('components/A.vue', '<span class="tag shrink-0 bg-tag-red">紧急</span>')).toContain('状态字不画底：平常只写 tag，要处理的加 tag-notice，急的加 tag-urgent')
+    expect(why('components/A.vue', '<span class="tag shrink-0 tag-urgent">紧急</span>')).toEqual([])
+  })
+
+  it('「展开全部」只在 ShowAll 里写，注释不管', () => {
+    const show = '「展开全部 N 个」用 ShowAll'
+    expect(why('components/A.vue', '<button class="unfold">展开全部</button>')).toContain(show)
+    expect(why('components/A.vue', '<button class="unfold">{{ all ? \'收起\' : `展开全部 ${n} 单` }}</button>')).toContain(show)
+    expect(why('components/A.vue', '<!-- 展开全部员工 -->\n<ShowAll v-model="all" :total="9" :short="3" unit="位" />')).toEqual([])
+    expect(why('components/ShowAll.vue', '<button>{{ `展开全部 ${total} ${unit}` }}</button>')).toEqual([])
+  })
+
+  it('切换视图用 ViewTabs；单个开关按钮不管', () => {
+    expect(why('components/A.vue', '<button v-for="v in views" :key="v" type="button" class="tap-area" :aria-pressed="v === view">{{ v }}</button>')).toContain('切换视图用 ViewTabs，标题旁边的加 small')
+    expect(why('pages/login.vue', '<button type="button" class="tap-area" :aria-pressed="plain" />')).toEqual([])
+  })
+
+  it('空状态不带句号', () => {
+    expect(why('components/A.vue', '<EmptyState v-if="!n" title="本月暂无考勤记录。" />')).toContain('空状态不带句号')
+    expect(why('components/A.vue', '<EmptyState v-if="!n" title="本月暂无考勤记录" />')).toEqual([])
   })
 })

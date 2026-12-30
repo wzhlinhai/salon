@@ -32,7 +32,7 @@ const time = computed(() => {
 const progress = computed(() => {
   const minutes = Math.floor((props.now - Date.parse(props.block.endsAt)) / 60_000)
   if (props.block.state === 'serving') return minutes < 0 ? `剩余 ${-minutes} 分钟` : minutes ? `超时 ${minutes} 分钟` : '已到时'
-  if (props.block.state === 'late') return `迟到 ${Math.floor((props.now - Date.parse(props.block.startsAt)) / 60_000)} 分钟，请致电确认`
+  if (props.block.state === 'late') return `${lateCustomerText(Math.floor((props.now - Date.parse(props.block.startsAt)) / 60_000))}，请致电确认`
   return BLOCK_STATE_LABELS[props.block.state]
 })
 
@@ -40,6 +40,8 @@ const urgent = computed(() => props.block.state === 'late' || (props.block.state
 
 // 到店开单：和预约详情同一个条件（已确认、没挂单、认得是谁、能开单）。
 const canArrive = computed(() => (props.block.state === 'waiting' || props.block.state === 'late') && !!props.block.customerId && can('order.create') && can('customer.view'))
+
+const chemical = computed(() => props.block.state !== 'done' && props.block.segments.some(part => part.kind === 'dye' || part.kind === 'perm'))
 
 // 做之前要知道的：上次的配方、卡里还有多少。顺带看一眼，取不到写明没读到。
 const { load: loadGlance } = useCustomerGlance()
@@ -130,11 +132,12 @@ usePageContext(() => ({
       <button ref="closeButton" type="button" class="back-link tap-area" data-testid="stage-close" :disabled="busy" @click="close()">
         <UIcon name="i-lucide-chevron-left" class="size-4" aria-hidden="true" />今天
       </button>
-      <header class="flex flex-wrap items-end gap-x-6 gap-y-3">
+      <!-- 还没开单时下面只有一栏资料，按钮跟着这一栏的宽，不甩到最右边。 -->
+      <header class="flex flex-wrap items-end gap-x-6 gap-y-3" :class="!collecting && 'max-w-192'">
         <div class="min-w-0">
           <h1 class="truncate text-name font-semibold" :title="block.title">{{ block.title }}</h1>
           <p class="mt-1 text-base text-muted tabular-nums">{{ time }}，<span :class="urgent ? 'text-error' : 'text-default'">{{ progress }}</span></p>
-          <SafetyNote :labels="glance?.customer.active_safety_labels" class="mt-3" />
+          <SafetyNote :labels="glance?.customer.active_safety_labels" :chemical="chemical" class="mt-3" />
           <LoadError v-if="glanceFailed" title="顾客资料加载失败" hint="过敏等安全提醒未显示" class="mt-2" data-testid="glance-error" @retry="readGlance" />
           <LoadError v-if="glance?.missing.length" :title="`${glance.missing.join('、')}加载失败`" class="mt-2" data-testid="glance-partial" @retry="readGlance" />
         </div>
@@ -147,7 +150,7 @@ usePageContext(() => ({
       </header>
 
       <div class="mt-8 grid items-start gap-x-18 gap-y-10 max-xl:gap-x-10" :class="aside && 'xl:grid-cols-[15rem_minmax(0,1fr)] xl:gap-x-12'">
-        <dl v-if="!collecting || aside" class="grid text-base" :class="collecting ? 'stacked' : 'max-w-160'">
+        <dl v-if="!collecting || aside" class="grid text-base" :class="collecting ? 'stacked' : 'max-w-192'">
           <!-- 收款时项目和员工在右边的单子上改，这里不重复。 -->
           <template v-if="!collecting">
             <div class="fact"><dt>项目</dt><dd>{{ block.items.join('、') || '暂无项目' }}</dd></div>
@@ -155,8 +158,8 @@ usePageContext(() => ({
           </template>
           <div v-if="block.amount && !collecting" class="fact"><dt>{{ block.state === 'done' ? '实收' : '应收' }}</dt><dd class="tabular-nums" data-testid="stage-amount">{{ yuan(block.amount) }}</dd></div>
           <div v-if="glance && (glance.balance || glance.counts)" class="fact"><dt>卡余额</dt><dd class="tabular-nums">{{ [glance.balance && yuan(money(glance.balance)), glance.counts && `次卡 ${glance.counts} 次`].filter(Boolean).join('，') }}</dd></div>
-          <div v-if="glance && !glance.missing.includes('到店记录')" class="fact"><dt>上次到店</dt><dd>{{ glance.last ? [monthDay(glance.last.date), glance.last.staff, glance.last.items].filter(Boolean).join('，') : '新客' }}</dd></div>
-          <div v-if="glance?.formula" class="fact"><dt>上次配方</dt><dd class="text-pretty">{{ glance.formula.formula }}<small class="block text-meta text-dimmed">{{ monthDay(glance.formula.date) }} {{ glance.formula.item }}</small></dd></div>
+          <div v-if="glance && !glance.missing.includes('到店记录')" class="fact"><dt>上次到店</dt><dd>{{ glance.last ? [dayLabel(glance.last.date), glance.last.staff, glance.last.items].filter(Boolean).join('，') : '新客' }}</dd></div>
+          <div v-if="glance?.formula" class="fact"><dt>上次配方</dt><dd class="text-pretty">{{ glance.formula.formula }}<small class="block text-meta text-dimmed">{{ dayLabel(glance.formula.date) }} {{ glance.formula.item }}</small></dd></div>
           <div v-if="glance?.customer.preferences" class="fact"><dt>偏好</dt><dd class="said">{{ glance.customer.preferences }}</dd></div>
         </dl>
 

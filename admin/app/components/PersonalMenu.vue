@@ -117,18 +117,18 @@ const menuItems = computed(() => {
   <UModal v-model:open="attendanceOpen" title="我的考勤">
     <template #body>
       <ListSkeleton v-if="attendanceLoading" :rows="3" />
-      <EmptyState v-else-if="!attendanceDays.length" title="本月暂无考勤记录。" />
+      <EmptyState v-else-if="!attendanceDays.length" title="本月暂无考勤记录" />
       <div v-else class="space-y-1">
         <div
           v-for="day in attendanceDays"
           :key="day.business_date"
-          class="flex min-h-10 items-center gap-3 border-b border-default py-2 text-sm last:border-b-0"
+          class="flex min-h-10 items-center gap-3 border-b border-line py-2 text-sm last:border-b-0"
         >
           <span class="w-24 tabular-nums">{{ day.business_date }}</span>
           <span class="w-32 tabular-nums text-muted">{{ clockTime(day.clock_in) }} – {{ clockTime(day.clock_out) }}</span>
-          <span v-if="day.missing" class="tag bg-tag-red">缺卡</span>
-          <span v-else-if="day.late" class="tag bg-tag-red">迟到</span>
-          <span v-else-if="day.early" class="tag bg-tag-yellow">早退</span>
+          <span v-if="day.missing" class="tag tag-urgent">缺卡</span>
+          <span v-else-if="day.late" class="tag tag-urgent">迟到</span>
+          <span v-else-if="day.early" class="tag tag-notice">早退</span>
         </div>
       </div>
     </template>

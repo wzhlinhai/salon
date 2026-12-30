@@ -66,13 +66,15 @@ const canPeek = computed(() => can('customer.view') && !!order.value && props.id
 const headName = computed(() => order.value ? props.customerName(order.value.customer_id) : '')
 // 只用这张单顾客的那份：换单后新顾客的还没取回来时，不拿上一位的配方和余额顶着。
 const orderGlance = computed(() => order.value && glance.value?.customer.id === order.value.customer_id ? glance.value : null)
+const { kinds } = useItemKinds()
+const chemical = computed(() => isChemical(kinds.value, (order.value?.items ?? []).filter(item => !item.removed_at).map(item => item.item_id)))
 const facts = computed(() => {
   const g = props.named ? null : orderGlance.value
   if (!g) return []
   const { last, formula, customer } = g
   return [
-    { label: '上次到店', value: last?.items, note: last ? [monthDay(last.date), last.staff].filter(Boolean).join('，') : '', to: '' },
-    { label: '上次配方', value: formula?.formula, note: formula ? `${monthDay(formula.date)}，${formula.item}` : '', to: formula ? `/customers/${customer.id}?record=${formula.orderItemID}` : '' },
+    { label: '上次到店', value: last?.items, note: last ? [dayLabel(last.date), last.staff].filter(Boolean).join('，') : '', to: '' },
+    { label: '上次配方', value: formula?.formula, note: formula ? `${dayLabel(formula.date)}，${formula.item}` : '', to: formula ? `/customers/${customer.id}?record=${formula.orderItemID}` : '' },
     { label: '偏好', value: customer.preferences, note: '', to: '' }
   ].filter(fact => fact.value)
 })
@@ -82,7 +84,7 @@ const headMeta = computed(() => {
   return [
     order.value.gender === 'male' ? '男客' : '女客',
     g?.customer.phone,
-    g?.balance && !props.named ? `储值卡余 ${yuan(money(g.balance))}` : '',
+    g?.balance && !props.named && !canCollect.value ? `储值卡余 ${yuan(money(g.balance))}` : '',
     !props.named && g?.missing.includes('卡余额') ? '卡余额加载失败' : ''
   ].filter(Boolean).join('，')
 })
@@ -127,7 +129,7 @@ function positionsOf(itemID: string) {
   return [...(item?.positions ?? [])].sort((a, b) => a.slot - b.slot)
 }
 
-function positionLabel(position: components['schemas']['ItemPosition']) {
+function positionLabel(position: { position_id: string, slot: number }) {
   return positionNames.value.get(position.position_id) ?? `岗位 ${position.slot}`
 }
 
@@ -718,11 +720,11 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                   <button type="button" class="tap-area min-w-0 truncate text-start underline-offset-4 hover:underline focus-visible:underline" aria-haspopup="dialog">{{ headName }}</button>
                 </CustomerPeek>
                 <span v-else-if="!named" class="truncate">{{ headName }}</span>
-                <span v-if="order.designated" class="tag bg-tag-gray text-xs font-normal">指定</span>
-                <span v-if="order.backfill" data-testid="selected-backfill" class="tag bg-tag-yellow text-xs font-normal">补录 {{ order.business_date }}</span>
+                <span v-if="order.designated" class="tag">指定</span>
+                <span v-if="order.backfill" data-testid="selected-backfill" class="tag tag-notice">补录 {{ dayLabel(order.business_date) }}</span>
               </h2>
               <p class="mt-0.5 truncate text-meta text-muted tabular-nums">{{ headMeta }}</p>
-              <SafetyNote v-if="!named" :labels="orderGlance?.customer.active_safety_labels" class="mt-2" />
+              <SafetyNote v-if="!named" :labels="identified ? orderGlance?.customer.active_safety_labels : []" :chemical="chemical" class="mt-2" />
               <LoadError v-if="glanceFailed && !named" title="顾客资料加载失败" hint="过敏等安全提醒未显示" data-testid="glance-error" @retry="loadHead" />
             </div>
           </header>
@@ -736,35 +738,18 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
             <div
               v-for="item in order.items.filter(i => !i.removed_at)"
               :key="item.id"
-              class="group/row border-b border-default py-2 text-sm"
+              class="group/row border-b border-line py-2 text-sm"
               :data-order-item="item.item_name"
             >
-              <!-- 价格总在第一行右边；放不下时选人折到名字下面。 -->
+              <!-- 第一行项目和价格，第二行各岗位是谁做的。 -->
               <div class="flex items-start gap-x-2">
                 <div class="flex min-w-0 flex-1 flex-wrap items-center gap-x-2">
                   <span class="flex min-h-7 items-center font-medium">{{ item.item_name }}</span>
                   <span v-if="item.price_source === 'manual'" class="text-meta text-muted">改价</span>
-                  <span v-if="item.positions.length" class="flex flex-wrap items-center gap-x-2">
-                    <template v-for="position in [...item.positions].sort((a, b) => a.slot - b.slot)" :key="position.slot">
-                      <USelect
-                        v-if="canOrderEdit"
-                        :model-value="position.staff_id ?? NONE"
-                        :items="[{ label: '未填', value: NONE }, ...staffItems]"
-                        variant="ghost"
-                        size="sm"
-                        class="text-muted"
-                        :aria-label="`${item.item_name} 岗位${position.slot}员工`"
-                        @update:model-value="value => changeStaff(item, position.slot, String(value === NONE ? '' : value))"
-                      />
-                      <span v-else class="text-muted">{{ staffName(position.staff_id) }}</span>
-                      <!-- 必填只在还没填人时提醒，填上了就不占位置。 -->
-                      <span v-if="position.required && !position.staff_id" class="tag bg-tag-yellow">必填</span>
-                    </template>
-                  </span>
                   <!-- 用次卡、改价、去掉跟在同一行，改价和移除平时收成「···」，移到这一行就原位换成两个按钮；不另起一行，免得每个项目下面空一截。 -->
                   <template v-if="canCollect">
                     <template v-if="countPaymentFor(item.id)">
-                      <span class="tag bg-tag-gray">已用次卡 {{ countPaymentFor(item.id)?.card_name }}</span>
+                      <span class="tag">已用次卡 {{ countPaymentFor(item.id)?.card_name }}</span>
                       <UButton size="sm" color="neutral" variant="ghost" @click="removeCountPayment(item.id)">取消次卡扣次</UButton>
                     </template>
                     <UButton v-else-if="countCardsFor(item.id).length" size="sm" color="neutral" variant="ghost" :disabled="!preview || busy" @click="countBegin(item)">次卡扣次</UButton>
@@ -781,15 +766,33 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
                   <span class="min-w-14 text-right font-medium tabular-nums">{{ yuanFixed(item.price) }}</span>
                 </span>
               </div>
+              <div v-if="item.positions.length" class="flex flex-wrap items-center gap-x-4">
+                <span v-for="position in [...item.positions].sort((a, b) => a.slot - b.slot)" :key="position.slot" class="flex min-h-7 items-center">
+                  <span class="text-xs text-dimmed" data-testid="position-name">{{ positionLabel(position) }}</span>
+                  <USelect
+                    v-if="canOrderEdit"
+                    :model-value="position.staff_id ?? NONE"
+                    :items="[{ label: '未填', value: NONE }, ...staffItems]"
+                    variant="ghost"
+                    size="sm"
+                    class="text-muted"
+                    :aria-label="`${item.item_name} 岗位${position.slot}员工`"
+                    @update:model-value="value => changeStaff(item, position.slot, String(value === NONE ? '' : value))"
+                  />
+                  <span v-else class="ms-1.5 text-muted">{{ staffName(position.staff_id) }}</span>
+                  <!-- 必填只在还没填人时提醒，填上了就不占位置。 -->
+                  <span v-if="position.required && !position.staff_id" class="tag tag-notice">必填</span>
+                </span>
+              </div>
             </div>
             <UButton v-if="canAddItem" size="sm" color="neutral" variant="ghost" class="mt-2 text-muted hover:text-default" @click="addItemBegin">加项目</UButton>
           </div>
 
-          <div v-if="canGroupbuy && order.groupbuy.length" class="border-b border-default py-3" data-testid="order-groupbuy">
+          <div v-if="canGroupbuy && order.groupbuy.length" class="border-b border-line py-3" data-testid="order-groupbuy">
             <p class="mb-1 text-meta text-muted">关联团购券</p>
             <div v-for="coupon in order.groupbuy" :key="coupon.redemption_id" class="flex flex-wrap items-center gap-x-3 gap-y-1 py-1 text-sm">
               <span>{{ coupon.deal_name }}</span>
-              <span class="tag bg-tag-gray">{{ platformLabel(coupon.platform) }}</span>
+              <span class="tag">{{ platformLabel(coupon.platform) }}</span>
               <span class="text-meta text-muted tabular-nums">购买价 {{ coupon.purchase_price }}，门店标价 {{ coupon.store_price }}</span>
               <UButton size="sm" color="error" variant="ghost" class="ms-auto" :loading="actionSaving" @click="unlinkCoupon(coupon.redemption_id)">解除关联</UButton>
             </div>
@@ -798,7 +801,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
           <p v-if="!canCollect" class="pt-3 text-meta text-muted tabular-nums">应收 {{ yuanFixed(order.receivable) }}，未结账</p>
         </div>
 
-        <div v-if="canCollect" class="min-w-0 @2xl:row-span-2 @2xl:sticky @2xl:top-2 @2xl:border-s @2xl:border-default @2xl:ps-8" data-testid="order-pay">
+        <div v-if="canCollect" class="min-w-0 @2xl:row-span-2 @2xl:sticky @2xl:top-2 @2xl:border-s @2xl:border-line @2xl:ps-8" data-testid="order-pay">
           <div class="space-y-3">
             <div v-if="cardsFailed && identified" data-testid="cards-error">
               <LoadError title="储值卡加载失败" :hint="cardsBlocked ? '重试后结账，或确认按原价收' : cardsFailed" class="justify-between" @retry="retryCards" />

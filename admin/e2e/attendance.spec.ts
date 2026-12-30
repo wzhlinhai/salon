@@ -137,7 +137,7 @@ test('补卡、核准、撤销和作废后统计更新', async ({ page }) => {
   await expect(approveBtn).toHaveCount(0)
 
   await revokeBtn.click()
-  await confirmDialog(page, '撤销核准', '撤销', { texts: [`撤销 ${yesterday} 的核准？`] })
+  await confirmDialog(page, '撤销核准', '撤销', { texts: [`撤销 ${Number(yesterday.slice(5, 7))}月${Number(yesterday.slice(8))}日 的核准？`] })
   await expect(summary).toHaveText('出勤 1 天，缺卡 1 次')
   await expect(revokeBtn).toHaveCount(0)
   await expect(approveBtn).toBeVisible()
@@ -157,7 +157,11 @@ test('补卡、核准、撤销和作废后统计更新', async ({ page }) => {
 
   // 名册上同一个月也写着这处异常。
   await page.goto(`/staff?month=${yesterday.slice(0, 7)}`)
-  await expect(attendanceCell(page, staff.name)).toHaveText(/1 天\s*缺卡 1 次/)
+  await expect(attendanceCell(page, staff.name)).toHaveText('1 天')
+  // 要核对的只写在上面那一栏，人多时先列 4 位。
+  const odd = page.getByTestId('attendance-odd')
+  if (await odd.getByTestId('show-all').isVisible()) await odd.getByTestId('show-all').click()
+  await expect(odd.getByRole('listitem').filter({ hasText: staff.name })).toContainText('缺卡 1 次')
 })
 
 test('迟到按班次的上班时间计算', async ({ page }) => {

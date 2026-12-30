@@ -218,10 +218,12 @@ test('员工详情列出做过的项目和服务过的顾客，点名字进顾�
   await page.goto(`/staff/${stylist.id}`)
   const items = page.getByTestId('staff-items')
   await expect(items.getByRole('listitem')).toHaveText([new RegExp(`${item.name}.*主做 1 次`)])
-  await expect(items).toContainText('满 20 单后显示用时')
+  await items.getByRole('button', { name: '统计口径' }).click()
+  await expect(page.getByTestId('page-basis-text')).toContainText('满 20 单后显示用时')
+  await page.keyboard.press('Escape')
   await expect(items).not.toContainText('记录不足')
   const customers = page.getByTestId('staff-customers')
-  await expect(customers.locator('dd')).toHaveText(['1 位', '1 位', '0 位'])
+  await expect(customers.locator('dd')).toHaveText(['1 位', '1 位'])
 
   // 攒够单以后：写现在的用时，和全店、和自己之前比；没攒够的那项写记录不足。
   const row = { item_id: item.id, item_name: item.name, lead_count: 60, assist_count: 0 }

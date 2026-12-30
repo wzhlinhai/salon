@@ -234,7 +234,7 @@ onBeforeUnmount(() => {
         <!-- 紧急提醒自己占一行，不压住下面的画面。 -->
         <div v-if="urgentNotice" role="status" aria-live="polite" data-testid="urgent-inbox-notice" class="flex shrink-0 flex-wrap items-center gap-2 bg-notice px-(--gutter) py-2 text-sm text-default">
           <AiMark class="size-5 shrink-0" />
-          <span class="tag shrink-0 bg-tag-red">紧急</span>
+          <span class="tag shrink-0 tag-urgent">紧急</span>
           <span class="min-w-0 flex-1 text-pretty">{{ urgentNotice.body }}</span>
           <UButton :to="urgentNotice.to" size="xs" color="neutral" variant="ghost" class="bg-page" data-testid="urgent-inbox-action" @click="dismissNotice">
             {{ urgentNotice.actionLabel }}
@@ -260,12 +260,7 @@ onBeforeUnmount(() => {
                 <div v-else-if="showPageHeader" class="flex min-w-0 flex-1 basis-80 items-center gap-2">
                   <h1 class="text-title text-balance">{{ pageTitle }}</h1>
                   <!-- 报表的统计口径不铺在页面上，点图标看。 -->
-                  <UPopover v-if="pageDescription" :content="{ align: 'start' }">
-                    <UButton color="neutral" variant="ghost" size="sm" icon="i-lucide-info" class="text-muted" aria-label="统计口径" data-testid="page-basis" />
-                    <template #content>
-                      <p class="max-w-xs p-3 text-sm text-pretty" data-testid="page-basis-text">{{ pageDescription }}</p>
-                    </template>
-                  </UPopover>
+                  <BasisTip v-if="pageDescription" :text="pageDescription" />
                 </div>
                 <div id="title-actions" class="flex items-center gap-2 empty:hidden" :class="titleInBar && 'ms-auto'" />
               </div>
@@ -279,7 +274,7 @@ onBeforeUnmount(() => {
         <!-- 手机上每页的主按钮都在这一条（<PrimaryAction>），收银的「待收」和「结账」也在这里；空着就不占地方。 -->
         <div id="phone-action" class="phone-action flex shrink-0 flex-wrap items-center gap-x-3 bg-page px-4 py-2 empty:hidden sm:hidden" data-testid="phone-action" />
 
-        <nav v-if="phone" v-show="!detail" class="z-40 flex h-16 shrink-0 border-t border-default bg-page" aria-label="主导航" data-testid="phone-nav">
+        <nav v-if="phone" v-show="!detail" class="z-40 flex h-16 shrink-0 border-t border-line bg-page" aria-label="主导航" data-testid="phone-nav">
           <template v-for="(item, index) in tabs" :key="item.to">
             <!-- 问 AI 在正中；入口少的人它跟着往前。 -->
             <button v-if="index === Math.ceil(tabs.length / 2)" type="button" :class="[tabClass(false), aiOpen && aiReady && 'invisible']" aria-label="问 AI" data-testid="ai-fab" @click="openAi">

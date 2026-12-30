@@ -111,10 +111,19 @@ const top = computed(() => Math.max(0, ...rows.value.map(r => Number(r.performan
 const share = (r: StaffMonthRow) => top.value ? Math.max(0, Number(r.performance ?? 0)) / top.value * 100 : 0
 
 const odd = computed(() => rows.value.filter(r => attendanceOdds(r.attendance)))
+const allOdd = ref(false)
 const missing = computed(() => rows.value.filter(r => r.attendance?.missing_count).map(r => `${r.name}缺卡 ${r.attendance!.missing_count} 次`))
 const monthName = computed(() => `${Number(month.value.slice(5))}月`)
 const warmRow = useWarm((id: string) => warmStaff(id, month.value))
 const link = (id: string) => ({ path: `/staff/${id}`, query: isCurrent.value ? {} : { month: month.value } })
+
+// 没设底薪的人工资里只有提成：写在合计下面，免得当成全部应发。
+const noBase = computed(() => {
+  if (!payroll.value || payUnset.value || payroll.value.locked) return ''
+  const lines = payroll.value.lines
+  const count = lines.filter(line => line.active && zeroText(line.applied_amount)).length
+  return count ? count === lines.length ? '均未设底薪' : `${count} 人未设底薪` : ''
+})
 
 // 大数字：管工资的看工资合计，只看业绩的、或工资还没设的看业绩合计。
 const headline = computed(() => {
@@ -133,7 +142,7 @@ const facts = computed(() => {
     ...(headline.value?.amount === t.item_performance ? [] : [{ label: '项目业绩', value: yuanFixed(t.item_performance) }]),
     { label: earned.length === rows.value.length ? '人均业绩' : `人均业绩（${earned.length} 人有业绩）`, value: yuanFixed(average) },
     { label: '服务顾客', value: `${formatGuest(t.guest_total)} 位` },
-    { label: '指定', value: `${formatGuest(t.guest_designated)} 位` }
+    ...(zeroText(t.guest_designated) ? [] : [{ label: '指定', value: `${formatGuest(t.guest_designated)} 位` }])
   ]
 })
 
@@ -190,21 +199,22 @@ function onReread(fresh: Schema['Payroll']) {
       <div v-if="headline || odd.length" class="home-two items-start pt-2" data-testid="staff-overview">
         <section v-if="headline" class="ruled" :data-testid="payroll ? 'payroll-brief' : undefined">
           <h2 class="text-lead font-semibold">{{ headline.title }}</h2>
-          <p class="mt-1 text-amount font-semibold tracking-tight tabular-nums"><MoneyText :value="headline.amount" /></p>
-          <p class="text-base text-dimmed tabular-nums">{{ [`${payroll?.lines.length || rows.length} 人`, against, payUnset ? '' : lockText].filter(Boolean).join('，') }}</p>
+          <p class="mt-3 text-amount font-semibold tracking-tight tabular-nums"><MoneyText :value="headline.amount" /></p>
+          <p class="text-base text-dimmed tabular-nums">{{ [`${payroll?.lines.length || rows.length} 人`, noBase, against, payUnset ? '' : lockText].filter(Boolean).join('，') }}</p>
           <p v-if="payUnset" class="mt-3 flex items-center gap-3 text-base" data-testid="pay-unset">未设置底薪和提成，工资暂不计算<UButton v-if="can('settings.manage')" to="/settings/commission" size="sm" color="neutral" variant="ghost">设置提成</UButton></p>
         </section>
         <section v-if="odd.length" class="ruled" data-testid="attendance-odd">
           <h2 class="text-lead font-semibold">考勤待核对 {{ odd.length }} 人</h2>
           <ul class="mt-1">
-            <li v-for="r in odd.slice(0, 4)" :key="r.id" class="border-b border-line last:border-0">
-              <NuxtLink :to="link(r.id)" class="-mx-3 flex min-h-12 items-center gap-3 rounded-md px-3 text-base hover:bg-row-hover">
+            <li v-for="r in allOdd ? odd : odd.slice(0, 4)" :key="r.id" class="border-b border-line last:border-0">
+              <NuxtLink :to="link(r.id)" class="-mx-3 flex min-h-11 items-center gap-3 rounded-md px-3 text-base hover:bg-row-hover">
                 <StaffFace :name="r.name" class="size-7.5 rounded-full text-meta" />
                 <span class="font-medium">{{ r.name }}</span>
                 <span class="ms-auto text-muted tabular-nums">{{ attendanceOdds(r.attendance) }}</span>
               </NuxtLink>
             </li>
           </ul>
+          <ShowAll v-model="allOdd" :total="odd.length" :short="4" unit="人" />
         </section>
         <dl v-else-if="facts.length" class="ruled pt-2! tabular-nums" data-testid="staff-facts">
           <div v-for="fact in facts" :key="fact.label" class="flex min-h-11 items-center justify-between border-b border-line text-base last:border-0"><dt class="text-muted">{{ fact.label }}</dt><dd class="font-medium">{{ fact.value }}</dd></div>
@@ -238,7 +248,6 @@ function onReread(fresh: Schema['Payroll']) {
               <td v-if="has.shift" :class="!r.shift && 'text-dimmed'">{{ r.shift || (r.active ? '未排班' : '') }}</td>
               <td v-if="has.attendance" data-col="attendance">
                 <span :class="!r.attendance?.attendance_days && 'text-dimmed'">{{ r.attendance?.attendance_days ? `${r.attendance.attendance_days} 天` : '—' }}</span>
-                <p v-if="attendanceOdds(r.attendance)" class="text-default!">{{ attendanceOdds(r.attendance) }}</p>
               </td>
               <td v-if="has.performance" class="bar" aria-hidden="true"><i v-if="share(r) > 0" class="block h-2.5 min-w-1 rounded-tick bg-bar" :style="{ width: `${share(r)}%` }" /></td>
               <td v-if="has.performance" class="text-right whitespace-nowrap" :class="dimZero(r.performance)" data-testid="staff-performance">{{ yuanCell(r.performance ?? 0) }}</td>
@@ -284,7 +293,7 @@ function onReread(fresh: Schema['Payroll']) {
           <button type="button" class="unfold" :aria-expanded="showIdle" @click="showIdle = !showIdle">{{ showIdle ? '收起已停用员工' : `已停用 ${idle.length} 人` }}</button>
           <ul v-if="showIdle" class="row-list -mx-3 [--row-inset:12px]">
             <li v-for="s in idle" :key="s.id">
-              <NuxtLink :to="link(s.id)" class="flex min-h-12 items-center gap-3 px-3 text-base hover:bg-row-hover" data-testid="staff-row"><span data-staff-name>{{ s.name }}</span><span class="text-meta text-dimmed">{{ staffJobs(s).join('，') }}</span></NuxtLink>
+              <NuxtLink :to="link(s.id)" class="flex min-h-11 items-center gap-3 px-3 text-base hover:bg-row-hover" data-testid="staff-row"><span data-staff-name>{{ s.name }}</span><span class="text-meta text-dimmed">{{ staffJobs(s).join('，') }}</span></NuxtLink>
             </li>
           </ul>
         </div>

@@ -5,7 +5,7 @@ withDefaults(defineProps<{ rows?: number }>(), { rows: 5 })
 </script>
 
 <template>
-  <div class="divide-y divide-default" role="status" data-testid="list-skeleton">
+  <div class="divide-y divide-line" role="status" data-testid="list-skeleton">
     <div v-for="i in rows" :key="i" class="flex items-center gap-4 px-3 py-3" aria-hidden="true">
       <span class="h-3 w-1/5 animate-pulse rounded-md bg-elevated motion-reduce:animate-none" />
       <span class="h-3 w-1/6 animate-pulse rounded-md bg-elevated motion-reduce:animate-none" />

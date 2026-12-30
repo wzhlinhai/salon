@@ -70,7 +70,7 @@ onMounted(async () => {
 })
 
 const PURCHASE = { first: '首购', repeat: '复购' } as const
-const dayText = (date: string) => date === props.today ? '今天' : monthDay(date)
+const dayText = (date: string) => date === props.today ? '今天' : dayLabel(date)
 
 function how(e: Schema['PerformanceEntry']) {
   if (e.kind === 'sale') return performanceMethodNames[e.method]
@@ -82,11 +82,11 @@ function how(e: Schema['PerformanceEntry']) {
 <template>
   <section :class="wide && 'home-two items-start'" data-testid="staff-month">
     <div class="ruled min-w-0">
-      <h2 class="text-lead font-semibold">{{ Number(month.slice(5)) }}月项目业绩</h2>
+      <h2 class="text-lead font-semibold">项目业绩</h2>
       <LoadError v-if="loadError && !report" title="业绩加载失败" :hint="loadError" @retry="load()" />
       <FigureSkeleton v-else-if="!report" :large="lead" :rows="0" />
       <template v-else>
-        <p class="font-semibold tracking-tight tabular-nums" :class="lead ? 'mt-1 text-amount' : 'text-item'" data-testid="staff-performance"><MoneyText :value="report.item_performance" /></p>
+        <p class="font-semibold tracking-tight tabular-nums" :class="lead ? 'mt-3 text-amount' : 'mt-3 text-item'" data-testid="staff-performance"><MoneyText :value="report.item_performance" /></p>
         <dl class="mt-3 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
           <div v-for="fact in facts" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }}</dd></div>
         </dl>
@@ -99,12 +99,12 @@ function how(e: Schema['PerformanceEntry']) {
       <ul v-else>
         <li v-for="e in shown" :key="e.id" class="grid grid-cols-[4.5rem_minmax(0,1fr)_auto] items-baseline gap-x-3 border-b border-line last:border-0 py-2.5 text-base">
           <span class="text-meta text-dimmed tabular-nums">{{ dayText(e.business_date) }}</span>
-          <span class="min-w-0"><span class="block truncate font-medium">{{ e.item_name ?? commissionSourceNames[e.kind] }}<span v-if="e.purchase" class="tag ms-2 bg-tag-gray">{{ PURCHASE[e.purchase] }}</span><span v-if="e.reversal" class="tag ms-2 bg-tag-gray">冲回</span></span><span class="block truncate text-meta text-dimmed tabular-nums">{{ how(e) }}</span></span>
+          <span class="min-w-0"><span class="block truncate font-medium">{{ e.item_name ?? commissionSourceNames[e.kind] }}<span v-if="e.purchase" class="tag ms-2">{{ PURCHASE[e.purchase] }}</span><span v-if="e.reversal" class="tag ms-2">冲回</span></span><span class="block truncate text-meta text-dimmed tabular-nums">{{ how(e) }}</span></span>
           <span class="tabular-nums" :class="e.reversal && 'text-dimmed'">{{ e.reversal ? '−' : '' }}{{ yuanFixed(e.amount) }}</span>
         </li>
       </ul>
-      <button v-if="!all && records.items.value.length > short" type="button" class="unfold mt-2" @click="all = true">展开全部</button>
-      <UButton v-else-if="all && records.hasMore.value" :loading="records.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="records.loadMore">加载更多</UButton>
+      <ShowAll v-model="all" :total="records.items.value.length" :short="short" :more="records.hasMore.value" unit="笔" />
+      <UButton v-if="all && records.hasMore.value" :loading="records.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="records.loadMore">加载更多</UButton>
     </div>
   </section>
 </template>

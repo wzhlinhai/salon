@@ -275,7 +275,7 @@ function changeSource(o: OverrideForm) {
       <ListSkeleton v-if="!detail" :rows="6" />
       <section v-else data-testid="scheme-detail" :class="detailLoading && 'opacity-60'">
         <h3 class="text-lead font-semibold">提成方案</h3>
-        <p class="mt-0.5 text-sm text-dimmed tabular-nums">版本 {{ detail.version }}，{{ detail.effective_from }} 起执行</p>
+        <p class="mt-1 text-sm text-dimmed tabular-nums">版本 {{ detail.version }}，{{ detail.effective_from }} 起执行</p>
         <div v-for="source in shownSources(detail.scheme.rules.some(r => r.source === 'labor'))" :key="source.value" class="mt-6" :data-source="source.value">
           <template v-for="rule in detail.scheme.rules.filter(r => r.source === source.value)" :key="rule.source">
             <h4 class="flex items-baseline gap-2 text-base font-semibold">{{ source.label }}<span class="text-sm font-normal text-dimmed">按{{ bases.find(b => b.value === rule.base)?.label }}计</span></h4>
@@ -286,7 +286,7 @@ function changeSource(o: OverrideForm) {
         <div v-if="detail.scheme.overrides.length" class="mt-6">
           <h4 class="text-base font-semibold">单独约定</h4>
           <ul>
-            <li v-for="(o, index) in detail.scheme.overrides" :key="index" class="flex items-start justify-between gap-6 border-b border-line last:border-0 py-3 text-base">
+            <li v-for="(o, index) in detail.scheme.overrides" :key="index" class="flex items-start justify-between gap-6 border-b border-line last:border-0 py-2.5 text-base">
               <span class="font-medium">
                 <template v-if="o.position_id">{{ o.position?.name }} × {{ o.category?.name }}</template>
                 <template v-else>{{ o.staff?.name ?? '全部员工' }}，{{ o.item?.name ?? '全部项目' }}</template>
@@ -296,7 +296,7 @@ function changeSource(o: OverrideForm) {
             </li>
           </ul>
         </div>
-        <p v-if="detail.scheme.excluded_staff.length" class="flex items-start justify-between gap-6 border-b border-line py-3 text-base"><span class="font-medium whitespace-nowrap">不计提成的员工</span><span class="text-end">{{ detail.scheme.excluded_staff.map(s => s.staff.name).join('、') }}</span></p>
+        <p v-if="detail.scheme.excluded_staff.length" class="flex items-start justify-between gap-6 border-b border-line py-2.5 text-base"><span class="font-medium whitespace-nowrap">不计提成的员工</span><span class="text-end">{{ detail.scheme.excluded_staff.map(s => s.staff.name).join('、') }}</span></p>
       </section>
 
       <div class="mt-3">
@@ -304,7 +304,7 @@ function changeSource(o: OverrideForm) {
         <button v-if="versions.items.value.length > 1" type="button" class="unfold" :aria-expanded="showVersions" data-testid="versions-toggle" @click="showVersions = !showVersions">{{ showVersions ? '收起历次版本' : '历次版本' }}</button>
         <ul v-if="showVersions || !detail">
           <li v-for="v in versions.items.value" :key="v.version" :data-version="v.version">
-            <button type="button" class="-mx-3 flex min-h-13 w-[calc(100%+24px)] items-center gap-6 border-b border-line px-3 text-start text-base hover:bg-row-hover" :aria-current="selected === v.version || undefined" :aria-label="`版本 ${v.version}`" @click="selectVersion(v.version)">
+            <button type="button" class="-mx-3 flex min-h-11 w-[calc(100%+24px)] items-center gap-6 border-b border-line px-3 text-start text-base hover:bg-row-hover" :aria-current="selected === v.version || undefined" :aria-label="`版本 ${v.version}`" @click="selectVersion(v.version)">
               <span class="w-32" :class="selected === v.version && 'font-semibold'">版本 {{ v.version }}<span v-if="versionState(v)" class="ms-2 text-sm font-normal text-muted">{{ versionState(v) }}</span></span>
               <span class="flex-1 tabular-nums">{{ v.effective_from }} 起</span>
               <span class="text-meta text-dimmed tabular-nums">{{ v.saved_by.name }}，{{ storeDateTimeCell(v.saved_at) }} 保存</span>
@@ -330,7 +330,7 @@ function changeSource(o: OverrideForm) {
       <div v-if="ready" class="space-y-8">
         <UFormField label="生效日期" class="w-44"><DateInput v-model="effectiveFrom" :min="minDate" class="w-full" /></UFormField>
         <section v-for="rule in editRules" :key="rule.source" :data-rule="rule.source">
-          <div class="flex min-h-9 flex-wrap items-center gap-x-6 gap-y-2">
+          <div class="flex min-h-8 flex-wrap items-center gap-x-6 gap-y-2">
             <h3 class="text-lead font-semibold">{{ sources.find(s => s.value === rule.source)?.label }}</h3>
             <USwitch v-model="rule.enabled" :aria-label="`按${sources.find(s => s.value === rule.source)?.label}计提成`" @update:model-value="toggleRule(rule)" />
             <div v-if="rule.enabled && rule.source === 'item'" class="ms-auto flex items-center gap-3">
@@ -353,7 +353,7 @@ function changeSource(o: OverrideForm) {
           </template>
         </section>
         <section>
-          <div class="flex min-h-9 items-center gap-2">
+          <div class="flex min-h-8 items-center gap-2">
             <h3 class="me-auto text-lead font-semibold">单独约定</h3>
             <UButton color="neutral" variant="ghost" size="sm" :disabled="!enabledSources.length" @click="addOverride">添加约定</UButton>
           </div>

@@ -172,7 +172,7 @@ async function prefillLast(customerID: string) {
   if (!ids.length) return
   rows.value = ids.map(id => ({ item_id: id, staff: {} }))
   prefilled = ids.join(',')
-  lastVisit.value = monthDay(last.business_date)
+  lastVisit.value = dayLabel(last.business_date)
 }
 
 // 从某位员工来的：新添的项目派给他，改过、清掉的不再填回去。
@@ -198,11 +198,6 @@ watch(() => rows.value.length, (count) => {
 
 function untouchedPrefill() {
   return rows.value.map(row => row.item_id).join(',') === prefilled && rows.value.every(row => !Object.values(row.staff).some(Boolean))
-}
-
-function monthDay(date: string) {
-  const [, month, day] = date.split('-').map(Number)
-  return `${month}/${day}`
 }
 
 function pickCustomer(who: Customer) {

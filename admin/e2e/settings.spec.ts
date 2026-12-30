@@ -178,11 +178,11 @@ test('修改会员价取价和充值积分', async ({ page }) => {
   const integer = await openEditor(page, 'points_per_recharge_yuan')
   await integer.panel.getByLabel('充值积分', { exact: true }).fill('10')
   await saveWithDate(integer.panel, tomorrow)
-  await expect(integer.card).toContainText(`${tomorrow} 起改为 10 元`)
+  await expect(integer.card).toContainText(`${tomorrow} 起改为 每 10 元积 1 分`)
   for (const key of ['member_price_rule', 'points_per_recharge_yuan']) {
     const { card, panel } = await openEditor(page, key)
     await saveWithDate(panel, tomorrow, /^恢复默认/)
-    await expect(card).not.toContainText(key === 'member_price_rule' ? '起改为 取较低价' : '起改为 10 元')
+    await expect(card).not.toContainText(key === 'member_price_rule' ? '起改为 取较低价' : '起改为 每 10 元积 1 分')
   }
 })
 

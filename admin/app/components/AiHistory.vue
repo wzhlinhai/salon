@@ -162,7 +162,7 @@ async function setArchived(item: Summary, value: boolean) {
             </section>
           </ListView>
         </div>
-        <div class="mt-1 border-t border-default pt-1">
+        <div class="mt-1 border-t border-line pt-1">
           <button type="button" class="flex w-full items-center gap-2 rounded-md px-2 py-2 text-start text-muted hover:bg-hover focus-visible:outline-2 focus-visible:outline-primary" data-testid="ai-history-archived" @click="toggleArchived">
             <UIcon :name="archived ? 'i-lucide-arrow-left' : 'i-lucide-archive'" class="size-4 shrink-0" aria-hidden="true" />
             {{ archived ? '返回对话' : '已归档的对话' }}

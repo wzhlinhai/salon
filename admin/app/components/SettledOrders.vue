@@ -262,7 +262,7 @@ async function submitVoid() {
   >
     <template v-if="staffTarget">
       <p class="rounded-card bg-side px-3 py-2 text-sm">
-        {{ customerName(staffTarget.customer_id) }}，{{ staffTarget.business_date }}，结账金额 {{ yuanFixed(staffTarget.net) }}
+        {{ customerName(staffTarget.customer_id) }}，{{ dayLabel(staffTarget.business_date) }}，结账金额 {{ yuan(staffTarget.net) }}
       </p>
       <div v-for="item in activeItems(staffTarget)" :key="item.id" class="space-y-2">
         <p class="text-sm font-medium">{{ item.item_name }}</p>
@@ -276,7 +276,7 @@ async function submitVoid() {
             :aria-label="`${item.item_name} 岗位${position.slot}员工`"
             @update:model-value="value => { draft[item.id]![position.slot] = value === NONE ? '' : String(value) }"
           />
-          <span v-if="position.required" class="tag bg-tag-yellow">必填</span>
+          <span v-if="position.required" class="tag tag-notice">必填</span>
         </div>
       </div>
     </template>
@@ -295,7 +295,7 @@ async function submitVoid() {
     <template v-if="target">
       <div v-if="voidEffects(target).length" data-testid="void-effects">
         <p class="mb-1 text-meta text-muted">撤单后</p>
-        <div class="divide-y divide-default border-b border-default text-sm">
+        <div class="divide-y divide-line border-b border-line text-sm">
           <div v-for="row in voidEffects(target)" :key="row.label" class="flex items-baseline justify-between gap-4 py-2">
             <span class="shrink-0">{{ row.label }}</span>
             <span class="text-right tabular-nums">{{ row.value }}</span>

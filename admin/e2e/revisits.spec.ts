@@ -98,8 +98,11 @@ test('别处已经处理过的回访：提示原因，照服务端收起来', as
   await expect(card).toContainText('已处理 1')
 })
 
-test('今天没有分到回访时写暂无', async ({ page }) => {
+test('今天没有分到回访时整块不出现', async ({ page }) => {
   await serve(page, [])
+  const read = page.waitForResponse(r => r.url().endsWith('/api/ops/list_my_revisits'))
   await loginOwner(page)
-  await expect(page.getByTestId('home-revisits')).toContainText('暂无回访')
+  await read
+  await expect(page.getByTestId('home-inbox')).toBeVisible()
+  await expect(page.getByTestId('home-revisits')).toHaveCount(0)
 })

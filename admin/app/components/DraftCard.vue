@@ -72,11 +72,11 @@ const isGroup = computed(() => steps.value.length > 0)
 
 const statusBadge = computed(() => {
   switch (current.value.status) {
-    case 'confirmed': return { label: '已确认', tone: 'bg-tag-gray' }
-    case 'confirmed_modified': return { label: '改后确认', tone: 'bg-tag-gray' }
-    case 'rejected': return { label: '已拒绝', tone: 'bg-tag-gray' }
-    case 'expired': return { label: '已过期', tone: 'bg-tag-gray' }
-    default: return { label: '待确认', tone: 'bg-tag-yellow' }
+    case 'confirmed': return { label: '已确认', tone: '' }
+    case 'confirmed_modified': return { label: '改后确认', tone: '' }
+    case 'rejected': return { label: '已拒绝', tone: '' }
+    case 'expired': return { label: '已过期', tone: '' }
+    default: return { label: '待确认', tone: 'tag-notice' }
   }
 })
 
@@ -126,7 +126,7 @@ async function saveReject() {
 <template>
   <article data-testid="draft-card" :data-draft-id="current.id" class="flex gap-x-10 gap-y-2" :class="wide ? 'flex-col lg:flex-row lg:items-start' : compact ? 'box flex-col' : 'flex-col'">
     <div class="min-w-0 flex-1 space-y-2">
-      <header v-if="compact" class="flex items-start gap-2 border-b border-default pb-2">
+      <header v-if="compact" class="flex items-start gap-2 border-b border-line pb-2">
         <button
           type="button"
           data-testid="draft-summary"
@@ -135,12 +135,12 @@ async function saveReject() {
         >
           {{ heading }}
         </button>
-        <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
-        <span class="tag shrink-0" :class="isPending ? 'bg-tag-pink' : statusBadge.tone">{{ isPending ? '草稿，待确认' : statusBadge.label }}</span>
+        <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag shrink-0 tag-urgent">高风险</span>
+        <span class="tag shrink-0" :class="isPending ? 'tag-notice' : statusBadge.tone">{{ isPending ? '草稿，待确认' : statusBadge.label }}</span>
       </header>
       <header v-else class="flex items-center gap-2 text-meta text-muted">
         <span class="min-w-0 truncate"><span data-testid="draft-initiator">{{ staffName(current.initiator) }}</span>发起，AI 起草，<span class="tabular-nums">{{ formatStamp(props.draft.created_at) }}</span></span>
-        <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
+        <span v-if="props.draft.high_risk" data-testid="draft-high-risk" class="tag shrink-0 tag-urgent">高风险</span>
         <span v-if="!isPending" class="tag shrink-0" :class="statusBadge.tone">{{ statusBadge.label }}</span>
       </header>
 
@@ -164,7 +164,7 @@ async function saveReject() {
             <p class="flex flex-wrap items-baseline gap-x-2">
               <span data-testid="draft-step-title" class="min-w-0 text-pretty text-default">{{ step.title }}</span>
               <span v-if="step.detail" class="min-w-0 text-pretty text-muted">{{ step.detail }}</span>
-              <span v-if="step.highRisk" data-testid="draft-step-high-risk" class="tag shrink-0 bg-tag-red">高风险</span>
+              <span v-if="step.highRisk" data-testid="draft-step-high-risk" class="tag shrink-0 tag-urgent">高风险</span>
               <UIcon v-if="step.done" name="i-lucide-check" class="ms-auto size-3.5 shrink-0 self-center text-muted" aria-label="已执行" />
             </p>
             <ul v-if="step.lines.length" class="space-y-1 text-muted">

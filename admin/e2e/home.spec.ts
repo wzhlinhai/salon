@@ -78,7 +78,7 @@ test('没约直接到店的挂单：选了老顾客写名字，没选的写散�
 })
 
 // 迟到要过去的时间，后端不让约过去的时段：这一条固定浏览器时钟，预约列表和服务记录用假数据，只测首页怎么排、怎么写。
-test('前台首页：稍后到店按时间排、超时未到写明，正在做的在照片墙，点开看时段和配方', async ({ page }) => {
+test('前台首页：稍后到店按时间排、过点未到写明，正在做的在照片墙，点开看时段和配方', async ({ page }) => {
   const front = await hire('前台')
   const today = await getBusinessDate(await ownerToken())
   const at = (clock: string) => `${today}T${clock}:00+08:00`
@@ -145,7 +145,7 @@ test('前台首页：稍后到店按时间排、超时未到写明，正在做�
   await expect(rows).toHaveCount(4)
   await expect(rows.nth(0)).toContainText('林小姐')
   await expect(rows.nth(3)).toContainText('张女士')
-  await expectTexts(rows.filter({ hasText: '林小姐' }), '14:30', '已结 2 单', '阿杰', '过敏：染膏过敏，超时 30 分钟未到店')
+  await expectTexts(rows.filter({ hasText: '林小姐' }), '14:30', '已结 2 单', '阿杰', '过敏：染膏过敏，过点 30 分钟未到')
   await expectTexts(rows.filter({ hasText: '午休' }), '占位', '小美')
   await expect(rows.filter({ hasText: '新客' })).toContainText('待确认')
 
@@ -157,7 +157,7 @@ test('前台首页：稍后到店按时间排、超时未到写明，正在做�
   await expectTexts(tile, '阿杰', '剩 50 分', '王女士')
   await tile.getByRole('button').first().click()
   const pane = tile.getByRole('group', { name: '阿杰' })
-  await expectTexts(pane, '染发', '14:00 到 15:50', '9/12 染发配方', '7/1 + 6% 双氧 1:1.5', '服务中 未识别顾客', '超时未到 林小姐', '下一位 16:00 新客')
+  await expectTexts(pane, '染发', '14:00 到 15:50', '9月12日 染发配方', '7/1 + 6% 双氧 1:1.5', '服务中 未识别顾客', '未到 林小姐', '下一位 16:00 新客')
   // 键盘能走、Esc 收起后焦点回到照片。
   await page.keyboard.press('Escape')
   await expect(pane).toHaveCount(0)

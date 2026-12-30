@@ -91,7 +91,7 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
         </nav>
       </aside>
 
-      <div class="min-w-0 border-line md:min-h-[calc(100dvh-180px)] md:border-s md:ps-10">
+      <div class="min-w-0 md:ps-10">
         <div :class="narrow && 'max-w-192'">
           <LoadError v-if="loadError && !settings.length" title="设置加载失败" :hint="loadError" @retry="load()" />
           <section v-else-if="searching" data-testid="settings-results">

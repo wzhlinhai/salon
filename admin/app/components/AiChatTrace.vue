@@ -102,8 +102,8 @@ function turnFacts(turn: Turn): string {
               <span class="shrink-0 tabular-nums">{{ formatStamp(turn.started_at) }}</span>
               <span class="min-w-0 flex-1 truncate text-meta text-muted tabular-nums">{{ turnFacts(turn) }}</span>
               <span v-if="turn.expired" class="shrink-0 text-meta text-muted">已过期</span>
-              <span v-else-if="!turn.ok" class="tag bg-tag-red shrink-0" data-testid="ai-trace-turn-failed">失败</span>
-              <span v-else-if="turn.failed_tool_calls" class="tag bg-tag-red shrink-0" data-testid="ai-trace-turn-failed">{{ turn.failed_tool_calls }} 次工具失败</span>
+              <span v-else-if="!turn.ok" class="tag tag-urgent shrink-0" data-testid="ai-trace-turn-failed">失败</span>
+              <span v-else-if="turn.failed_tool_calls" class="tag tag-urgent shrink-0" data-testid="ai-trace-turn-failed">{{ turn.failed_tool_calls }} 次工具失败</span>
             </summary>
             <div class="mt-3 space-y-3 ps-1">
               <p v-if="turn.expired" class="text-muted" data-testid="ai-trace-expired">调用过程已过期（只保留 7 天）。</p>
@@ -118,7 +118,7 @@ function turnFacts(turn: Turn): string {
                       <details data-testid="ai-trace-call">
                         <summary class="cursor-pointer text-muted">
                           调用 <span class="font-mono">{{ step.tool_name }}</span>
-                          <span v-if="step.failed" class="tag bg-tag-red ms-2" data-testid="ai-trace-call-failed">失败</span>
+                          <span v-if="step.failed" class="tag tag-urgent ms-2" data-testid="ai-trace-call-failed">失败</span>
                           <span v-else-if="!step.finished" class="ms-2 text-meta">超时</span>
                         </summary>
                         <p class="mt-2 text-meta text-muted">参数</p>

@@ -53,9 +53,3 @@ export function useCustomerGlance() {
 
   return { load }
 }
-
-// 11/02 这样的月/日。
-export function monthDay(date: string) {
-  const [, month, day] = date.split('-').map(Number)
-  return `${month}/${day}`
-}

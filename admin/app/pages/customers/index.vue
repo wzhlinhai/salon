@@ -395,7 +395,7 @@ async function handover() {
                 <span v-else class="text-dimmed">—</span>
               </td>
               <td class="text-right whitespace-nowrap">{{ yuanFixed(row.total_spend) }}<p>已结 {{ row.visit_count }} 单</p></td>
-              <td class="text-right whitespace-nowrap">{{ yuanFixed(row.stored_balance) }}<p v-if="countsText(row)">{{ countsText(row) }}</p></td>
+              <td class="text-right whitespace-nowrap"><span :class="dimZero(row.stored_balance)">{{ yuanCell(row.stored_balance) }}</span><p v-if="countsText(row)">{{ countsText(row) }}</p></td>
             </tr>
           </tbody>
         </table>
@@ -431,7 +431,7 @@ async function handover() {
     </div>
 
     <NewCustomerModal v-model:open="createOpen" />
-    <FormModal v-if="can('customer.assign')" v-model:open="assignOpen" title="更换负责人" :description="`为选中的 ${selected.length} 位顾客指定新负责人。`" body-class="" submit-label="确认" :loading="assigning" @submit="assign">
+    <FormModal v-if="can('customer.assign')" v-model:open="assignOpen" title="更换负责人" :description="`为选中的 ${selected.length} 位顾客指定新负责人。`" body-class="" submit-label="更换负责人" :loading="assigning" @submit="assign">
       <UFormField label="负责人">
         <USelect v-model="assignStaff" :items="[{ label: '不设负责人', value: NONE }, ...activeStaffItems]" class="w-full" />
       </UFormField>

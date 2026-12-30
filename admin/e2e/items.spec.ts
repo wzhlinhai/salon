@@ -200,7 +200,7 @@ test('批量补项目的报表分类和时长，看不出分类的要选一次',
   await group.getByLabel(`打蜡${suffix}的时长（分钟）`).fill('20')
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
-  await expect(row).toContainText('约 20 分钟')
+  await expect(row).toContainText('20 分钟')
   const saved = await api<{ items: { item_id: string, color: string, sure: boolean }[] }>(token, 'list_item_colors', {})
   expect(saved.items.filter(i => [dye.id, wax.id].includes(i.item_id)).map(i => [i.color, i.sure]).sort()).toEqual([['care', true], ['dye', true]])
 })
@@ -221,7 +221,7 @@ test('一组没填的时长一次填上，填过的不动', async ({ page }) => 
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await expect(dialog).not.toBeVisible()
   for (const [name, minutes] of [['修护A', 60], ['修护B', 60], ['修护C', 45]] as const) {
-    await expect(page.locator(`[data-item="${name}${suffix}"]`)).toContainText(`约 ${minutes} 分钟`)
+    await expect(page.locator(`[data-item="${name}${suffix}"]`)).toContainText(`${minutes} 分钟`)
   }
 })
 

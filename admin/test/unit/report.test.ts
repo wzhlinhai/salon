@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { monthBrief, presetOf, compareRange, rangeText } from '~/utils/report'
+import { monthBrief, presetOf, compareRange, rangeText, moneySources } from '~/utils/report'
 
 describe('presetOf', () => {
   it('月初第一天，今天和本月是同一段，认作本月', () => {
@@ -53,5 +53,14 @@ describe('经营页的时间范围', () => {
     expect(rangeText(day('2025-10-01', '2025-10-31'), '2026-12-26')).toBe('2025年10月')
     expect(rangeText(day('2026-12-05', '2026-12-05'), '2026-12-26')).toBe('12月5日')
     expect(rangeText(day('2026-12-01', '2026-12-10'), '2026-12-26')).toBe('12月1日至12月10日')
+  })
+})
+
+describe('moneySources', () => {
+  const flow = (over = {}) => ({ on_site: [{ method: 'cash', label: '现金', amount: '100.00' }], non_site: [], service_revenue: '100.00', sales_revenue: '0.00', debt_repayment: '0.00', aftersale_refund: '0.00', ...over })
+  it('组成加起来就是合计；为零的不列，少出来的那部分是退卡', () => {
+    expect(moneySources(flow())).toEqual({ total: 100, parts: [{ label: '结账实收', value: 100 }] })
+    const all = moneySources(flow({ on_site: [{ method: 'cash', label: '现金', amount: '250.10' }], sales_revenue: '200.00', debt_repayment: '30.10', aftersale_refund: '30.00' }))
+    expect(all).toEqual({ total: 250.1, parts: [{ label: '结账实收', value: 100 }, { label: '办卡充值', value: 200 }, { label: '挂账还款', value: 30.1 }, { label: '售后退款', value: -30 }, { label: '退卡', value: -50 }] })
   })
 })

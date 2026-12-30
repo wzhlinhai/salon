@@ -298,7 +298,7 @@ async function remove() {
     <div v-else class="space-y-12">
       <div class="space-y-12">
         <section data-testid="memory-instructions">
-          <h3 class="mb-3 flex h-7 items-center text-lead font-semibold">AI 规则</h3>
+          <h3 class="mb-3 text-lead font-semibold">AI 规则</h3>
           <UTextarea
             v-model="draft"
             :rows="6"
@@ -318,7 +318,7 @@ async function remove() {
 
         <section v-if="rules.length" data-testid="memory-core">
           <h3 class="text-lead font-semibold">常驻规则（AI 总结）</h3>
-          <ul class="row-list mt-1 text-base text-pretty *:py-3" data-testid="memory-core-rules">
+          <ul class="row-list mt-1 text-base text-pretty *:py-2.5" data-testid="memory-core-rules">
             <li v-for="(rule, i) in rules" :key="i">{{ rule }}</li>
           </ul>
           <div class="mt-2 flex">
@@ -328,13 +328,13 @@ async function remove() {
       </div>
       <div class="space-y-12">
         <section data-testid="memory-files">
-          <div class="mb-1 flex h-7 items-center justify-between gap-2">
+          <div class="flex min-h-8 items-center justify-between gap-2">
             <h3 class="text-lead font-semibold">记忆条目</h3>
             <UButton size="sm" color="neutral" variant="ghost" data-testid="memory-note-new" @click="openNew">新建</UButton>
           </div>
           <EmptyState v-if="!noted.length" title="暂无记忆条目" />
           <ul v-else>
-            <li v-for="file in allNotes ? noted : noted.slice(0, SHORT)" :key="file.path" class="group border-b border-line last:border-0 py-3" :data-memory-file="file.path">
+            <li v-for="file in allNotes ? noted : noted.slice(0, SHORT)" :key="file.path" class="group border-b border-line last:border-0 py-2.5" :data-memory-file="file.path">
               <details @toggle="toggle(file, $event)">
                 <summary class="flex cursor-pointer items-center gap-x-2 text-base">
                   <span class="min-w-0 flex-1 truncate font-medium">{{ fileTitle(file) }}</span>
@@ -367,7 +367,7 @@ async function remove() {
             <div class="mt-2">
               <ListView :loading="!deleted && !deletedError" :error="deletedError" :empty="!deleted?.length" error-title="已删除的记忆加载失败" empty-title="暂无已删除的记忆" @retry="loadDeleted()">
                 <ul>
-                  <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 border-b border-line last:border-0 py-3 text-base" :data-memory-deleted="file.path">
+                  <li v-for="file in deleted" :key="file.path" class="flex items-center gap-2 border-b border-line last:border-0 py-2.5 text-base" :data-memory-deleted="file.path">
                     <span class="min-w-0 flex-1 truncate">{{ deletedTitle(file) }}</span>
                     <span class="shrink-0 text-meta text-dimmed tabular-nums">{{ formatStamp(file.last_changed_at) }}</span>
                     <UButton size="sm" color="neutral" variant="ghost" :aria-label="`恢复「${deletedTitle(file)}」`" @click="openHistory(file.path, deletedTitle(file))">恢复</UButton>

@@ -2,7 +2,7 @@
 import type { CustomerGlance } from '~/composables/useCustomerGlance'
 import type { components } from '~/utils/api'
 import { BLOCK_STATE_LABELS, type DayBlock } from '~/utils/colorDay'
-import type { WallPerson } from '~/utils/floorWall'
+import { NO_BOOKING, type WallPerson } from '~/utils/floorWall'
 
 // 照片墙上的一位员工：点开后照片不动，说明在原位展开，正好占满旁边一张照片的位置；最右边的往左展。
 // 单据、预约下面接着轮牌操作（StaffTurn）；手上没人的先列开单、新建预约，都带上这位。
@@ -115,7 +115,8 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
         <!-- 手上有事也可能轮到：和照片上的状态分开写。 -->
         <span v-if="person.turn" class="shrink-0 text-meta font-medium" data-testid="tile-turn">{{ me ? '轮到你' : '轮到' }}</span>
       </span>
-      <span class="line text-meta tabular-nums" :class="[open ? 'block truncate' : 'line-clamp-2 text-balance break-keep', small && !person.next && 'spare', person.hot ? 'text-error' : 'text-dimmed']">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
+      <!-- 照片上已经有状态：没有约就不写，要管的只红照片上那一处。 -->
+      <span v-if="clash || person.line !== NO_BOOKING" class="line text-meta tabular-nums" :class="[open ? 'block truncate' : 'line-clamp-2 text-balance break-keep', small && !person.next && 'spare', person.hot ? 'text-default' : 'text-dimmed']">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
     </button>
 
     <div v-if="open" class="pane absolute z-30 grid rounded-sheet bg-fill p-2 text-meta text-muted tabular-nums shadow-lift" role="group" :aria-label="person.name">
@@ -134,7 +135,7 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
           <p class="mt-1">{{ person.line }}</p>
         </template>
       </div>
-      <p v-if="glance?.formula" class="col-span-full pb-2">{{ monthDay(glance.formula.date) }} {{ glance.formula.item }}配方<br>{{ glance.formula.formula }}</p>
+      <p v-if="glance?.formula" class="col-span-full pb-2">{{ dayLabel(glance.formula.date) }} {{ glance.formula.item }}配方<br>{{ glance.formula.formula }}</p>
       <p v-if="clash" class="col-span-full pb-2 text-default" data-testid="clash">{{ clash }}</p>
       <div class="acts col-span-full grid">
         <NuxtLink v-if="canOpen" :to="{ path: '/cashier', query: { open: 'walkin', staff: person.id } }" class="act" data-testid="tile-open-order">开单<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></NuxtLink>

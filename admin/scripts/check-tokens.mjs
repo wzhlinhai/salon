@@ -1,5 +1,5 @@
 // 档位守门（DESIGN.md「令牌」）：扫 app/ 下的 .vue、.ts、.css，档外的字号、圆角、阴影、间距直接报错。
-// 档位：字号 xs 12、meta 13、sm 14、base 15、lead 18、figure 20、title 26、section 24、item 26、name 44、amount 56，tile 照片墙的分钟数、unit 大金额里的 ¥、clock 只给登录页钟点；圆角 tick 5、md 8、photo 10、card 12、sheet 16、bubble 20、full、none；
+// 档位：字号 xs 12、meta 13、sm 14、base 15、lead 18、figure 20、title 26、item 26、name 44、amount 56，tile 照片墙的分钟数、unit 大金额里的 ¥、clock 只给登录页钟点；圆角 tick 5、md 8、photo 10、card 12、sheet 16、bubble 20、full、none；
 // 阴影 line、paper、lift、sheet、picked、dock、none，或只画一道描边的 shadow-[inset_…]（不带逗号，不叠投影）；字重 normal、medium、semibold；
 // 间距固定三组档位：微调 0/0.5/1/1.5/2/2.5/3，组内 4/5/6，区块与栏间 8/10/12/16/18（不写档外数字、半档和任意 [Npx]）。
 // 再加几条「全站一种写法」（DESIGN.md 组件约定、页面骨架）：输入类控件除了 ghost 不另设 variant、次要按钮一律 ghost、钟点不用原生 type="time"；宽度只有铺满、table、narrow 三档，页面不自己写 mx-auto、max-w；
@@ -13,7 +13,7 @@ const B = String.raw`(?<=^|[\s"'\`:!(])`
 const E = String.raw`(?=$|[\s"'\`/)!])`
 const SPACING_TIERS = new Set(['0', '0.5', '1', '1.5', '2', '2.5', '3', '4', '5', '6', '8', '10', '12', '16', '18'])
 const rules = [
-  [new RegExp(B + String.raw`text-(2xs|lg|xl|[2-9]xl|greet|hero|\[\d[^\]]*\])` + E, 'g'), '字号不在档位里（xs meta sm base lead figure title section item name amount）'],
+  [new RegExp(B + String.raw`text-(2xs|section|lg|xl|[2-9]xl|greet|hero|\[\d[^\]]*\])` + E, 'g'), '字号不在档位里（xs meta sm base lead figure title item name amount）'],
   [new RegExp(B + String.raw`rounded(-[tblrse]{1,2})?(-(xs|sm|lg|xl|[2-9]xl|tag|\[[^\]]+\]))?` + E, 'g'), '圆角只有 rounded-md、rounded-tick、rounded-photo、rounded-card、rounded-sheet、rounded-bubble、rounded-full'],
   [new RegExp(B + String.raw`shadow-(2xs|xs|sm|md|lg|xl|2xl|inner|card|float|raised)` + E, 'g'), '阴影只有 shadow-line、shadow-paper、shadow-lift、shadow-sheet、shadow-picked、shadow-dock'],
   [new RegExp(B + String.raw`shadow-\[([^\]]+)\]` + E, 'g'), '任意阴影只能是一道 inset 描边',
@@ -21,9 +21,14 @@ const rules = [
   [new RegExp(B + String.raw`font-(thin|extralight|light|bold|extrabold|black)` + E, 'g'), '字重只用 400、500、600'],
   [new RegExp(B + String.raw`-?(?:m|p|mt|mb|ml|mr|ms|me|mx|my|pt|pb|pl|pr|ps|pe|px|py|gap|gap-x|gap-y|space-x|space-y)-(\[[^\]]+\]|\d+(?:\.\d+)?)` + E, 'g'), '间距不在固定档位里（微调 0/0.5/1/1.5/2/2.5/3，组内 4/5/6，区块 8/10/12/16/18）',
     v => SPACING_TIERS.has(v)],
+  // 同一种东西只留一个名字（DESIGN.md「统一写法」）。
+  [new RegExp(B + String.raw`(border(?:-[tblrsexy])?|divide)-(default|muted)` + E, 'g'), '分隔线只写 border-line、divide-line'],
+  [/超时未到/g, '顾客没来写「未到」，带时间用 lateCustomerText；「超时」只说服务做过了时间'],
+  [/\bbg-selected\b/g, '选中底色只有 bg-picked'],
+  [/\bbg-\(--color-(row-hover|hover|picked|fill)\)/g, '有现成的类名，写 bg-row-hover、bg-hover、bg-picked、bg-fill'],
   // Nuxt UI 只给 bg- 配了这几档灰，写成 fill-、stroke- 不会生成样式，SVG 就按默认画成纯黑。
   [new RegExp(B + String.raw`(fill|stroke)-(elevated|accented|muted|toned|dimmed|highlighted)` + E, 'g'), '这个类没有样式、会画成纯黑，写成 fill-(--ui-bg-elevated) 这样的变量'],
-  [/font-size:\s*([^;}'"]+)/g, '字号不在档位里', v => /^(12|13|14|15|18|20|22|24|26|38|46|56)px$|^var\(--text-(xs|meta|sm|base|lead|figure|title|section|item|name|amount|tile|unit|clock)\)$/.test(v)],
+  [/font-size:\s*([^;}'"]+)/g, '字号不在档位里', v => /^(12|13|14|15|18|20|22|24|26|38|46|56)px$|^var\(--text-(xs|meta|sm|base|lead|figure|title|item|name|amount|tile|unit|clock)\)$/.test(v)],
   [/border-radius:\s*([^;}'"]+)/g, '圆角不在档位里', v => /^(0|4px|8px|9px|0 9px 9px 0|10px|12px|16px|20px|999px|50%|var\(--(ui-radius|radius-(tick|photo|card|sheet|bubble))\))$/.test(v)]
 ]
 
@@ -48,6 +53,12 @@ const EMPTY_TEXT = /<(p|div|span|li)\b(?:[^>"]|"[^"]*")*?\bclass="[^"]*\btext-(m
 // 表格、下拉自己的空插槽也用 EmptyState，不直接写字。
 const SLOT_EMPTY = /<template\b(?:[^>"]|"[^"]*")*?\s(?:#empty|v-slot:empty)(?:="[^"]*")?(?:\s(?:[^>"]|"[^"]*")*)?>\s*[^<\s]/g
 
+// 统一写法（DESIGN.md「统一写法」）：这几样有公用的一份，不在页面里另写。
+const TAG_BG = /\bclass="tag\b[^"]*\b(bg-[\w-]+)/g
+const HAND_SHOW_ALL = /(?:>|[`'"])\s*(展开全部)/g
+const HAND_TABS = /<button\b(?=(?:[^>"]|"[^"]*")*\sv-for=)(?=(?:[^>"]|"[^"]*")*\bclass="[^"]*\btap-area\b)(?=(?:[^>"]|"[^"]*")*\s:?aria-pressed=)/g
+const EMPTY_STOP = /<EmptyState\b(?:[^>"]|"[^"]*")*?\btitle="[^"]*(。)"/g
+
 // 整个文件一起看的规则（标签可能跨行）。path 是相对 app/ 的路径。
 function fileRules(path, text) {
   const out = []
@@ -64,6 +75,10 @@ function fileRules(path, text) {
       out.push({ line: lineOf(m.index), match: m[1], why: '页面不自己定宽度，用 definePageMeta 的 width' })
     }
   }
+  for (const m of text.matchAll(TAG_BG)) out.push({ line: lineOf(m.index), match: m[1], why: '状态字不画底：平常只写 tag，要处理的加 tag-notice，急的加 tag-urgent' })
+  if (path !== 'components/ShowAll.vue') for (const m of text.replace(/<!--[\s\S]*?-->/g, c => c.replace(/[^\n]/g, ' ')).matchAll(HAND_SHOW_ALL)) out.push({ line: lineOf(m.index), match: m[1], why: '「展开全部 N 个」用 ShowAll' })
+  if (path !== 'components/ViewTabs.vue') for (const m of text.matchAll(HAND_TABS)) out.push({ line: lineOf(m.index), match: 'aria-pressed', why: '切换视图用 ViewTabs，标题旁边的加 small' })
+  for (const m of text.matchAll(EMPTY_STOP)) out.push({ line: lineOf(m.index), match: m[1], why: '空状态不带句号' })
   for (const m of text.matchAll(EMPTY_TEXT)) if (!exempt(m.index, 'empty-state-exempt')) out.push({ line: lineOf(m.index), match: m[3], why: '空状态用 EmptyState' })
   for (const m of text.matchAll(SLOT_EMPTY)) if (!exempt(m.index, 'empty-state-exempt')) out.push({ line: lineOf(m.index), match: m[0], why: '空插槽用 EmptyState' })
   return out

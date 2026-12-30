@@ -77,7 +77,7 @@ onMounted(loadSources)
         <div data-setting="store_name" class="border-b border-line">
           <component
             :is="can('settings.manage') ? 'button' : 'div'"
-            class="flex min-h-13 items-center gap-6 py-2.5 text-start text-base"
+            class="flex min-h-11 items-center gap-6 py-2.5 text-start text-base"
             :class="can('settings.manage') ? ['-mx-3 w-[calc(100%+24px)] rounded-md px-3', !renameOpen && 'hover:bg-row-hover'] : 'w-full'"
             :aria-expanded="can('settings.manage') ? renameOpen : undefined"
             @click="can('settings.manage') && (renameOpen ? renameOpen = false : editName())"
@@ -100,7 +100,7 @@ onMounted(loadSources)
       <SettingBlock section="store" block="other" title="其他" />
       <section data-setting="customer_sources">
         <h3 class="mb-1 text-lead font-semibold">顾客来源</h3>
-        <div v-for="source in allSources ? sources : sources.slice(0, SHORT)" :key="source.id" class="flex min-h-13 items-center gap-6 border-b border-line last-of-type:border-0 text-base">
+        <div v-for="source in allSources ? sources : sources.slice(0, SHORT)" :key="source.id" class="flex min-h-11 items-center gap-6 border-b border-line last-of-type:border-0 text-base">
           <template v-if="can('settings.manage')">
             <UInput v-model="source.name" variant="none" :aria-label="`顾客来源 ${source.name}`" class="min-w-0 flex-1" :ui="{ base: `px-0 text-base! font-medium ${source.active ? '' : 'text-dimmed'}` }" @change="saveSource(source)" />
             <USwitch v-model="source.active" :aria-label="`${source.name}启用`" @update:model-value="saveSource(source)" />

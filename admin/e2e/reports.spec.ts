@@ -121,6 +121,8 @@ test('营业：只退卡的日子显示负数，跨期抵消也不藏收款列',
   await expect(cashCell('2025-03-01')).toHaveText('—')
   await expect(cashCell('2025-03-02')).toHaveText('−¥100.00')
   await expect(totalCell(page, 'business-table', 'cash')).toHaveText('—')
+  // 收款合计由哪几样组成写在收款方式下面：充值进、退卡出，正好抵平。
+  await expect(page.getByTestId('money-sources')).toHaveText(/收款合计\s*¥0\.00\s*办卡充值\s*¥100\.00\s*退卡\s*−¥100\.00/)
 })
 
 test('店长在员工页看一个人的业绩：和接口一致，撤单的冲回记负数', async ({ page }) => {
@@ -166,7 +168,7 @@ test('店长看项目收入：今天做的项目在表里，合计等于各行�
   await expect(row.locator('td[data-col="times"]')).toHaveText('1')
   await expect(row.locator('td[data-col="paid"]')).toHaveText('¥66.00')
   await expectTotalsAreSums(page, 'item-table', 3)
-  await expectFigureIsTotal(page, 'report-items', 'paid', 'item-table')
+  await expectFigureIsTotal(page, 'report-items', 'times', 'item-table')
 })
 
 test('店长看卡内余额：今天开的卡记在它的卡类型下，合计等于各行之和', async ({ page }) => {
@@ -335,7 +337,7 @@ test('营业数据读不出来时原地写明，点「重试」重新读，别�
   await loginOwner(page, '/reports')
   const error = page.getByTestId('load-error')
   await expect(error).toContainText('营业数据加载失败')
-  await expect(page.getByTestId('report-items').locator('[data-figure="paid"]')).toBeVisible()
+  await expect(page.getByTestId('report-items').locator('[data-figure="times"]')).toBeVisible()
   fail = false
   await error.getByRole('button', { name: '重试', exact: true }).click()
   await expect(error).toHaveCount(0)

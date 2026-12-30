@@ -13,7 +13,8 @@ function retry() {
 }
 
 const at = ref<string | null>(null)
-const methods = ref(false)
+const view = ref<'days' | 'methods'>('days')
+const methods = computed(() => view.value === 'methods')
 const byDay = computed(() => new Map(props.figures.days.value.map(row => [row.period, row])))
 const revenue = (day: string) => Number(day === props.date && props.totals ? props.totals.service_revenue : byDay.value.get(day)?.service_revenue ?? 0)
 
@@ -31,23 +32,21 @@ const pays = computed(() => [...(props.totals?.on_site ?? []), ...(props.totals?
 <template>
   <HomeWidget :title="shown ? `${shortDate(shown)}实收` : '今天实收'">
     <template v-if="totals" #aside>
-      <span class="flex gap-4" role="group" aria-label="今天实收的看法">
-        <button v-for="[value, label] in ([[false, '每日'], [true, '收款方式']] as const)" :key="label" type="button" class="tap-area hover:text-default" :class="methods === value && 'font-medium text-default'" :aria-pressed="methods === value" @click="methods = value">{{ label }}</button>
-      </span>
+      <ViewTabs v-model="view" small label="今天实收的看法" :items="[{ key: 'days', label: '每日' }, { key: 'methods', label: '收款方式' }]" />
     </template>
     <!-- 没读到和真的收了 0 元分开写：不拿 ¥0.00 顶着。 -->
     <LoadError v-if="!shown && !totals && failed" class="mt-1" whole title="今天实收加载失败" :hint="failed" data-testid="home-money-error" @retry="retry" />
     <FigureSkeleton v-else-if="!shown && !totals" large :rows="0" />
     <template v-else>
-      <NuxtLink to="/reports" class="mt-1 block w-fit text-amount font-semibold tracking-tight tabular-nums" data-testid="home-today"><MoneyText :value="shown ? revenue(shown) : totals?.service_revenue" /></NuxtLink>
+      <NuxtLink to="/reports" class="mt-2 block w-fit text-amount font-semibold tracking-tight tabular-nums" data-testid="home-today"><MoneyText :value="shown ? revenue(shown) : totals?.service_revenue" /></NuxtLink>
       <p class="text-base text-dimmed tabular-nums">
         <template v-if="shown">{{ weekdayOf(shown) }}全天，{{ formatGuest(byDay.get(shown)?.guest_total ?? 0) }} 位</template>
-        <template v-else>{{ guests ? `已结 ${formatGuest(guests)} 位` : '暂无结账' }}<template v-if="figures.days.value.length">，上{{ weekdayOf(lastWeek) }}全天 {{ yuan(revenue(lastWeek)) }}</template></template>
+        <template v-else>{{ guests ? `已结 ${formatGuest(guests)} 位` : '暂无结账' }}<template v-if="revenue(lastWeek)">，上{{ weekdayOf(lastWeek) }}全天 {{ yuan(revenue(lastWeek)) }}</template><template v-if="!zeroText(totals?.sales_revenue ?? '0')">，另有办卡充值 {{ yuan(totals?.sales_revenue) }}</template></template>
       </p>
     </template>
     <ul v-if="methods && totals" class="mt-5 text-base tabular-nums" data-testid="home-methods">
-      <li v-for="row in pays" :key="row.method" class="flex justify-between gap-4 py-2"><span class="text-dimmed">{{ row.label }}</span>{{ yuanFixed(row.amount) }}</li>
-      <li class="flex justify-between gap-4 py-2"><span class="text-dimmed">办卡充值（不含在实收内）</span>{{ yuanFixed(totals?.sales_revenue) }}</li>
+      <li v-for="row in pays" :key="row.method" class="flex justify-between gap-4 py-2.5"><span class="text-dimmed">{{ row.label }}</span>{{ yuanFixed(row.amount) }}</li>
+      <li class="flex justify-between gap-4 py-2.5"><span class="text-dimmed">办卡充值（不含在实收内）</span>{{ yuanFixed(totals?.sales_revenue) }}</li>
     </ul>
     <template v-else-if="figures.days.value.length">
       <BarColumns v-model:at="at" :bars="bars" class="mt-5 h-44" />

@@ -43,7 +43,7 @@ describe('floorWall', () => {
     ])
   })
 
-  it('同时做几位：照片上写最晚结束的那位，其余的和超时未到的列在后面', () => {
+  it('同时做几位：照片上写最晚结束的那位，其余的和过点未到的列在后面', () => {
     const [person] = wall([
       block('阿杰', 'serving', '14:20', '15:40', '散客'),
       block('阿杰', 'serving', '14:00', '15:50', '王女士'),
@@ -80,7 +80,7 @@ describe('floorWall', () => {
 
   it('轮到的人手上有事时，照片写眼前的事，另外标出轮到', () => {
     const late = wall([block('甲', 'late', '14:40', '15:30', '丁')], [turn('甲', 'waiting'), turn('乙', 'waiting')], '甲')
-    expect(late.find(row => row.id === '甲')).toMatchObject({ cover: '顾客未到', line: '迟到 20 分，丁', turn: true, hot: true })
+    expect(late.find(row => row.id === '甲')).toMatchObject({ cover: '顾客未到', line: '丁，过点 20 分', turn: true, hot: true })
     expect(late.find(row => row.id === '乙')).toMatchObject({ turn: false })
     expect(wall([block('甲', 'serving', '14:00', '15:10', '乙客')], [turn('甲', 'waiting')], '甲')[0]).toMatchObject({ cover: '剩 10 分', line: '乙客', turn: true })
   })

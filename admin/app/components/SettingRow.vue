@@ -77,7 +77,7 @@ function save() {
 
 <template>
   <div :data-setting="setting.key" class="border-b border-line transition-colors duration-700 last:border-0" :class="flash === setting.key && 'bg-row-hover'">
-    <div v-if="toggles && editable" class="flex min-h-13 items-center gap-6 py-2.5 text-base">
+    <div v-if="toggles && editable" class="flex min-h-11 items-center gap-6 py-2.5 text-base">
       <span class="min-w-0 flex-1 font-medium">{{ label }}<span v-if="place" class="ms-2 text-meta font-normal text-dimmed" data-testid="setting-place">{{ place }}</span></span>
       <USwitch :model-value="on" :loading="saving" :aria-label="label" @update:model-value="v => change(v ? toggles!.on : toggles!.off, today)" />
     </div>
@@ -85,7 +85,7 @@ function save() {
       :is="editable ? 'button' : 'div'"
       v-else
       :type="editable ? 'button' : undefined"
-      class="flex min-h-13 items-center gap-6 py-2.5 text-start text-base"
+      class="flex min-h-11 items-center gap-6 py-2.5 text-start text-base"
       :class="editable ? ['-mx-3 w-[calc(100%+24px)] rounded-md px-3', !open && 'hover:bg-row-hover'] : 'w-full'"
       :aria-expanded="editable ? open : undefined"
       @click="editable && emit('toggle')"

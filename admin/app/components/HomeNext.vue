@@ -2,7 +2,7 @@
 import type { StoreDay } from '~/composables/useStoreDay'
 import type { DayBlock } from '~/utils/colorDay'
 
-// 稍后到店：还没开单的预约和占位，按时间一人一行；第二行是要提前知道的（过敏、迟到、待确认、上次配方、卡余额、备注）。
+// 稍后到店：还没开单的预约和占位，按时间一人一行；第二行是要提前知道的（过敏、过点未到、待确认、上次配方、卡余额、备注）。
 // 正在做的在上面的照片墙里。传 staffId 时只列本人的，不写谁做。
 const props = defineProps<{ staffId?: string, day: StoreDay, blocks: DayBlock[], staffName: (id: string) => string }>()
 const emit = defineEmits<{ pick: [block: DayBlock, el: HTMLElement] }>()
@@ -42,8 +42,8 @@ function detail(row: DayBlock) {
   if (row.state === 'pending') out.push('待确认')
   const formula = row.customerId ? formulas.value[row.customerId] : null
   const overview = row.customerId ? overviews.value[row.customerId] : undefined
-  if (formula) out.push(`上次 ${monthDay(formula.date)} ${formula.item}，配方 ${formula.formula}`)
-  else if (overview) out.push(settledOrderCount(overview))
+  if (formula) out.push(`上次 ${dayLabel(formula.date)} ${formula.item}，配方 ${formula.formula}`)
+  else if (overview?.visit_count) out.push(settledOrderCount(overview))
   if (overview && Number(overview.stored_balance) > 0) out.push(`卡余额 ${yuan(overview.stored_balance)}`)
   const note = notes.value.get(row.key)
   if (note && note !== row.title) out.push(note)
@@ -56,17 +56,17 @@ const warning = (row: DayBlock) => [allergy(row), late(row)].filter(Boolean).joi
 // 列着的顾客里有没读到资料的才写：看着像没有过敏记录。
 const unread = computed(() => !!overviewsFailed.value && shown.value.some(row => row.customerId && !overviews.value[row.customerId]))
 
-const late = (row: DayBlock) => row.state === 'late' ? `超时 ${minutesLate(row.startsAt, props.day.now.value)} 分钟未到店` : ''
+const late = (row: DayBlock) => row.state === 'late' ? lateCustomerText(minutesLate(row.startsAt, props.day.now.value)) : ''
 const click = (row: DayBlock, event: MouseEvent) => emit('pick', row, event.currentTarget as HTMLElement)
 </script>
 
 <template>
-  <HomeWidget title="稍后到店" to="/bookings" link-label="打开预约" data-testid="home-next">
+  <HomeWidget :title="staffId ? '我的预约' : '稍后到店'" to="/bookings" link-label="打开预约" data-testid="home-next">
     <LoadError v-if="failed" class="mt-3" whole title="今日预约加载失败" :hint="failed" @retry="load()" />
     <ListSkeleton v-else-if="!loaded" :rows="3" class="mt-2" />
-    <EmptyState v-else-if="loaded && !rows.length" class="mt-3" title="今日暂无待到店预约" />
+    <EmptyState v-else-if="loaded && !rows.length" title="今日暂无待到店预约" />
     <LoadError v-if="loaded && !failed && unread" class="mt-3" title="顾客资料加载失败" hint="过敏等安全提醒未显示" data-testid="next-unread" @retry="load()" />
-    <ul v-if="loaded && !failed && rows.length" class="-mx-3 mt-2 tabular-nums">
+    <ul v-if="loaded && !failed && rows.length" class="-mx-3 tabular-nums">
       <li v-for="row in shown" :key="row.key" data-testid="next-row" :data-state="row.state">
         <component
           :is="row.appointmentId ? 'button' : 'div'"

@@ -31,7 +31,7 @@ const shown = computed(() => props.columns.filter(c => c.always || [...props.row
             </tr>
           </tbody>
           <tfoot v-if="totals" class="font-semibold">
-            <tr class="border-t border-default" :data-testid="`${testid}-totals`">
+            <tr class="border-t border-line" :data-testid="`${testid}-totals`">
               <th scope="row" class="sticky left-0 bg-page text-left">合计</th>
               <td v-for="c in shown" :key="c.key" class="text-right whitespace-nowrap" :data-col="c.key">{{ cell(totals, c.key) }}</td>
             </tr>

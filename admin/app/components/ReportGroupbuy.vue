@@ -38,6 +38,8 @@ async function load() {
 watch([platform, month], load, { immediate: true })
 onDataChanged(['orders', 'catalog'], load)
 
+// 这个月没核销过、也没录过结算：只写一句，不摆一排 0。
+const blank = computed(() => !!data.value && !data.value.settlement && !data.value.redeemed_count)
 const rows = computed(() => data.value
   ? [
       { key: 'linked-paid', name: '已结账', ...data.value.linked_paid },
@@ -69,19 +71,20 @@ const save = () => form.post(
 <template>
   <HomeWidget id="groupbuy" title="团购对账" data-testid="report-groupbuy" :aria-busy="busy">
     <template #aside>
-      <span class="-my-2 flex items-center gap-4"><MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" class="shrink-0 text-default" /><span class="flex gap-4" role="group" aria-label="平台"><button v-for="[key, label] in choices" :key="key" type="button" class="tap-area hover:text-default" :class="platform === key && 'text-default'" :aria-pressed="platform === key" @click="platform = key">{{ label }}</button></span></span>
+      <span class="-my-2 flex items-center gap-4"><MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" class="shrink-0 text-default" /><ViewTabs v-model="platform" small label="平台" :items="choices.map(([key, label]) => ({ key, label }))" /></span>
     </template>
     <LoadError v-if="failed" whole title="团购对账加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" />
     <div v-else class="tabular-nums" :class="busy && 'opacity-60'">
-      <div class="mt-1 flex items-start justify-between gap-4">
-        <p class="text-sum font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount"><MoneyText v-if="data.settlement" :value="data.settlement.amount" whole /><template v-else>未录入结算</template></p>
+      <div class="mt-2 flex items-start justify-between gap-4">
+        <EmptyState v-if="blank" title="本月暂无核销券" data-testid="settlement-amount" />
+        <p v-else class="text-sum font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount"><MoneyText v-if="data.settlement" :value="data.settlement.amount" whole /><template v-else>未录入结算</template></p>
         <UButton v-if="can('closing.daily')" size="sm" color="neutral" variant="ghost" class="mt-1.5 shrink-0" @click="record">录入结算</UButton>
       </div>
-      <p class="text-base text-dimmed">核销购买价 <span data-testid="purchase-total">{{ yuan(data.purchase_total) }}</span><template v-if="data.difference && !zeroText(data.difference)">，差额 <span class="text-default" data-testid="difference">{{ yuan(data.difference) }}</span></template></p>
-      <EmptyState v-if="!data.redeemed_count" class="mt-6" title="本月暂无核销券" />
-      <dl v-else class="mt-6 border-t border-line text-base">
-        <div v-for="row in rows" :key="row.key" class="flex min-h-12 items-center gap-4 border-b border-line last:border-0" :data-testid="row.key"><dt class="flex-1 text-muted">{{ row.name }}</dt><dd :class="!row.count && 'text-dimmed'">{{ row.count }} 张</dd><dd class="w-28 text-right" :class="!row.count && 'text-dimmed'">{{ yuanCell(row.purchase_total) }}</dd></div>
+      <p v-if="!blank" class="text-base text-dimmed">核销购买价 <span data-testid="purchase-total">{{ yuan(data.purchase_total) }}</span><template v-if="data.difference && !zeroText(data.difference)">，差额 <span class="text-default" data-testid="difference">{{ yuan(data.difference) }}</span></template></p>
+      <EmptyState v-if="!data.redeemed_count && !blank" class="mt-6" title="本月暂无核销券" />
+      <dl v-else-if="!blank" class="mt-6 border-t border-line text-base">
+        <div v-for="row in rows" :key="row.key" class="flex min-h-11 items-center gap-4 border-b border-line last:border-0" :data-testid="row.key"><dt class="flex-1 text-muted">{{ row.name }}</dt><dd :class="!row.count && 'text-dimmed'">{{ row.count }} 张</dd><dd class="w-28 text-right" :class="!row.count && 'text-dimmed'">{{ yuanCell(row.purchase_total) }}</dd></div>
       </dl>
       <p v-if="data.unlinked_no_deal" class="mt-3 text-meta text-dimmed" data-testid="unlinked-no-deal">未关联的券中 {{ data.unlinked_no_deal }} 张无团购商品信息</p>
       <template v-if="data.history.length">

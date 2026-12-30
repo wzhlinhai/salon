@@ -94,14 +94,14 @@ defineExpose({ load })
   <section v-show="canGroupbuy && unlinked.length" data-testid="unlinked-coupons">
     <HomeWidget title="未关联团购券">
       <template #aside>近 90 天 {{ unlinked.length }} 张</template>
-      <div class="row-list mt-1">
+      <div class="row-list">
         <div v-for="row in all ? unlinked : unlinked.slice(0, SHORT)" :key="row.id" class="flex items-center gap-2 py-2">
           <span class="min-w-0 flex-1"><span class="block truncate text-base tabular-nums">{{ row.coupon_code }}</span><span class="block text-meta text-dimmed">{{ platformLabel(row.platform) }}{{ row.redeemed_at ? `，${storeDateTime(row.redeemed_at)}` : '' }}</span></span>
           <UButton size="sm" color="neutral" variant="ghost" @click="linkBegin(row)">关联挂单</UButton>
           <UButton size="sm" color="error" variant="ghost" :loading="revoking" @click="revokeCoupon(row)">撤销核销</UButton>
         </div>
       </div>
-      <button v-if="unlinked.length > SHORT" type="button" class="mt-1 flex h-10 items-center gap-1.5 text-sm text-muted hover:text-default" :aria-expanded="all" data-testid="unlinked-toggle" @click="all = !all">{{ all ? '收起' : `展开全部 ${unlinked.length} 张` }}<UIcon name="i-lucide-chevron-down" class="size-4 transition-transform motion-reduce:transition-none" :class="all && 'rotate-180'" aria-hidden="true" /></button>
+      <ShowAll v-model="all" :total="unlinked.length" :short="SHORT" unit="张" data-testid="unlinked-toggle" />
     </HomeWidget>
     <FormModal
       v-model:open="linkOpen"

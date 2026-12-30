@@ -55,7 +55,7 @@ const people = computed(() => {
     { label: '服务过', value: c.served },
     { label: '指定过', value: c.designated },
     { label: '来过两次以上', value: c.repeat }
-  ]
+  ].filter(fact => fact.value)
 })
 const dayText = (date: string) => date === props.today ? '今天' : date.slice(0, 4) === props.today.slice(0, 4) ? shortDate(date) : `${date.slice(0, 4)}年${shortDate(date)}`
 
@@ -69,12 +69,11 @@ function open(customer: Schema['StaffRegular'], event: MouseEvent) {
   <LoadError v-if="loadError && !history" title="项目和顾客记录加载失败" :hint="loadError" @retry="load()" />
   <div v-else-if="!nothing" class="home-two items-start" data-testid="staff-history">
     <section class="ruled min-w-0" data-testid="staff-items">
-      <h2 class="text-lead font-semibold">做过的项目</h2>
+      <div class="flex items-center gap-1"><h2 class="text-lead font-semibold">做过的项目</h2><BasisTip v-if="items.length" :text="timed ? '用时从开单到结账，取最近 30 单的中间值。' : '每个项目满 20 单后显示用时，只算单独做这一项的单。'" /></div>
       <FigureSkeleton v-if="!history" />
-      <EmptyState v-else-if="!items.length" title="还没有做过项目" />
+      <EmptyState v-else-if="!items.length" title="暂无项目记录" />
       <template v-else>
-        <p class="mt-1 text-meta text-dimmed">{{ timed ? '用时从开单到结账，取最近 30 单的中间值' : '每个项目满 20 单后显示用时，只算单独做这一项的单' }}</p>
-        <ul class="mt-2">
+        <ul class="mt-1">
           <li v-for="item in shown" :key="item.item_id" class="flex items-baseline justify-between gap-6 border-b border-line last:border-0 py-2.5 text-base">
             <span class="min-w-0">
               <span class="block truncate font-medium">{{ item.item_name }}</span>
@@ -89,28 +88,27 @@ function open(customer: Schema['StaffRegular'], event: MouseEvent) {
             </span>
           </li>
         </ul>
-        <button v-if="!all && items.length > SHORT" type="button" class="unfold mt-2" @click="all = true">展开全部</button>
+        <ShowAll v-model="all" :total="items.length" :short="SHORT" unit="个" />
       </template>
     </section>
 
     <section class="ruled min-w-0" data-testid="staff-customers">
-      <h2 class="text-lead font-semibold">服务过的顾客</h2>
+      <div class="flex items-center gap-1"><h2 class="text-lead font-semibold">服务过的顾客</h2><BasisTip v-if="history?.customers.served" text="只算主做过、留了手机号的顾客。" /></div>
       <FigureSkeleton v-if="!history" />
-      <EmptyState v-else-if="!history.customers.served" title="还没有主做过留了手机号的顾客" />
+      <EmptyState v-else-if="!history.customers.served" title="暂无留手机号的顾客" />
       <template v-else>
-        <p class="mt-1 text-meta text-dimmed">主做过、留了手机号的顾客</p>
         <dl class="mt-3 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
           <div v-for="fact in people" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }} 位</dd></div>
         </dl>
         <ul v-if="can('customer.view') && regulars.length" class="mt-4" aria-label="常找这位员工的顾客">
           <li v-for="customer in regulars" :key="customer.customer_id">
-            <NuxtLink :to="`/customers/${customer.customer_id}`" class="-mx-3 flex items-baseline justify-between gap-6 rounded-md px-3 py-2.5 text-base hover:bg-fill" @click="open(customer, $event)">
+            <NuxtLink :to="`/customers/${customer.customer_id}`" class="-mx-3 flex items-baseline justify-between gap-6 rounded-md px-3 py-2.5 text-base hover:bg-row-hover" @click="open(customer, $event)">
               <span data-name class="min-w-0 truncate font-medium">{{ customer.name ?? '未填姓名' }}</span>
               <span class="shrink-0 text-meta text-dimmed tabular-nums">来过 {{ customer.visits }} 次，最近{{ dayText(customer.last_visit) }}</span>
             </NuxtLink>
           </li>
         </ul>
-        <button v-if="can('customer.view') && !allPeople && history.regulars.length > SHORT" type="button" class="unfold mt-2" @click="allPeople = true">展开全部</button>
+        <ShowAll v-if="can('customer.view')" v-model="allPeople" :total="history.regulars.length" :short="SHORT" unit="位" />
       </template>
     </section>
   </div>

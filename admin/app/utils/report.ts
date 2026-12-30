@@ -1,6 +1,7 @@
 // 报表共用：日期范围（快捷范围、上一段、范围上限）和数字显示。
 import type { components } from '~/utils/api'
 import { addDays } from './datetime'
+import { cents } from './cashier'
 import { yuan } from './money'
 import { PAYMENT_LABELS, paymentLabel } from './paymentLabels'
 
@@ -271,4 +272,18 @@ export function monthBrief(f: MonthFigures): BriefPart[] {
     say(' 未收回。')
   }
   return parts
+}
+
+// 收款方式的合计由哪几样组成：结账实收、办卡充值、挂账还款，减去售后退款和退卡。接口不单给退卡，合计比前几样少的那部分就是。
+type MoneyFlow = Pick<components['schemas']['BusinessReportRow'], 'on_site' | 'non_site' | 'service_revenue' | 'sales_revenue' | 'debt_repayment' | 'aftersale_refund'>
+export function moneySources(t: MoneyFlow) {
+  const total = [...t.on_site, ...t.non_site].reduce((sum, m) => sum + cents(m.amount), 0)
+  const parts = [
+    { label: '结账实收', value: cents(t.service_revenue) },
+    { label: '办卡充值', value: cents(t.sales_revenue) },
+    { label: '挂账还款', value: cents(t.debt_repayment) },
+    { label: '售后退款', value: -cents(t.aftersale_refund) }
+  ]
+  const rest = total - parts.reduce((sum, part) => sum + part.value, 0)
+  return { total: total / 100, parts: [...parts, { label: rest < 0 ? '退卡' : '其他', value: rest }].filter(part => part.value).map(part => ({ ...part, value: part.value / 100 })) }
 }
