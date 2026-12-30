@@ -156,7 +156,11 @@ export default defineAppConfig({
         side: {
           right: { content: 'sm:max-w-[480px]' }
         }
-      }
+      },
+      // 和弹窗同一套快慢：进场减速落定，出场更快。
+      compoundVariants: [
+        { transition: true, side: 'right', class: { content: 'data-[state=open]:animate-[slide-in-from-right_240ms_var(--ease-enter)] data-[state=closed]:animate-[slide-out-to-right_160ms_var(--ease-exit)]' } }
+      ]
     },
     // 菜单和弹出层：浅灰底，一圈细线加一层很淡的影，分组之间一道细线；危险项红字放最后一组（各处 items 自己排）。
     // 菜单项高 32、8 圆角，移上去变白。

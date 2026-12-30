@@ -35,10 +35,13 @@ async function save() {
     { onSaved: () => void reload() }
   )
 }
+
+const box = useTemplateRef<HTMLElement>('box')
+watch(open, () => void easeHeight(box.value))
 </script>
 
 <template>
-  <section v-if="ratios.length" data-setting="performance_ratios">
+  <section v-if="ratios.length" ref="box" data-setting="performance_ratios">
     <header class="flex min-h-8 items-center gap-2">
       <h3 class="me-auto text-lead font-semibold">各支付方式计入业绩</h3>
       <UButton v-if="editable && !open" size="sm" color="neutral" variant="ghost" aria-label="修改各支付方式业绩比例" @click="edit">修改</UButton>

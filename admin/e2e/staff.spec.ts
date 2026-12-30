@@ -361,4 +361,6 @@ test('助理看自己的业绩：客数是零不写，写「暂无主做的顾�
   missing = false
   await page.reload()
   await expect(month).toContainText(/预计提成\s*¥0/)
+  // 页面上的数到了，别的请求可能还在回：等它们回完再收尾。
+  await page.unrouteAll({ behavior: 'wait' })
 })

@@ -154,7 +154,9 @@ async function confirmRemove() {
       </div>
 
       <section aria-label="角色">
-        <RoleEditor v-if="editing === 'new'" :role="null" :groups="groups" :changed="load" class="mb-3" @close="editing = ''" />
+        <FoldBox>
+          <RoleEditor v-if="editing === 'new'" :role="null" :groups="groups" :changed="load" class="mb-3" @close="editing = ''" />
+        </FoldBox>
         <div v-if="owner" class="flex min-h-11 items-center gap-6 border-b border-line text-base">
           <span class="w-40 font-medium">{{ owner.name }}</span><span class="flex-1 text-muted">拥有全部权限</span>
         </div>
@@ -164,53 +166,57 @@ async function confirmRemove() {
             <span class="min-w-0 flex-1 truncate text-muted">{{ roleSentence(r.permissions, groups) }}</span>
             <UIcon name="i-lucide-chevron-down" class="size-4 shrink-0 text-dimmed transition-transform" :class="editing === r.id && 'rotate-180'" aria-hidden="true" />
           </button>
-          <RoleEditor v-if="editing === r.id" :role="r" :groups="groups" :focus="focus" :changed="load" class="mb-3" @close="editing = ''" @remove="askRemove(r)" />
+          <FoldBox>
+            <RoleEditor v-if="editing === r.id" :role="r" :groups="groups" :focus="focus" :changed="load" class="mb-3" @close="editing = ''" @remove="askRemove(r)" />
+          </FoldBox>
         </div>
       </section>
 
       <section>
         <button type="button" class="unfold" :aria-expanded="showMatrix" data-testid="matrix-toggle" @click="showMatrix = !showMatrix">{{ showMatrix ? '收起权限对照表' : '权限对照表' }}</button>
-        <template v-if="showMatrix">
-          <ViewTabs v-model="view" label="权限范围" :items="viewItems" class="mt-3" />
-          <div class="overflow-x-auto">
-            <table class="w-full border-collapse text-base" data-testid="role-matrix">
-              <thead>
-                <tr class="border-b border-line">
-                  <th scope="col" class="sticky left-0 z-10 w-[36%] min-w-40 bg-page py-2 pe-3 text-start align-bottom text-meta font-normal text-muted">权限</th>
-                  <th v-for="r in columns" :key="r.id" scope="col" class="min-w-24 px-1 pb-2 align-bottom font-normal">
-                    <span class="mx-auto block max-w-28 truncate text-center text-base font-medium">{{ r.name }}</span>
-                  </th>
-                </tr>
-              </thead>
-              <tbody v-for="g in shownGroups" :key="g.key">
-                <tr>
-                  <td class="sticky left-0 bg-page pt-6 pb-2 pe-3">
-                    <span class="text-lead font-semibold">{{ g.label }}</span>
-                  </td>
-                  <td v-for="r in columns" :key="r.id" class="pt-6 pb-2 text-center text-meta tabular-nums text-muted">
-                    {{ g.defs.filter(d => grantOf(r, d.name)).length }}/{{ g.defs.length }}
-                  </td>
-                </tr>
-                <tr v-for="d in g.defs" :key="d.name" class="row-hover border-b border-line" :data-perm-row="d.name">
-                  <th scope="row" class="sticky left-0 bg-page py-2 pe-3 text-start font-normal">{{ d.label }}</th>
-                  <td v-for="r in columns" :key="r.id" class="p-0 text-center">
-                    <button
-                      type="button"
-                      class="grid h-11 w-full place-items-center hover:bg-row-hover"
-                      :aria-label="`${r.name}：${d.label}${grantOf(r, d.name) ? (limitText(grantOf(r, d.name)!) ? `，限${limitText(grantOf(r, d.name)!)}` : '，允许') : '，不允许'}`"
-                      @click="openEditor(r.id, d.name)"
-                    >
-                      <template v-if="grantOf(r, d.name)">
-                        <span v-if="limitText(grantOf(r, d.name)!)" class="text-sm whitespace-nowrap text-muted">{{ limitText(grantOf(r, d.name)!) }}</span>
-                        <UIcon v-else name="i-lucide-check" class="size-4" aria-hidden="true" />
-                      </template>
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
+        <FoldBox>
+          <div v-if="showMatrix" class="pt-3">
+            <ViewTabs v-model="view" label="权限范围" :items="viewItems" />
+            <div class="overflow-x-auto">
+              <table class="w-full border-collapse text-base" data-testid="role-matrix">
+                <thead>
+                  <tr class="border-b border-line">
+                    <th scope="col" class="sticky left-0 z-10 w-[36%] min-w-40 bg-page py-2 pe-3 text-start align-bottom text-meta font-normal text-muted">权限</th>
+                    <th v-for="r in columns" :key="r.id" scope="col" class="min-w-24 px-1 pb-2 align-bottom font-normal">
+                      <span class="mx-auto block max-w-28 truncate text-center text-base font-medium">{{ r.name }}</span>
+                    </th>
+                  </tr>
+                </thead>
+                <tbody v-for="g in shownGroups" :key="g.key">
+                  <tr>
+                    <td class="sticky left-0 bg-page pt-6 pb-2 pe-3">
+                      <span class="text-lead font-semibold">{{ g.label }}</span>
+                    </td>
+                    <td v-for="r in columns" :key="r.id" class="pt-6 pb-2 text-center text-meta tabular-nums text-muted">
+                      {{ g.defs.filter(d => grantOf(r, d.name)).length }}/{{ g.defs.length }}
+                    </td>
+                  </tr>
+                  <tr v-for="d in g.defs" :key="d.name" class="row-hover border-b border-line" :data-perm-row="d.name">
+                    <th scope="row" class="sticky left-0 bg-page py-2 pe-3 text-start font-normal">{{ d.label }}</th>
+                    <td v-for="r in columns" :key="r.id" class="p-0 text-center">
+                      <button
+                        type="button"
+                        class="grid h-11 w-full place-items-center hover:bg-row-hover"
+                        :aria-label="`${r.name}：${d.label}${grantOf(r, d.name) ? (limitText(grantOf(r, d.name)!) ? `，限${limitText(grantOf(r, d.name)!)}` : '，允许') : '，不允许'}`"
+                        @click="openEditor(r.id, d.name)"
+                      >
+                        <template v-if="grantOf(r, d.name)">
+                          <span v-if="limitText(grantOf(r, d.name)!)" class="text-sm whitespace-nowrap text-muted">{{ limitText(grantOf(r, d.name)!) }}</span>
+                          <UIcon v-else name="i-lucide-check" class="size-4" aria-hidden="true" />
+                        </template>
+                      </button>
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
           </div>
-        </template>
+        </FoldBox>
       </section>
     </div>
 

@@ -114,16 +114,18 @@ defineExpose({ editHistory })
     <p v-if="owing.length > 1 && totals" class="fact justify-between"><span class="text-muted">欠款合计</span><span class="text-base font-medium tabular-nums">未还 {{ yuanFixed(totals.outstanding) }}</span></p>
     <template v-if="closed.length">
       <button type="button" class="unfold" :aria-expanded="showClosed" @click="showClosed = !showClosed">{{ showClosed ? '收起已结清欠款' : `已结清欠款 ${closed.length} 笔` }}</button>
-      <template v-if="showClosed">
-        <div v-for="debt in closed" :key="debt.id" :data-debt="debt.id" class="fact text-muted">
-          <div class="min-w-0 flex-1">
-            <p>{{ debt.kind === 'order' ? '挂账' : '历史欠款' }}，{{ statusNames[debt.status] }}</p>
-            <p class="text-meta wrap-anywhere tabular-nums">{{ [debt.business_date, debt.note].filter(Boolean).join('，') }}</p>
-            <p v-for="r in debt.repayments" :key="r.id" class="text-meta tabular-nums">{{ repaidText(r) }}</p>
+      <FoldBox>
+        <div v-if="showClosed">
+          <div v-for="debt in closed" :key="debt.id" :data-debt="debt.id" class="fact text-muted">
+            <div class="min-w-0 flex-1">
+              <p>{{ debt.kind === 'order' ? '挂账' : '历史欠款' }}，{{ statusNames[debt.status] }}</p>
+              <p class="text-meta wrap-anywhere tabular-nums">{{ [debt.business_date, debt.note].filter(Boolean).join('，') }}</p>
+              <p v-for="r in debt.repayments" :key="r.id" class="text-meta tabular-nums">{{ repaidText(r) }}</p>
+            </div>
+            <span class="tabular-nums">{{ yuanFixed(debt.amount) }}</span>
           </div>
-          <span class="tabular-nums">{{ yuanFixed(debt.amount) }}</span>
         </div>
-      </template>
+      </FoldBox>
     </template>
   </section>
   <FormModal v-model:open="historyOpen" title="登记历史欠款" description="系统上线前产生、无关联订单的欠款" submit-label="登记" :loading="historySaving" :blocked="historyBlocked" @submit="registerHistory">

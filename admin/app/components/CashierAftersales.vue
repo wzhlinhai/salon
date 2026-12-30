@@ -165,34 +165,36 @@ function reject(row: Aftersale) {
               <span class="block text-meta text-dimmed">{{ row.status === 'pending' ? `${row.created_by.name} ${formatShortStamp(row.created_at)}` : aftersaleStatusLabels[row.status] }}</span>
             </span>
           </button>
-          <div v-if="opened === row.id" class="px-3 pb-3 text-sm" data-testid="aftersale-detail">
-            <p v-for="(line, i) in row.refund_lines" :key="i" class="flex justify-between gap-4 py-1.5 tabular-nums" data-testid="detail-refund-line"><span>{{ refundMethodLabels[line.method] }}</span><span>{{ yuan(line.amount) }}</span></p>
-            <p v-if="orderError" class="py-1.5 text-muted" data-testid="detail-order-error">{{ orderError }}</p>
-            <p v-else class="flex justify-between gap-4 py-1.5 text-muted tabular-nums"><span class="min-w-0">原单 {{ shortDate(row.order.business_date) }}<template v-if="order">，{{ [orderItemNames(order), ...order.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`)].join('，') }}</template></span><span class="shrink-0">应收 {{ yuan(row.order.receivable) }}</span></p>
-            <template v-if="row.status !== 'pending'">
-              <p v-if="outcome(row)" class="py-1.5 text-muted">{{ outcome(row) }}</p>
-              <p v-for="event in row.events" :key="event.id" class="py-1.5 text-muted" data-testid="aftersale-event" :data-kind="event.kind">{{ event.actor.name }}{{ eventLabels[event.kind] }}，<span class="tabular-nums">{{ formatStamp(event.at) }}</span><template v-if="event.note">，{{ event.note }}</template></p>
-            </template>
-            <p v-else-if="own(row)" class="py-1.5 text-muted" data-testid="own-pending">本单由你提交，须由其他人审批</p>
-            <template v-else-if="rejecting">
-              <UTextarea ref="noteBox" v-model="rejectNote" :maxlength="200" :rows="2" placeholder="拒绝原因，可不填" aria-label="拒绝原因" class="mt-2 w-full [&_textarea]:bg-page" data-testid="reject-note" />
-              <div class="mt-3 flex items-center gap-2">
-                <UButton size="sm" color="error" variant="solid" :loading="deciding" data-testid="reject-confirm" @click="reject(row)">确认拒绝</UButton>
-                <UButton size="sm" color="neutral" variant="ghost" class="bg-page" :disabled="deciding" @click="rejecting = false">返回</UButton>
-                <span class="text-meta text-dimmed">拒绝后不可撤回</span>
-              </div>
-            </template>
-            <template v-else>
-              <div v-if="isRefundType(row.type)" class="flex flex-wrap gap-x-6 gap-y-2 py-2">
-                <UCheckbox v-model="deductPerformance" label="扣减原单业绩" data-testid="deduct-performance" />
-                <UCheckbox v-model="deductCommission" :disabled="!deductPerformance" label="同时扣减提成" data-testid="deduct-commission" />
-              </div>
-              <div class="mt-2 flex items-center gap-2">
-                <UButton size="sm" color="neutral" variant="ghost" class="bg-page" :loading="deciding" data-testid="aftersale-approve" @click="approve(row)">{{ isRefundType(row.type) ? `批准，退 ${yuan(refundTotal(row))}` : '批准' }}</UButton>
-                <UButton size="sm" color="error" variant="ghost" :disabled="deciding" data-testid="aftersale-reject" @click="askReject">拒绝</UButton>
-              </div>
-            </template>
-          </div>
+          <FoldBox>
+            <div v-if="opened === row.id" class="px-3 pb-3 text-sm" data-testid="aftersale-detail">
+              <p v-for="(line, i) in row.refund_lines" :key="i" class="flex justify-between gap-4 py-1.5 tabular-nums" data-testid="detail-refund-line"><span>{{ refundMethodLabels[line.method] }}</span><span>{{ yuan(line.amount) }}</span></p>
+              <p v-if="orderError" class="py-1.5 text-muted" data-testid="detail-order-error">{{ orderError }}</p>
+              <p v-else class="flex justify-between gap-4 py-1.5 text-muted tabular-nums"><span class="min-w-0">原单 {{ shortDate(row.order.business_date) }}<template v-if="order">，{{ [orderItemNames(order), ...order.payments.map(p => `${orderPaymentLabels[p.method] ?? p.method} ${yuan(p.amount)}`)].join('，') }}</template></span><span class="shrink-0">应收 {{ yuan(row.order.receivable) }}</span></p>
+              <template v-if="row.status !== 'pending'">
+                <p v-if="outcome(row)" class="py-1.5 text-muted">{{ outcome(row) }}</p>
+                <p v-for="event in row.events" :key="event.id" class="py-1.5 text-muted" data-testid="aftersale-event" :data-kind="event.kind">{{ event.actor.name }}{{ eventLabels[event.kind] }}，<span class="tabular-nums">{{ formatStamp(event.at) }}</span><template v-if="event.note">，{{ event.note }}</template></p>
+              </template>
+              <p v-else-if="own(row)" class="py-1.5 text-muted" data-testid="own-pending">本单由你提交，须由其他人审批</p>
+              <template v-else-if="rejecting">
+                <UTextarea ref="noteBox" v-model="rejectNote" :maxlength="200" :rows="2" placeholder="拒绝原因，可不填" aria-label="拒绝原因" class="mt-2 w-full [&_textarea]:bg-page" data-testid="reject-note" />
+                <div class="mt-3 flex items-center gap-2">
+                  <UButton size="sm" color="error" variant="solid" :loading="deciding" data-testid="reject-confirm" @click="reject(row)">确认拒绝</UButton>
+                  <UButton size="sm" color="neutral" variant="ghost" class="bg-page" :disabled="deciding" @click="rejecting = false">返回</UButton>
+                  <span class="text-meta text-dimmed">拒绝后不可撤回</span>
+                </div>
+              </template>
+              <template v-else>
+                <div v-if="isRefundType(row.type)" class="flex flex-wrap gap-x-6 gap-y-2 py-2">
+                  <UCheckbox v-model="deductPerformance" label="扣减原单业绩" data-testid="deduct-performance" />
+                  <UCheckbox v-model="deductCommission" :disabled="!deductPerformance" label="同时扣减提成" data-testid="deduct-commission" />
+                </div>
+                <div class="mt-2 flex items-center gap-2">
+                  <UButton size="sm" color="neutral" variant="ghost" class="bg-page" :loading="deciding" data-testid="aftersale-approve" @click="approve(row)">{{ isRefundType(row.type) ? `批准，退 ${yuan(refundTotal(row))}` : '批准' }}</UButton>
+                  <UButton size="sm" color="error" variant="ghost" :disabled="deciding" data-testid="aftersale-reject" @click="askReject">拒绝</UButton>
+                </div>
+              </template>
+            </div>
+          </FoldBox>
         </li>
       </ul>
     </template>

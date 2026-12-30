@@ -35,9 +35,11 @@ watch(flash, (key) => {
           <span class="text-sm text-dimmed">{{ limits.items.length }} 项</span>
           <UIcon name="i-lucide-chevron-down" class="ms-auto size-4 text-dimmed transition-transform" :class="showLimits && 'rotate-180'" aria-hidden="true" />
         </button>
-        <template v-if="showLimits">
-          <SettingRow v-for="s in limits.items" :key="s.key" :setting="s" :open="opened === s.key" @toggle="toggle(s.key)" />
-        </template>
+        <FoldBox>
+          <div v-if="showLimits">
+            <SettingRow v-for="s in limits.items" :key="s.key" :setting="s" :open="opened === s.key" @toggle="toggle(s.key)" />
+          </div>
+        </FoldBox>
       </section>
       <AiUsage v-if="editable" />
     </div>

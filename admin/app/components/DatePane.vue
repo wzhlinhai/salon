@@ -54,11 +54,13 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', away))
 <template>
   <div ref="root" class="relative" @keydown.esc="event => { if (open) { event.stopPropagation(); event.preventDefault(); close() } }" @focusout="onFocusOut">
     <slot :open="open" :toggle="toggle" />
-    <div v-if="open" class="pane absolute -top-2 z-40 w-74 rounded-sheet bg-fill p-2 shadow-lift" :class="flip ? '-right-2 flip' : '-left-2'">
-      <!-- 回车要拦住：关上后焦点回到触发按钮，不拦的话同一下回车会再点它一次。 -->
-      <DateInput v-model="draft" plain :month="month" :min="min" :max="max" :aria-label="label" class="h-8" :class="flip ? inputClassFlipped : inputClass" @keydown.enter.prevent="allowed(draft) && close()" />
-      <DateCalendar :model-value="model" :month="month" :min="min" :max="max" @pick="pick" />
-    </div>
+    <FoldBox over>
+      <div v-if="open" class="pane absolute -top-2 z-40 w-74 rounded-sheet bg-fill p-2 shadow-lift" :class="flip ? '-right-2 flip' : '-left-2'">
+        <!-- 回车要拦住：关上后焦点回到触发按钮，不拦的话同一下回车会再点它一次。 -->
+        <DateInput v-model="draft" plain :month="month" :min="min" :max="max" :aria-label="label" class="h-8" :class="flip ? inputClassFlipped : inputClass" @keydown.enter.prevent="allowed(draft) && close()" />
+        <DateCalendar :model-value="model" :month="month" :min="min" :max="max" @pick="pick" />
+      </div>
+    </FoldBox>
   </div>
 </template>
 
@@ -66,5 +68,5 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', away))
 .pane { animation: grow var(--expand-time) var(--ease-enter); transform-origin: 24px 24px; }
 .flip { transform-origin: calc(100% - 24px) 24px; }
 @keyframes grow { from { opacity: 0; transform: scale(0.94); } }
-@media (prefers-reduced-motion: reduce) { .pane { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .pane { animation: fade-in 0.12s ease-out; } }
 </style>

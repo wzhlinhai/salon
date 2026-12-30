@@ -129,6 +129,10 @@
   --ease-exit: cubic-bezier(0.23, 1, 0.32, 1);
   /* 原位展开（日历、员工格、「更多」、下拉）共用的时长，曲线用 --ease-enter。 */
   --expand-time: 0.2s;
+  /* 收起比展开快。 */
+  --fold-time: 0.14s;
+  /* 推着下面内容走的高度变化用这条：起步没那么急，块再高也看得出是走过去的。 */
+  --ease-fold: cubic-bezier(0.25, 0.5, 0.25, 1);
 
   /* 面靠底色和线分开；浮层是一圈细线加一层很淡的影（float），弹窗的影再大一些（sheet）；选中项只有一丝影（picked）。 */
   --shadow-line: 0 0 0 1px var(--edge-line);
@@ -616,6 +620,21 @@ button[role="switch"]::after {
     from { opacity: 1; }
     to { opacity: 0; }
   }
+  @keyframes slide-in-from-right {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  @keyframes slide-out-to-right {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+  @keyframes toast-slide-in-from-bottom {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+  .transition-transform {
+    transition-property: none;
+  }
   /* 加载转圈是「还在读」的唯一提示，不是装饰，照样转（转得慢一点）。 */
   .animate-spin {
     animation-duration: 1.5s;
@@ -676,6 +695,7 @@ button[role="switch"]::after {
 .choice-list[data-side='top'] { margin-bottom: calc(-12px - var(--choice-height)); }
 .choice-list[data-state='open'][data-side='bottom'] { animation: choice-down var(--expand-time) var(--ease-enter); }
 .choice-list[data-state='open'][data-side='top'] { animation: choice-up var(--expand-time) var(--ease-enter); }
+.choice-list[data-state='closed'] { animation: fade-out var(--fold-time) var(--ease-exit); }
 @keyframes choice-down { from { clip-path: inset(0 0 calc(100% - 40px) 0 round 12px); } to { clip-path: inset(0 round 12px); } }
 @keyframes choice-up { from { clip-path: inset(calc(100% - 40px) 0 0 0 round 12px); } to { clip-path: inset(0 round 12px); } }
 /* 名单长了在里面滚，不画滚动条，还有内容的那一头淡出；滚不动的列表没有滚动时间线，两头都不淡。 */
@@ -691,11 +711,29 @@ button[role="switch"]::after {
   100% { --choice-top: 28px; --choice-bottom: 0px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .choice-list[data-state='open'] { animation: none !important; }
+  .choice-list[data-state='open'] { animation: fade-in 0.12s ease-out; }
 }
 
 /* 设置页里原地展开来改的灰底块：里面的输入框、胶囊和选中项换成白底，才看得出是能点的。 */
 .edit-panel { display: flex; flex-direction: column; gap: 16px; border-radius: var(--radius-sheet); background: var(--color-panel); padding: 16px; --color-field: var(--color-page); --color-fill: var(--color-page); --color-picked: var(--color-page); }
+
+/* 原位展开（FoldBox.vue）：高度和上下留白一起走，下面的内容跟着让开。左右不裁，行的悬停底色能伸出去。
+   不认 interpolate-size 的旧浏览器直接展开。 */
+.fold-enter-active, .fold-leave-active { interpolate-size: allow-keywords; overflow-y: clip; transition: var(--expand-time) var(--ease-fold); transition-property: height, margin-block, padding-block, opacity; }
+.fold-leave-active { transition-duration: var(--fold-time); }
+.fold-enter-from, .fold-leave-to { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) { .fold-enter-from, .fold-leave-to { height: 0; margin-block: 0; padding-block: 0; } }
+/* 盖在上面的灰底面收起时原地淡出。 */
+.pane-leave-active { transition: opacity var(--fold-time) var(--ease-exit); }
+.pane-leave-to { opacity: 0; }
+/* 用 details 写的展开，动作一样。 */
+details { interpolate-size: allow-keywords; }
+details::details-content { height: 0; overflow-y: clip; transition: height var(--expand-time) var(--ease-fold), content-visibility var(--expand-time) allow-discrete; }
+details[open]::details-content { height: auto; }
+@media (prefers-reduced-motion: reduce) {
+  .fold-enter-active { transition: opacity 0.12s ease-out; }
+  .fold-leave-active, details::details-content { transition: none; }
+}
 
 /* 底部输入框上沿：正文往下渐隐，不把一行字切成半截。右边让出滚动条。 */
 .dock-fade::before { content: ""; position: absolute; inset: auto 14px 100% 0; height: 56px; background: linear-gradient(to top, var(--color-page) 12%, color-mix(in srgb, var(--color-page) 82%, transparent) 40%, color-mix(in srgb, var(--color-page) 36%, transparent) 72%, transparent); pointer-events: none; }
@@ -707,5 +745,5 @@ button[role="switch"]::after {
 @keyframes ai-grow { from { clip-path: inset(calc(100% - 44px) 0 0 round 22px); } to { clip-path: inset(-20px round 20px); } }
 @keyframes ai-shrink { to { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .ai-dock[data-state="open"], .ai-dock[data-state="closed"] { animation-duration: 1ms; }
+  .ai-dock[data-state="open"] { animation: fade-in 0.12s ease-out; }
 }

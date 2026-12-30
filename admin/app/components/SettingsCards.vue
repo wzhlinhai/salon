@@ -261,18 +261,22 @@ async function saveRule() {
           </section>
           <section v-if="stopped.length">
             <button type="button" class="unfold" :aria-expanded="showStopped" @click="showStopped = !showStopped">{{ showStopped ? '收起已停用' : `已停用 ${stopped.length} 种` }}</button>
-            <table v-if="showStopped" class="roster lines">
-              <tbody class="text-dimmed">
-                <tr v-for="item in stopped" :key="item.id" :data-card-type="item.name" class="person" @click="edit(item)">
-                  <td>
-                    <button type="button" class="block text-start font-medium" @click.stop="edit(item)">{{ item.name }}</button>
-                    <p v-if="contentText(item)">{{ contentText(item) }}</p>
-                  </td>
-                  <td class="text-right whitespace-nowrap text-muted">{{ validityText(item) }}</td>
-                  <td class="text-right font-medium whitespace-nowrap" :class="!item.discount_percent && 'text-dimmed'">{{ discountText(item) }}</td>
-                </tr>
-              </tbody>
-            </table>
+            <FoldBox>
+              <div v-if="showStopped">
+                <table class="roster lines">
+                  <tbody class="text-dimmed">
+                    <tr v-for="item in stopped" :key="item.id" :data-card-type="item.name" class="person" @click="edit(item)">
+                      <td>
+                        <button type="button" class="block text-start font-medium" @click.stop="edit(item)">{{ item.name }}</button>
+                        <p v-if="contentText(item)">{{ contentText(item) }}</p>
+                      </td>
+                      <td class="text-right whitespace-nowrap text-muted">{{ validityText(item) }}</td>
+                      <td class="text-right font-medium whitespace-nowrap" :class="!item.discount_percent && 'text-dimmed'">{{ discountText(item) }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </FoldBox>
           </section>
           <section aria-label="升级规则">
             <header class="flex min-h-8 items-center gap-2">

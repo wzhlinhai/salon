@@ -122,19 +122,21 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
           </div>
           <UButton size="sm" color="neutral" variant="ghost" class="shrink-0" :aria-expanded="unfolded === item.id" @click="unfolded = unfolded === item.id ? '' : item.id">{{ unfolded === item.id ? '收起' : '查看话术' }}</UButton>
         </div>
-        <template v-if="unfolded === item.id">
-          <p class="mt-3 text-base leading-relaxed text-pretty" data-testid="revisit-script">{{ item.script }}</p>
-          <div v-if="choosing !== item.id" class="mt-3 flex flex-wrap items-center gap-2">
-            <UButton size="sm" color="neutral" variant="ghost" @click="copy(item)">{{ copied === item.id ? '已复制' : '复制话术' }}</UButton>
-            <UButton size="sm" color="neutral" variant="ghost" :disabled="!!marking[item.id]" @click="choosing = item.id">已回访</UButton>
-            <MoreMenu :items="moreActions(item)" :aria-label="`${item.customer_name} 的回访操作`" :loading="marking[item.id] === 'skipped'" :disabled="!!marking[item.id]" />
+        <FoldBox>
+          <div v-if="unfolded === item.id" class="pt-3">
+            <p class="text-base leading-relaxed text-pretty" data-testid="revisit-script">{{ item.script }}</p>
+            <div v-if="choosing !== item.id" class="mt-3 flex flex-wrap items-center gap-2">
+              <UButton size="sm" color="neutral" variant="ghost" @click="copy(item)">{{ copied === item.id ? '已复制' : '复制话术' }}</UButton>
+              <UButton size="sm" color="neutral" variant="ghost" :disabled="!!marking[item.id]" @click="choosing = item.id">已回访</UButton>
+              <MoreMenu :items="moreActions(item)" :aria-label="`${item.customer_name} 的回访操作`" :loading="marking[item.id] === 'skipped'" :disabled="!!marking[item.id]" />
+            </div>
+            <div v-else class="mt-3 flex flex-wrap items-center gap-2" data-testid="revisit-reactions">
+              <span class="me-1 text-meta text-dimmed">回访结果</span>
+              <UButton v-for="r in reactions" :key="r.value" size="sm" color="neutral" variant="ghost" :disabled="!!marking[item.id]" @click="mark(item, 'done', r.value)">{{ r.label }}</UButton>
+              <button type="button" class="tap-area ms-1 text-meta text-dimmed hover:text-default" :disabled="!!marking[item.id]" @click="choosing = null">取消</button>
+            </div>
           </div>
-          <div v-else class="mt-3 flex flex-wrap items-center gap-2" data-testid="revisit-reactions">
-            <span class="me-1 text-meta text-dimmed">回访结果</span>
-            <UButton v-for="r in reactions" :key="r.value" size="sm" color="neutral" variant="ghost" :disabled="!!marking[item.id]" @click="mark(item, 'done', r.value)">{{ r.label }}</UButton>
-            <button type="button" class="tap-area ms-1 text-meta text-dimmed hover:text-default" :disabled="!!marking[item.id]" @click="choosing = null">取消</button>
-          </div>
-        </template>
+        </FoldBox>
       </li>
     </ul>
   </HomeWidget>
