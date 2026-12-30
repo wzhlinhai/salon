@@ -300,7 +300,11 @@ func (f *overviewFixture) orderWith(key string, day time.Time, lines []overviewL
 		items[i] = map[string]any{"item_id": line.item, "staff": slots}
 		total += 100
 	}
-	order := f.call("open_order", map[string]any{"customer_id": f.ids[key], "gender": "female", "designated": false, "items": items}, 200)
+	args := map[string]any{"gender": "female", "designated": false, "items": items}
+	if key != "" { // 空 key 是不选顾客，由开单自动建未识别顾客
+		args["customer_id"] = f.ids[key]
+	}
+	order := f.call("open_order", args, 200)
 	if pay {
 		f.checkout(order, total)
 		f.setOrderDate(aID(order), day)

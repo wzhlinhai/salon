@@ -78,6 +78,20 @@ const facts = computed(() => {
     { label: '偏好', value: customer.preferences, note: '', to: '' }
   ].filter(fact => fact.value)
 })
+// 散客留了号就能认出来：名册确认是没认出的顾客、又有改资料的权限时，名字旁边给「补手机号」。
+const identify = useTemplateRef<{ begin: (customerID: string) => void }>('identify')
+const canIdentify = computed(() => !identified.value && can('customer.edit') && can('customer.view'))
+
+// 单子可能已经归到老顾客名下：他的卡要读进来重新计价，填过的收款作废。
+async function onIdentified(_customer: components['schemas']['Customer'], unidentifiedID: string) {
+  const target = order.value
+  if (target?.customer_id === unidentifiedID) {
+    resetCheckout()
+    await loadOrder(target.id, true)
+  }
+  emit('changed')
+}
+
 const headMeta = computed(() => {
   if (!order.value) return ''
   const g = orderGlance.value
@@ -727,6 +741,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
               <SafetyNote v-if="!named" :labels="identified ? orderGlance?.customer.active_safety_labels : []" :chemical="chemical" class="mt-2" />
               <LoadError v-if="glanceFailed && !named" title="顾客资料加载失败" hint="过敏等安全提醒未显示" data-testid="glance-error" @retry="loadHead" />
             </div>
+            <UButton v-if="canIdentify" size="sm" color="neutral" variant="ghost" class="shrink-0" :disabled="busy" data-testid="order-identify" @click="identify?.begin(order.customer_id)">补手机号</UButton>
           </header>
 
           <div v-if="canOrderEdit && mergeableOrders.length" class="mt-4 flex items-center gap-2 rounded-card bg-fill px-4 py-2 text-sm" role="status" data-testid="merge-hint">
@@ -867,6 +882,7 @@ defineExpose({ select, clear, refresh, refreshIfChanged, voided })
 
   <CardSellModal ref="sell" @saved="sellSaved" />
 
+  <IdentifyCustomerModal ref="identify" @identified="onIdentified" />
   <FormModal v-model:open="addItemOpen" title="加项目" submit-label="添加" :loading="addItemSaving" @submit="saveAddItem">
     <UFormField label="项目">
       <!-- 项目多了下拉翻不到底：可以直接打字搜。 -->

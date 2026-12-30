@@ -110,7 +110,12 @@ type CustomerSegmentSleeping struct {
 	Count int64 `json:"count"`
 }
 
-// CustomerSegments 是顾客概览的六个分组数量。
+// CustomerSegmentUnidentified 是未识别顾客的已结单数；认不出是不是同一个人，所以只数单、不数人。
+type CustomerSegmentUnidentified struct {
+	Orders int64 `json:"orders" doc:"没留手机号的顾客已结的单数，不是人数"`
+}
+
+// CustomerSegments 是顾客概览的六个分组数量，另附未识别顾客的单数。
 type CustomerSegments struct {
 	All      CustomerSegmentAll      `json:"all"`
 	Today    CustomerSegmentToday    `json:"today"`
@@ -118,6 +123,8 @@ type CustomerSegments struct {
 	Balance  CustomerSegmentBalance  `json:"balance"`
 	New      CustomerSegmentNew      `json:"new"`
 	Sleeping CustomerSegmentSleeping `json:"sleeping"`
+
+	Unidentified CustomerSegmentUnidentified `json:"unidentified"`
 }
 
 func registerOverview(r *ops.Registry) {
@@ -321,6 +328,10 @@ func getCustomerSegments(ctx context.Context, env ops.Env, in *CustomerSegmentsI
 	if err != nil {
 		return nil, err
 	}
+	unidentified, err := env.Q.CountUnidentifiedOrders(ctx, dbgen.CountUnidentifiedOrdersParams{StoreID: env.Caller.StoreID, ResponsibleStaffID: in.ResponsibleStaffID, SelfID: self})
+	if err != nil {
+		return nil, err
+	}
 	return &CustomerSegments{
 		All:      CustomerSegmentAll{Count: row.AllCount, VisitedThisMonth: row.VisitedThisMonth},
 		Today:    CustomerSegmentToday{Count: row.TodayCount, Arrived: row.TodayArrived},
@@ -328,5 +339,7 @@ func getCustomerSegments(ctx context.Context, env ops.Env, in *CustomerSegmentsI
 		Balance:  CustomerSegmentBalance{Count: row.BalanceCount, StoredTotal: storedTotal},
 		New:      CustomerSegmentNew{Count: row.NewCount, SingleVisit: row.NewSingleVisit},
 		Sleeping: CustomerSegmentSleeping{Count: row.SleepingCount},
+
+		Unidentified: CustomerSegmentUnidentified{Orders: unidentified},
 	}, nil
 }

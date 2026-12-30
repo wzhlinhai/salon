@@ -8,6 +8,8 @@ definePageMeta({ permission: 'customer.view', title: '顾客', canvas: true })
 type Overview = paths['/api/ops/list_customer_overview']['post']['responses']['200']['content']['application/json']['items'][number]
 type Segments = paths['/api/ops/get_customer_segments']['post']['responses']['200']['content']['application/json']
 type SegmentKey = 'all' | 'today' | 'due' | 'balance' | 'new' | 'sleeping'
+// 散客单不是顾客分组：按单列，在 UnidentifiedOrders 里自己取数。
+type TabKey = SegmentKey | 'unidentified'
 type SortKey = 'last_visit' | 'overdue' | 'spend' | 'created'
 const api = useApi()
 const toast = useToast()
@@ -28,7 +30,8 @@ const total = ref(kept?.total ?? 0)
 const segments = ref<Segments | null>(kept?.segments ?? null)
 const staff = ref<components['schemas']['StaffOption'][]>(kept?.staff ?? [])
 const query = ref(kept?.query ?? '')
-const segment = useQueryChoice<SegmentKey>('segment', ['all', 'today', 'due', 'balance', 'new', 'sleeping'], 'all')
+const segment = useQueryChoice<TabKey>('segment', ['all', 'today', 'due', 'balance', 'new', 'sleeping', 'unidentified'], 'all')
+const byOrder = computed(() => segment.value === 'unidentified')
 const sort = ref<SortKey>(kept ? kept.sort as SortKey : segment.value === 'due' ? 'overdue' : 'last_visit')
 const responsible = ref(kept?.responsible ?? NONE)
 const offset = ref(kept?.offset ?? 0)
@@ -66,32 +69,36 @@ const tiles = computed(() => {
     { key: 'due' as const, label: '待回访', count: s?.due.count, hint: s?.due.count ? `${s.due.with_balance} 位有储值余额` : '' },
     { key: 'balance' as const, label: '有储值余额', count: s?.balance.count, hint: s?.balance.count ? `合计 ${yuanFixed(s.balance.stored_total)}` : '' },
     { key: 'new' as const, label: '30 天新客', count: s?.new.count, hint: s?.new.count ? `${s.new.single_visit} 位仅结 1 单` : '' },
-    { key: 'sleeping' as const, label: '沉睡', count: s?.sleeping.count, hint: '超过 90 天未结新单' }
+    { key: 'sleeping' as const, label: '沉睡', count: s?.sleeping.count, hint: '超过 90 天未结新单' },
+    { key: 'unidentified' as const, label: '散客单', count: s?.unidentified.orders, hint: '未留手机号的已结单' }
   ]
 })
 // 补充数字是整组的，不是搜索命中的子集。
-const activeHint = computed(() => query.value.trim() ? '' : tiles.value.find(t => t.key === segment.value)?.hint ?? '')
+const activeHint = computed(() => !byOrder.value && query.value.trim() ? '' : tiles.value.find(t => t.key === segment.value)?.hint ?? '')
 // 总数写在页签上；搜索或筛了负责人，命中的人数和页签不一样，才写在标题旁边。
-const totalLine = computed(() => loadError.value || (!query.value.trim() && responsible.value === NONE) ? '' : segments.value || !loading.value ? `${total.value.toLocaleString()} 位` : '')
+const totalLine = computed(() => byOrder.value || loadError.value || (!query.value.trim() && responsible.value === NONE) ? '' : segments.value || !loading.value ? `${total.value.toLocaleString()} 位` : '')
 
-const emptyTexts: Record<SegmentKey, { title: string, hint: string }> = {
+const emptyTexts: Record<TabKey, { title: string, hint: string }> = {
   all: { title: '暂无顾客', hint: '首次到店开单时自动建档' },
   today: { title: '今日无预约顾客', hint: '' },
   due: { title: '暂无待回访顾客', hint: '按顾客平均消费间隔计算，超期且无预约的列入' },
   balance: { title: '暂无储值余额的顾客', hint: '' },
   new: { title: '近 30 天无新客', hint: '' },
-  sleeping: { title: '暂无沉睡顾客', hint: '上次结账超过 90 天的顾客' }
+  sleeping: { title: '暂无沉睡顾客', hint: '上次结账超过 90 天的顾客' },
+  unidentified: { title: '暂无散客单', hint: '' }
 }
 
 // 读失败原地给「重试」，别写成「还没有顾客」让人以为名册空了。
 const loadError = ref('')
 
 async function load() {
+  const group = segment.value
+  if (group === 'unidentified') return
   await listAction.run(async (current) => {
     const res = await api.POST('/api/ops/list_customer_overview', {
       body: {
         query: query.value,
-        segment: segment.value,
+        segment: group,
         sort: sort.value,
         responsible_staff_id: responsibleID.value,
         limit: PAGE,
@@ -186,6 +193,13 @@ watch(query, () => {
 })
 
 watch(segment, () => {
+  // 去看散客单：还没回来的名单作废，勾选收起。
+  if (byOrder.value) {
+    clearTimeout(timer)
+    listAction.invalidate()
+    clearSelection()
+    return
+  }
   if (sort.value === defaultSort.value) search()
   else sort.value = defaultSort.value
 })
@@ -235,7 +249,7 @@ const nobody = computed(() => responsible.value === NONE || query.value.trim() |
 const responsibleItems = computed(() => [{ label: '全部负责人', value: NONE }, ...staffItems.value])
 
 const moreItems = computed<MoreAction[]>(() => [
-  { label: inSelectionMode.value ? '退出批量选择' : '批量更换负责人', run: toggleSelecting },
+  ...byOrder.value ? [] : [{ label: inSelectionMode.value ? '退出批量选择' : '批量更换负责人', run: toggleSelecting }],
   { label: '负责人交接', run: () => {
     handoverOpen.value = true
   } }
@@ -344,6 +358,7 @@ async function handover() {
         </template>
         <template v-else>
           <UInput
+            v-if="!byOrder"
             v-model="query"
             icon="i-lucide-search"
             aria-label="搜索顾客"
@@ -353,13 +368,14 @@ async function handover() {
             @keydown.enter="!isImeKey($event) && search()"
           />
           <USelect v-model="responsible" :items="responsibleItems" aria-label="负责人" class="w-40 rounded-full max-sm:flex-1" />
-          <USelect v-model="sort" :items="sortItems" aria-label="排序" class="w-40 rounded-full max-sm:flex-1" />
+          <USelect v-if="!byOrder" v-model="sort" :items="sortItems" aria-label="排序" class="w-40 rounded-full max-sm:flex-1" />
           <p v-if="activeHint" class="ms-auto text-sm text-dimmed tabular-nums max-sm:hidden">{{ activeHint }}</p>
         </template>
       </div>
       <span class="sr-only" aria-live="polite" aria-atomic="true">{{ selected.length ? `已选 ${selected.length} 位顾客` : '' }}</span>
 
-      <LoadError v-if="loadError && !loading" class="mt-6" title="顾客名册加载失败" :hint="loadError" @retry="load()" />
+      <UnidentifiedOrders v-if="byOrder" class="mt-4" :responsible-id="responsibleID" @identified="loadSegments" />
+      <LoadError v-else-if="loadError && !loading" class="mt-6" title="顾客名册加载失败" :hint="loadError" @retry="load()" />
       <template v-else-if="!items.length && !loading">
         <EmptyState v-if="query || responsible !== NONE" :title="nobody" class="mt-6">
           <UButton color="neutral" variant="ghost" @click="clearFilters">清除筛选</UButton>
@@ -423,7 +439,7 @@ async function handover() {
         </section>
       </div>
 
-      <div v-if="total > PAGE" class="mt-5 flex items-center justify-end gap-2 text-meta text-dimmed">
+      <div v-if="!byOrder && total > PAGE" class="mt-5 flex items-center justify-end gap-2 text-meta text-dimmed">
         <UButton size="sm" color="neutral" variant="ghost" :disabled="offset === 0 || loading" @click="changePage(-1)">上一页</UButton>
         <span class="tabular-nums">第 {{ offset / PAGE + 1 }} 页，共 {{ Math.ceil(total / PAGE) }} 页</span>
         <UButton size="sm" color="neutral" variant="ghost" :disabled="offset + PAGE >= total || loading" @click="changePage(1)">下一页</UButton>

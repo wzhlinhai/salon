@@ -114,6 +114,11 @@ func updatePhone(ctx context.Context, env ops.Env, in *CustomerPhoneInput, add b
 	if add {
 		action = "add_customer_phone"
 	}
+	return setPhone(ctx, env, action, in, add, nil)
+}
+
+// setPhone 供补号、换号和认出未识别顾客共用；号码可用时才执行 also 里的其他改动。
+func setPhone(ctx context.Context, env ops.Env, action string, in *CustomerPhoneInput, add bool, also func(*dbgen.Customer)) (*Customer, error) {
 	return changeOne(ctx, env, action, in.ID, func(row *dbgen.Customer) error {
 		if add && row.Phone != nil {
 			return ops.Rule("该顾客已有手机号，修改请找有权限的人")
@@ -147,6 +152,9 @@ func updatePhone(ctx context.Context, env ops.Env, in *CustomerPhoneInput, add b
 			return err
 		}
 		row.Phone = phone
+		if also != nil {
+			also(row)
+		}
 		return nil
 	})
 }
