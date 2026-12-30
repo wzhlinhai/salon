@@ -272,7 +272,8 @@ test('看过的员工再点开先显示上次的，读到新的原地换；这�
   const again = await openOrder(token, { customerId: customer.id, itemId: item.id, staffId: stylist.id })
   await checkoutOrder(token, again.id, cash(again.net))
   await back()
-  const gate = await holdOp(page, 'get_staff_history', { once: true })
+  // 鼠标路过别人那一行也会提前读，只拦这一位的。
+  const gate = await holdOp(page, 'get_staff_history', { once: true, match: body => body.staff_id === stylist.id })
   await open()
   // 新的还在路上：先看到上次的，不画占位。
   await expect(items).toContainText('主做 1 次')
