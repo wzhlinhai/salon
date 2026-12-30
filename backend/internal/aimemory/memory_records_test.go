@@ -169,7 +169,6 @@ func TestNightlyRecordsAreNumberedByTime(t *testing.T) {
 // 营业日 03:00 结束时，凌晨 01:00 的记录属于前一天的营业日，记录标的是营业日期。
 func TestNightlyRecordsCarryTheBusinessDate(t *testing.T) {
 	env := newNightlyEnv(t)
-	env.shop.Call(t, env.shop.Owner, "change_setting", map[string]any{"key": "business_day_end", "value": "03:00", "effective_from": "2026-11-28"}, 200)
 	env.night = at("2026-11-29", 3, 30)
 	env.addTraceAt(t, env.staffID, uuid.New(), correctionTrace("凌晨一点的纠正", "好"), at("2026-11-29", 1, 0))
 	env.runNight(t)

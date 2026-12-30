@@ -19,6 +19,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/staff"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
@@ -41,12 +42,15 @@ func newNightlyEnv(t *testing.T) *nightlyEnv {
 	t.Helper()
 	mc := &memoryClassifier{}
 	shop, day, staffID, token := chatShop(t, nil)
+	shop.SetNow(day.AddDate(0, 0, -1))
+	shop.Call(t, shop.Owner, "change_setting", map[string]any{"key": settings.KeyBusinessDayEnd, "value": "03:00", "effective_from": "2026-11-27"}, 200)
+	shop.SetNow(day)
 	inbox := staffInbox(t, shop, staffID)
 	logs := &logBuffer{}
 	runner := memoryRunner(shop, &scriptedModel{}, mc)
 	runner.Logger = slog.New(slog.NewTextHandler(logs, nil))
 	env := &nightlyEnv{shop: shop, staffID: staffID, token: token, inbox: inbox, mc: mc, runner: runner, day: day, night: at("2026-11-28", 3, 30), logs: logs}
-	// 先跑一轮，让每个收件箱的夜间整理定时器建出来（到点 11-28 03:00）。
+	// 先跑一轮，让每个收件箱的夜间整理定时器建出来（到点 11-28 03:30）。
 	runOnce(t, shop, day, runner.Run)
 	return env
 }
@@ -261,8 +265,34 @@ func TestNightlyTimersExistForEveryInbox(t *testing.T) {
 				timer, ok = candidate, true
 			}
 		}
-		if !ok || timer.Status != "scheduled" || !timer.DueAt.Time.Equal(at("2026-11-28", 3, 0)) {
+		if !ok || timer.Status != "scheduled" || !timer.DueAt.Time.Equal(at("2026-11-28", 3, 30)) {
 			t.Fatalf("%s inbox nightly timer = %+v", name, timer)
+		}
+	}
+}
+
+// 改了跨日时间，整理跟着走：跨日后半小时；跨日到整理之间和凌晨加班时算出来的都是同一晚，过了才排下一晚。
+func TestNightlyTimerFollowsTheBusinessDayEnd(t *testing.T) {
+	env := newNightlyEnv(t)
+	env.shop.Call(t, env.shop.Owner, "change_setting", map[string]any{"key": settings.KeyBusinessDayEnd, "value": "05:00", "effective_from": "2026-11-28"}, 200)
+	for _, tc := range []struct{ now, want time.Time }{
+		{at("2026-11-28", 2, 0), at("2026-11-28", 3, 30)}, // 11-27 这天还是 3 点结束
+		{at("2026-11-28", 12, 0), at("2026-11-29", 5, 30)},
+		{at("2026-11-29", 3, 45), at("2026-11-29", 5, 30)},
+		{at("2026-11-29", 5, 10), at("2026-11-29", 5, 30)},
+		{at("2026-11-29", 5, 30), at("2026-11-30", 5, 30)},
+	} {
+		// 过点没跑的会留着先补跑，这里只看算出来的下一次，先挪到还没到点。
+		if _, err := env.shop.Pool.Exec(t.Context(), "UPDATE ai_timers SET due_at = $1 WHERE periodic_key = $2", at("2027-01-01", 0, 0), aimemory.MemoryNightly); err != nil {
+			t.Fatal(err)
+		}
+		inTenant(t, env.shop, func(q *dbgen.Queries) (int64, error) {
+			return aimemory.AlignNightlyTimers(t.Context(), q, env.shop.Res.StoreID, tc.now)
+		})
+		for _, timer := range rawTimers(t, env.shop, env.inbox.ID) {
+			if timer.PeriodicKey != nil && *timer.PeriodicKey == aimemory.MemoryNightly && !timer.DueAt.Time.Equal(tc.want) {
+				t.Fatalf("at %s nightly due = %s, want %s", tc.now, timer.DueAt.Time.In(settings.Location), tc.want)
+			}
 		}
 	}
 }
