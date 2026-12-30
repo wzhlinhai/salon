@@ -3,6 +3,16 @@
 
 /* 设计系统见 DESIGN.md。白底、墨字、冷灰：颜色只用来说状态，红色只给紧急的事。
    写成 static：图表和行内样式直接用 var(--color-*)，工具类扫不到的也要输出。 */
+/* 登录页问候用的宋体（Noto Serif SC 500，OFL），只切了 utils/greeting.ts 里出现的字。改了句子就用
+   https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500&text=<全部用到的字> 重新下载，并更新 unicode-range（单测会核对）。 */
+@font-face {
+  font-family: "Greeting";
+  font-weight: 500;
+  font-display: block;
+  src: url("/fonts/greeting.woff2") format("woff2");
+  unicode-range: U+4e00,U+4e0a,U+4e0b,U+4e2d,U+4e86,U+4f1a,U+513f,U+5148,U+5348,U+53e3,U+5403,U+5417,U+5427,U+5496,U+5561,U+5566,U+559d,U+5728,U+591c,U+5929,U+597d,U+5b50,U+5de5,U+5f00,U+5f97,U+5fd9,U+63a5,U+6536,U+65b0,U+65e9,U+665a,U+6765,U+676f,U+6b47,U+6c34,U+6ca1,U+6df1,U+70b9,U+732b,U+7684,U+771f,U+7740,U+7761,U+82e6,U+8d77,U+8f9b,U+8fd8,U+ff0c,U+ff1f;
+}
+
 @theme static {
   /* 四种项目：同一族冷灰从深到浅，只给收入构成和项目标记用，色块上不压字。 */
   --color-dye: #23262f;
@@ -96,11 +106,11 @@
   --text-unit: 0.55em;
   /* 照片墙上还剩几分钟：跟着照片的宽窄走，三位数也放得下。 */
   --text-tile: clamp(1.375rem, 30cqi, 3.25rem);
-  /* 只有登录页的钟点用。 */
-  --text-clock: clamp(4.5rem, 8vw, 8.5rem);
 
   --font-sans: "MiSans", "PingFang SC", "Microsoft YaHei UI", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
   --font-display: var(--font-sans);
+  /* 只有登录页的问候用。 */
+  --font-greeting: "Greeting", "Noto Serif SC", "Songti SC", SimSun, serif;
 
   /* 字重只有 400、500、600：更粗的收到 600，更细的收到 400。 */
   --font-weight-bold: 600;

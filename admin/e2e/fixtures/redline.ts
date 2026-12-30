@@ -79,15 +79,21 @@ export async function measureRedlines(page: Page): Promise<RedlineReport> {
         guides.push({ orientation: 'v', pos: firstIconCx, label: `icon cx=${Math.round(firstIconCx)}` })
       }
 
+      const logo = document.querySelector('aside [data-testid="store-logo"]')
+      if (logo) {
+        const delta = r(Math.abs(centerX(logo.getBoundingClientRect()) - firstIconCx))
+        if (delta > 1) issues.push({ kind: 'axis', message: `店标中心与导航图标中心错位 ${delta}px`, delta })
+      }
+
       if (visible(storeName) && navLabels.length) {
-        // 店名左缘对齐导航图标槽左缘（都是 aside px-3 + item px-3）。
+        // 店名左缘对齐导航文字左缘：店标占图标那一列，店名占文字那一列。
         const storeLeft = storeName.getBoundingClientRect().left + parseFloat(getComputedStyle(storeName).paddingLeft)
-        const iconLeft = firstIconRect.left
-        const delta = r(Math.abs(storeLeft - iconLeft))
+        const labelLeft = navLabels[0]!.getBoundingClientRect().left
+        const delta = r(Math.abs(storeLeft - labelLeft))
         const bad = delta > 1
         guides.push({ orientation: 'v', pos: storeLeft, label: `side left=${Math.round(storeLeft)} Δ${delta}`, bad })
         if (bad) {
-          issues.push({ kind: 'axis', message: `侧栏店名左缘(${r(storeLeft)})与导航图标槽左缘(${r(iconLeft)})错位 ${delta}px`, delta })
+          issues.push({ kind: 'axis', message: `侧栏店名左缘(${r(storeLeft)})与导航文字左缘(${r(labelLeft)})错位 ${delta}px`, delta })
         }
       }
     }
