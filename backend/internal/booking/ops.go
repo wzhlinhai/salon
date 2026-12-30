@@ -221,7 +221,7 @@ func createAppointment(ctx context.Context, env ops.Env, in *CreateAppointmentIn
 		return nil, err
 	}
 	endsAt := plannedEnd(rules, in.StartsAt, total, in.EndsAt)
-	if err := checkSchedule(ctx, env.Q, env.Caller.StoreID, rules, env.Now, in.StartsAt, endsAt); err != nil {
+	if err := checkSchedule(ctx, env, rules, in.StartsAt, endsAt, in.Overtime); err != nil {
 		return nil, err
 	}
 	if err := checkOverlap(ctx, env, in.StaffID, in.StartsAt, endsAt, nil); err != nil {
@@ -307,7 +307,9 @@ func rescheduleAppointment(ctx context.Context, env ops.Env, in *RescheduleAppoi
 	if err != nil {
 		return nil, err
 	}
-	if err := checkSchedule(ctx, env.Q, env.Caller.StoreID, rules, env.Now, startsAt, endsAt); err != nil {
+	// 时间没动、只换发型师的不用再说一次加班。
+	sameTime := startsAt.Equal(row.StartsAt.Time) && endsAt.Equal(row.EndsAt.Time)
+	if err := checkSchedule(ctx, env, rules, startsAt, endsAt, in.Overtime || sameTime); err != nil {
 		return nil, err
 	}
 	if err := checkOverlap(ctx, env, staffID, startsAt, endsAt, &row.ID); err != nil {

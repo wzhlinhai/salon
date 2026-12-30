@@ -42,7 +42,7 @@ const (
 // ai_timers.repeat 约束仅允许 hourly/daily/weekly；runScheduler 识别 LateArrivalScan 按 10 分钟重排。
 func alignLateArrivalTimer(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time) (int64, error) {
 	return ensureStoreRuleTimer(ctx, q, storeID, now, LateArrivalScan, "hourly", func(rules settings.Rules) (time.Time, error) {
-		return nextLateArrivalDue(now, rules)
+		return lateArrivalDue(ctx, q, storeID, now, rules)
 	})
 }
 
@@ -88,6 +88,40 @@ func nextLateArrivalDue(now time.Time, rules settings.Rules) (time.Time, error) 
 		return tomorrowOpen.Add(lateArrivalInterval), nil
 	}
 	return next, nil
+}
+
+// lateArrivalDue 返回下一次迟到扫描：营业时段内每 10 分钟一次；关门后还有没到的加班预约时接着扫，扫到最后一个过点 30 分钟为止。
+func lateArrivalDue(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now time.Time, rules settings.Rules) (time.Time, error) {
+	due, err := nextLateArrivalDue(now, rules)
+	if err != nil {
+		return time.Time{}, err
+	}
+	next := now.In(settings.Location).Truncate(lateArrivalInterval).Add(lateArrivalInterval)
+	if !next.Before(due) {
+		return due, nil
+	}
+	day, err := settings.BusinessDate(ctx, q, storeID, now)
+	if err != nil {
+		return time.Time{}, err
+	}
+	_, closeAt, err := businessHoursForDay(day, rules)
+	if err != nil || next.Before(closeAt) {
+		return due, err
+	}
+	from, to, err := settings.BusinessDayRange(ctx, q, storeID, day, day)
+	if err != nil {
+		return time.Time{}, err
+	}
+	appts, err := q.ListAppointments(ctx, dbgen.ListAppointmentsParams{StoreID: storeID, FromAt: timestamp(from), ToAt: timestamp(to)})
+	if err != nil {
+		return time.Time{}, err
+	}
+	for _, appt := range appts {
+		if awaitingArrival(appt) && next.Before(appt.StartsAt.Time.Add(lateArrivalDraftAfter+lateArrivalInterval)) {
+			return next, nil
+		}
+	}
+	return due, nil
 }
 
 // nextEndOfDaySweepDue 返回严格晚于 now 的下一个「关门前 15 分钟」时刻。
@@ -617,7 +651,10 @@ func loadBookingDesk(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, d
 }
 
 func listLateAppointments(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, day, now time.Time) ([]dbgen.Appointment, error) {
-	dayStart, dayEnd := dayBounds(day)
+	dayStart, dayEnd, err := settings.BusinessDayRange(ctx, q, storeID, day, day)
+	if err != nil {
+		return nil, err
+	}
 	appts, err := q.ListAppointments(ctx, dbgen.ListAppointmentsParams{
 		StoreID: storeID, FromAt: timestamp(dayStart), ToAt: timestamp(dayEnd),
 	})
@@ -626,11 +663,16 @@ func listLateAppointments(ctx context.Context, q *dbgen.Queries, storeID uuid.UU
 	}
 	var out []dbgen.Appointment
 	for _, appt := range appts {
-		if appt.Kind == "appointment" && appt.Status == "confirmed" && appt.OrderID == nil && now.Sub(appt.StartsAt.Time) > lateArrivalWarnAfter {
+		if awaitingArrival(appt) && now.Sub(appt.StartsAt.Time) > lateArrivalWarnAfter {
 			out = append(out, appt)
 		}
 	}
 	return out, nil
+}
+
+// awaitingArrival 说这条是已确认、还没到店开单的预约。
+func awaitingArrival(appt dbgen.Appointment) bool {
+	return appt.Kind == "appointment" && appt.Status == "confirmed" && appt.OrderID == nil
 }
 
 type endOfDaySnapshot struct {
@@ -650,7 +692,10 @@ func loadEndOfDaySnapshot(ctx context.Context, q *dbgen.Queries, storeID uuid.UU
 		return snap, err
 	}
 	snap.openOrders = len(orders)
-	dayStart, dayEnd := dayBounds(day)
+	dayStart, dayEnd, err := settings.BusinessDayRange(ctx, q, storeID, day, day)
+	if err != nil {
+		return snap, err
+	}
 	redemptions, err := q.ListRedemptions(ctx, dbgen.ListRedemptionsParams{
 		StoreID: storeID, FromTime: timestamp(dayStart), ToTime: timestamp(dayEnd),
 	})

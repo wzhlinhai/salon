@@ -272,7 +272,7 @@ func runScheduler(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now 
 				if err != nil {
 					return err
 				}
-				next, err = nextLateArrivalDue(now, rules)
+				next, err = lateArrivalDue(ctx, q, storeID, now, rules)
 				if err != nil {
 					return err
 				}

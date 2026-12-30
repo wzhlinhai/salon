@@ -283,6 +283,26 @@ func TestFillAppointmentOnIsBusinessDay(t *testing.T) {
 	}
 }
 
+// 晚过关门的预约带上加班标记，摘要写明；没过关门的不带。
+func TestFillAppointmentMarksOvertime(t *testing.T) {
+	s := newFillShop(t)
+	late := s.at(1, 21, 30)
+	draft := drafted(t, s.fillAppt(s.Owner, map[string]any{"customer": ref("张先生"), "staff": ref("阿峰"), "starts_at": late, "ends_at": s.at(1, 23, 0)}), "create_appointment")
+	if draft["params"].(map[string]any)["overtime"] != true || !strings.HasSuffix(draft["summary"].(string), "，加班") {
+		t.Fatal(draft)
+	}
+	booked := s.book(s.zhang, s.feng, s.at(1, 15, 0))
+	move := func(start time.Time) map[string]any {
+		return drafted(t, s.fillAppt(s.Owner, map[string]any{"appointment": map[string]any{"text": "那个", "id": booked}, "starts_at": start}), "reschedule_appointment")
+	}
+	if draft := move(s.at(1, 22, 0)); draft["params"].(map[string]any)["overtime"] != true || !strings.HasSuffix(draft["summary"].(string), "，加班") {
+		t.Fatal(draft)
+	}
+	if draft := move(s.at(1, 16, 0)); draft["params"].(map[string]any)["overtime"] != nil || strings.Contains(draft["summary"].(string), "加班") {
+		t.Fatal(draft)
+	}
+}
+
 // 按编号改约只认本店顾客待确认、已确认的预约：取消了的、私约占位都是工具错误。
 func TestFillAppointmentRescheduleByIDOnlyChangeable(t *testing.T) {
 	s := newFillShop(t)

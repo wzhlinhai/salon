@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import type { CustomerGlance } from '~/composables/useCustomerGlance'
-import type { BoardRow, BoardTone } from '~/utils/bookingBoard'
+import { boardEnd, businessDayOf, clockMinutes, clockText, dayInstant, dayMinutes, formMinutes, type BoardRow, type BoardTone } from '~/utils/bookingBoard'
 import { NuxtLink } from '#components'
 
 definePageMeta({ permission: 'booking.manage', title: '预约', canvas: true })
@@ -26,7 +26,7 @@ const selfOnly = computed(() => bookingScope.value === 'self')
 // 员工选项给的是全店名单，不代表能查看或代约全店。列、计数和三个表单都按预约权限取人。
 const inBookingScope = (staffID: string) => bookingScope.value === 'store' || (selfOnly.value && staffID === me.value?.staff.id)
 const formDescription = (date: string) => selfOnly.value ? `${me.value?.staff.name}（本人），${date}` : `日期 ${date}`
-const endTimeError = (start: string, end: string) => timeError(end) ?? (end && start && !timeError(start) && end <= start ? '结束时间要晚于开始时间' : undefined)
+const endTimeError = (start: string, end: string) => timeError(end) ?? (end && start && !timeError(start) && formMinutes(end, dayEnd.value, true) <= formMinutes(start, dayEnd.value) ? '结束时间要晚于开始时间' : undefined)
 
 const SLOT_MINUTES = 15
 
@@ -112,6 +112,9 @@ const storeToday = useStoreToday()
 const todayStore = useStoreToday()
 const day = ref('')
 const hours = ref({ open: '09:00', close: '22:00' })
+// 跨日时间：次日这个钟点之前还算前一天。
+const dayEnd = ref('00:00')
+const defaultMinutes = ref(60)
 const staffOptions = ref<StaffOption[]>([])
 const staff = computed(() => staffOptions.value.filter(person => inBookingScope(person.id)))
 const items = ref<Item[]>([])
@@ -122,7 +125,7 @@ const walkIns = computed(() => appointments.value?.walk_ins.filter(walk => inBoo
 // 刚看过预约页：先摆上次的今天，loadOptions 读到后再把这一天重读一遍。
 const keptOptions = useKept('booking-options', { businessDate, staffOptions, items })
 day.value = businessDate.value
-const keptDay = useKept('booking-day', { appointments, hours }, () => [day.value])
+const keptDay = useKept('booking-day', { appointments, hours, dayEnd, defaultMinutes }, () => [day.value])
 const dayAction = useGuardedAction()
 const { busy: loading } = dayAction
 const showCancelled = ref(false)
@@ -130,12 +133,6 @@ const initGuard = useRequestGuard()
 const todayGuard = useRequestGuard()
 // 手机上一人一列一屏放不下两个人，改成按时间排的清单（见模板里的 booking-agenda）。
 const phone = usePhone()
-
-const clockText = (total: number) => `${String(Math.floor(total / 60) % 24).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`
-const clockMinutes = (value: string) => {
-  const [hour, minute] = value.split(':').map(Number)
-  return (hour ?? 0) * 60 + (minute ?? 0)
-}
 
 // 同一天的起止只写一次日期：「11月25日 14:00–15:30」。
 function rangeText(start: string, end: string) {
@@ -146,6 +143,16 @@ function rangeText(start: string, end: string) {
 
 const openMinutes = computed(() => clockMinutes(hours.value.open))
 const closeMinutes = computed(() => clockMinutes(hours.value.close))
+// 表画到几点：有加班的约，或关门了还在做，才往后延。占位不算。
+const boardTo = computed(() => {
+  const ends = entries.value.filter(entry => entry.kind === 'appointment' && toneOf(entry) !== 'gone').map(entry => entrySpan(entry).end)
+  const working = [...entries.value.filter(serving), ...walkIns.value]
+  ends.push(...walkIns.value.map(walk => entrySpan(walk).end))
+  if (viewingToday.value && working.length) ends.push(dayMinutes(day.value, nowClock.value) + 1)
+  return boardEnd(closeMinutes.value, Math.max(0, ...ends), dayEnd.value)
+})
+const overtime = (end: number) => end > closeMinutes.value
+const overtimeNote = computed(() => `超过营业时间（${hours.value.close} 关门），算加班`)
 const heldOrder = ref<string[]>([])
 const staffColumns = computed(() => {
   const byID = new Map<string, StaffOption>()
@@ -298,23 +305,19 @@ const agenda = computed(() => {
   ])
   // 空档只给在职的一位算；今天从现在往后，取整到下一刻钟。
   const from = day.value === businessDate.value
-    ? Math.max(openMinutes.value, Math.ceil(storeClock(nowClock.value).minutes / SLOT_MINUTES) * SLOT_MINUTES)
+    ? Math.max(openMinutes.value, Math.ceil(dayMinutes(day.value, nowClock.value) / SLOT_MINUTES) * SLOT_MINUTES)
     : openMinutes.value
   return agendaRows(items, agendaStaff.value?.active ? { from, to: closeMinutes.value } : null)
 })
 
 // 从这天零点起第几分钟到第几分钟；过了零点的接着往后数。
 function entrySpan(entry: Pick<Appointment, 'starts_at' | 'ends_at'>) {
-  const minutes = (iso: string) => {
-    const at = storeClock(iso)
-    return at.minutes + (at.day > day.value ? 24 * 60 : 0)
-  }
-  const start = minutes(entry.starts_at)
-  return { start, end: Math.max(start + 1, minutes(entry.ends_at)) }
+  const start = dayMinutes(day.value, entry.starts_at)
+  return { start, end: Math.max(start + 1, dayMinutes(day.value, entry.ends_at)) }
 }
 
 // 在排班表上画在哪，和悬停时写的真实钟点。
-const drawn = (entry: Pick<Appointment, 'starts_at' | 'ends_at'>) => boardSpan(entrySpan(entry), openMinutes.value, closeMinutes.value)
+const drawn = (entry: Pick<Appointment, 'starts_at' | 'ends_at'>) => boardSpan(entrySpan(entry), openMinutes.value, boardTo.value)
 const timeText = (entry: Pick<Appointment, 'starts_at' | 'ends_at'>) => `${storeTime(entry.starts_at)} 到 ${storeTime(entry.ends_at)}`
 
 // —— 排班表 ——
@@ -362,8 +365,8 @@ const rows = computed(() => staffColumns.value.map((person): BoardRow => {
 // 从第几分钟起还能约：过去的日子和今天已经过去的时段后端不收，格子也不给点。
 const bookableFrom = computed(() => {
   if (day.value > businessDate.value) return openMinutes.value
-  if (!viewingToday.value || storeClock(nowClock.value).day !== day.value) return Infinity
-  return Math.ceil(storeClock(nowClock.value).minutes / SLOT_MINUTES) * SLOT_MINUTES
+  if (!viewingToday.value) return Infinity
+  return Math.ceil(dayMinutes(day.value, nowClock.value) / SLOT_MINUTES) * SLOT_MINUTES
 })
 
 // 这个时段手上没有约、没有占位、没有单的人；换了日期就看不出来，照名单给。
@@ -398,10 +401,11 @@ type Place = Pick<Appointment, 'starts_at' | 'ends_at'> & { staff: { id: string,
 // 先照新位置画出来再存，松手那一刻不等网络；没存上就重读，回到原处。
 async function putAppointment(id: string, place: Place) {
   const list = appointments.value
+  const late = overtime(dayMinutes(day.value, place.ends_at))
   dayAction.invalidate()
   if (list) appointments.value = { ...list, entries: list.entries.map(row => row.id === id ? { ...row, ...place, staff: { ...row.staff, ...place.staff } } : row) }
   return await moveAction.run(async () => {
-    const { data, error } = await api.POST('/api/ops/reschedule_appointment', { body: { id, staff_id: place.staff.id, starts_at: place.starts_at, ends_at: place.ends_at } })
+    const { data, error } = await api.POST('/api/ops/reschedule_appointment', { body: { id, staff_id: place.staff.id, starts_at: place.starts_at, ends_at: place.ends_at, ...(late && { overtime: true }) } })
     if (!data) toast.add({ title: errorText(error), color: 'error' })
     void loadDay()
     return !!data
@@ -416,14 +420,16 @@ async function moveAppointment(id: string, staffID: string, start: number) {
   const before: Place = { staff: { id: entry.staff.id, name: entry.staff.name }, starts_at: entry.starts_at, ends_at: entry.ends_at }
   const saved = await putAppointment(id, {
     staff: { id: person.id, name: person.name },
-    starts_at: storeInstant(day.value, clockText(start)),
-    ends_at: storeInstant(day.value, clockText(start + moveSpan(entry).minutes))
+    starts_at: dayInstant(day.value, start),
+    ends_at: dayInstant(day.value, start + moveSpan(entry).minutes)
   })
   if (!saved) return
+  const late = overtime(start + moveSpan(entry).minutes) && !overtime(dayMinutes(day.value, before.ends_at))
   // 原来的时间已经过了就改不回去，不给「撤销」。
   const undoable = Date.parse(before.starts_at) > Date.now()
   toast.add({
     title: `${entryTitle(entry)}已改到 ${clockText(start)}${person.id === before.staff.id ? '' : `，${person.name}`}`,
+    ...(late && { description: overtimeNote.value }),
     color: 'neutral',
     ...(undoable && {
       duration: 8000,
@@ -577,6 +583,8 @@ async function loadDay() {
     dayError.value = ''
     appointments.value = appointmentResult.data
     const hoursSetting = settings.find(setting => setting.key === 'business_hours')
+    dayEnd.value = String(settings.find(setting => setting.key === 'business_day_end')?.value ?? '00:00')
+    defaultMinutes.value = Number(settings.find(setting => setting.key === 'booking_default_minutes')?.value ?? 60)
     if (hoursSetting?.value) hours.value = hoursSetting.value as { open: string, close: string }
     keptDay.save()
   })
@@ -608,12 +616,12 @@ const dayTitle = computed(() => {
   return `${sameYear ? '' : `${year}年`}${month}月${date}日 ${weekdayOf(day.value)}`
 })
 
-// 当前时间线只画在今天、营业时间里。
+// 当前时间线只画在今天、表画到的时间里。
 const nowClock = ref(Date.now())
 const nowMinutes = computed(() => {
   if (!viewingToday.value) return null
-  const { minutes } = storeClock(nowClock.value)
-  return minutes < openMinutes.value || minutes >= closeMinutes.value ? null : minutes
+  const minutes = dayMinutes(day.value, nowClock.value)
+  return minutes < openMinutes.value || minutes >= boardTo.value ? null : minutes
 })
 
 function onVisible() {
@@ -686,6 +694,13 @@ const booking = reactive({
   note: ''
 })
 const bookingEndError = computed(() => endTimeError(booking.start_time, booking.end_time))
+// 几点做完：没填结束时间就照项目时长，和后端同一个算法。
+const bookingOvertime = computed(() => {
+  if (!booking.start_time || timeError(booking.start_time) || bookingEndError.value) return false
+  if (booking.end_time) return overtime(formMinutes(booking.end_time, dayEnd.value, true))
+  const length = items.value.filter(item => booking.item_ids.includes(item.id)).reduce((sum, item) => sum + item.duration_minutes, 0)
+  return overtime(formMinutes(booking.start_time, dayEnd.value) + (length || defaultMinutes.value))
+})
 const selectedCustomer = ref<Customer | null>(null)
 const customerPicker = useTemplateRef('customerPicker')
 // 先找老顾客，点了「新顾客」才出姓名、手机号两格：一上来就给空格，容易给老顾客再建一份档案。
@@ -786,8 +801,8 @@ async function newBlock() {
 // 选发型师时只列这段时间空着的，已选中的那位一直留着；换了别的日子手上没有那天的预约，照名单列。
 function freeStaff(form: { staff_id: string, start_time: string, end_time: string }, date: string) {
   if (date !== day.value || !appointments.value || timeError(form.start_time) || !form.start_time) return activeStaffItems.value
-  const start = clockMinutes(form.start_time)
-  const end = form.end_time && !timeError(form.end_time) ? clockMinutes(form.end_time) : start + SLOT_MINUTES
+  const start = formMinutes(form.start_time, dayEnd.value)
+  const end = form.end_time && !timeError(form.end_time) ? formMinutes(form.end_time, dayEnd.value, true) : start + SLOT_MINUTES
   return activeStaffItems.value.filter(person => person.value === form.staff_id || isFree(person.value, start, end))
 }
 
@@ -872,10 +887,11 @@ async function saveBooking() {
   if (timeError(booking.start_time) || bookingEndError.value) return
   const body: components['schemas']['CreateAppointmentInput'] = {
     staff_id: booking.staff_id,
-    starts_at: storeInstant(bookingDay.value, booking.start_time),
+    starts_at: dayInstant(bookingDay.value, formMinutes(booking.start_time, dayEnd.value)),
     items: booking.item_ids.map(itemID => ({ item_id: itemID }))
   }
-  if (booking.end_time) body.ends_at = storeInstant(bookingDay.value, booking.end_time)
+  if (booking.end_time) body.ends_at = dayInstant(bookingDay.value, formMinutes(booking.end_time, dayEnd.value, true))
+  if (bookingOvertime.value) body.overtime = true
   if (booking.note.trim()) body.note = booking.note.trim()
   if (selectedCustomer.value) {
     body.customer_id = selectedCustomer.value.id
@@ -895,7 +911,7 @@ const blockDay = ref('')
 function openBlock(staffID: string, time: string) {
   blockEditor.begin(() => {
     blockDay.value = day.value
-    const start = clockMinutes(time)
+    const start = formMinutes(time, dayEnd.value)
     const end = Math.min(closeMinutes.value, start + 60)
     Object.assign(blockForm, { staff_id: staffID, start_time: time, end_time: clockText(end > start ? end : start + 30), note: '' })
   })
@@ -905,8 +921,8 @@ async function saveBlock() {
   if (timeError(blockForm.start_time) || blockEndError.value) return
   const body: components['schemas']['CreateBlockInput'] = {
     staff_id: blockForm.staff_id,
-    starts_at: storeInstant(blockDay.value, blockForm.start_time),
-    ends_at: storeInstant(blockDay.value, blockForm.end_time)
+    starts_at: dayInstant(blockDay.value, formMinutes(blockForm.start_time, dayEnd.value)),
+    ends_at: dayInstant(blockDay.value, formMinutes(blockForm.end_time, dayEnd.value, true))
   }
   if (blockForm.note.trim()) body.note = blockForm.note.trim()
   await submitBookingAction(blockEditor, () => api.POST('/api/ops/create_block', { body }), '时段已占用')
@@ -1021,7 +1037,7 @@ function askReschedule() {
   if (!detail.value) return
   rescheduleEditor.begin(() => {
     Object.assign(reschedule, {
-      date: storeCalendarDay(detail.value!.starts_at),
+      date: businessDayOf(detail.value!.starts_at, dayEnd.value),
       start_time: storeTime(detail.value!.starts_at),
       end_time: '',
       staff_id: '',
@@ -1030,14 +1046,22 @@ function askReschedule() {
   })
 }
 
+// 没填结束时间就保持原来的时长。
+const rescheduleOvertime = computed(() => {
+  if (!detail.value || !reschedule.start_time || timeError(reschedule.start_time) || timeError(reschedule.end_time)) return false
+  if (reschedule.end_time) return overtime(formMinutes(reschedule.end_time, dayEnd.value, true))
+  return overtime(formMinutes(reschedule.start_time, dayEnd.value) + (Date.parse(detail.value.ends_at) - Date.parse(detail.value.starts_at)) / 60_000)
+})
+
 async function saveReschedule() {
   const id = detail.value?.id
   if (!id || timeError(reschedule.start_time) || timeError(reschedule.end_time)) return
   const body: components['schemas']['RescheduleAppointmentInput'] = {
     id,
-    starts_at: storeInstant(reschedule.date, reschedule.start_time)
+    starts_at: dayInstant(reschedule.date, formMinutes(reschedule.start_time, dayEnd.value))
   }
-  if (reschedule.end_time) body.ends_at = storeInstant(reschedule.date, reschedule.end_time)
+  if (reschedule.end_time) body.ends_at = dayInstant(reschedule.date, formMinutes(reschedule.end_time, dayEnd.value, true))
+  if (rescheduleOvertime.value) body.overtime = true
   if (reschedule.staff_id) body.staff_id = reschedule.staff_id
   if (reschedule.reason.trim()) body.reason = reschedule.reason.trim()
   await submitBookingAction(rescheduleEditor, () => api.POST('/api/ops/reschedule_appointment', { body }), '已改约', { refreshId: id })
@@ -1213,7 +1237,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
           <!-- empty-state-exempt: 下面的表还要能点，这里只说一句 -->
           <p v-else-if="dayEmpty" class="mt-5 text-sm text-dimmed" data-testid="booking-day-empty">暂无预约</p>
           <LoadError v-if="allergyFailed" class="mt-3" title="顾客资料加载失败" hint="过敏提醒未显示" data-testid="allergy-error" @retry="loadAllergies" />
-          <BookingBoard class="mt-4" :rows="rows" :from="openMinutes" :to="closeMinutes" :now="nowMinutes" :bookable-from="bookableFrom" :can-order="can('order.create')" :refuse="refuseMove" @slot="openBooking" @entry="openDetail" @move="moveAppointment" />
+          <BookingBoard class="mt-4" :rows="rows" :from="openMinutes" :to="boardTo" :close="closeMinutes" :now="nowMinutes" :bookable-from="bookableFrom" :can-order="can('order.create')" :refuse="refuseMove" @slot="openBooking" @entry="openDetail" @move="moveAppointment" />
         </template>
 
         <div class="mt-4 flex flex-wrap items-center gap-x-5 gap-y-2 text-meta text-dimmed">
@@ -1223,11 +1247,11 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         </div>
 
         <QueueWall v-if="viewingToday && can('queue.view')" class="mt-16" :floor="floor" @changed="loadFloor" />
-        <BookingWeek class="mt-16" :day="day" :in-scope="inBookingScope" @pick="day = $event" />
+        <BookingWeek class="mt-16" :day="day" :day-end="dayEnd" :in-scope="inBookingScope" @pick="day = $event" />
       </template>
     </div>
 
-    <FormModal v-model:open="bookingOpen" title="新建预约" :description="selfOnly ? `${me?.staff.name}（本人）` : undefined" submit-label="新建预约" :loading="bookingSaving" :blocked="bookingBlocked" @submit="saveBooking">
+    <FormModal v-model:open="bookingOpen" title="新建预约" :description="selfOnly ? `${me?.staff.name}（本人）` : undefined" :submit-label="bookingOvertime ? '加班预约' : '新建预约'" :loading="bookingSaving" :blocked="bookingBlocked" @submit="saveBooking">
       <UFormField label="顾客">
         <div v-if="selectedCustomer" class="flex items-center gap-3">
           <p class="min-w-0 flex-1 truncate text-base"><span class="font-medium">{{ customerLabel(selectedCustomer) }}</span><span v-if="selectedCustomer.phone" class="text-muted tabular-nums">，{{ selectedCustomer.phone }}</span></p>
@@ -1257,6 +1281,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
         <UFormField label="开始时间" :error="timeError(booking.start_time)"><TimeInput v-model="booking.start_time" aria-label="开始时间" class="w-full" /></UFormField>
         <UFormField label="结束时间" hint="选填" :error="bookingEndError"><TimeInput v-model="booking.end_time" aria-label="结束时间" class="w-full" /></UFormField>
       </div>
+      <p v-if="bookingOvertime" class="-mt-2 text-sm" role="status" data-testid="overtime-note">{{ overtimeNote }}</p>
       <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="booking.staff_id" :items="bookingStaff" aria-label="发型师" class="w-full" @update:model-value="autoStaff = false" /></UFormField>
       <UFormField label="备注"><UInput v-model="booking.note" :maxlength="200" aria-label="备注" class="w-full" /></UFormField>
     </FormModal>
@@ -1349,12 +1374,13 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
       </template>
     </UModal>
 
-    <FormModal v-model:open="rescheduleOpen" title="改约预约" :description="selfOnly ? formDescription(reschedule.date) : undefined" submit-label="改约" :loading="rescheduleSaving" @submit="saveReschedule">
+    <FormModal v-model:open="rescheduleOpen" title="改约预约" :description="selfOnly ? formDescription(reschedule.date) : undefined" :submit-label="rescheduleOvertime ? '加班改约' : '改约'" :loading="rescheduleSaving" @submit="saveReschedule">
       <UFormField label="开始日期"><DateInput v-model="reschedule.date" aria-label="改约日期" class="w-full" /></UFormField>
       <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <UFormField label="开始时间" :error="timeError(reschedule.start_time)"><TimeInput v-model="reschedule.start_time" aria-label="开始时间" class="w-full" /></UFormField>
         <UFormField label="结束时间" :error="timeError(reschedule.end_time)"><TimeInput v-model="reschedule.end_time" aria-label="结束时间" class="w-full" /></UFormField>
       </div>
+      <p v-if="rescheduleOvertime" class="-mt-2 text-sm" role="status" data-testid="overtime-note">{{ overtimeNote }}</p>
       <UFormField v-if="bookingScope === 'store'" label="发型师"><USelect v-model="reschedule.staff_id" :items="activeStaffItems" placeholder="保持原发型师" aria-label="发型师" class="w-full" /></UFormField>
       <UFormField label="改约说明"><UInput v-model="reschedule.reason" :maxlength="200" aria-label="改约说明" class="w-full" /></UFormField>
     </FormModal>

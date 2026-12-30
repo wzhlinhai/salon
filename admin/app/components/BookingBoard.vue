@@ -1,15 +1,14 @@
 <script setup lang="ts">
-import { dropStart, type BoardBlock, type BoardRow } from '~/utils/bookingBoard'
+import { clockText as clock, dropStart, type BoardBlock, type BoardRow } from '~/utils/bookingBoard'
 import { NuxtLink } from '#components'
 
-// 排班表：一人一行，横着是营业时间；点空档新建，点色块看详情，拖色块改时间、换人。同一种蓝靠深浅分状态，红色只给要马上管的。
-const props = defineProps<{ rows: BoardRow[], from: number, to: number, now: number | null, bookableFrom: number, canOrder: boolean, refuse: (id: string, staffId: string, start: number) => string }>()
+// 排班表：一人一行，横着是营业时间，有加班时往后延，关门以后的一段颜色浅；点空档新建，点色块看详情，拖色块改时间、换人。同一种蓝靠深浅分状态，红色只给要马上管的。
+const props = defineProps<{ rows: BoardRow[], from: number, to: number, close: number, now: number | null, bookableFrom: number, canOrder: boolean, refuse: (id: string, staffId: string, start: number) => string }>()
 const emit = defineEmits<{ slot: [staffId: string, time: string], entry: [id: string], move: [id: string, staffId: string, start: number] }>()
 
 const STEP = 15
 const span = computed(() => Math.max(STEP, props.to - props.from))
 const pct = (minutes: number) => `${(minutes - props.from) / span.value * 100}%`
-const clock = (minutes: number) => `${String(Math.floor(minutes / 60) % 24).padStart(2, '0')}:${String(minutes % 60).padStart(2, '0')}`
 
 const hours = computed(() => {
   const out: number[] = []
@@ -17,6 +16,9 @@ const hours = computed(() => {
   return out
 })
 const slots = computed(() => Array.from({ length: Math.ceil(span.value / STEP) }, (_, i) => props.from + i * STEP).filter(slot => slot >= props.bookableFrom))
+
+// 「加班」写在关门后两个整点中间；现在的钟点压在上面时往后挪一格。
+const lateLabel = computed(() => hours.value.find(hour => hour >= props.close && hour < props.to && (props.now === null || Math.abs(hour + 30 - props.now) >= 40)))
 
 // 整天没有色块时不铺灰条，画成一张细线表，行也收矮。
 const quiet = computed(() => props.rows.every(row => !row.blocks.length))
@@ -174,6 +176,7 @@ onBeforeUnmount(letGo)
           :class="[hour === from ? '' : hour === to ? '-translate-x-full' : '-translate-x-1/2', now !== null && Math.abs(hour - now) < 24 && 'invisible']"
           :style="{ left: pct(hour) }"
         >{{ Math.floor(hour / 60) % 24 }}</span>
+        <span v-if="lateLabel" class="absolute -translate-x-1/2" :style="{ left: pct(lateLabel + 30) }" data-testid="booking-overtime">加班</span>
         <!-- 快打烊时停在右边沿里面，不把表撑出横向滚动。 -->
         <b v-if="now !== null" class="absolute -translate-x-1/2 font-semibold text-default" :style="{ left: `min(${pct(now)}, 100% - 20px)` }" data-testid="booking-now">{{ clock(now) }}</b>
       </div>
@@ -188,6 +191,7 @@ onBeforeUnmount(letGo)
         </div>
       </div>
       <div class="line" :class="row.active && 'working'">
+        <i v-if="row.active && to > close" class="closed" :style="{ left: pct(close) }" aria-hidden="true" />
         <i v-for="hour in hours.filter(h => h > from && h < to)" :key="hour" class="hour" :style="{ left: pct(hour) }" aria-hidden="true" />
         <template v-if="row.active">
           <button
@@ -245,6 +249,10 @@ onBeforeUnmount(letGo)
 .face { width: min(var(--face), var(--row) - 10px); height: min(var(--face), var(--row) - 10px); border-radius: var(--radius-photo); }
 .line { position: relative; height: calc(100% - 8px); border-radius: 9px; }
 .working { background: var(--color-working); }
+
+/* 关门以后。 */
+.closed { position: absolute; inset-block: 0; inset-inline-end: 0; border-radius: 0 9px 9px 0; background: color-mix(in srgb, var(--color-page) 60%, transparent); pointer-events: none; }
+.quiet .closed { background: none; }
 
 /* 整点一道细线，空行里也看得出是几点。 */
 .hour { position: absolute; inset-block: 0; width: 1px; background: var(--color-line); pointer-events: none; }

@@ -1,6 +1,8 @@
 <script setup lang="ts">
+import { businessDayOf } from '~/utils/bookingBoard'
+
 // 正在看的这天往后七天，每天约了几位；点一下换到那天。
-const props = defineProps<{ day: string, inScope: (staffId: string) => boolean }>()
+const props = defineProps<{ day: string, dayEnd: string, inScope: (staffId: string) => boolean }>()
 const emit = defineEmits<{ pick: [day: string] }>()
 
 const api = useApi()
@@ -17,7 +19,7 @@ async function load() {
   const out = Object.fromEntries(days.value.map(day => [day, 0]))
   for (const entry of data.entries) {
     if (entry.kind !== 'appointment' || entry.status === 'cancelled' || !props.inScope(entry.staff.id)) continue
-    const day = storeCalendarDay(entry.starts_at)
+    const day = businessDayOf(entry.starts_at, props.dayEnd)
     if (day in out) out[day]!++
   }
   counts.value = out

@@ -7186,6 +7186,8 @@ export interface components {
             ends_at?: string;
             items?: components["schemas"]["AppointmentItemInput"][];
             note?: string;
+            /** @description 超过关门时间的预约要填 true，表示店里确认加班；最晚到这个营业日结束 */
+            overtime?: boolean;
             staff_id: string;
             /**
              * Format: date-time
@@ -10603,6 +10605,8 @@ export interface components {
              */
             ends_at?: string;
             id: string;
+            /** @description 超过关门时间的预约要填 true，表示店里确认加班；最晚到这个营业日结束 */
+            overtime?: boolean;
             reason?: string;
             /** @description 不填时保持原发型师 */
             staff_id?: string;

@@ -39,41 +39,82 @@ func CheckLeadTime(requiredMinutes int, now, startsAt time.Time) error {
 	return nil
 }
 
-// checkSchedule 检查预约是否落在营业时段、可约天数和今天之内。
-func checkSchedule(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, rules settings.Rules, now, startsAt, endsAt time.Time) error {
-	today, err := settings.BusinessDate(ctx, q, storeID, now)
-	if err != nil {
-		return err
-	}
-	return checkScheduleAt(today, rules, now, startsAt, endsAt)
+// schedule 是检查预约时间要用的营业日：现在是哪一天、预约开始算哪一天、那天几点关门、几点算第二天。
+type schedule struct {
+	today    time.Time // 现在所属的营业日
+	day      time.Time // 预约开始所属的营业日
+	open     time.Time
+	close    time.Time
+	deadline time.Time // 营业日 day 的结束时刻，加班最晚到这里
+	rules    settings.Rules
 }
 
-// checkScheduleAt 用已读取的今天检查营业时段、可约天数和是否已过去，供逐槽过滤只取一次营业日。
-func checkScheduleAt(today time.Time, rules settings.Rules, now, startsAt, endsAt time.Time) error {
+// loadSchedule 按预约开始的时刻读出它所属营业日的时间；rules 是那个营业日执行的设置。
+func loadSchedule(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, rules settings.Rules, now, startsAt time.Time) (schedule, error) {
+	days, err := settings.BusinessDates(ctx, q, storeID, []time.Time{now, startsAt})
+	if err != nil {
+		return schedule{}, err
+	}
+	deadline, err := settings.BusinessDayDeadline(ctx, q, storeID, days[1])
+	if err != nil {
+		return schedule{}, err
+	}
+	start, err := localDayStart(days[1])
+	if err != nil {
+		return schedule{}, err
+	}
+	open, err := localClock(start, rules.BusinessHours().Open)
+	if err != nil {
+		return schedule{}, err
+	}
+	closes, err := localClock(start, rules.BusinessHours().Close)
+	if err != nil {
+		return schedule{}, err
+	}
+	return schedule{today: days[0], day: days[1], open: open, close: closes, deadline: deadline, rules: rules}, nil
+}
+
+// overtime 说这段时间有没有超过关门时间。
+func (s schedule) overtime(endsAt time.Time) bool { return endsAt.After(s.close) }
+
+// check 检查预约是否落在营业时段、可约天数和今天之内；allowOvertime 时可以晚过关门，最晚到这个营业日结束。
+func (s schedule) check(now, startsAt, endsAt time.Time, allowOvertime bool) error {
 	if !endsAt.After(startsAt) {
 		return ops.Rule("结束时间要晚于开始时间")
 	}
-	startLocal, endLocal := startsAt.In(settings.Location), endsAt.In(settings.Location)
-	if startLocal.Format(settings.DateLayout) != endLocal.Format(settings.DateLayout) {
-		return ops.Rule("预约不能跨天")
-	}
-	hours := rules.BusinessHours()
-	startClock, endClock := startLocal.Format("15:04"), endLocal.Format("15:04")
-	if startClock < hours.Open || endClock > hours.Close {
+	hours := s.rules.BusinessHours()
+	if startsAt.Before(s.open) {
 		return ops.Rule("预约时间要在营业时段（" + hours.Open + "–" + hours.Close + "）内")
 	}
-	day := settings.Date(startsAt)
-	if day.Before(today) {
+	if endsAt.After(s.deadline) {
+		if s.rules.BusinessDayEnd() == "00:00" {
+			return ops.Rule("预约不能跨天")
+		}
+		return ops.Rule("预约最晚到次日 " + s.rules.BusinessDayEnd())
+	}
+	if s.overtime(endsAt) && !allowOvertime {
+		return ops.Rule("超过营业时间（" + hours.Close + " 关门），要按加班预约")
+	}
+	if s.day.Before(s.today) {
 		return ops.Rule("预约日期不能早于今天")
 	}
-	max := rules.BookingMaxDaysAhead()
-	if day.After(today.AddDate(0, 0, max)) {
+	max := s.rules.BookingMaxDaysAhead()
+	if s.day.After(s.today.AddDate(0, 0, max)) {
 		return ops.Rule(fmt.Sprintf("最多只能预约 %d 天内的时段", max))
 	}
 	if startsAt.Before(now.Add(-5 * time.Minute)) {
 		return ops.Rule("不能预约已经过去的时段")
 	}
 	return nil
+}
+
+// checkSchedule 读出营业日再检查，供新建和改约用。
+func checkSchedule(ctx context.Context, env ops.Env, rules settings.Rules, startsAt, endsAt time.Time, allowOvertime bool) error {
+	s, err := loadSchedule(ctx, env.Q, env.Caller.StoreID, rules, env.Now, startsAt)
+	if err != nil {
+		return err
+	}
+	return s.check(env.Now, startsAt, endsAt, allowOvertime)
 }
 
 // normalizeCancelNote 校验取消原因，返回 trim 后的说明。

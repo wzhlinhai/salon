@@ -160,6 +160,7 @@ type CreateAppointmentInput struct {
 	CustomerPhone *string                `json:"customer_phone,omitempty" maxLength:"30"`
 	Items         []AppointmentItemInput `json:"items,omitempty" maxItems:"20"`
 	Note          *string                `json:"note,omitempty" maxLength:"200"`
+	Overtime      bool                   `json:"overtime,omitempty" doc:"超过关门时间的预约要填 true，表示店里确认加班；最晚到这个营业日结束"`
 	StaffID       uuid.UUID              `json:"staff_id"`
 	StartsAt      time.Time              `json:"starts_at" doc:"门店时区为北京时间（UTC+08:00），必须写成带 +08:00 的 RFC3339，例如 2026-11-11T15:00:00+08:00"`
 	EndsAt        *time.Time             `json:"ends_at,omitempty" doc:"不填时按项目时长之和或门店默认时长计算；门店时区为北京时间（UTC+08:00），必须写成带 +08:00 的 RFC3339，例如 2026-11-11T15:00:00+08:00"`
@@ -169,6 +170,7 @@ type CreateAppointmentInput struct {
 type RescheduleAppointmentInput struct {
 	EndsAt   *time.Time `json:"ends_at,omitempty" doc:"不填时保持原时长；门店时区为北京时间（UTC+08:00），必须写成带 +08:00 的 RFC3339，例如 2026-11-11T15:00:00+08:00"`
 	Reason   *string    `json:"reason,omitempty" maxLength:"200"`
+	Overtime bool       `json:"overtime,omitempty" doc:"超过关门时间的预约要填 true，表示店里确认加班；最晚到这个营业日结束"`
 	StartsAt *time.Time `json:"starts_at,omitempty" doc:"不填时保持原开始时间；门店时区为北京时间（UTC+08:00），必须写成带 +08:00 的 RFC3339，例如 2026-11-11T15:00:00+08:00"`
 	ID       uuid.UUID  `json:"id"`
 	StaffID  *uuid.UUID `json:"staff_id,omitempty" doc:"不填时保持原发型师"`

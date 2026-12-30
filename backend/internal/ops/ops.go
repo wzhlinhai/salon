@@ -314,7 +314,7 @@ func (m CompactionMeta) clone() CompactionMeta {
 	}
 }
 
-// ErrNotRevertible 由 LowRisk.Capture 返回：这一次的数据撤回不了（例如没有满足反向操作的前提），不直接执行、改为起草。
+// ErrNotRevertible 由 LowRisk.Capture 返回：这一次撤回不了（例如没有满足反向操作的前提），或要店员先确认（例如加班预约），不直接执行、改为起草。
 // 带原因的写法见 NotRevertible。
 var ErrNotRevertible = errors.New("not revertible")
 
