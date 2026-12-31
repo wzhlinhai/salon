@@ -467,14 +467,14 @@ watch(sending, (now, prev) => {
             data-testid="ai-input"
             @keydown="onKeydown"
           />
-          <div class="flex justify-end" :class="docked ? 'shrink-0 p-1' : 'px-2 pb-2'">
+          <div class="flex justify-end" :class="docked ? 'shrink-0 p-1.5' : 'px-2 pb-2'">
             <UButton
               v-if="showStop"
               color="neutral"
               variant="solid"
-              size="md"
+              size="sm"
               icon="i-lucide-square"
-              class="disabled:bg-accented disabled:opacity-100"
+              class="disabled:bg-panel disabled:text-dimmed/50 disabled:opacity-100"
               aria-label="停止"
               title="停止"
               :loading="stopping"
@@ -486,9 +486,9 @@ watch(sending, (now, prev) => {
               v-else
               color="neutral"
               variant="solid"
-              size="md"
+              size="sm"
               icon="i-lucide-arrow-up"
-              class="disabled:bg-accented disabled:opacity-100"
+              class="disabled:bg-panel disabled:text-dimmed/50 disabled:opacity-100"
               aria-label="发送"
               :loading="busy && !steerable"
               :disabled="!text.trim()"

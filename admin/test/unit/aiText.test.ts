@@ -47,4 +47,41 @@ describe('parseAiText', () => {
     const text = '顾客备注：<script>alert(1)</script> <b>不要</b>'
     expect(parseAiText(text)).toEqual([{ kind: 'p', lines: [[{ text, bold: false }]] }])
   })
+
+  // 把表格压成好读的样子：每格的字，加哪些列靠右。
+  function table(text: string) {
+    const block = parseAiText(text).find(b => b.kind === 'table')
+    if (block?.kind !== 'table') return null
+    const words = (line: { text: string }[]) => line.map(seg => seg.text).join('')
+    return { head: block.head.map(words), end: block.end, rows: block.rows.map(row => row.map(words)) }
+  }
+
+  it('表格拆成表头和行，数字列靠右，前后的话各成一段', () => {
+    const text = '两天如下：\n| 营业日 | 实收 | 单数 |\n|---|---|---|\n| 12-30 昨天 | ¥1,280.00 | 3 单 |\n| 12-31 今天 | **−¥50.00** | — |\n说完了'
+    expect(table(text)).toEqual({
+      head: ['营业日', '实收', '单数'],
+      end: [false, true, true],
+      rows: [['12-30 昨天', '¥1,280.00', '3 单'], ['12-31 今天', '−¥50.00', '—']]
+    })
+    expect(parseAiText(text).map(b => b.kind)).toEqual(['p', 'table', 'p'])
+  })
+
+  it('格数对不上：少的补空，多的并进最后一格；两头没有竖线、写明靠右也认', () => {
+    expect(table('姓名 | 备注\n--- | ---:\n小王\\|小李 | 甲 | 乙\n小张 |')).toEqual({
+      head: ['姓名', '备注'], end: [false, true], rows: [['小王|小李', '甲 | 乙'], ['小张', '']]
+    })
+  })
+
+  it('没有分隔行的竖线照旧是字；分隔行后面空一行，表格就结束', () => {
+    expect(parseAiText('A | B\n甲 | 乙').map(b => b.kind)).toEqual(['p'])
+    expect(parseAiText('| A | B |\n|---|---|\n| 1 | 2 |\n\n| 不是表 |').map(b => b.kind)).toEqual(['table', 'p'])
+  })
+
+  it('边说边显示：分隔行只来了一半也先当表格', () => {
+    expect(table('| A | B | C |\n|---|--')).toEqual({ head: ['A', 'B', 'C'], end: [false, false, false], rows: [] })
+  })
+
+  it('表格里的 <script> 也当字', () => {
+    expect(table('| 备注 | 数 |\n|---|---|\n| <script>x</script> | 1 |')?.rows).toEqual([['<script>x</script>', '1']])
+  })
 })

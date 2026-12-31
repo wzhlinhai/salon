@@ -330,8 +330,8 @@ onBeforeUnmount(() => {
             <button type="button" class="grid size-8 shrink-0 place-items-center rounded-full text-muted hover:bg-fill hover:text-default" aria-label="搜索" title="搜索（Ctrl K）" data-testid="search-button" @click="openSearch">
               <UIcon name="i-lucide-search" class="size-4.5" aria-hidden="true" />
             </button>
-            <button type="submit" class="grid size-8 shrink-0 place-items-center rounded-full bg-inverted text-inverted hover:bg-ink-soft disabled:bg-accented" aria-label="发送" :disabled="!said.trim()">
-              <UIcon name="i-lucide-arrow-up" class="size-4.5" aria-hidden="true" />
+            <button type="submit" class="grid size-7 shrink-0 place-items-center rounded-full bg-inverted text-inverted hover:bg-ink-soft disabled:bg-panel disabled:text-dimmed/50" aria-label="发送" :disabled="!said.trim()">
+              <UIcon name="i-lucide-arrow-up" class="size-4" aria-hidden="true" />
             </button>
           </form>
         </footer>

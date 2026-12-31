@@ -114,3 +114,19 @@ test('定时任务办好的提醒：不算紧急，点「打开对话」直接�
   await expect(aiPanel(page).getByTestId('ai-reply')).toHaveText('昨天已日结。')
   expect(reads).toEqual([{ id: 'r1' }])
 })
+
+test('AI 用表格回答：画成表格，数字列靠右，列多时表格自己横着滚', async ({ page }) => {
+  const head = ['营业日', '服务实收', '售卡收款', '现场收款', '顾客数', '结账单数', '备注']
+  const reply = `两天如下：\n| ${head.join(' | ')} |\n|${head.map(() => '---').join('|')}|\n| 12-30 昨天 | ¥1,280.00 | ¥3,000.00 | ¥4,280.00 | 12 | 14 | **周三** 下午有两位顾客改约 |\n| 12-31 今天 | ¥860.50 | — | ¥860.50 | 7 | 7 | |\n\n昨天更忙。`
+  await mockAiChat(page, () => ({ reply, conversation_id: CONVERSATION, title: '营业额' }))
+  await loginOwner(page)
+  const panel = await sayToAi(page, '这两天营业额')
+  const table = panel.getByTestId('ai-table')
+  await expect(table.getByRole('columnheader')).toHaveText(head)
+  await expect(table.getByRole('row')).toHaveCount(3)
+  await expect(table.getByRole('cell', { name: '¥1,280.00', exact: true })).toHaveCSS('text-align', 'right')
+  await expect(panel.getByTestId('ai-reply')).not.toContainText('|')
+  const messages = panel.getByTestId('ai-messages')
+  expect(await messages.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true)
+  expect(await table.evaluate(el => el.scrollWidth > el.clientWidth)).toBe(true)
+})
