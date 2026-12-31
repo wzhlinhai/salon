@@ -193,7 +193,7 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
     <LoadError v-if="loadError && !attendance" title="考勤加载失败" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="!attendance" :rows="5" />
     <template v-else>
-      <p class="text-base text-muted tabular-nums" data-testid="attendance-summary-line">{{ summary }}</p>
+      <p class="text-sm text-muted tabular-nums" data-testid="attendance-summary-line">{{ summary }}</p>
 
       <div class="days mt-4 tabular-nums" role="group" :aria-label="`${monthLabel(month)}考勤`">
         <span v-for="name in '一二三四五六日'" :key="name" class="pb-1 text-center text-meta text-dimmed" aria-hidden="true">{{ name }}</span>

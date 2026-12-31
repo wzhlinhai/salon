@@ -196,7 +196,7 @@ defineExpose({ verify, clear, forget, dropUnredeemed, locked })
   <div v-if="canGroupbuy && shown" class="space-y-3 border-b border-line pb-5" data-testid="coupon-panel">
     <div class="flex flex-wrap items-center gap-2">
       <span class="text-muted">{{ platformLabel(couponPlatform || platform) }}</span>
-      <span class="text-lead font-semibold tabular-nums">券码 {{ couponCode }}</span>
+      <span class="text-figure font-semibold tabular-nums">券码 {{ couponCode }}</span>
       <span v-if="redemption" data-testid="coupon-status" class="tag" :class="redemption.status === 'redeemed' ? 'text-muted' : 'text-default'">{{ couponStatusLabel(redemption.status) }}</span>
       <span v-else-if="verifyResult" class="tag" :class="verifyResult.status === 'unused' ? 'text-muted' : 'text-default'">{{ couponStatusLabel(verifyResult.status) }}</span>
     </div>

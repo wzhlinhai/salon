@@ -100,7 +100,7 @@ function how(e: Schema['PerformanceEntry']) {
       <template v-else>
         <p class="font-semibold tracking-tight tabular-nums" :class="lead ? 'mt-3 text-amount' : 'mt-3 text-item'" data-testid="staff-performance"><MoneyText :value="report.item_performance" /></p>
         <dl class="mt-3 flex flex-wrap gap-x-10 gap-y-3 tabular-nums">
-          <div v-for="fact in facts" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-lead font-medium">{{ fact.value }}</dd></div>
+          <div v-for="fact in facts" :key="fact.label"><dt class="text-meta text-dimmed">{{ fact.label }}</dt><dd class="text-figure font-medium">{{ fact.value }}</dd></div>
         </dl>
       </template>
     </div>

@@ -55,7 +55,7 @@ const orders = computed(() => {
 <template>
   <HomeWidget v-if="today" title="今日业绩" data-testid="home-my-day">
     <p class="mt-2 text-amount font-semibold tracking-tight tabular-nums"><MoneyText :value="itemAmount" whole /></p>
-    <p class="text-base text-dimmed tabular-nums">{{ orders ? `${orders} 单` : '暂无结账' }}<template v-if="change !== null">，较上周同日{{ change >= 0 ? '多' : '少' }} {{ Math.abs(change) }}%</template></p>
+    <p class="text-sm text-dimmed tabular-nums">{{ orders ? `${orders} 单` : '暂无结账' }}<template v-if="change !== null">，较上周同日{{ change >= 0 ? '多' : '少' }} {{ Math.abs(change) }}%</template></p>
     <ul class="mt-6 text-base tabular-nums">
       <li v-if="commissions" class="border-b border-line">
         <p v-if="commissions.scheme_missing && zeroText(commissions.total)" class="flex items-baseline justify-between py-2.5" data-testid="commission-unset"><span class="text-dimmed">提成</span><span class="text-dimmed">未设置</span></p>

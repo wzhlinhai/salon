@@ -28,7 +28,7 @@ const outcome = computed(() => {
     <CustomerServiceRecord v-if="editing" :item="item" @saved="emit('saved', $event)" @cancel="editing = false" />
     <template v-else>
       <div class="flex items-start gap-3">
-        <component :is="large ? 'h3' : 'p'" class="min-w-0 flex-1 wrap-anywhere" :class="large ? 'text-item font-semibold' : 'text-base font-medium'">{{ item.item.name }}</component>
+        <component :is="large ? 'h3' : 'p'" class="min-w-0 flex-1 text-base font-medium wrap-anywhere">{{ item.item.name }}</component>
         <UButton size="sm" color="neutral" variant="ghost" :aria-label="action.label" @click="editing = true">{{ action.text }}</UButton>
         <slot />
       </div>

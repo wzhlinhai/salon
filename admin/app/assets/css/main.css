@@ -85,14 +85,14 @@
   --color-scrim: rgba(35, 38, 47, 0.4);
   --color-field: #f1f3f7;
 
-  /* 字号：标题 26 text-title，分区 18 text-lead，次级数字 26 text-item，经营页各块的大数 36 text-sum，姓名 44 text-name，
-     数字 20 text-figure，列表主文字 15 text-base，正文 14 text-sm，次要 13 text-meta，注 12 text-xs；主数字 56 text-amount，一屏只出现一次。这里写的是窄屏的值，标准和宽屏在下面 :root 里各大一档。 */
+  /* 字号：标题 30 text-title，分区 22 text-lead，次级数字 26 text-item，经营页各块的大数 36 text-sum，姓名 44 text-name，
+     数字 20 text-figure，列表主文字 16 text-base，正文 14 text-sm，次要 13 text-meta，注 12 text-xs；主数字 56 text-amount，一屏只出现一次。这里写的是窄屏的值，标准和宽屏在下面 :root 里各大一档。 */
   --text-meta: 0.8125rem;
   --text-figure: 1.25rem;
   --text-figure--line-height: 1.3;
-  --text-lead: 1.125rem;
+  --text-lead: 1.25rem;
   --text-lead--line-height: 1.3;
-  --text-title: 1.375rem;
+  --text-title: 1.5rem;
   --text-title--line-height: 1.2;
   --text-item: 1.625rem;
   --text-item--line-height: 1.35;
@@ -190,8 +190,11 @@
   :root {
     --side: 200px;
     --gutter: 48px;
-    /* 标准和宽屏：标题、姓名、大数字各大一档，和 15px 的正文拉开。 */
-    --text-title: 1.625rem;
+    /* 标准和宽屏：标题、姓名、大数字各大一档，和 16px 的正文拉开。 */
+    --text-lead: 1.375rem;
+    --text-title: 1.875rem;
+    /* 行高 32，和同一行的按钮、侧栏店名对在一条中线上。 */
+    --text-title--line-height: 2rem;
     --text-sum: 2.25rem;
     --text-name: 2.75rem;
     --text-amount: 3.5rem;
@@ -294,7 +297,7 @@ body {
   padding: 16px 0;
 }
 
-/* 区块标题：18 号半粗；右边可跟一句灰色说明（说明自己写 font-normal text-dimmed）。 */
+/* 区块标题：22 号半粗；右边可跟一句灰色说明（说明自己写 font-normal text-dimmed）。 */
 @utility sec {
   display: flex;
   align-items: center;
@@ -654,7 +657,7 @@ button[role="switch"]::after {
 
 /* 名册：顾客、员工这类一人一行的表，第一行主信息、第二行小字，整行可点。
    两边各多出 12px，悬停底色不贴着字，正文仍和标题对齐。 */
-.roster { width: calc(100% + 24px); margin: 0 -12px; border-collapse: separate; border-spacing: 0; font-size: 15px; line-height: 1.5; font-variant-numeric: tabular-nums; }
+.roster { width: calc(100% + 24px); margin: 0 -12px; border-collapse: separate; border-spacing: 0; font-size: var(--text-base); line-height: 1.5; font-variant-numeric: tabular-nums; }
 .roster th { padding: 8px 12px; text-align: left; font-size: 13px; font-weight: 400; color: var(--ui-text-dimmed); white-space: nowrap; }
 .roster .text-right { text-align: right; }
 /* 整行外伸 12px 给悬停底色用，分隔线仍和文字对齐，所以首尾两格的线各缩回一段。 */

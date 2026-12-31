@@ -1,5 +1,5 @@
 // 档位守门（DESIGN.md「令牌」）：扫 app/ 下的 .vue、.ts、.css，档外的字号、圆角、阴影、间距直接报错。
-// 档位：字号 xs 12、meta 13、sm 14、base 15、lead 18、figure 20、title 26、item 26、name 44、amount 56，tile 照片墙的分钟数、unit 大金额里的 ¥、clock 只给登录页钟点；圆角 tick 5、md 8、photo 10、card 12、sheet 16、bubble 20、full、none；
+// 档位：字号 xs 12、meta 13、sm 14、base 16、lead 22、figure 20、title 30、item 26、name 44、amount 56，tile 照片墙的分钟数、unit 大金额里的 ¥、clock 只给登录页钟点；圆角 tick 5、md 8、photo 10、card 12、sheet 16、bubble 20、full、none；
 // 阴影 line、paper、lift、sheet、picked、dock、none，或只画一道描边的 shadow-[inset_…]（不带逗号，不叠投影）；字重 normal、medium、semibold；
 // 间距固定三组档位：微调 0/0.5/1/1.5/2/2.5/3，组内 4/5/6，区块与栏间 8/10/12/16/18（不写档外数字、半档和任意 [Npx]）。
 // 再加几条「全站一种写法」（DESIGN.md 组件约定、页面骨架）：输入类控件除了 ghost 不另设 variant、次要按钮一律 ghost、钟点不用原生 type="time"；宽度只有铺满、table、narrow 三档，页面不自己写 mx-auto、max-w；

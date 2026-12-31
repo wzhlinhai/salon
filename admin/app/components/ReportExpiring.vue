@@ -69,7 +69,7 @@ function left(row: Row) {
     <EmptyState v-else-if="!report.rows.length" title="暂无到期的卡" />
     <div v-else :class="busy && 'opacity-60'">
       <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="cards">{{ report.totals.cards }}</span> 张<template v-if="noneLeft">已过期</template></p>
-      <p class="text-base text-dimmed tabular-nums">剩余价值 {{ yuan(report.totals.remaining_value) }}，不含赠送<template v-if="noneLeft">，{{ within }} 天内没有新到期的</template><template v-if="report.truncated">，仅列最近 {{ report.rows.length }} 张</template></p>
+      <p class="text-sm text-dimmed tabular-nums">剩余价值 {{ yuan(report.totals.remaining_value) }}，不含赠送<template v-if="noneLeft">，{{ within }} 天内没有新到期的</template><template v-if="report.truncated">，仅列最近 {{ report.rows.length }} 张</template></p>
       <ul v-if="listed.length" class="mt-6 border-t border-line text-base tabular-nums">
         <li v-for="row in listed" :key="row.card_id" class="border-b border-line last:border-0">
           <NuxtLink :to="`/customers/${row.customer.id}`" class="-mx-3 flex items-center gap-4 rounded-md px-3 py-2.5 hover:bg-row-hover" data-testid="balance-row" :data-kind="row.card_type.kind">

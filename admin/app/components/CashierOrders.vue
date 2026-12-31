@@ -86,7 +86,7 @@ const emptyTitle = computed(() => status.value === 'voided' ? '暂无撤单' : p
       <LoadError v-if="failed && !ready" whole title="单据加载失败" :hint="failed" @retry="load()" />
       <ListSkeleton v-else-if="!ready" :rows="4" />
       <EmptyState v-else-if="!orders.length" :title="emptyTitle" />
-      <p v-if="ready && orders.length && listedDay !== day" class="text-base text-muted" data-testid="settled-earlier">今日未结账，以下是 {{ dayLabel(listedDay) }}</p>
+      <p v-if="ready && orders.length && listedDay !== day" class="text-sm text-muted" data-testid="settled-earlier">今日未结账，以下是 {{ dayLabel(listedDay) }}</p>
       <div v-if="ready && orders.length" :class="busy && 'opacity-60'">
         <SettledOrders :orders="shown" :customer-name="customerName" :staff-items="staffItems" :staff-name="staffName" :aftersale-since="addDays(today, -windowDays)" @changed="emit('changed')" @voided="order => emit('voided', order)" @aftersale="order => emit('aftersale', order)" />
         <div v-if="total > SHORT" class="mt-2 flex items-center gap-4">

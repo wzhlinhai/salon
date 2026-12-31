@@ -21,7 +21,7 @@ const rowClass = (on: boolean) => [ROW, on ? 'bg-page font-medium text-highlight
   <aside class="flex w-(--side) shrink-0 flex-col bg-side px-3 pt-6 pb-4">
     <div class="mb-4 flex h-8 shrink-0 items-center gap-3 px-3 max-[1150px]:justify-center max-[1150px]:px-0" :title="storeName || lastName">
       <span class="flex w-5 shrink-0 justify-center"><StoreLogo class="size-7 shrink-0 text-highlighted" /></span>
-      <p class="min-w-0 truncate text-lead leading-8 font-semibold max-[1150px]:hidden" data-testid="store-name">{{ storeName || lastName }}</p>
+      <p class="min-w-0 truncate text-base leading-8 font-semibold max-[1150px]:hidden" data-testid="store-name">{{ storeName || lastName }}</p>
     </div>
     <nav class="-mx-1 flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-1 pb-2" aria-label="主导航" data-testid="side-nav">
       <NuxtLink v-for="item in items" :key="item.to" v-bind="warmNav(item.to)" :to="item.to" :title="item.label" :class="rowClass(onNavItem(item.to, route.path))" :aria-current="onNavItem(item.to, route.path) ? 'page' : undefined">

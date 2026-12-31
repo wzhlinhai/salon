@@ -15,7 +15,7 @@ const rest = computed(() => props.parts.slice(at.value + 1).map((part, i) => i |
 <template>
   <div v-if="parts.length" data-testid="report-brief">
     <template v-if="big">
-      <p v-if="label" class="text-base text-muted">{{ label }}</p>
+      <p v-if="label" class="text-sm text-muted">{{ label }}</p>
       <p class="text-amount font-semibold tracking-tight tabular-nums" :data-figure="big.figure">{{ big.text }}</p>
     </template>
     <p v-if="rest.length" class="max-w-180 text-pretty text-muted" :class="big ? 'mt-2' : 'text-base'">
