@@ -129,3 +129,22 @@ SELECT m.* FROM ai_conversation_messages m
 JOIN ai_conversations c ON c.store_id = m.store_id AND c.id = m.conversation_id
 WHERE m.store_id = sqlc.arg(store_id) AND m.id = sqlc.arg(id) AND c.staff_id = sqlc.arg(staff_id) AND m.role = 'assistant'
 FOR NO KEY UPDATE OF m;
+
+-- name: SetAIConversationStopped :exec
+UPDATE ai_conversations SET stopped_at = GREATEST(stopped_at, sqlc.arg(stopped_at)::timestamptz)
+WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
+
+-- name: SetAIConversationTitle :exec
+UPDATE ai_conversations SET title = sqlc.arg(title) WHERE store_id = sqlc.arg(store_id) AND id = sqlc.arg(id);
+
+-- 这个时刻有没有写过回答：「已停止」按停止时刻写入，同一次停止只说一遍。
+-- name: AIConversationAnsweredAt :one
+SELECT EXISTS (
+  SELECT 1 FROM ai_conversation_messages
+  WHERE store_id = @store_id AND conversation_id = @conversation_id AND role = 'assistant' AND created_at = @created_at
+) AS answered;
+
+-- 一句员工的话对应的收件箱事件载荷；事件过了保留期已清掉时没有。
+-- name: GetChatEventPayload :one
+SELECT payload FROM ai_inbox_events
+WHERE store_id = @store_id AND inbox_id = @inbox_id AND kind = 'chat_message' AND source_key = @source_key;

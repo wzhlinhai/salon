@@ -2,7 +2,7 @@
 import type { components } from '~/utils/api'
 import type { Draft } from '~/utils/draftList'
 import { digestLabel } from '~/composables/useMyReminders'
-import { reminderLatest, reminderSubjectLink, reminderUnread, type InboxEntry, type SubjectLink } from '~/utils/inbox'
+import { reminderLatest, reminderSubjectLink, reminderUnread, taskReminder, type InboxEntry, type SubjectLink } from '~/utils/inbox'
 
 // 今天页的「待处理」（工单 #424）：要你确认的草稿在前，再是没看过的提醒，最后是我起草、等店长确认的；紧急和高风险的提到最前，点一个红点。
 // 一条一行，先列 5 条；点开在原位看全、处理。非高风险草稿、未读提醒在行上就能办；紧急的给去办这件事的入口，高风险的先核对详情。已读和已处理收在最下面。
@@ -15,6 +15,7 @@ const { pending, staffName } = useDrafts()
 const { groups, loaded, loadError, load } = useInbox()
 const { marking, markRead } = useMyReminders()
 const { busy: confirming, confirm } = useDraftDecision()
+const { showConversation } = useAiChat()
 
 interface Row {
   id: string
@@ -47,21 +48,22 @@ function draftRow(entry: InboxEntry & { kind: 'draft' }, meta: string): Row {
 function reminderRow(entry: InboxEntry & { kind: 'reminder' }): Row {
   const { reminder: item, drafts } = entry
   const mine = drafts.filter(draft => draft.can_confirm)
-  const now = item.tier === 'now' && item.subject_kind !== 'digest'
+  const task = taskReminder(item)
+  const now = item.tier === 'now' && item.subject_kind !== 'digest' && !task
   const risky = mine.some(draft => draft.high_risk)
-  const link = now && !mine.length ? reminderSubjectLink(item, can) ?? undefined : undefined
+  const link = (now || task) && !mine.length ? reminderSubjectLink(item, can) ?? undefined : undefined
   return {
     id: item.id,
     entry,
     // 带着一张草稿的，要办的就是那张草稿。
     text: mine.length === 1 ? mine[0]!.summary : (item.replies.at(-1) ?? item).body,
-    tag: item.subject_kind === 'digest' ? digestLabel(item) : risky ? '高风险' : now ? '紧急' : undefined,
+    tag: item.subject_kind === 'digest' ? digestLabel(item) : risky ? '高风险' : task ? '定时任务' : now ? '紧急' : undefined,
     urgent: now || risky,
     meta: `门店 AI，${formatStamp(reminderLatest(item))}`,
     confirmDraft: mine.length === 1 && !risky ? mine[0] : undefined,
     link,
     review: risky || mine.length > 1 ? '核对详情' : now && !mine.length && !link ? '查看' : undefined,
-    readReminderId: !now && !mine.length && !item.request && reminderUnread(item) ? item.id : undefined
+    readReminderId: !now && !task && !mine.length && !item.request && reminderUnread(item) ? item.id : undefined
   }
 }
 
@@ -88,6 +90,12 @@ async function loadDetail(id: string) {
   await detailAction.post(() => api.POST('/api/ops/get_draft', { body: { id } }), (data) => {
     details.value = { ...details.value, [id]: data }
   })
+}
+
+// 定时任务的结果在 AI 面板里看，看了就算读过。
+function openTaskResult(id: string, conversation: string) {
+  void showConversation(conversation)
+  void markRead(id)
 }
 
 function toggle(row: Row) {
@@ -157,6 +165,7 @@ watch(() => pending.value.map(draft => draft.id), (now, before) => {
           </button>
           <UButton v-if="row.confirmDraft" size="sm" color="neutral" variant="ghost" class="mt-2.5 shrink-0" data-testid="home-inbox-confirm" :loading="confirming[row.confirmDraft.id]" @click="confirm(row.confirmDraft, { quietReload: true })">确认</UButton>
           <UButton v-else-if="row.readReminderId" size="sm" color="neutral" variant="ghost" class="mt-2.5 shrink-0" data-testid="home-inbox-read" :loading="marking[row.readReminderId]" @click="markRead(row.readReminderId)">标为已读</UButton>
+          <UButton v-else-if="row.link?.conversation" size="sm" color="neutral" variant="ghost" class="mt-2.5 shrink-0" data-testid="home-inbox-conversation" @click="openTaskResult(row.id, row.link.conversation)">{{ row.link.label }}</UButton>
           <UButton v-else-if="row.link" :to="row.link.to" size="sm" color="neutral" variant="ghost" class="mt-2.5 shrink-0" data-testid="home-inbox-go">{{ row.link.label }}</UButton>
           <UButton v-else-if="row.review" size="sm" color="neutral" variant="ghost" class="mt-2.5 shrink-0" data-testid="home-inbox-review" @click="toggle(row)">{{ row.review }}</UButton>
         </div>

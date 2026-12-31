@@ -31,6 +31,10 @@ export interface ChatEntry {
   // AI 查到的报表、顾客、名单另画的结果卡片（#616）：只带操作和参数，卡片按本人权限再取数。没有时不放。
   cards?: ResultCard[]
   failed?: boolean
+  // 员工的定时任务到点发的话，不是当场打的：气泡上标「定时任务」，不能修改。
+  scheduled?: boolean
+  // AI 正在回话时补充的话，服务端的记录里还没看到它：取回记录时留着，不被旧记录冲掉。
+  local?: boolean
 }
 
 // 正在用一句话修改的草稿。
@@ -50,6 +54,8 @@ export interface AiChatState {
   loadingConversation: boolean
   // 正在撤回：这时不发新话，免得新话接在要删的消息后面。
   rewinding: boolean
+  // 点了停止，等 AI 停下来。
+  stopping: boolean
   // 全屏还是侧栏，记在本机。
   expanded: boolean
   // 面板输入框里的字。AI 还在回上一句时，从别处说的话先放在这里，不丢。
@@ -78,6 +84,7 @@ export function createAiChatState(): AiChatState {
     title: '',
     loadingConversation: false,
     rewinding: false,
+    stopping: false,
     expanded: false,
     input: '',
     generation: 0,
@@ -98,6 +105,7 @@ export interface AiChatAdapter {
   sendMessage: (body: SendAIMessageInput) => Promise<ApiResult<{ conversation_id: string, title: string, message_id: string }>>
   getConversation: (id: string) => Promise<ApiResult<ConversationDetail>>
   rewindConversation: (id: string, messageId: string) => Promise<ApiResult<{ emptied: boolean }>>
+  stopConversation: (id: string) => Promise<ApiResult<{ stopped: boolean }>>
   undoAction: (id: string) => Promise<ApiResult<ActionView>>
   followStream: (conversationId: string, signal: AbortSignal, onEvent: (event: StreamEvent) => void) => Promise<unknown>
   sleep: (ms: number) => Promise<void>
@@ -122,6 +130,8 @@ export const POLL_MS = 1000
 // 最多等 5 分钟；连着 3 次取不到才算出错（偶尔断网不打断等待）。
 export const POLL_LIMIT = 300
 export const POLL_ERRORS = 3
+// 一次等待里最多重新接几次流：补充的话没赶上这次回答时，AI 会紧接着再回一次。
+const FOLLOW_ROUNDS = 20
 
 function toEntries(messages: ConversationDetail['messages'], undone: Set<string>): ChatEntry[] {
   return messages.map(m => ({
@@ -139,7 +149,8 @@ function toEntries(messages: ConversationDetail['messages'], undone: Set<string>
     analyses: m.analyses?.length ? m.analyses : undefined,
     choices: m.choices?.length ? m.choices : undefined,
     cards: m.cards?.length ? m.cards : undefined,
-    failed: m.failed || undefined
+    failed: m.failed || undefined,
+    scheduled: m.scheduled || undefined
   }))
 }
 
@@ -190,15 +201,16 @@ export function createAiChatSession(
 
   // 先跟着流把 AI 边想边说的字、直接执行的操作和卡片实时显示出来，读到 done（回答已存库）就交给下面取一次记录；
   // 连不上或中途断了也交给下面，照旧每秒取一次。流最多跟到轮询的时限。
-  async function stream(current: number, notifiedActions: Set<string>) {
+  // 返回流是不是完整读到了 done（断线、取消不算）。
+  async function stream(current: number, notifiedActions: Set<string>): Promise<boolean> {
     const id = s.conversationId
-    if (!id) return
+    if (!id) return false
     streamSlot.abort?.abort()
     const controller = new AbortController()
     streamSlot.abort = controller
     const timer = adapter.setTimeout(() => controller.abort(), POLL_MS * POLL_LIMIT)
     try {
-      await adapter.followStream(id, controller.signal, (event) => {
+      const end = await adapter.followStream(id, controller.signal, (event) => {
         if (current !== s.generation) return
         // 流里来了事件说明还在办：和轮询看到 pending 一样，算 AI 在回话。
         s.sending = true
@@ -208,6 +220,7 @@ export function createAiChatSession(
         }
         s.streaming = applyStreamEvent(s.streaming, event)
       })
+      return end !== 'lost'
     } finally {
       adapter.clearTimeout(timer)
       if (streamSlot.abort === controller) streamSlot.abort = null
@@ -217,10 +230,15 @@ export function createAiChatSession(
   // 等后台的 AI 把这个对话在收件箱里的事办完：先跟流，再照服务端的记录显示。
   async function follow(current: number, target?: DraftEditing | null) {
     const notifiedActions = new Set<string>()
+    const known = draftIds(s.entries)
     try {
-      await stream(current, notifiedActions)
-      if (current !== s.generation) return
-      await poll(current, target, notifiedActions)
+      for (let round = 0; round < FOLLOW_ROUNDS; round++) {
+        const done = await stream(current, notifiedActions)
+        if (current !== s.generation) return
+        // 读到 done 却还有话没办完（补充的话没赶上这次回答）：回头再接一次流，下一句也能边想边说。
+        if (!await poll(current, known, target, notifiedActions, done && round < FOLLOW_ROUNDS - 1)) return
+        s.streaming = null
+      }
     } finally {
       // 取回的记录和清掉流式文字在同一轮里改，页面不会同时显示两份回答。
       if (current === s.generation) s.streaming = null
@@ -229,28 +247,30 @@ export function createAiChatSession(
 
   // 取服务端的记录，还在排队或正在跑（pending）就隔一秒再取。
   // 换了对话（generation 变了）就不再等。办完后有新草稿时刷新待确认；改草稿那句 AI 没办成时，重说仍是在改这张。
-  async function poll(current: number, target?: DraftEditing | null, alreadyNotified?: ReadonlySet<string>) {
-    const known = draftIds(s.entries)
+  // more 为真时，取到一次还在办就返回 true，由 follow 重新接流；其余情况都等到办完，返回 false。
+  async function poll(current: number, known: ReadonlySet<string>, target?: DraftEditing | null, alreadyNotified?: ReadonlySet<string>, more = false): Promise<boolean> {
     const knownActions = new Set([...actionIds(s.entries), ...(alreadyNotified ?? [])])
     let errors = 0
     for (let round = 0; round < POLL_LIMIT; round++) {
       const id = s.conversationId
-      if (!id) return
+      if (!id) return false
       const { data, error } = await adapter.getConversation(id)
-      if (current !== s.generation) return
+      if (current !== s.generation) return false
       if (!data) {
         if (++errors >= POLL_ERRORS) {
           s.entries.push({ role: 'assistant', content: adapter.describeError(error), failed: true })
-          return
+          return false
         }
       } else {
         errors = 0
         s.title = data.title
         // 服务端记录没变时不替换，本页显示的发送失败（服务端没存）留着，还能复制重发。
         const fresh = toEntries(data.messages, s.undoneActions)
-        const saved = s.entries.filter(e => e.id)
+        const saved = s.entries.filter(e => e.id && !e.local)
+        const ids = new Set(fresh.map(e => e.id))
         if (fresh.length !== saved.length || fresh.some((e, i) => e.id !== saved[i]?.id)) {
-          s.entries = fresh
+          // 刚补充的话可能还没进这份记录，接在后面留着。
+          s.entries = [...fresh, ...s.entries.filter(e => e.local && !(e.id && ids.has(e.id)))]
         } else {
           // 消息不变也可能新增回执、在别处撤回或失去撤回资格。只更新回执，保留本地没发成的话。
           saved.forEach((entry, i) => {
@@ -262,17 +282,22 @@ export function createAiChatSession(
           adapter.notifyDataChanged(newActionChanges(knownActions, fresh.flatMap(e => e.actions ?? [])))
           if ([...draftIds(s.entries)].some(d => !known.has(d)) || target) void adapter.loadDrafts()
           if (target && s.entries.at(-1)?.failed && !s.editing) s.editing = target
-          return
+          return false
         }
         s.sending = true
+        if (more) return true
       }
       await adapter.sleep(POLL_MS)
-      if (current !== s.generation) return
+      if (current !== s.generation) return false
     }
     s.entries.push({ role: 'assistant', content: 'AI 处理中，请稍后在历史对话中查看。', failed: true })
+    return false
   }
 
   const isBusy = () => s.sending || s.syncing || s.loadingConversation || s.rewinding
+
+  // AI 正在回话、对话已经有编号：这时可以停止，也可以接着补充。
+  const canSteer = () => s.sending && !!s.conversationId && !s.loadingConversation && !s.rewinding
 
   type FlagKey = 'sending' | 'syncing' | 'loadingConversation' | 'rewinding'
 
@@ -284,30 +309,78 @@ export function createAiChatSession(
       if (current === s.generation) {
         s[flag] = false
         if (opts.clearSending) s.sending = false
+        if (!s.sending) s.stopping = false
       }
       if (opts.thenCatchUp !== false) catchUp(current)
     }
   }
 
+  // 发给服务端的一句话。draft_id 让后端允许这次对话改这张（之前起草的）草稿；不带时 AI 只能改本次对话起草的。
+  function messageBody(content: string, target: DraftEditing | null): SendAIMessageInput {
+    return {
+      conversation_id: s.conversationId ?? undefined,
+      content,
+      sent: target ? `请修改草稿 ${target.id}（${target.summary}）：${content}`.slice(0, MAX_MESSAGE) : undefined,
+      editing: target?.summary,
+      draft_id: target?.id,
+      // 员工在哪个页面、正在看什么，随这句话带给 AI（见 usePageContext.ts）。
+      context: adapter.currentPageContext()
+    }
+  }
+
+  // 没发出去的话放回输入框；里面已经打了字的，接在后面留着。
+  function putBack(content: string) {
+    const typed = s.input.trim()
+    s.input = typed ? `${content}\n${typed}` : content
+  }
+
+  // AI 还在回话时补充一句：正在进行的回答会把它一起算上，没赶上的紧接着再回一次。
+  async function steer(content: string) {
+    const target = s.editing
+    s.editing = null
+    const current = s.generation
+    s.entries.push({ role: 'user', content, editing: target?.summary, local: true })
+    const added = s.entries.at(-1)!
+    const { data, error } = await adapter.sendMessage(messageBody(content, target))
+    if (current !== s.generation) return
+    if (!data) {
+      s.entries = s.entries.filter(e => e !== added)
+      putBack(content)
+      if (target && !s.editing) s.editing = target
+      adapter.toast(adapter.describeError(error), 'error')
+      return
+    }
+    // 记录可能先一步取到了这句：本地的那份去掉，不显示两遍。
+    if (s.entries.some(e => e.id === data.message_id)) s.entries = s.entries.filter(e => e !== added)
+    else added.id = data.message_id
+    // 正在等的那次可能刚好已经结束：再跟一次，忙着时先记下。
+    await refresh()
+  }
+
+  // 停止正在进行的回答：服务端停下来后照常发 done，取回的记录里写着「已停止」和停止前办了什么。
+  async function stop() {
+    const id = s.conversationId
+    if (!id || !canSteer() || s.stopping) return
+    const current = s.generation
+    s.stopping = true
+    const { data, error } = await adapter.stopConversation(id)
+    if (current !== s.generation || data) return
+    s.stopping = false
+    adapter.toast(adapter.describeError(error), 'error')
+  }
+
   async function send(text: string) {
     const content = text.trim().slice(0, MAX_MESSAGE)
-    if (!content || isBusy() || !adapter.hasUser()) return
+    if (!content || !adapter.hasUser()) return
+    if (canSteer()) return steer(content)
+    if (isBusy()) return
     const target = s.editing
     s.editing = null
     // 记下这句的位置：发出后给它补上消息编号（发出期间不能撤回，位置不会变）。
     const at = s.entries.push({ role: 'user', content, editing: target?.summary }) - 1
     const current = s.generation
     await withFlag('sending', current, async () => {
-      // draft_id 让后端允许这次对话改这张（之前起草的）草稿；不带时 AI 只能改本次对话起草的。
-      const { data, error } = await adapter.sendMessage({
-        conversation_id: s.conversationId ?? undefined,
-        content,
-        sent: target ? `请修改草稿 ${target.id}（${target.summary}）：${content}`.slice(0, MAX_MESSAGE) : undefined,
-        editing: target?.summary,
-        draft_id: target?.id,
-        // 员工在哪个页面、正在看什么，随这句话带给 AI（见 usePageContext.ts）。
-        context: adapter.currentPageContext()
-      })
+      const { data, error } = await adapter.sendMessage(messageBody(content, target))
       if (current !== s.generation) return
       if (!data) {
         s.entries.push({ role: 'assistant', content: adapter.describeError(error), failed: true })
@@ -402,6 +475,7 @@ export function createAiChatSession(
     s.refreshWanted = false
     s.loadingConversation = false
     s.rewinding = false
+    s.stopping = false
   }
 
   // 新对话：面板留着，输入框里的字也留着。
@@ -430,6 +504,13 @@ export function createAiChatSession(
     if (!pending) return catchUp(current)
     // 上一句还在办：像刚发出一样等它办完。
     await withFlag('sending', current, () => follow(current))
+  }
+
+  // 从提醒打开一个对话：面板里正开着它时只取最新的。
+  async function showConversation(id: string) {
+    s.open = true
+    if (id === s.conversationId) await refresh()
+    else await openConversation(id)
   }
 
   // 撤回人说的一句话：服务端删掉这句和之后的全部消息（含 AI 的回话和别的话），草稿照旧留在待确认。
@@ -461,13 +542,31 @@ export function createAiChatSession(
     return true
   }
 
-  // 修改人说的一句话：先撤回，再把原话放回输入框，人改完重发。输入框里已经打了字的，原话放前面，打的字留着。
-  async function revise(index: number): Promise<boolean> {
-    const content = s.entries[index]?.content ?? ''
-    if (!(await rewind(index))) return false
-    const typed = s.input.trim()
-    s.input = typed ? `${content}\n${typed}` : content
-    return true
+  // 修改人说的一句话：在原处改完一次提交，服务端把这句和之后的消息换成新的，AI 照新的重新回答。
+  // 没提交成时什么都不变，提示原因并返回 false。
+  async function revise(index: number, text: string): Promise<boolean> {
+    const content = text.trim().slice(0, MAX_MESSAGE)
+    const entry = s.entries[index]
+    if (!content || !entry?.id || entry.role !== 'user' || !s.conversationId || isBusy()) return false
+    const messageId = entry.id
+    const before = s.entries
+    const current = s.generation
+    s.entries = [...before.slice(0, index), { role: 'user', content, editing: entry.editing }]
+    return withFlag('sending', current, async () => {
+      const { data, error } = await adapter.sendMessage({
+        conversation_id: s.conversationId ?? undefined, content, replace_message_id: messageId, context: adapter.currentPageContext()
+      })
+      if (current !== s.generation) return true
+      if (!data) {
+        s.entries = before
+        adapter.toast(adapter.describeError(error), 'error')
+        return false
+      }
+      s.title = data.title
+      s.entries[index]!.id = data.message_id
+      await follow(current)
+      return true
+    })
   }
 
   // 本机存不了（隐私模式等）也照样切换，只是下次不记得。
@@ -505,14 +604,18 @@ export function createAiChatSession(
     title: toRef(s, 'title'),
     loadingConversation: toRef(s, 'loadingConversation'),
     rewinding: toRef(s, 'rewinding'),
+    stopping: toRef(s, 'stopping'),
     syncing: toRef(s, 'syncing'),
     expanded: toRef(s, 'expanded'),
     undoAction,
+    canSteer,
+    stop,
     send,
     ask,
     editDraft,
     startNew,
     openConversation,
+    showConversation,
     refresh,
     reload,
     rewind,

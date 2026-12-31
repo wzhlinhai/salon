@@ -6,7 +6,7 @@ import { contextualStarters, type QuickStarter } from '~/utils/pageContext'
 // 「问 AI」：从底部输入框原位往上长，不遮暗、不挡后面的页面，可以边看边问；也可以全屏。
 // 人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
 // 查到的资料、已执行的更改、待确认的草稿分别显示，同一轮可以同时有这三种结果。
-const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, syncing, expanded, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
+const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, stopping, syncing, expanded, canSteer, stop, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
 const route = useRoute()
 const intro = '查询直接返回；部分更改直接执行，草稿须确认。'
@@ -42,8 +42,11 @@ watch(text, (value) => {
 
 // AI 在回话、旧对话在打开、正在撤回、正在取记录（点卡片后、确认草稿后）时，不发新话也不撤回：这时发的话会被丢下。
 const busy = computed(() => sending.value || loadingConversation.value || rewinding.value || syncing.value)
+// AI 在回话时例外：可以接着补充，也可以停止。输入框空着时右下角是停止，打了字就是发送。
+const steerable = computed(() => canSteer())
+const showStop = computed(() => sending.value && !text.value.trim())
 
-// 撤回、修改后点的按钮跟着那句话没了，焦点放回输入框；修改的光标放在末尾接着改。
+// 撤回后点的按钮跟着那句话没了，焦点放回输入框。
 async function focusEnd() {
   await nextTick()
   const el = input.value?.textareaRef
@@ -55,15 +58,52 @@ async function rewindAt(index: number) {
   if (await rewind(index)) await focusEnd()
 }
 
-async function reviseAt(index: number) {
-  if (!(await revise(index))) return
-  starter.value = null
+// 修改自己说的一句话：气泡原位换成输入框，改完一次发出；取消或 Esc 就照旧。没发成时输入框带着改过的字重新打开。
+const revising = ref<{ id: string, text: string } | null>(null)
+const reviseInput = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }[]>('reviseInput')
+
+async function startRevise(id: string, content: string) {
+  revising.value = { id, text: content }
+  await nextTick()
+  const el = reviseInput.value?.[0]?.textareaRef
+  el?.focus()
+  el?.setSelectionRange(content.length, content.length)
+}
+
+async function cancelRevise() {
+  revising.value = null
   await focusEnd()
 }
 
+async function submitRevise(index: number) {
+  const draft = revising.value
+  if (!draft?.text.trim() || busy.value) return
+  revising.value = null
+  void focusEnd()
+  if (!(await revise(index, draft.text)) && entries.value.some(e => e.id === draft.id)) revising.value = draft
+}
+
+function onReviseKeydown(event: KeyboardEvent, index: number) {
+  if (isImeKey(event)) return
+  if (event.key === 'Escape') {
+    // 只收起这一处，不关面板。
+    event.preventDefault()
+    event.stopPropagation()
+    void cancelRevise()
+  } else if (event.key === 'Enter' && !event.shiftKey) {
+    event.preventDefault()
+    void submitRevise(index)
+  }
+}
+
+// 换了对话，没改完的不带过去。
+watch(conversationId, () => {
+  revising.value = null
+})
+
 async function submit() {
   const value = text.value
-  if (!value.trim() || busy.value) return
+  if (!value.trim() || (busy.value && !steerable.value)) return
   text.value = ''
   starter.value = null
   await send(value)
@@ -216,6 +256,7 @@ watch(sending, (now, prev) => {
       <span class="flex min-w-0 items-center gap-1"><AiMark class="size-7 shrink-0" /><span class="sr-only">问 AI</span><AiHistory /></span>
     </template>
     <template #actions>
+      <AiTasks />
       <AiChatTrace v-if="conversationId" :conversation-id="conversationId" />
       <UButton
         color="neutral"
@@ -282,11 +323,33 @@ watch(sending, (now, prev) => {
           <div v-for="(entry, index) in entries" :key="entryKey(entry)" :data-role="entry.role" data-testid="ai-entry">
             <!-- 人说的话：悬停时气泡下面靠右出复制、修改、撤回，平时不占眼；按钮悬停底色的右边和气泡右边对齐。没发成的话服务端没存，只能复制。 -->
             <div v-if="entry.role === 'user'" class="group flex flex-col items-end gap-1">
-              <div class="w-fit max-w-[85%] rounded-bubble bg-elevated px-4 py-2 text-sm whitespace-pre-wrap text-highlighted">
-                <p v-if="entry.editing" class="mb-1 text-xs text-muted">修改：{{ entry.editing }}</p>
-                {{ entry.content }}
+              <!-- one-input-exempt: 气泡就是输入框，里面的多行输入不再画底 -->
+              <div v-if="revising && revising.id === entry.id" class="w-full rounded-bubble bg-elevated p-2" data-testid="ai-revise-form">
+                <UTextarea
+                  ref="reviseInput"
+                  v-model="revising.text"
+                  variant="none"
+                  :rows="1"
+                  autoresize
+                  :maxrows="8"
+                  :maxlength="MAX_MESSAGE"
+                  aria-label="修改这句话"
+                  class="w-full"
+                  :ui="{ base: 'px-2 py-1 text-sm' }"
+                  data-testid="ai-revise-input"
+                  @keydown="onReviseKeydown($event, index)"
+                />
+                <div class="mt-1 flex items-center justify-end gap-2">
+                  <UButton color="neutral" variant="ghost" size="sm" data-testid="ai-revise-cancel" @click="cancelRevise">取消</UButton>
+                  <UButton color="neutral" variant="solid" size="sm" :disabled="!revising.text.trim() || busy" data-testid="ai-revise-send" @click="submitRevise(index)">重新发送</UButton>
+                </div>
               </div>
-              <div class="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100" data-testid="ai-user-actions">
+              <div v-else class="w-fit max-w-[85%] rounded-bubble bg-elevated px-4 py-2 text-sm whitespace-pre-wrap text-highlighted">
+                <p v-if="entry.scheduled" class="mb-1 text-xs text-muted" data-testid="ai-scheduled">定时任务</p>
+                <p v-if="entry.editing" class="mb-1 text-xs text-muted">修改：{{ entry.editing }}</p>
+                <span>{{ entry.content }}</span>
+              </div>
+              <div v-if="!revising || revising.id !== entry.id" class="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100" data-testid="ai-user-actions">
                 <UButton
                   color="neutral"
                   variant="ghost"
@@ -297,7 +360,7 @@ watch(sending, (now, prev) => {
                   @click="copy(entryKey(entry), entry.content)"
                 />
                 <template v-if="entry.id && !entry.failed">
-                  <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-pencil" aria-label="修改" :ui="tinyAction" :disabled="busy" data-testid="ai-revise" @click="reviseAt(index)" />
+                  <UButton v-if="!entry.scheduled" color="neutral" variant="ghost" size="xs" icon="i-lucide-pencil" aria-label="修改" :ui="tinyAction" :disabled="busy" data-testid="ai-revise" @click="startRevise(entry.id, entry.content)" />
                   <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-undo-2" :aria-label="rewindLabel" :title="rewindLabel" :ui="tinyAction" :disabled="busy" data-testid="ai-rewind" @click="rewindAt(index)" />
                 </template>
               </div>
@@ -368,7 +431,7 @@ watch(sending, (now, prev) => {
           </section>
           <p v-if="sending" role="status" aria-live="polite" class="flex items-center gap-2 text-sm text-muted" data-testid="ai-thinking">
             <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" aria-hidden="true" />
-            {{ streaming?.tool ? `正在${streaming.tool}…` : '处理中…' }}
+            {{ stopping ? '正在停止…' : streaming?.tool ? `正在${streaming.tool}…` : '处理中…' }}
           </p>
           <p role="status" aria-live="polite" class="sr-only">{{ replyStatus }}</p>
         </div>
@@ -397,7 +460,7 @@ watch(sending, (now, prev) => {
             autoresize
             :maxrows="8"
             :maxlength="MAX_MESSAGE"
-            :placeholder="editing ? '请输入修改要求' : '输入问题或指令，例如「明天下午的空闲员工」'"
+            :placeholder="editing ? '请输入修改要求' : steerable ? '可继续补充或更正' : '输入问题或指令，例如「明天下午的空闲员工」'"
             :aria-label="editing ? '请输入修改要求' : '向 AI 发送指令'"
             class="w-full"
             :ui="{ base: docked ? 'px-3 py-2.5 text-sm' : 'px-4 pt-3 pb-1 text-sm' }"
@@ -406,13 +469,28 @@ watch(sending, (now, prev) => {
           />
           <div class="flex justify-end" :class="docked ? 'shrink-0 p-1' : 'px-2 pb-2'">
             <UButton
+              v-if="showStop"
+              color="neutral"
+              variant="solid"
+              size="md"
+              icon="i-lucide-square"
+              class="disabled:bg-accented disabled:opacity-100"
+              aria-label="停止"
+              title="停止"
+              :loading="stopping"
+              :disabled="!steerable"
+              data-testid="ai-stop"
+              @click="stop"
+            />
+            <UButton
+              v-else
               color="neutral"
               variant="solid"
               size="md"
               icon="i-lucide-arrow-up"
               class="disabled:bg-accented disabled:opacity-100"
               aria-label="发送"
-              :loading="busy"
+              :loading="busy && !steerable"
               :disabled="!text.trim()"
               data-testid="ai-send"
               @click="submit"

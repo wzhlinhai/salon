@@ -642,7 +642,7 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 ## AI 对话
 
-员工对话只有一个入口：`send_ai_message` 存下话、交给本人的员工收件箱，门店 AI 循环取出事件调 `ai.Chat.Ask` 回答，前端轮询 `get_ai_conversation`（见「门店 AI」一节的员工对话异步路径）。已删除同步的 `POST /api/ai/chat` 和 `aiconversations.ChatService`：它们绕过收件箱直接写对话。`send_ai_message` 的请求体为 `{conversation_id?, content, sent?, editing?, draft_id?, context?}`。`content` 必填、去空白后非空、最多 4000 字（rune）；`sent` 是实际发给模型的话（修改草稿时带草稿编号），最多 4000 字；`editing` 是正在修改的那张草稿的摘要，前端显示「修改：…」；`draft_id` 是人点了「修改」的那张草稿。`context` 是员工发话时所在页面（`{page?, kind?, id?, date?}`，#616，ADR-0020）：`page` 是页面中文名（1–20 个汉字、字母、数字或「·」），`kind` 为 `customer`/`order`/`appointment` 时和 `id` 一起给，`date` 是选中的日期。后端按调用者权限重新查编号（顾客要在查看范围里且没被合并，单和预约走 `get_order`/`get_appointment` 的授权，预约权限只到本人的看不到别人的预约，顾客名超过 40 字就只写编号：去标识只认完整的姓名，截一半的名字会原样发给模型），查不到或没权限就不带这一项；渲染成一行「【当前页面】页面：…；正在看的顾客：…（顾客编号 …）；选中的日期：…」存在这条员工消息的 `page_context`（迁移 00109，最多 500 字），组模型历史时紧跟在员工的话后面，经过去标识，不进系统提示。这一行不是员工的话：不算进直接执行的授权依据（`conversationRequest`）、不当作员工说过的话记进记忆（`staffSpoke`），也不在对话里显示；它和其余消息一样经去标识后才发给模型（#726 起员工原话也去标识）。内容为空或超过长度返回 422；需要登录，权限与本人一致（ADR-0009）。`ai.Chat.Ask` 返回 `ai.Answer`（`{reply, sources, drafts}`）：`sources` 按顺序记录模型发起的每一次工具调用（含起草和修改草稿），含操作名、原样参数、是否成功和错误文字；`drafts` 按顺序返回本次对话创建或修改的草稿，每项是 `drafts.Draft` 视图并带 `preview`（没有预览或预览规则拒绝时带 `preview_error`）。发话的返回是 `{conversation_id, message_id, title}`：`conversation_id` 是消息保存到的历史会话，`message_id` 是保存的 user 消息，`title` 是该会话的标题。
+员工对话只有一个入口：`send_ai_message` 存下话、交给本人的员工收件箱，门店 AI 循环取出事件调 `ai.Chat.Ask` 回答，前端轮询 `get_ai_conversation`（见「门店 AI」一节的员工对话异步路径）。已删除同步的 `POST /api/ai/chat` 和 `aiconversations.ChatService`：它们绕过收件箱直接写对话。`send_ai_message` 的请求体为 `{conversation_id?, content, sent?, editing?, draft_id?, replace_message_id?, context?}`（`replace_message_id` 是修改已经说过的话，见「撤回和修改」）。`content` 必填、去空白后非空、最多 4000 字（rune）；`sent` 是实际发给模型的话（修改草稿时带草稿编号），最多 4000 字；`editing` 是正在修改的那张草稿的摘要，前端显示「修改：…」；`draft_id` 是人点了「修改」的那张草稿。`context` 是员工发话时所在页面（`{page?, kind?, id?, date?}`，#616，ADR-0020）：`page` 是页面中文名（1–20 个汉字、字母、数字或「·」），`kind` 为 `customer`/`order`/`appointment` 时和 `id` 一起给，`date` 是选中的日期。后端按调用者权限重新查编号（顾客要在查看范围里且没被合并，单和预约走 `get_order`/`get_appointment` 的授权，预约权限只到本人的看不到别人的预约，顾客名超过 40 字就只写编号：去标识只认完整的姓名，截一半的名字会原样发给模型），查不到或没权限就不带这一项；渲染成一行「【当前页面】页面：…；正在看的顾客：…（顾客编号 …）；选中的日期：…」存在这条员工消息的 `page_context`（迁移 00109，最多 500 字），组模型历史时紧跟在员工的话后面，经过去标识，不进系统提示。这一行不是员工的话：不算进直接执行的授权依据（`conversationRequest`）、不当作员工说过的话记进记忆（`staffSpoke`），也不在对话里显示；它和其余消息一样经去标识后才发给模型（#726 起员工原话也去标识）。内容为空或超过长度返回 422；需要登录，权限与本人一致（ADR-0009）。`ai.Chat.Ask` 返回 `ai.Answer`（`{reply, sources, drafts}`）：`sources` 按顺序记录模型发起的每一次工具调用（含起草和修改草稿），含操作名、原样参数、是否成功和错误文字；`drafts` 按顺序返回本次对话创建或修改的草稿，每项是 `drafts.Draft` 视图并带 `preview`（没有预览或预览规则拒绝时带 `preview_error`）。发话的返回是 `{conversation_id, message_id, title}`：`conversation_id` 是消息保存到的历史会话，`message_id` 是保存的 user 消息，`title` 是该会话的标题。
 
 每次对话都保存在服务端，只有本人能看到，老板也看不到员工的对话。`conversation_id` 为空时新建会话，标题取这次 `content` 去首尾空白、换行换成空格后截到 30 个 rune；带了则必须是本人（同门店、同 `staff_id`）的会话，否则返回 404（不区分别人的和不存在的），归档的会话可以接着聊，发出后自动取消归档。发给模型的历史是这个会话的全部原文加本次新话，不再按条数截：每条用 `sent ?? content`，按 rune 截到 4000 字，去掉空的；没有压缩记录时，若第一条不是 user，从头去掉直到是 user。会话里有压缩记录时，历史是最新那条压缩记录的摘要（作为一条 user 消息，开头固定「【之前的摘要】」）加从它的 `first_kept_ordinal` 起的原文，见「上下文压缩」。发话时在一个事务里存 user 消息并接回会话（归档的取消归档、刷新 `updated_at`）；收件箱运行读历史、在事务外调模型，成功后在存回答的事务里按本人和本门店锁会话再保存 assistant 消息；运行失败存一条失败说明（见「员工收件箱」），模型的错误原文不进对话。assistant 消息记录本次回复创建或修改的草稿 ID。
 
@@ -845,9 +845,11 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 
 ### AI 历史会话
 
-`list_ai_conversations` 和 `get_ai_conversation`（Read/AINone），以及 `archive_ai_conversation`、`unarchive_ai_conversation`、`rewind_ai_conversation`（Write/AINone）都只处理调用者本人的会话，只看 `store_id` 和 `staff_id`；老板也看不到员工的会话，别人的会话和不存在的会话一样返回 404。`list_ai_conversations` 默认只列未归档的会话，`archived=true` 只列已归档的，`q` 最多 50 字，按标题和消息 `content` 不区分大小写包含匹配，最多返回 100 条，按 `updated_at DESC, id`。`get_ai_conversation` 返回全部消息（不分页）和 `pending`（异步对话还在跑，见「员工对话进收件箱」），消息带 `failed`（AI 没答成时存的失败说明）、`role=event` 是草稿结果说明，消息按写入顺序 `ordinal` 升序，不返回 `sent`；每条 assistant 消息的 `drafts` 是按 `draft_ids` 读取的草稿当前状态（`drafts.Draft` + `preview`/`preview_error`），调用者现在看不到或已不存在的草稿直接略去。草稿按批读取，只有仍为 pending 的草稿才生成预览。归档只设置 `archived_at`，不删除会话或消息，也不自动清理；归档和解开归档是本人的界面整理，不写操作日志。
+`list_ai_conversations` 和 `get_ai_conversation`（Read/AINone），以及 `archive_ai_conversation`、`unarchive_ai_conversation`、`rewind_ai_conversation`、`stop_ai_conversation`（Write/AINone）都只处理调用者本人的会话，只看 `store_id` 和 `staff_id`；老板也看不到员工的会话，别人的会话和不存在的会话一样返回 404。`list_ai_conversations` 默认只列未归档的会话，`archived=true` 只列已归档的，`q` 最多 50 字，按标题和消息 `content` 不区分大小写包含匹配，最多返回 100 条，按 `updated_at DESC, id`。`get_ai_conversation` 返回全部消息（不分页）和 `pending`（异步对话还在跑，见「员工对话进收件箱」），消息带 `failed`（AI 没答成时存的失败说明）、`role=event` 是草稿结果说明，消息按写入顺序 `ordinal` 升序，不返回 `sent`；每条 assistant 消息的 `drafts` 是按 `draft_ids` 读取的草稿当前状态（`drafts.Draft` + `preview`/`preview_error`），调用者现在看不到或已不存在的草稿直接略去。草稿按批读取，只有仍为 pending 的草稿才生成预览。归档只设置 `archived_at`，不删除会话或消息，也不自动清理；归档和解开归档是本人的界面整理，不写操作日志。
 
 `rewind_ai_conversation` 的输入是 `{id, message_id}`，从本人的一句 user 消息撤回：删除该会话里 `ordinal` 不小于这条消息的全部消息（含 AI 的回话），返回 `{conversation_id, emptied}`。从 assistant 消息撤回返回 409「只能从自己说的话撤回」；消息不属于这个会话、会话不属于本人或不存在都返回 404。撤回不动草稿，被删回话里起草的草稿照旧留在「待确认」；一条消息都不剩时连同会话删除并返回 `emptied=true`，否则标题、`updated_at` 和归档状态都不改并返回 `emptied=false`。撤回和归档一样是本人的界面整理，不改业务数据，不写操作日志。
+
+**撤回和修改。** 修改一句说过的话不是先撤回再重发：`send_ai_message` 带 `replace_message_id`（要同时带 `conversation_id`），在一个事务里删掉这句和之后的全部消息、存进新的话、写收件箱事件，对话编号不变；改的是第一句时标题跟着换。AI 正在回答时拒绝（409「AI 正在处理，请先停止再修改」）。被改的那句原来是在改一张草稿的（有 `editing`），新的话接着改同一张，由后端带过去，前端不用再传。前端在气泡里直接改，取消就什么都不变。
 
 除撤回时锁住会话行外，并发时没有额外的串行化：两句同时发到同一个新对话会各建一个会话；同一会话同时续聊时，两次运行各自读到同一份旧历史，互相看不到对方这次的消息。撤回先以 `FOR UPDATE` 锁住会话行，收件箱运行提交回答时同样先锁会话行并排队；会话在运行期间被删除或消息被撤回，提交时找不到会话或消息，回答静默不存、事件照常完成，否则接在剩余消息后面。运行失败只存一条失败说明，不存回答；工具循环里已经起草的草稿照常留在「待确认」里。列表搜索对标题和消息内容做包含匹配，没有专门的搜索索引，按一家店的对话量够用。
 
@@ -1132,6 +1134,21 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 员工对话走异步路径（同步的 `POST /api/ai/chat` 已删，#411）。`send_ai_message`（Write/AINone，`LoggedIn`，顾客身份 403）的输入是 `conversation_id?`、`content`、`sent?`、`editing?`、`draft_id?`（校验见「AI 对话」，422），在一个事务里建会话（没有时）、存 user 消息、往本人的员工收件箱写一条 `chat_message` 事件，返回 `{conversation_id, title, message_id}`；没有 AI 模型、或门店 AI 循环没开（`AI_AGENT` 不是 `on`）时直接 503「AI 未启用」，什么都不写。事件 `subject` 是会话（`subject_kind=ai_conversation`），`source_key` 是消息编号，payload 只有 `message_id` 和（有时）`draft_id`，正文不进事件。
 
 worker 按 subject 把同一会话的事件分成一组，一组一次运行，不建 `ai_sessions`：`Runner.runConversation` 用员工本人的权限（`auth.LoadCaller`，停用的员工不跑），历史从对话表读（`aiconversations.LoadHistory`：最新一条压缩记录的摘要加从它保留的第一条起的原文，没有压缩记录就是全部原文；按写入时刻排序；只排除序号晚于这批话里最大一条的 user 消息，它们有自己的事件、下一次运行回答，所以运行中追发的话不会让上一轮的回答丢出历史；失败说明不进历史），先做跨提问的压缩（`Runner.compactConversation`，见「上下文压缩」），再调同一个 `ai.Chat.Ask`（起草 5 张上限不变，`draft_id` 取这批里最后一个带的），回答由 `RunResult.Commit` 在保存结果、完成事件的同一个事务里存。存之前先锁会话行（和撤回互斥），这批话里有一条已被撤回或会话已删除就丢弃回答（同批的草稿结果说明照样先存），事件照样完成；会话已归档、已删除、这批话全被撤回时不调模型，事件直接完成。连发的几条合成一次运行、一条回答。
+
+**中途补话。** 回答进行中员工再说的话（同一会话的新 `chat_message`）在下一次调模型之前接进这次运行（`ai.Chat.WithSteer`，`conversationRun.steerConversation` 用和后台运行同一个 `FollowUp` 取事件），一起答成一条；补的话也算员工本轮的授权原话。已经在答最后一段、来不及接的，照旧由下一次运行回答。这次运行最先要答的话被撤回时不再接新话。接进来的话和首批一起完成或失败，不会吞掉不答。
+
+**停止。** `stop_ai_conversation`（`{id}` → `{stopped}`）在会话上记 `stopped_at`（迁移 00128），提交后经进程内的 `stopRegistry` 叫停正在跑的这次；没有在处理的话时返回 `stopped=false`，什么都不记。停止时立即中断模型调用、数据分析和浏览；**正在执行的业务操作做完为止**，不会停在半路（`ai.uninterrupted`）。停止不算失败：存一条「已停止。」，写明停止前已经执行和已经起草的事，事件照常完成。还没开始跑的话早于停止时刻的不再调模型；停止之后说的话照常回答。停止信号只在一个进程里有效，和流式订阅一样要求 worker 与 HTTP 同进程。
+
+### 员工的定时任务
+
+员工在对话里说「每天早上九点报一下昨天的营业额」，AI 用对话工具 `my_tasks`（`create`/`list`/`pause`/`resume`/`delete`）记进 `ai_staff_tasks`（迁移 00128）；页面用 `list_my_ai_tasks`、`set_my_ai_task_paused`、`delete_my_ai_task`（都是 AINone，只处理本人的，别人的和不存在的一样 404）查看、暂停、删除，新建只在对话里做。重复方式是一次、每天、每周几、每月几号（当月没有这一天就在月底），时刻按门店时区；每人最多 20 个没办完的。
+
+门店 AI 循环每轮调 `fireStaffTasks`：到点的任务当成本人的一句话发进**这个任务自己的对话**（第一次办时新建，之后每次的结果都在里面），走和 `send_ai_message` 同一条路，用本人当时的权限。停机或 AI 没开错过的只补一次；离职员工的任务不办。和当场说的话不同的地方：
+
+- 发给模型的话以 `aiconversations.TaskPrefix`（【定时任务】）开头，**不算员工当场的授权**：低风险操作也只起草，不直接执行；也不当作员工说过的话记进记忆。
+- 这次运行里不给 `my_tasks`，任务不能自己再建任务。
+- 办完或没办成给本人发一条提醒（`subject_kind=ai_conversation`，点开就是那个对话），不抄送同事。
+- 消息带 `scheduled=true`，前端标「定时任务」，不给修改。
 
 `draft_resolved` 事件在草稿确认或拒绝的同一个事务里送出（过期不走它，见「AI 草稿」一节）（`ops.Registry.SetDraftResolved` 钩子，drafts 包不依赖 storeai）：草稿的 id 在某个 assistant 消息的 `draft_ids` 里时，往会话主人的员工收件箱写事件，确认人是谁都一样，`source_key=draft:{草稿 id}:{confirmed|rejected}`（重放只有一条），payload 是草稿 id、结果和截到 100 字的拒绝原因；不是对话里起的草稿什么都不写。worker 以起草人本人权限运行：把「草稿「摘要」已确认」「…被拒绝，原因：…」存成对话里 `role=event` 的一条（前端 3b 显示成灰字），模型历史里它是以「【草稿结果】」开头的 user 消息（系统提示里有一句说明怎么处理），回答为空就只存这条说明；和 `chat_message` 同批到达时合成一次运行。
 

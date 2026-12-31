@@ -36,6 +36,9 @@ const (
 	// PagePrefix 是页面上下文（工单 #616）放进模型历史时的固定开头：员工说那句话时停在哪一页、看着谁。
 	// 它紧跟在员工那句话后面另起一条 user 消息，不算员工说的话（不进直接执行的授权、不当「当前请求」），按顾客代号去标识。
 	PagePrefix = "【当前页面】"
+	// TaskPrefix 是定时任务到点时发给模型的话的固定开头：内容是员工早先写好的，算「当前请求」，但不算本轮的授权原话，
+	// 所以自动跑的任务只能起草，不会直接改数据。
+	TaskPrefix = "【定时任务】"
 	// SelectedSlotsPrefix 是点选卡片返回缺项/冲突后留给下一轮的已选编号上下文：只含工具名和已确定的 UUID，绝不含顾客姓名或手机号。
 	SelectedSlotsPrefix = "【已选槽位】"
 )
@@ -102,6 +105,7 @@ type ConversationMessage struct {
 	Content   string             `json:"content"`
 	Failed    bool               `json:"failed" doc:"这条 assistant 消息是失败说明：AI 没能回答，前端据此停止等待"`
 	Editing   *string            `json:"editing"`
+	Scheduled bool               `json:"scheduled" doc:"这句话是员工自己的定时任务到点发的，不是当场打的"`
 	CreatedAt time.Time          `json:"created_at"`
 	Drafts    []drafts.DraftView `json:"drafts"`
 	// Analyses 是这条回答前 AI 跑的数据分析（#557），按运行顺序；没有时是空数组。
@@ -316,7 +320,8 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 		att := attachments[i]
 		out.Messages = append(out.Messages, ConversationMessage{
 			ID: m.ID, Role: m.Role, Content: m.Content, Failed: m.Failed, Editing: m.Editing, CreatedAt: m.CreatedAt.Time,
-			Drafts: att.Drafts, Analyses: att.Analyses, Actions: att.Actions, Choices: att.Choices, Cards: att.Cards,
+			Scheduled: m.Sent != nil && strings.HasPrefix(*m.Sent, TaskPrefix),
+			Drafts:    att.Drafts, Analyses: att.Analyses, Actions: att.Actions, Choices: att.Choices, Cards: att.Cards,
 		})
 	}
 	return out, nil
@@ -348,30 +353,11 @@ func (s service) setArchived(ctx context.Context, env ops.Env, id uuid.UUID, arc
 // 撤回和归档一样是本人的界面整理，不改业务数据，按任务约定不写操作日志。
 // 被删回话里起草的草稿留在待确认；会话一条消息都不剩时连同会话一起删除。
 func (s service) rewind(ctx context.Context, env ops.Env, in *RewindConversationInput) (*RewindConversationResult, error) {
-	c, err := env.Q.LockAIConversation(ctx, dbgen.LockAIConversationParams{StoreID: env.Caller.StoreID, StaffID: env.Caller.StaffID, ID: in.ID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ops.ErrNotFound
-	}
+	c, err := lockOwn(ctx, env, in.ID)
 	if err != nil {
 		return nil, err
 	}
-	message, err := env.Q.GetAIConversationMessage(ctx, dbgen.GetAIConversationMessageParams{StoreID: env.Caller.StoreID, ConversationID: c.ID, ID: in.MessageID})
-	if errors.Is(err, pgx.ErrNoRows) {
-		return nil, ops.ErrNotFound
-	}
-	if err != nil {
-		return nil, err
-	}
-	if message.Role != ai.RoleUser {
-		return nil, ops.Rule("只能从自己说的话撤回")
-	}
-	if message.Ordinal == nil {
-		return nil, fmt.Errorf("AI conversation message %s has no ordinal", message.ID)
-	}
-	if err := env.Q.DeleteAIConversationMessagesFrom(ctx, dbgen.DeleteAIConversationMessagesFromParams{StoreID: env.Caller.StoreID, ConversationID: c.ID, Ordinal: message.Ordinal}); err != nil {
-		return nil, err
-	}
-	remaining, err := env.Q.CountAIConversationMessages(ctx, dbgen.CountAIConversationMessagesParams{StoreID: env.Caller.StoreID, ConversationID: c.ID})
+	_, remaining, err := deleteFrom(ctx, env, c.ID, in.MessageID, "只能从自己说的话撤回")
 	if err != nil {
 		return nil, err
 	}
@@ -389,6 +375,58 @@ func (s service) rewind(ctx context.Context, env ops.Env, in *RewindConversation
 	// 撤回（或会话被删）之后流里还没存库的内容作废：提交后通知订阅者，前端重新取会话自然就没有了。
 	env.AfterCommit(func() { PublishStreamDone(c.ID, StreamDoneInfo{}) })
 	return &RewindConversationResult{ConversationID: c.ID, Emptied: emptied}, nil
+}
+
+// ReplaceFrom 在修改一句话时删掉它和之后的消息，会话保留；修改的是第一句时标题跟着换成新内容。新的那句由调用方在同一个事务里照常发出。
+// AI 还在处理这个对话时拒绝：旧的回答会接在新的话后面。被删回话里起草的草稿留在待确认，和撤回一样。返回被改掉的那句原话。
+func ReplaceFrom(ctx context.Context, env ops.Env, conversationID, messageID uuid.UUID, content string) (dbgen.AiConversationMessage, error) {
+	var none dbgen.AiConversationMessage
+	c, err := lockOwn(ctx, env, conversationID)
+	if err != nil {
+		return none, err
+	}
+	open, err := env.Q.ConversationHasOpenEvents(ctx, dbgen.ConversationHasOpenEventsParams{StoreID: env.Caller.StoreID, ConversationID: &c.ID})
+	if err != nil {
+		return none, err
+	}
+	if open {
+		return none, ops.Rule("AI 正在处理，请先停止再修改")
+	}
+	old, remaining, err := deleteFrom(ctx, env, c.ID, messageID, "只能修改自己说的话")
+	if err != nil || remaining > 0 {
+		return old, err
+	}
+	return old, env.Q.SetAIConversationTitle(ctx, dbgen.SetAIConversationTitleParams{Title: conversationTitle(content), StoreID: env.Caller.StoreID, ID: c.ID})
+}
+
+func lockOwn(ctx context.Context, env ops.Env, id uuid.UUID) (dbgen.AiConversation, error) {
+	c, err := env.Q.LockAIConversation(ctx, dbgen.LockAIConversationParams{StoreID: env.Caller.StoreID, StaffID: env.Caller.StaffID, ID: id})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return c, ops.ErrNotFound
+	}
+	return c, err
+}
+
+// deleteFrom 删掉会话里本人的一句话和它之后的全部消息，返回那句话和还剩几条；那条不是员工的话时按 notOwn 拒绝。调用前会话必须已锁住。
+func deleteFrom(ctx context.Context, env ops.Env, conversationID, messageID uuid.UUID, notOwn string) (dbgen.AiConversationMessage, int64, error) {
+	message, err := env.Q.GetAIConversationMessage(ctx, dbgen.GetAIConversationMessageParams{StoreID: env.Caller.StoreID, ConversationID: conversationID, ID: messageID})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return message, 0, ops.ErrNotFound
+	}
+	if err != nil {
+		return message, 0, err
+	}
+	if message.Role != ai.RoleUser {
+		return message, 0, ops.Rule(notOwn)
+	}
+	if message.Ordinal == nil {
+		return message, 0, fmt.Errorf("AI conversation message %s has no ordinal", message.ID)
+	}
+	if err := env.Q.DeleteAIConversationMessagesFrom(ctx, dbgen.DeleteAIConversationMessagesFromParams{StoreID: env.Caller.StoreID, ConversationID: conversationID, Ordinal: message.Ordinal}); err != nil {
+		return message, 0, err
+	}
+	remaining, err := env.Q.CountAIConversationMessages(ctx, dbgen.CountAIConversationMessagesParams{StoreID: env.Caller.StoreID, ConversationID: conversationID})
+	return message, remaining, err
 }
 
 func conversationSummary(c dbgen.AiConversation) ConversationSummary {
@@ -415,6 +453,12 @@ func conversationTitle(content string) string {
 		title = string([]rune(title)[:maxTitleRunes])
 	}
 	return title
+}
+
+// MessagesFromRows 把会话消息转成发给模型的消息，口径和 LoadHistory 一样；员工中途补充的话用它接进正在进行的回答。
+func MessagesFromRows(rows []dbgen.AiConversationMessage) []ai.Message {
+	messages, _ := historyFromRows(rows)
+	return messages
 }
 
 // historyFromRows 把会话消息转成模型历史：用 sent ?? content，截到 MaxContentRunes，去掉空的；

@@ -88,7 +88,8 @@ type RunInput struct {
 	// ReadTx 在本租户的只读隔离事务（SET LOCAL ROLE salon_app + app.tenant_id）里执行自定义聚合查询。
 	ReadTx func(ctx context.Context, fn func(tx pgx.Tx) error) error
 	// FollowUp 取排队输入（照 pi 的 followUp）：运行自然结束前，取本组运行期间到达的同分组键新事件，
-	// 接到当前会话继续跑；返回空就照常结束。nil 表示不做排队输入（汇总、员工对话、测试和评测）。
+	// 接到当前会话继续跑；返回空就照常结束。员工对话不等结束，每次调模型前都取：员工中途补充的话接进正在进行的回答。
+	// nil 表示不做排队输入（汇总、测试和评测）。
 	FollowUp func(ctx context.Context) ([]dbgen.AiInboxEvent, error)
 	// Checkpoint 在运行中途把会话消息存下来，并记下已经接进消息的事件编号（工单 #449）：运行崩溃、重启或租约丢失后，
 	// 同一组事件被重新认领时接着这份消息跑。它在同一事务里先确认收件箱租约还是本次的 token（不是就返回 ErrLeaseLost、不改会话），再写会话。
@@ -200,6 +201,12 @@ func runStoreSafely(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID u
 		}
 		if err := runScheduler(ctx, q, storeID, now); err != nil {
 			return err
+		}
+		if listInboxes {
+			// 没开 AI 循环时不发：发了也没人处理，任务留到开了再补一次。
+			if err := fireStaffTasks(ctx, q, storeID, now); err != nil {
+				return err
+			}
 		}
 		var dispatchErr error
 		dispatched, dispatchErr = runDispatcher(ctx, q, tenantID, storeID, now)
@@ -635,12 +642,8 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 	return groups
 }
 
-// followUpGroup 报告这一组运行能不能接排队输入：员工对话是一问一答（照 pi，员工对话不做 steer），
-// 汇总事件不和其他事件混跑，所以这两种组都不做。
+// followUpGroup 报告这一组运行能不能接排队输入：汇总事件不和其他事件混跑，所以不接。
 func followUpGroup(group eventGroup) bool {
-	if conversationGroup(group.subject) {
-		return false
-	}
 	// 告警检查事件虽带门店对象，也不接排队输入、不进跟进。
 	if len(group.events) > 0 && aiAlertEvent(group.events[0]) {
 		return false

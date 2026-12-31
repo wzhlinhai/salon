@@ -69,6 +69,8 @@ type ConversationChatDeps struct {
 	// SkillProposalStaffID 非空时开放 propose_store_skill 工具（仅线上员工对话或显式测试开启，
 	// 只写 pending 队列绝不自动生效，保持离线评测指纹不变）。
 	SkillProposalStaffID uuid.UUID
+	// TaskStaffID 非空时开放 my_tasks 工具（员工给自己定定时任务）；定时任务触发的运行和离线评测不设。
+	TaskStaffID uuid.UUID
 }
 
 // NewConversationChat 组员工对话：线上的 runConversation 和对话评测都调它，评测因此和线上用同一套护栏、
@@ -81,7 +83,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 			return name == "memory_list" || name == "memory_read" || name == aimemory.SearchKnowledgeName
 		},
 		Mutates: func(name string) bool {
-			return name == "memory_write" || name == "memory_delete" || name == ProposeStoreSkillToolName
+			return name == "memory_write" || name == "memory_delete" || name == ProposeStoreSkillToolName || name == myTasksName
 		},
 	}
 	conversationID := d.ConversationID
@@ -118,6 +120,17 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 		toolCall = func(ctx context.Context, name, args string) (json.RawMessage, error) {
 			if name == ProposeStoreSkillToolName {
 				return prop.call(ctx, args)
+			}
+			return baseCall(ctx, name, args)
+		}
+	}
+	if d.TaskStaffID != uuid.Nil && d.Tx != nil {
+		tools = append(append([]ops.Tool(nil), tools...), myTasksTool)
+		own := staffTaskTool{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, staffID: d.TaskStaffID, now: d.Now()}
+		baseCall := toolCall
+		toolCall = func(ctx context.Context, name, args string) (json.RawMessage, error) {
+			if name == myTasksName {
+				return own.call(ctx, args)
 			}
 			return baseCall(ctx, name, args)
 		}
@@ -159,7 +172,7 @@ func NewConversationChat(d ConversationChatDeps) *ai.Chat {
 				return err
 			})
 			return day, err
-		}).WithCallRecorder(d.Record).WithToolRecorder(d.ToolRecord, convID).WithStream(d.Stream).WithCompaction(d.Compaction).WithSleep(d.Sleep).WithRequestFilter(conversationRequest).
+		}).WithCallRecorder(d.Record).WithToolRecorder(d.ToolRecord, convID).WithStream(d.Stream).WithCompaction(d.Compaction).WithSleep(d.Sleep).WithRequestFilter(conversationRequest).WithAuthorization(aiconversations.StaffSpoke).
 		WithArchive(toolArchive{tx: d.Tx, tenantID: d.TenantID, storeID: d.StoreID, conversationID: &conversationID, now: d.Now()}).
 		WithMCP(d.MCP, mcpArgsCheck(d.Tx, d.StoreID)).WithExtension(extension).WithRunID(runID)
 	return chat.WithConstraintsOff(d.Off).WithGuard(conversationGuard)

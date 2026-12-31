@@ -18,7 +18,7 @@ func TestFollowUpGroupEligibility(t *testing.T) {
 		group eventGroup
 		want  bool
 	}{
-		{"conversation", eventGroup{subject: Subject{Kind: SubjectAIConversation, ID: uuid.New()}, events: []dbgen.AiInboxEvent{request}}, false},
+		{"conversation", eventGroup{subject: Subject{Kind: SubjectAIConversation, ID: uuid.New()}, events: []dbgen.AiInboxEvent{request}}, true},
 		{"digest", eventGroup{events: []dbgen.AiInboxEvent{digest}}, false},
 		{"object", eventGroup{subject: object, events: []dbgen.AiInboxEvent{request}}, true},
 		{"no object", eventGroup{events: []dbgen.AiInboxEvent{request}}, true},

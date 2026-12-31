@@ -12,6 +12,27 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const aIConversationAnsweredAt = `-- name: AIConversationAnsweredAt :one
+SELECT EXISTS (
+  SELECT 1 FROM ai_conversation_messages
+  WHERE store_id = $1 AND conversation_id = $2 AND role = 'assistant' AND created_at = $3
+) AS answered
+`
+
+type AIConversationAnsweredAtParams struct {
+	StoreID        uuid.UUID
+	ConversationID uuid.UUID
+	CreatedAt      pgtype.Timestamptz
+}
+
+// 这个时刻有没有写过回答：「已停止」按停止时刻写入，同一次停止只说一遍。
+func (q *Queries) AIConversationAnsweredAt(ctx context.Context, arg AIConversationAnsweredAtParams) (bool, error) {
+	row := q.db.QueryRow(ctx, aIConversationAnsweredAt, arg.StoreID, arg.ConversationID, arg.CreatedAt)
+	var answered bool
+	err := row.Scan(&answered)
+	return answered, err
+}
+
 const addAIConversationCompaction = `-- name: AddAIConversationCompaction :one
 INSERT INTO ai_conversation_messages (tenant_id, store_id, conversation_id, role, content, first_kept_ordinal, draft_ids, created_at)
 VALUES ($1, $2, $3, 'compaction', $4, $5, '{}', $6) RETURNING tenant_id, store_id, id, conversation_id, ordinal, role, content, sent, editing, draft_ids, created_at, failed, first_kept_ordinal, choices, page_context, cards
@@ -199,7 +220,7 @@ func (q *Queries) AddAIConversationMessage(ctx context.Context, arg AddAIConvers
 }
 
 const conversationForDraft = `-- name: ConversationForDraft :one
-SELECT c.tenant_id, c.store_id, c.id, c.staff_id, c.title, c.archived_at, c.created_at, c.updated_at FROM ai_conversation_messages m
+SELECT c.tenant_id, c.store_id, c.id, c.staff_id, c.title, c.archived_at, c.created_at, c.updated_at, c.stopped_at FROM ai_conversation_messages m
 JOIN ai_conversations c ON c.tenant_id = m.tenant_id AND c.id = m.conversation_id
 WHERE m.store_id = $1 AND m.draft_ids @> ARRAY[$2::uuid]
 ORDER BY m.ordinal DESC
@@ -224,6 +245,7 @@ func (q *Queries) ConversationForDraft(ctx context.Context, arg ConversationForD
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StoppedAt,
 	)
 	return i, err
 }
@@ -286,7 +308,7 @@ func (q *Queries) CountAIConversationOrdinals(ctx context.Context, arg CountAICo
 
 const createAIConversation = `-- name: CreateAIConversation :one
 INSERT INTO ai_conversations (tenant_id, store_id, staff_id, title, created_at, updated_at)
-VALUES ($1, $2, $3, $4, $5, $5) RETURNING tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at
+VALUES ($1, $2, $3, $4, $5, $5) RETURNING tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at, stopped_at
 `
 
 type CreateAIConversationParams struct {
@@ -315,6 +337,7 @@ func (q *Queries) CreateAIConversation(ctx context.Context, arg CreateAIConversa
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StoppedAt,
 	)
 	return i, err
 }
@@ -354,7 +377,7 @@ func (q *Queries) DeleteAIConversationMessagesFrom(ctx context.Context, arg Dele
 }
 
 const getAIConversation = `-- name: GetAIConversation :one
-SELECT tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at FROM ai_conversations WHERE store_id = $1 AND staff_id = $2 AND id = $3
+SELECT tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at, stopped_at FROM ai_conversations WHERE store_id = $1 AND staff_id = $2 AND id = $3
 `
 
 type GetAIConversationParams struct {
@@ -375,12 +398,13 @@ func (q *Queries) GetAIConversation(ctx context.Context, arg GetAIConversationPa
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StoppedAt,
 	)
 	return i, err
 }
 
 const getAIConversationByID = `-- name: GetAIConversationByID :one
-SELECT tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at FROM ai_conversations WHERE store_id = $1 AND id = $2
+SELECT tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at, stopped_at FROM ai_conversations WHERE store_id = $1 AND id = $2
 `
 
 type GetAIConversationByIDParams struct {
@@ -401,6 +425,7 @@ func (q *Queries) GetAIConversationByID(ctx context.Context, arg GetAIConversati
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StoppedAt,
 	)
 	return i, err
 }
@@ -437,6 +462,25 @@ func (q *Queries) GetAIConversationMessage(ctx context.Context, arg GetAIConvers
 		&i.Cards,
 	)
 	return i, err
+}
+
+const getChatEventPayload = `-- name: GetChatEventPayload :one
+SELECT payload FROM ai_inbox_events
+WHERE store_id = $1 AND inbox_id = $2 AND kind = 'chat_message' AND source_key = $3
+`
+
+type GetChatEventPayloadParams struct {
+	StoreID   uuid.UUID
+	InboxID   uuid.UUID
+	SourceKey string
+}
+
+// 一句员工的话对应的收件箱事件载荷；事件过了保留期已清掉时没有。
+func (q *Queries) GetChatEventPayload(ctx context.Context, arg GetChatEventPayloadParams) ([]byte, error) {
+	row := q.db.QueryRow(ctx, getChatEventPayload, arg.StoreID, arg.InboxID, arg.SourceKey)
+	var payload []byte
+	err := row.Scan(&payload)
+	return payload, err
 }
 
 const latestAIConversationCompaction = `-- name: LatestAIConversationCompaction :one
@@ -661,7 +705,7 @@ func (q *Queries) ListAIConversationMessagesByIDs(ctx context.Context, arg ListA
 }
 
 const listAIConversations = `-- name: ListAIConversations :many
-SELECT c.tenant_id, c.store_id, c.id, c.staff_id, c.title, c.archived_at, c.created_at, c.updated_at FROM ai_conversations c
+SELECT c.tenant_id, c.store_id, c.id, c.staff_id, c.title, c.archived_at, c.created_at, c.updated_at, c.stopped_at FROM ai_conversations c
 WHERE c.store_id = $1 AND c.staff_id = $2
   AND (($3::bool AND c.archived_at IS NOT NULL) OR (NOT $3::bool AND c.archived_at IS NULL))
   AND ($4::text = '' OR c.title ILIKE $5 OR EXISTS (
@@ -704,6 +748,7 @@ func (q *Queries) ListAIConversations(ctx context.Context, arg ListAIConversatio
 			&i.ArchivedAt,
 			&i.CreatedAt,
 			&i.UpdatedAt,
+			&i.StoppedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -716,7 +761,7 @@ func (q *Queries) ListAIConversations(ctx context.Context, arg ListAIConversatio
 }
 
 const lockAIConversation = `-- name: LockAIConversation :one
-SELECT tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at FROM ai_conversations WHERE store_id = $1 AND staff_id = $2 AND id = $3 FOR UPDATE
+SELECT tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at, stopped_at FROM ai_conversations WHERE store_id = $1 AND staff_id = $2 AND id = $3 FOR UPDATE
 `
 
 type LockAIConversationParams struct {
@@ -737,6 +782,7 @@ func (q *Queries) LockAIConversation(ctx context.Context, arg LockAIConversation
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StoppedAt,
 	)
 	return i, err
 }
@@ -802,11 +848,42 @@ func (q *Queries) SetAIConversationMessageChoices(ctx context.Context, arg SetAI
 	return err
 }
 
+const setAIConversationStopped = `-- name: SetAIConversationStopped :exec
+UPDATE ai_conversations SET stopped_at = GREATEST(stopped_at, $1::timestamptz)
+WHERE store_id = $2 AND id = $3
+`
+
+type SetAIConversationStoppedParams struct {
+	StoppedAt pgtype.Timestamptz
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+}
+
+func (q *Queries) SetAIConversationStopped(ctx context.Context, arg SetAIConversationStoppedParams) error {
+	_, err := q.db.Exec(ctx, setAIConversationStopped, arg.StoppedAt, arg.StoreID, arg.ID)
+	return err
+}
+
+const setAIConversationTitle = `-- name: SetAIConversationTitle :exec
+UPDATE ai_conversations SET title = $1 WHERE store_id = $2 AND id = $3
+`
+
+type SetAIConversationTitleParams struct {
+	Title   string
+	StoreID uuid.UUID
+	ID      uuid.UUID
+}
+
+func (q *Queries) SetAIConversationTitle(ctx context.Context, arg SetAIConversationTitleParams) error {
+	_, err := q.db.Exec(ctx, setAIConversationTitle, arg.Title, arg.StoreID, arg.ID)
+	return err
+}
+
 const updateAIConversation = `-- name: UpdateAIConversation :one
 UPDATE ai_conversations
 SET updated_at = CASE WHEN $1::timestamptz IS NULL THEN updated_at ELSE GREATEST(updated_at, $1::timestamptz) END,
     archived_at = $2
-WHERE store_id = $3 AND staff_id = $4 AND id = $5 RETURNING tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at
+WHERE store_id = $3 AND staff_id = $4 AND id = $5 RETURNING tenant_id, store_id, id, staff_id, title, archived_at, created_at, updated_at, stopped_at
 `
 
 type UpdateAIConversationParams struct {
@@ -835,6 +912,7 @@ func (q *Queries) UpdateAIConversation(ctx context.Context, arg UpdateAIConversa
 		&i.ArchivedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.StoppedAt,
 	)
 	return i, err
 }

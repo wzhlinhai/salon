@@ -19,13 +19,13 @@ watch(() => route.path, () => {
 const pageTitle = computed(() => pageCrumbTitle.value || String(route.meta.title || '今天'))
 
 const { load: loadDrafts, reset: resetDrafts } = useDrafts()
-const { load: loadReminders, reset: resetReminders } = useMyReminders()
+const { load: loadReminders, markRead: markReminderRead, reset: resetReminders } = useMyReminders()
 // 待处理的数：能确认的草稿加没看过的提醒，和首页「待处理」同一口径（utils/inbox.ts）。
 const { groups: inboxGroups } = useInbox()
 // 每个项目是什么颜色，全站的色块共用这一份；AI 改了项目就重读。
 const { load: loadItemKinds } = useItemKinds()
 onDataChanged(['catalog'], () => void loadItemKinds())
-const { reset: resetAi, open: aiOpen, expanded: aiExpanded, ask } = useAiChat()
+const { reset: resetAi, open: aiOpen, expanded: aiExpanded, ask, showConversation: showAiConversation } = useAiChat()
 const { toasts } = useToast()
 // 出错提示默认留 8 秒，让人有时间读清原因；调用方明确设了 duration 的不动。
 watch(toasts, (list) => {
@@ -184,6 +184,16 @@ watch(() => me.value?.staff.id, (staffId) => {
 
 // 别人起草的、门店 AI 新写的提醒也要让我看到：已登录且标签页可见时走实时 SSE 推送（<1s），每分钟轮询继续兜底。
 const { urgentNotice, dismissNotice, start: startInboxStream, stop: stopInboxStream } = useInboxStream()
+
+// 定时任务的结果在 AI 面板里看，不换页，看了就算读过。
+function followNotice() {
+  const notice = urgentNotice.value
+  dismissNotice()
+  if (!notice?.conversation) return
+  showAiConversation(notice.conversation)
+  void markReminderRead(notice.id)
+}
+
 // 客人画面盖住顶条时，键盘别走到底下去。
 const stageOpen = useState('stage-open', () => false)
 let draftTimer: ReturnType<typeof setInterval> | undefined
@@ -234,9 +244,10 @@ onBeforeUnmount(() => {
         <!-- 紧急提醒自己占一行，不压住下面的画面。 -->
         <div v-if="urgentNotice" role="status" aria-live="polite" data-testid="urgent-inbox-notice" class="flex shrink-0 flex-wrap items-center gap-2 bg-notice px-(--gutter) py-2 text-sm text-default">
           <AiMark class="size-5 shrink-0" />
-          <span class="tag shrink-0 tag-urgent">紧急</span>
+          <span v-if="urgentNotice.conversation" class="tag shrink-0">定时任务</span>
+          <span v-else class="tag shrink-0 tag-urgent">紧急</span>
           <span class="min-w-0 flex-1 text-pretty">{{ urgentNotice.body }}</span>
-          <UButton :to="urgentNotice.to" size="xs" color="neutral" variant="ghost" class="bg-page" data-testid="urgent-inbox-action" @click="dismissNotice">
+          <UButton :to="urgentNotice.to" size="xs" color="neutral" variant="ghost" class="bg-page" data-testid="urgent-inbox-action" @click="followNotice">
             {{ urgentNotice.actionLabel }}
           </UButton>
           <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="关闭提醒" data-testid="urgent-inbox-dismiss" @click="dismissNotice" />

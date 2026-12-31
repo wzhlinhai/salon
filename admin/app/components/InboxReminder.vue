@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { Draft, DraftView } from '~/utils/draftList'
 import { digestLabel, type MyReminder } from '~/composables/useMyReminders'
-import { reminderAiPrompt, reminderSubjectLink, reminderUnread } from '~/utils/inbox'
+import { reminderAiPrompt, reminderSubjectLink, reminderUnread, taskReminder } from '~/utils/inbox'
 import { requestOptionLabel } from '~/utils/requestOptions'
 
 // 待处理里的一条 AI 提醒：一件事一条，后续接在下面一道竖线里；汇总带上的原通知折叠。
@@ -14,7 +14,7 @@ const emit = defineEmits<{ open: [id: string] }>()
 
 const { can } = useMe()
 const { marking, markRead, load } = useMyReminders()
-const { ask: askAi } = useAiChat()
+const { ask: askAi, showConversation } = useAiChat()
 const api = useApi()
 const toast = useToast()
 
@@ -56,6 +56,11 @@ const waiting = computed(() => (props.drafts ?? []).filter(draft => !draft.can_c
 // 这件事在哪个页面办：按主题种类和本人权限返回深链；汇总带上的通知里匹配时同样给入口。
 const subjectLink = computed(() => reminderSubjectLink(props.reminder, can))
 
+function openTaskResult(id: string) {
+  void showConversation(id)
+  void markRead(props.reminder.id)
+}
+
 function askAiToHandle() {
   askAi(reminderAiPrompt(props.reminder))
 }
@@ -66,6 +71,7 @@ function askAiToHandle() {
     <p class="flex flex-wrap items-center gap-x-2 text-meta text-muted tabular-nums">
       <span v-if="unread" class="size-1.5 shrink-0 rounded-full bg-error"><span class="sr-only">未读</span></span>
       <span v-if="reminder.subject_kind === 'digest'" class="tag">{{ digestLabel(reminder) }}</span>
+      <span v-else-if="taskReminder(reminder)" class="tag">定时任务</span>
       <span v-else-if="reminder.tier === 'now'" class="tag tag-urgent">紧急</span>
       <span>门店 AI，{{ formatStamp(reminder.sent_at) }}</span>
     </p>
@@ -129,8 +135,10 @@ function askAiToHandle() {
       </div>
     </div>
     <div class="mt-3 flex flex-wrap gap-2">
-      <UButton v-if="subjectLink" :class="inline && 'bg-page'" :to="subjectLink.to" size="sm" color="neutral" variant="ghost">{{ subjectLink.label }}</UButton>
+      <UButton v-if="subjectLink?.conversation" :class="inline && 'bg-page'" size="sm" color="neutral" variant="ghost" data-testid="reminder-conversation" @click="openTaskResult(subjectLink.conversation)">{{ subjectLink.label }}</UButton>
+      <UButton v-else-if="subjectLink" :class="inline && 'bg-page'" :to="subjectLink.to" size="sm" color="neutral" variant="ghost">{{ subjectLink.label }}</UButton>
       <UButton
+        v-if="!taskReminder(reminder)"
         :class="inline && 'bg-page'"
         size="sm"
         color="neutral"

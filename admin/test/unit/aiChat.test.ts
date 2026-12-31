@@ -47,6 +47,7 @@ function createFakeAdapter(overrides: Partial<AiChatAdapter> = {}) {
     sendMessage: vi.fn(async () => ({ data: { conversation_id: 'c1', title: '新对话', message_id: 'm1' } })),
     getConversation: vi.fn(async (id: string) => ({ data: makeConversation(id, []) })),
     rewindConversation: vi.fn(async () => ({ data: { emptied: false } })),
+    stopConversation: vi.fn(async () => ({ data: { stopped: true } })),
     undoAction: vi.fn(async (id: string) => ({ data: { ...makeAction(id), undone: true, undoable: false } })),
     followStream: vi.fn(async () => 'lost'),
     sleep: vi.fn(async () => {}),
@@ -300,5 +301,133 @@ describe('aiChatSession', () => {
     expect(chat.syncing.value).toBe(false)
     expect(adapter.followStream).not.toHaveBeenCalled()
     expect(adapter.getConversation).not.toHaveBeenCalled()
+  })
+
+  // AI 正在回第一句：流没结束，getConversation 由各用例控制。
+  function running(overrides: Partial<AiChatAdapter> = {}) {
+    const streams: Array<ReturnType<typeof deferred<'lost' | { kind: 'done', outcome: 'ok' }>>> = []
+    const fake = createFakeAdapter({
+      followStream: vi.fn(() => {
+        const gate = deferred<'lost' | { kind: 'done', outcome: 'ok' }>()
+        streams.push(gate)
+        return gate.promise
+      }),
+      ...overrides
+    })
+    const state = ref(createAiChatState())
+    const chat = createAiChatSession(state, fake.adapter)
+    return { ...fake, state, chat, streams }
+  }
+
+  const done = { kind: 'done', outcome: 'ok' } as const
+
+  it('回话中补充的话马上显示，没赶上这次回答时重新接流', async () => {
+    let round = 0
+    const { adapter, chat, streams } = running({
+      sendMessage: vi.fn(async body => ({ data: { conversation_id: 'c1', title: '第一句', message_id: body.content === '第一句' ? 'u1' : 'u2' } })),
+      getConversation: vi.fn(async (id: string) => {
+        const first = [makeMessage('u1', 'user', '第一句'), makeMessage('u2', 'user', '补一句'), makeMessage('a1', 'assistant', '答一')]
+        return { data: ++round === 1 ? makeConversation(id, first, true) : makeConversation(id, [...first, makeMessage('a2', 'assistant', '答二')]) }
+      })
+    })
+    const sent = chat.send('第一句')
+    await vi.waitFor(() => expect(streams).toHaveLength(1))
+    expect(chat.canSteer()).toBe(true)
+    await chat.send('补一句')
+    expect(chat.entries.value.map(e => [e.content, e.id])).toEqual([['第一句', 'u1'], ['补一句', 'u2']])
+    expect(adapter.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ conversation_id: 'c1', content: '补一句' }))
+
+    streams[0]!.resolve(done)
+    await vi.waitFor(() => expect(streams).toHaveLength(2))
+    expect(chat.sending.value).toBe(true)
+    expect(chat.entries.value.map(e => e.content)).toEqual(['第一句', '补一句', '答一'])
+    streams[1]!.resolve(done)
+    await sent
+    expect(chat.entries.value.map(e => e.content)).toEqual(['第一句', '补一句', '答一', '答二'])
+  })
+
+  it('取回的旧记录里还没有补充的话时留着，有了就不显示两遍', async () => {
+    const post = deferred<ApiResult<{ conversation_id: string, title: string, message_id: string }>>()
+    const stale = deferred<ApiResult<ConversationDetail>>()
+    const u1 = makeMessage('u1', 'user', '第一句')
+    const { chat, streams } = running({
+      sendMessage: vi.fn(body => body.content === '第一句' ? Promise.resolve({ data: { conversation_id: 'c1', title: '第一句', message_id: 'u1' } }) : post.promise),
+      getConversation: vi.fn()
+        .mockImplementationOnce(() => stale.promise)
+        .mockImplementation(async (id: string) => ({ data: makeConversation(id, [u1, makeMessage('a1', 'assistant', '答一'), makeMessage('u2', 'user', '补一句'), makeMessage('a2', 'assistant', '答二')]) }))
+    })
+    const sent = chat.send('第一句')
+    await vi.waitFor(() => expect(streams).toHaveLength(1))
+    const steered = chat.send('补一句')
+    streams[0]!.resolve('lost')
+    stale.resolve({ data: makeConversation('c1', [u1, makeMessage('a1', 'assistant', '答一')], false) })
+    await sent
+    expect(chat.entries.value.map(e => e.content)).toEqual(['第一句', '答一', '补一句'])
+    post.resolve({ data: { conversation_id: 'c1', title: '第一句', message_id: 'u2' } })
+    await vi.waitFor(() => expect(streams).toHaveLength(2))
+    streams[1]!.resolve(done)
+    await steered
+    expect(chat.entries.value.map(e => e.content)).toEqual(['第一句', '答一', '补一句', '答二'])
+  })
+
+  it('补充的话没发成：气泡收回，字回到输入框，AI 照常回话', async () => {
+    const { chat, streams, toasts } = running({
+      sendMessage: vi.fn(async body => body.content === '第一句' ? { data: { conversation_id: 'c1', title: '第一句', message_id: 'u1' } } : { error: new Error('断网') })
+    })
+    void chat.send('第一句')
+    await vi.waitFor(() => expect(streams).toHaveLength(1))
+    chat.input.value = '又打的字'
+    await chat.send('补一句')
+    expect(chat.entries.value.map(e => e.content)).toEqual(['第一句'])
+    expect(chat.input.value).toBe('补一句\n又打的字')
+    expect(toasts).toEqual([{ title: '断网', color: 'error' }])
+    expect(chat.sending.value).toBe(true)
+  })
+
+  it('停止：只发一次，停下来前显示正在停止，没停成时恢复', async () => {
+    const stop = vi.fn<AiChatAdapter['stopConversation']>(async () => ({ error: new Error('断网') }))
+    const { chat, streams, toasts } = running({
+      stopConversation: stop,
+      getConversation: vi.fn(async (id: string) => ({ data: makeConversation(id, [makeMessage('m1', 'user', '第一句'), makeMessage('a1', 'assistant', '已停止。')]) }))
+    })
+    await chat.stop()
+    expect(stop).not.toHaveBeenCalled()
+    const sent = chat.send('第一句')
+    await vi.waitFor(() => expect(streams).toHaveLength(1))
+    await chat.stop()
+    expect(chat.stopping.value).toBe(false)
+    expect(toasts).toHaveLength(1)
+
+    stop.mockResolvedValue({ data: { stopped: true } })
+    await chat.stop()
+    await chat.stop()
+    expect(stop).toHaveBeenCalledTimes(2)
+    expect(chat.stopping.value).toBe(true)
+    streams[0]!.resolve(done)
+    await sent
+    expect(chat.stopping.value).toBe(false)
+    expect(chat.entries.value.at(-1)?.content).toBe('已停止。')
+  })
+
+  it('修改：一次提交换掉这句和之后的；没提交成时原来的问答都在', async () => {
+    const send = vi.fn<AiChatAdapter['sendMessage']>(async () => ({ error: new Error('AI 正在处理，请先停止再修改') }))
+    const { adapter, toasts } = createFakeAdapter({
+      sendMessage: send,
+      getConversation: vi.fn(async (id: string) => ({ data: makeConversation(id, [makeMessage('u9', 'user', '改过的'), makeMessage('a9', 'assistant', '新答')]) }))
+    })
+    const state = ref(createAiChatState())
+    state.value.conversationId = 'c1'
+    state.value.entries = [{ id: 'u1', role: 'user', content: '原话' }, { id: 'a1', role: 'assistant', content: '旧答' }]
+    const chat = createAiChatSession(state, adapter)
+    expect(await chat.revise(0, '改过的')).toBe(false)
+    expect(chat.entries.value.map(e => e.content)).toEqual(['原话', '旧答'])
+    expect(toasts[0]?.title).toBe('AI 正在处理，请先停止再修改')
+
+    send.mockResolvedValue({ data: { conversation_id: 'c1', title: '改过的', message_id: 'u9' } })
+    expect(await chat.revise(0, ' 改过的 ')).toBe(true)
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ conversation_id: 'c1', content: '改过的', replace_message_id: 'u1' }))
+    expect(adapter.rewindConversation).not.toHaveBeenCalled()
+    expect(chat.entries.value.map(e => e.content)).toEqual(['改过的', '新答'])
+    expect(chat.input.value).toBe('')
   })
 })

@@ -146,6 +146,7 @@ type AiConversation struct {
 	ArchivedAt pgtype.Timestamptz
 	CreatedAt  pgtype.Timestamptz
 	UpdatedAt  pgtype.Timestamptz
+	StoppedAt  pgtype.Timestamptz
 }
 
 type AiConversationMessage struct {
@@ -484,6 +485,24 @@ type AiSkillLoad struct {
 	MessageID uuid.UUID
 	Skill     string
 	Loads     int32
+}
+
+type AiStaffTask struct {
+	TenantID       uuid.UUID
+	StoreID        uuid.UUID
+	ID             uuid.UUID
+	StaffID        uuid.UUID
+	Title          string
+	Prompt         string
+	Repeat         string
+	AtTime         string
+	Weekdays       []int32
+	MonthDay       *int32
+	Status         string
+	DueAt          pgtype.Timestamptz
+	LastRunAt      pgtype.Timestamptz
+	ConversationID *uuid.UUID
+	CreatedAt      pgtype.Timestamptz
 }
 
 type AiSubrun struct {

@@ -1,11 +1,13 @@
-import { reminderSubjectLink } from '~/utils/inbox'
+import { reminderSubjectLink, reminderUnread } from '~/utils/inbox'
 import { followInboxStream, inboxReconnectDelay, type InboxStreamEvent } from '~/utils/inboxStream'
 
 // 新派发的紧急提醒（tier=now）提示条内容：只为实时推送到的立即提醒出现，安静不打断，带一键跳转。
 export interface UrgentInboxNotice {
   id: string
   body: string
-  to: string
+  // to 换页；conversation 在 AI 面板里打开那个对话（定时任务的结果），两个只有一个。
+  to?: string
+  conversation?: string
   actionLabel: string
 }
 
@@ -58,16 +60,19 @@ export function useInboxStream() {
       if (me.value?.staff.id !== staffId) return
       if (ev.tier && ev.tier !== 'now') return
       const target = ev.reminder_id
-        ? reminders.value.find(item => item.id === ev.reminder_id)
-        : reminders.value.find(item => item.tier === 'now' && !item.read_at && !seenUrgent.has(item.id))
-      if (!target || seenUrgent.has(target.id)) return
-      seenUrgent.add(target.id)
-      const link = reminderSubjectLink(target, can)
+        ? reminders.value.find(item => item.id === ev.reminder_id || item.replies.some(reply => reply.id === ev.reminder_id))
+        : reminders.value.find(item => item.tier === 'now' && reminderUnread(item) && !seenUrgent.has((item.replies.at(-1) ?? item).id))
+      if (!target) return
+      // 同一件事的后续（定时任务第二天的结果等）接在原来那条下面，按最新那句认，不漏提示。
       const latest = target.replies.at(-1) ?? target
+      if (seenUrgent.has(latest.id)) return
+      seenUrgent.add(latest.id)
+      const link = reminderSubjectLink(target, can)
       urgentNotice.value = {
         id: target.id,
         body: latest.body,
-        to: link?.to ?? '/#inbox',
+        to: link?.conversation ? undefined : link?.to ?? '/#inbox',
+        conversation: link?.conversation,
         actionLabel: link?.label ?? '查看'
       }
     }
