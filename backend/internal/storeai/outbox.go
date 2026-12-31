@@ -223,6 +223,10 @@ func redirectOffDutyNow(ctx context.Context, q *dbgen.Queries, now time.Time, st
 		queued[queuedNowTarget{recipientID: row.RecipientID, subjectKind: row.SubjectKind, subjectID: row.SubjectID}] = true
 	}
 	for _, row := range rows {
+		if row.SubjectKind == SubjectAIConversation {
+			// 本人对话的提醒（定时任务的结果）只给本人，不抄送同事。
+			continue
+		}
 		original, ok := store.staff[row.RecipientID]
 		if !ok {
 			continue

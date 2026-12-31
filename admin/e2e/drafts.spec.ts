@@ -594,7 +594,7 @@ test('先点的历史对话迟到时不盖住后点的；换人登录后历史�
   await expect(history.getByText('暂无对话')).toBeVisible()
 })
 
-test('撤回和修改自己说的话：撤回删掉这句和之后的；删空回到新对话，修改把原话放回输入框', async ({ page }) => {
+test('撤回和修改自己说的话：撤回删掉这句和之后的；修改在原处改，一次发出', async ({ page }) => {
   const bodies: ChatBody[] = []
   let said = 0
   const chat = await mockAiChat(page, (body) => {
@@ -629,18 +629,29 @@ test('撤回和修改自己说的话：撤回删掉这句和之后的；删空�
   await expect(panel.getByTestId('ai-entry')).toHaveCount(2)
   expect(rewinds[0]).toEqual({ id: CONVERSATION, message_id: rewound[0]![1] })
 
-  // 修改第一句：对话删空，回到新对话，原话放回输入框；再发出去时不带旧对话编号。
+  // 修改第一句：气泡原位变成输入框；Esc 取消不动原来的问答，也不关面板。
   const first = panel.locator('[data-role="user"]').first()
+  const input = panel.getByTestId('ai-revise-input')
   await first.hover()
   await first.getByTestId('ai-revise').click()
-  await expect(panel.getByTestId('ai-entry')).toHaveCount(0)
-  expect(rewinds[1]).toEqual({ id: CONVERSATION, message_id: rewound[1]![0] })
-  await expect(panel.getByTestId('ai-input')).toHaveValue('第一句')
-  await expect(panel.getByTestId('ai-history-trigger')).toHaveText('新的 AI 对话')
-  await sayToAi(page, '第一句改了')
+  await expect(input).toHaveValue('第一句')
+  await expect(input).toBeFocused()
+  await input.fill('不要了')
+  await input.press('Escape')
+  await expect(input).toHaveCount(0)
+  await expect(panel.getByTestId('ai-entry')).toHaveText([/第一句/, /回1/])
+
+  // 改完回车就发出：带着对话编号和被改的那句，不用再到底部输入框里按发送，也不另调撤回。
+  const firstId = userIds()[0]
+  await first.hover()
+  await first.getByTestId('ai-revise').click()
+  await input.fill('第一句改了')
+  await input.press('Enter')
   await expect(panel.getByText('回3')).toBeVisible()
-  // 在「今天」说的话带着这页和营业日，但不带旧对话编号。
-  expect(bodies[2]).toEqual({ content: '第一句改了', context: { page: '今天', date: expect.any(String) } })
+  await expect(panel.getByTestId('ai-entry')).toHaveText([/第一句改了/, /回3/])
+  await expect(panel.getByTestId('ai-input')).toHaveValue('')
+  expect(rewinds).toHaveLength(1)
+  expect(bodies[2]).toEqual({ conversation_id: CONVERSATION, content: '第一句改了', replace_message_id: firstId, context: { page: '今天', date: expect.any(String) } })
 })
 
 test('没发成的话只能复制，不能撤回和修改', async ({ page }) => {

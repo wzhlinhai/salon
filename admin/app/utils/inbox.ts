@@ -68,13 +68,22 @@ export function reminderLatest(item: MyReminder) {
   return item.replies.at(-1)?.sent_at ?? item.sent_at
 }
 
+// to 是页面网址；conversation 不为空时打开的是 AI 面板里的那个对话，不换页。
 export interface SubjectLink {
-  to: string
+  to?: string
+  conversation?: string
   label: string
 }
 
-function linkForSubjectKind(kind: string, can: (permission: string) => boolean): SubjectLink | null {
+// 员工自己的定时任务办完（或没办成）的提醒：只告诉本人结果，不是要马上处理的事。
+export function taskReminder(item: Pick<MyReminder, 'subject_kind'>) {
+  return item.subject_kind === 'ai_conversation'
+}
+
+function linkForSubjectKind(kind: string, id: string, can: (permission: string) => boolean): SubjectLink | null {
   switch (kind) {
+    case 'ai_conversation':
+      return { conversation: id, label: '打开对话' }
     case 'coupon_redemption':
       return can('order.create') && can('groupbuy.redeem') ? { to: '/cashier', label: '关联订单' } : null
     case 'aftersale':
@@ -94,10 +103,10 @@ function linkForSubjectKind(kind: string, can: (permission: string) => boolean):
 
 // 提醒对应的业务页面入口：按主题种类和本人权限返回深链；汇总条目里带有可处理主题时也给出入口。
 export function reminderSubjectLink(item: MyReminder, can: (permission: string) => boolean): SubjectLink | null {
-  const direct = linkForSubjectKind(item.subject_kind, can)
+  const direct = linkForSubjectKind(item.subject_kind, item.subject_id, can)
   if (direct) return direct
   for (const n of item.notifications) {
-    const nested = linkForSubjectKind(n.subject_kind, can)
+    const nested = linkForSubjectKind(n.subject_kind, n.subject_id, can)
     if (nested) return nested
   }
   return null

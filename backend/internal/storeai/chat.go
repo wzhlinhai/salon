@@ -57,12 +57,14 @@ const (
 
 // SendAIMessageInput 是员工发给 AI 的一句话，字段和校验见 aiconversations.ValidateContent。
 type SendAIMessageInput struct {
-	ConversationID *uuid.UUID            `json:"conversation_id,omitempty" format:"uuid" doc:"要接着聊的本人历史会话；不填时新建对话"`
-	Content        string                `json:"content" doc:"用户说的这句话，最多 4000 字"`
-	Sent           string                `json:"sent,omitempty" doc:"实际发给模型的话，修改草稿时带草稿编号；最多 4000 字"`
-	Editing        string                `json:"editing,omitempty" doc:"正在修改的草稿摘要，用于显示「正在改：…」"`
-	DraftID        *uuid.UUID            `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
-	Context        *aibriefs.PageContext `json:"context,omitempty" doc:"员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查"`
+	ConversationID *uuid.UUID `json:"conversation_id,omitempty" format:"uuid" doc:"要接着聊的本人历史会话；不填时新建对话"`
+	Content        string     `json:"content" doc:"用户说的这句话，最多 4000 字"`
+	Sent           string     `json:"sent,omitempty" doc:"实际发给模型的话，修改草稿时带草稿编号；最多 4000 字"`
+	Editing        string     `json:"editing,omitempty" doc:"正在修改的草稿摘要，用于显示「正在改：…」"`
+	DraftID        *uuid.UUID `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
+	// ReplaceMessageID 不为空就是「修改」：先删掉这句和之后的消息，再发这句，一次提交里完成。
+	ReplaceMessageID *uuid.UUID            `json:"replace_message_id,omitempty" format:"uuid" doc:"修改自己说过的一句话：这句和之后的消息换成这次发的；要带 conversation_id，AI 还在处理时不能改"`
+	Context          *aibriefs.PageContext `json:"context,omitempty" doc:"员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查"`
 }
 
 // SendAIMessageResult 是已存下的消息；AI 的回答稍后由 get_ai_conversation 取。
@@ -82,6 +84,11 @@ func RegisterChat(r *ops.Registry, aiConfigured func() bool) {
 			return sendAIMessage(ctx, env, r, in, aiConfigured)
 		},
 	})
+	ops.Register(r, ops.Operation[StopAIConversationInput, StopAIConversationResult]{
+		Name: "stop_ai_conversation", Summary: "停止本人 AI 对话里正在进行的回答；停止前已经办完的不撤回",
+		Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AINone, Handle: stopAIConversation,
+	})
+	registerStaffTasks(r)
 	r.SetDraftResolved(func(ctx context.Context, env ops.Env, id uuid.UUID, outcome, reason string) error {
 		if err := DraftResolved(ctx, env.Q, env.Now, env.Caller.StoreID, id, outcome, reason); err != nil {
 			return err
@@ -103,6 +110,22 @@ func sendAIMessage(ctx context.Context, env ops.Env, r *ops.Registry, in *SendAI
 	content := strings.TrimSpace(in.Content)
 	sent := aiconversations.TrimmedOrNil(in.Sent)
 	editing := aiconversations.TrimmedOrNil(in.Editing)
+	draftID := in.DraftID
+	if in.ReplaceMessageID != nil {
+		if in.ConversationID == nil {
+			return nil, ops.Rule("修改一句话时要指明它在哪个对话")
+		}
+		old, err := aiconversations.ReplaceFrom(ctx, env, *in.ConversationID, *in.ReplaceMessageID, content)
+		if err != nil {
+			return nil, err
+		}
+		if editing == nil && old.Editing != nil {
+			// 原来那句是在改一张草稿，改完的这句仍然是在改它。
+			if sent, editing, draftID, err = keepDraftEditing(ctx, env, old, content); err != nil {
+				return nil, err
+			}
+		}
+	}
 	conversation, err := aiconversations.OpenConversation(ctx, env.Q, caller, env.Now, in.ConversationID, content)
 	if err != nil {
 		return nil, err
@@ -115,19 +138,51 @@ func sendAIMessage(ctx context.Context, env ops.Env, r *ops.Registry, in *SendAI
 	if err != nil {
 		return nil, err
 	}
-	inbox, err := EnsureInbox(ctx, env.Q, caller.StoreID, &caller.StaffID)
-	if err != nil {
-		return nil, err
-	}
-	if _, err := inboxevent.EmitTyped(ctx, env.Q, env.Now, EmitInput{
-		TenantID: caller.TenantID, StoreID: caller.StoreID, InboxID: inbox.ID, Kind: EventChatMessage,
-		SourceKey: message.ID.String(), Subject: Subject{Kind: SubjectAIConversation, ID: conversation.ID},
-	}, inboxevent.ChatMessagePayload{MessageID: message.ID, DraftID: in.DraftID}); err != nil {
+	if err := emitChatMessage(ctx, env.Q, env.Now, caller, conversation.ID, inboxevent.ChatMessagePayload{MessageID: message.ID, DraftID: draftID}); err != nil {
 		return nil, err
 	}
 	// 事件在提交后才对 worker 可见，所以叫醒放在提交之后；员工发话不必等下一次轮询。
 	env.AfterCommit(Wake)
 	return &SendAIMessageResult{ConversationID: conversation.ID, Title: conversation.Title, MessageID: message.ID}, nil
+}
+
+// keepDraftEditing 从被改掉的原话取回它在改的那张草稿，返回新话要带的 sent、editing 和草稿编号。
+// sent 的前半句（「请修改草稿 …：」）留着，后面换成新内容；拼出来太长或原话对不上时只发新内容，草稿编号照带。
+func keepDraftEditing(ctx context.Context, env ops.Env, old dbgen.AiConversationMessage, content string) (sent, editing *string, draftID *uuid.UUID, err error) {
+	inbox, err := EnsureInbox(ctx, env.Q, env.Caller.StoreID, &env.Caller.StaffID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	raw, err := env.Q.GetChatEventPayload(ctx, dbgen.GetChatEventPayloadParams{StoreID: env.Caller.StoreID, InboxID: inbox.ID, SourceKey: old.ID.String()})
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil, nil, err
+	}
+	if err == nil {
+		payload, err := inboxevent.DecodePayload[inboxevent.ChatMessagePayload](raw)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		draftID = payload.DraftID
+	}
+	if old.Sent != nil {
+		if intro, ok := strings.CutSuffix(*old.Sent, old.Content); ok && aiconversations.ValidateContent(content, intro+content) == nil {
+			sent = aiconversations.TrimmedOrNil(intro + content)
+		}
+	}
+	return sent, old.Editing, draftID, nil
+}
+
+// emitChatMessage 把已存进对话的一句话交给本人的收件箱处理。
+func emitChatMessage(ctx context.Context, q *dbgen.Queries, now time.Time, caller ops.Caller, conversationID uuid.UUID, payload inboxevent.ChatMessagePayload) error {
+	inbox, err := EnsureInbox(ctx, q, caller.StoreID, &caller.StaffID)
+	if err != nil {
+		return err
+	}
+	_, err = inboxevent.EmitTyped(ctx, q, now, EmitInput{
+		TenantID: caller.TenantID, StoreID: caller.StoreID, InboxID: inbox.ID, Kind: EventChatMessage,
+		SourceKey: payload.MessageID.String(), Subject: Subject{Kind: SubjectAIConversation, ID: conversationID},
+	}, payload)
+	return err
 }
 
 // DraftResolved 在草稿有了结果（确认、拒绝或过期）的同一个事务里，把结果送回起草方，不为它调用模型：
@@ -272,6 +327,9 @@ func recordFailures(ctx context.Context, q *dbgen.Queries, now time.Time, failed
 			others = append(others, event)
 			continue
 		}
+		if err := notifyStaffTask(ctx, q, now, event, false); err != nil {
+			return err
+		}
 		if event.SubjectID == nil || seen[*event.SubjectID] {
 			continue
 		}
@@ -315,6 +373,7 @@ func recordFailures(ctx context.Context, q *dbgen.Queries, now time.Time, failed
 
 // runConversation 处理员工对话的一批事件（同一会话的 chat_message 和 draft_resolved）：
 // 用员工本人的权限，历史从对话表读，调 ai.Chat.Ask，回答在保存结果的事务里存回对话。
+// 运行期间员工补充的话在下一次调模型前接进来，和首批话一起算；员工点了停止就存「已停止」，写明停止前办了什么。
 // 运行期间员工撤回了这批话里的任何一条、或会话已被删除，回答丢弃不存；会话已归档、员工已停用就不跑。
 func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, error) {
 	if in.Inbox.StaffID == nil {
@@ -328,15 +387,20 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	turn := aiconversations.Turn{TenantID: in.TenantID, StoreID: in.StoreID, StaffID: *in.Inbox.StaffID, ConversationID: conversationID, Now: in.Now}
 	var (
 		caller   ops.Caller
-		messages []uuid.UUID
-		draftID  *uuid.UUID
-		notes    []string
+		batch    conversationBatch
 		history  aiconversations.History
 		memory   aimemory.AlwaysMemory
 		skip     bool
+		stopped  bool
 		latestAt time.Time
-		hasChat  bool
 	)
+	for _, event := range in.Events {
+		if event.CreatedAt.Time.After(latestAt) {
+			latestAt = event.CreatedAt.Time
+		}
+	}
+	stop, unwatch := conversationStops.watch(conversationID, latestAt)
+	defer unwatch()
 	err := in.Tx(ctx, func(q *dbgen.Queries) error {
 		conversation, err := q.GetAIConversationByID(ctx, dbgen.GetAIConversationByIDParams{StoreID: in.StoreID, ID: conversationID})
 		if errors.Is(err, pgx.ErrNoRows) || (err == nil && (conversation.ArchivedAt.Valid || conversation.StaffID != *in.Inbox.StaffID)) {
@@ -358,40 +422,22 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		if memory, err = aimemory.LoadAlwaysMemory(ctx, q, in.Inbox.ID); err != nil {
 			return err
 		}
-		for _, event := range in.Events {
-			if event.CreatedAt.Time.After(latestAt) {
-				latestAt = event.CreatedAt.Time
-			}
-			switch event.Kind {
-			case EventChatMessage:
-				payload, err := inboxevent.DecodePayload[inboxevent.ChatMessagePayload](event.Payload)
-				if err != nil {
-					return err
-				}
-				hasChat = true
-				messages = append(messages, payload.MessageID)
-				if payload.DraftID != nil {
-					draftID = payload.DraftID
-				}
-			case EventDraftResolved:
-				note, err := resolvedNote(ctx, q, in.StoreID, event)
-				if err != nil {
-					return err
-				}
-				notes = append(notes, note)
-			case EventEscalationResolved:
-				notes = append(notes, escalationResolvedNote(event))
-			}
+		if batch, err = readConversationEvents(ctx, q, in.StoreID, in.Events); err != nil {
+			return err
+		}
+		if conversation.StoppedAt.Valid && !latestAt.After(conversation.StoppedAt.Time) {
+			stopped = true
+			return nil
 		}
 		upTo := int64(0)
-		if hasChat {
+		if len(batch.messages) > 0 {
 			rows, err := q.ListAIConversationMessagesByIDs(ctx, dbgen.ListAIConversationMessagesByIDsParams{
-				StoreID: in.StoreID, ConversationID: conversationID, Ids: messages,
+				StoreID: in.StoreID, ConversationID: conversationID, Ids: batch.messages,
 			})
 			if err != nil {
 				return err
 			}
-			if len(rows) == 0 && len(notes) == 0 {
+			if len(rows) == 0 && len(batch.notes) == 0 {
 				skip = true
 				return nil
 			}
@@ -418,6 +464,14 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	if skip {
 		return RunResult{}, nil
 	}
+	run := conversationRun{turn: turn, caller: caller, batch: batch, in: in}
+	if stopped {
+		return run.result(ai.Answer{}, true), nil
+	}
+	// 停止也要能打断压缩和召回，不只是回答本身。
+	base := ctx
+	ctx, release := ai.StopContext(base, stop)
+	defer release()
 	// 员工实时对话带交互优先级：上游熔断半开期即使已有后台探测在途，也不挡员工发话。
 	ctx = ai.WithInteractiveCircuitPriority(ctx)
 	// 员工自己的话也照常去标识（#726）：历史、回答、草稿结果说明、工具结果、摘要全部经同一去标识点发给外部模型。
@@ -427,10 +481,13 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	record := meter.Recorder(aiusage.TxRecorder(aiusage.Tx(in.Tx), r.logger()))
 	// 跨提问的压缩：历史超过阈值就摘要、写一条压缩记录，用压缩后的历史提问；草稿结果说明还没入库，压缩后再接在末尾。
 	asked, err := r.compactConversation(ctx, in, turn, caller, model, record, history)
+	if ai.Stopped(ctx) {
+		return run.result(ai.Answer{}, true), nil
+	}
 	if err != nil {
 		return RunResult{}, noRetry(err)
 	}
-	for _, note := range notes {
+	for _, note := range batch.notes {
 		asked = append(asked, ai.Message{Role: ai.RoleUser, Content: aiconversations.EventPrefix + note})
 	}
 	if len(asked) == 0 {
@@ -442,6 +499,8 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	}
 	var rules settings.Rules
 	var approvedSkills []ai.Skill
+	// 从这里起停止由 Ask 自己处理：它会让正在执行的写操作做完。
+	ctx = ai.WithInteractiveCircuitPriority(base)
 	if err := in.Tx(ctx, func(q *dbgen.Queries) error {
 		var err error
 		_, rules, err = settings.CurrentRules(ctx, q, in.StoreID, in.Now)
@@ -473,12 +532,153 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 		EnableKnowledgeSearch: true,
 		ExtraSkills:           approvedSkills,
 		SkillProposalStaffID:  caller.StaffID,
+		TaskStaffID:           run.taskOwner(),
 	})
-	answer, err := chat.WithTrace(r.chatTraceWithOnlineEval(ctx, in, conversationID)).Ask(ctx, caller, draftID, asked)
-	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil})
-	if err != nil {
+	answer, err := chat.WithTrace(r.chatTraceWithOnlineEval(ctx, in, conversationID)).WithStop(stop).WithSteer(func(ctx context.Context) (ai.Steer, error) {
+		return r.steerConversation(ctx, &run)
+	}).Ask(ctx, caller, batch.draftID(), asked)
+	halted := errors.Is(err, ai.ErrStopped)
+	meter.Save(ctx, aiusage.Tx(in.Tx), r.logger(), aiusage.Turn{TenantID: in.TenantID, StoreID: in.StoreID, ConversationID: conversationID, StartedAt: in.Now, OK: err == nil || halted})
+	if err != nil && !halted {
 		return RunResult{}, noRetry(err)
 	}
+	return run.result(answer, halted), nil
+}
+
+// conversationBatch 是一批员工对话事件里的内容：员工的话（消息编号）、点了「修改」的草稿、草稿和升级的结果说明，以及定时任务到点的事件。
+type conversationBatch struct {
+	messages []uuid.UUID
+	drafts   []uuid.UUID
+	notes    []string
+	tasks    []dbgen.AiInboxEvent
+}
+
+func readConversationEvents(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, events []dbgen.AiInboxEvent) (conversationBatch, error) {
+	var batch conversationBatch
+	for _, event := range events {
+		switch event.Kind {
+		case EventChatMessage:
+			payload, err := inboxevent.DecodePayload[inboxevent.ChatMessagePayload](event.Payload)
+			if err != nil {
+				return conversationBatch{}, err
+			}
+			batch.messages = append(batch.messages, payload.MessageID)
+			if payload.DraftID != nil {
+				batch.drafts = append(batch.drafts, *payload.DraftID)
+			}
+			if payload.TaskTitle != "" {
+				batch.tasks = append(batch.tasks, event)
+			}
+		case EventDraftResolved:
+			note, err := resolvedNote(ctx, q, storeID, event)
+			if err != nil {
+				return conversationBatch{}, err
+			}
+			batch.notes = append(batch.notes, note)
+		case EventEscalationResolved:
+			batch.notes = append(batch.notes, escalationResolvedNote(event))
+		}
+	}
+	return batch, nil
+}
+
+// draftID 是首批话里最后一张点了「修改」的草稿；没有时为 nil。
+func (b conversationBatch) draftID() *uuid.UUID {
+	if len(b.drafts) == 0 {
+		return nil
+	}
+	return &b.drafts[len(b.drafts)-1]
+}
+
+// conversationRun 是一次员工对话运行到目前为止要一起存的东西；batch 随中途补充的话变长。
+type conversationRun struct {
+	in     RunInput
+	turn   aiconversations.Turn
+	caller ops.Caller
+	batch  conversationBatch
+	// steered 是中途补充进来的员工的话。
+	steered []uuid.UUID
+}
+
+// taskOwner 是这次运行里能建定时任务的员工；只由定时任务触发的运行返回空：任务自己不能再建任务。
+func (c *conversationRun) taskOwner() uuid.UUID {
+	if len(c.batch.messages) == len(c.batch.tasks) {
+		return uuid.Nil
+	}
+	return c.caller.StaffID
+}
+
+// steerConversation 取员工在这次回答进行中补充的话和新到的草稿结果，记进这次运行，并返回要接到历史末尾的消息。
+// 首批话已被撤回时不取：这次回答注定要丢，新的话留给下一次运行。取事件出错只记日志，话留给下一次运行。
+func (r *Runner) steerConversation(ctx context.Context, run *conversationRun) (ai.Steer, error) {
+	in, turn := run.in, run.turn
+	if in.FollowUp == nil {
+		return ai.Steer{}, nil
+	}
+	intact, err := conversationMessagesExist(ctx, in, turn.ConversationID, run.batch.messages)
+	if err != nil {
+		return ai.Steer{}, err
+	}
+	if intact < len(run.batch.messages) {
+		return ai.Steer{}, nil
+	}
+	events, err := in.FollowUp(ctx)
+	if err != nil {
+		if ctx.Err() == nil {
+			r.logger().Error("store ai: take steering messages", "conversation_id", turn.ConversationID, "err", err)
+		}
+		return ai.Steer{}, nil
+	}
+	if len(events) == 0 {
+		return ai.Steer{}, nil
+	}
+	var steer ai.Steer
+	err = in.Tx(ctx, func(q *dbgen.Queries) error {
+		added, err := readConversationEvents(ctx, q, in.StoreID, events)
+		if err != nil {
+			return err
+		}
+		rows, err := q.ListAIConversationMessagesByIDs(ctx, dbgen.ListAIConversationMessagesByIDsParams{
+			StoreID: in.StoreID, ConversationID: turn.ConversationID, Ids: added.messages,
+		})
+		if err != nil {
+			return err
+		}
+		// 排队时就被撤回的话不在表里，跳过。
+		added.messages = added.messages[:0]
+		for _, row := range rows {
+			added.messages = append(added.messages, row.ID)
+			// 回答排在它回应的话后面。
+			if row.CreatedAt.Time.After(run.turn.Now) {
+				run.turn.Now = row.CreatedAt.Time
+			}
+		}
+		steer = ai.Steer{Messages: aiconversations.MessagesFromRows(rows), DraftIDs: added.drafts}
+		for _, note := range added.notes {
+			steer.Messages = append(steer.Messages, ai.Message{Role: ai.RoleUser, Content: aiconversations.EventPrefix + note})
+		}
+		run.steered = append(run.steered, added.messages...)
+		run.batch.messages = append(run.batch.messages, added.messages...)
+		run.batch.notes = append(run.batch.notes, added.notes...)
+		run.batch.tasks = append(run.batch.tasks, added.tasks...)
+		return nil
+	})
+	return steer, err
+}
+
+func conversationMessagesExist(ctx context.Context, in RunInput, conversationID uuid.UUID, ids []uuid.UUID) (int, error) {
+	var count int
+	err := in.Tx(ctx, func(q *dbgen.Queries) error {
+		rows, err := q.ListAIConversationMessagesByIDs(ctx, dbgen.ListAIConversationMessagesByIDsParams{StoreID: in.StoreID, ConversationID: conversationID, Ids: ids})
+		count = len(rows)
+		return err
+	})
+	return count, err
+}
+
+// result 是这次运行的保存结果：回答、同批的草稿结果说明和定时任务的提醒在一个事务里存。
+func (c *conversationRun) result(answer ai.Answer, stopped bool) RunResult {
+	in, turn, batch := c.in, c.turn, c.batch
 	draftIDs := make([]uuid.UUID, len(answer.Drafts))
 	for i, view := range answer.Drafts {
 		draftIDs[i] = view.ID
@@ -487,17 +687,57 @@ func (r *Runner) runConversation(ctx context.Context, in RunInput) (RunResult, e
 	for i, view := range answer.Actions {
 		actionIDs[i] = view.ID
 	}
-	result := RunResult{DraftIDs: draftIDs, ActionIDs: actionIDs, Commit: func(ctx context.Context, q *dbgen.Queries) error {
-		_, err := turn.CommitAnswer(ctx, q, aiconversations.CommitAnswerInput{
-			Caller: caller, RunID: *aimemory.RunEventID(in.Events), Answer: answer,
-			MessageIDs: messages, HasChat: hasChat, Notes: notes,
+	return RunResult{DraftIDs: draftIDs, ActionIDs: actionIDs, Commit: func(ctx context.Context, q *dbgen.Queries) error {
+		hasChat := len(batch.messages) > 0
+		if stopped {
+			answer.Reply = stoppedText(answer)
+			said, at, err := stoppedReplySaved(ctx, q, turn)
+			if err != nil {
+				return err
+			}
+			turn.Now = at
+			if said && len(answer.Drafts) == 0 && len(answer.Actions) == 0 {
+				// 停止前排着队的话：上一次运行已经存过「已停止」，不再重复说一遍。
+				hasChat, answer.Reply = false, ""
+			}
+		}
+		saved, err := turn.CommitAnswer(ctx, q, aiconversations.CommitAnswerInput{
+			Caller: c.caller, RunID: *aimemory.RunEventID(in.Events), Answer: answer,
+			MessageIDs: batch.messages, HasChat: hasChat, Notes: batch.notes,
 			AfterSave: func(ctx context.Context, q *dbgen.Queries, message dbgen.AiConversationMessage) error {
 				return recordSkillLoads(ctx, q, message, answer.Skills)
 			},
 		})
-		return err
+		if err != nil {
+			return err
+		}
+		if !saved && !stopped {
+			return c.unanswered(ctx, q)
+		}
+		if saved && !stopped {
+			for _, task := range batch.tasks {
+				if err := notifyStaffTask(ctx, q, turn.Now, task, true); err != nil {
+					return err
+				}
+			}
+		}
+		return nil
 	}}
-	return result, nil
+}
+
+// unanswered 在回答没存成时检查中途补充的话：它们的事件已经并进这次运行、不会再有下一次，
+// 只要还有一句留在对话里就报错，让员工看到失败说明，而不是一直没人回。
+func (c *conversationRun) unanswered(ctx context.Context, q *dbgen.Queries) error {
+	if len(c.steered) == 0 {
+		return nil
+	}
+	rows, err := q.ListAIConversationMessagesByIDs(ctx, dbgen.ListAIConversationMessagesByIDsParams{
+		StoreID: c.in.StoreID, ConversationID: c.turn.ConversationID, Ids: c.steered,
+	})
+	if err != nil || len(rows) == 0 {
+		return err
+	}
+	return errors.New("store ai: the answer to steered messages was discarded")
 }
 
 // conversationExtraTools 是员工对话在记忆工具之后多给模型的工具：计划清单。
@@ -566,8 +806,8 @@ func (r *Runner) compactConversation(ctx context.Context, in RunInput, turn aico
 	return compacted, nil
 }
 
-// conversationRequest 判断员工对话里哪条 user 消息算「当前请求」：员工的话算，系统转来的草稿结果说明和页面上下文（#616）不算。
-// 直接执行的分类器只认「当前请求」里的话作授权，所以页面上下文不能算：它不是员工说的。
+// conversationRequest 判断员工对话里哪条 user 消息算「当前请求」：员工的话和到点的定时任务算，系统转来的草稿结果说明和页面上下文（#616）不算。
+// 直接执行认的授权更严，只有员工本轮自己说的话（aiconversations.StaffSpoke），定时任务不算。
 func conversationRequest(m ai.Message) bool {
 	return !strings.HasPrefix(m.Content, aiconversations.EventPrefix) && !strings.HasPrefix(m.Content, aiconversations.PagePrefix)
 }

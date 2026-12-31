@@ -12,6 +12,7 @@ interface MockAiMessage {
   actions?: unknown[]
   choices?: unknown[]
   cards?: unknown[]
+  scheduled?: boolean
 }
 
 interface MockAiConversation { title: string, messages: MockAiMessage[], pendingPolls: number }
@@ -22,6 +23,7 @@ export interface ChatBody {
   sent?: string
   editing?: string
   draft_id?: string
+  replace_message_id?: string
   context?: { page?: string, kind?: string, id?: string, date?: string }
 }
 
@@ -155,6 +157,8 @@ export async function mockAiChat(
     const id = result.conversation_id ?? body.conversation_id ?? crypto.randomUUID()
     const conversation = conversations.get(id) ?? { title: result.title ?? body.content.slice(0, 30), messages: [], pendingPolls: 0 }
     conversations.set(id, conversation)
+    // 修改：这句和之后的消息换成新的。
+    if (body.replace_message_id) conversation.messages = conversation.messages.slice(0, conversation.messages.findIndex(m => m.id === body.replace_message_id))
     const asked = mockAiMessage('user', body.content, { editing: body.editing ?? null })
     conversation.messages.push(asked)
     conversation.pendingPolls = result.pendingPolls ?? 0

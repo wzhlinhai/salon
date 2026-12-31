@@ -1075,6 +1075,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/delete_my_ai_task": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 删掉本人的一个定时任务，之前的结果留在对话里 */
+        post: operations["delete_my_ai_task"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/delete_payroll_adjustment": {
         parameters: {
             query?: never;
@@ -2843,6 +2860,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/list_my_ai_tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出本人交给 AI 的定时任务 */
+        post: operations["list_my_ai_tasks"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/list_my_attendance": {
         parameters: {
             query?: never;
@@ -4407,6 +4441,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/set_my_ai_task_paused": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 暂停或恢复本人的一个定时任务 */
+        post: operations["set_my_ai_task_paused"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/set_order_item_staff": {
         parameters: {
             query?: never;
@@ -4571,6 +4622,23 @@ export interface paths {
         put?: never;
         /** 开始连接商家后台：开一个远程登录会话，打开该平台的登录页 */
         post: operations["start_platform_login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/ops/stop_ai_conversation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 停止本人 AI 对话里正在进行的回答；停止前已经办完的不撤回 */
+        post: operations["stop_ai_conversation"];
         delete?: never;
         options?: never;
         head?: never;
@@ -7144,6 +7212,8 @@ export interface components {
              * @enum {string}
              */
             role: "user" | "assistant" | "event";
+            /** @description 这句话是员工自己的定时任务到点发的，不是当场打的 */
+            scheduled: boolean;
         };
         ConversationSummary: {
             archived: boolean;
@@ -7841,6 +7911,9 @@ export interface components {
             id: string;
         };
         DeletePayrollAdjustmentInput: {
+            id: string;
+        };
+        DeleteStaffTaskResult: {
             id: string;
         };
         DeletedAIMemoryFile: {
@@ -9118,6 +9191,7 @@ export interface components {
              */
             status?: "pending" | "approved" | "rejected" | "withdrawn" | "superseded" | "disabled";
         };
+        List_my_ai_tasksRequest: Record<string, never>;
         List_my_remindersRequest: Record<string, never>;
         List_my_revisitsRequest: Record<string, never>;
         List_revisit_candidatesRequest: Record<string, never>;
@@ -10939,6 +11013,11 @@ export interface components {
             draft_id?: string;
             /** @description 正在修改的草稿摘要，用于显示「正在改：…」 */
             editing?: string;
+            /**
+             * Format: uuid
+             * @description 修改自己说过的一句话：这句和之后的消息换成这次发的；要带 conversation_id，AI 还在处理时不能改
+             */
+            replace_message_id?: string;
             /** @description 实际发给模型的话，修改草稿时带草稿编号；最多 4000 字 */
             sent?: string;
         };
@@ -11082,6 +11161,11 @@ export interface components {
             effective_from: string;
             shift_id?: string | null;
             staff_id: string;
+        };
+        SetStaffTaskPausedInput: {
+            /** Format: uuid */
+            id: string;
+            paused: boolean;
         };
         Setting: {
             /** @description 系统默认做法 */
@@ -11375,6 +11459,49 @@ export interface components {
         };
         StaffShiftList: {
             entries: components["schemas"]["StaffShiftEntry"][];
+        };
+        StaffTask: {
+            /** @description 几点办，HH:MM */
+            at_time: string;
+            /** @description 每次的结果都在这个对话里；还没办过时为空 */
+            conversation_id: string | null;
+            /** Format: date-time */
+            due_at: string;
+            id: string;
+            /** Format: date-time */
+            last_run_at: string | null;
+            /**
+             * Format: int32
+             * @description 每月重复时是几号；当月没有这一天就在月底办
+             */
+            month_day: number | null;
+            /** @description 到点时交给 AI 办的话 */
+            prompt: string;
+            /** @enum {string} */
+            repeat: "once" | "daily" | "weekly" | "monthly";
+            /** @enum {string} */
+            status: "active" | "paused" | "done";
+            title: string;
+            /** @description 每周重复时是周几，1 是周一、7 是周日；其余为空 */
+            weekdays: number[];
+        };
+        StaffTaskIDInput: {
+            /** Format: uuid */
+            id: string;
+        };
+        StaffTaskList: {
+            tasks: components["schemas"]["StaffTask"][];
+        };
+        StopAIConversationInput: {
+            /**
+             * Format: uuid
+             * @description 本人的 AI 对话编号
+             */
+            id: string;
+        };
+        StopAIConversationResult: {
+            /** @description false 表示这个对话已经没有在处理的话 */
+            stopped: boolean;
         };
         Store: {
             /** Format: date-time */
@@ -14201,6 +14328,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["DeleteAIMemoryFileResult"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    delete_my_ai_task: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StaffTaskIDInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeleteStaffTaskResult"];
                 };
             };
             /** @description Error */
@@ -17646,6 +17806,39 @@ export interface operations {
             };
         };
     };
+    list_my_ai_tasks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["List_my_ai_tasksRequest"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffTaskList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     list_my_attendance: {
         parameters: {
             query?: never;
@@ -20682,6 +20875,39 @@ export interface operations {
             };
         };
     };
+    set_my_ai_task_paused: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetStaffTaskPausedInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StaffTask"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
     set_order_item_staff: {
         parameters: {
             query?: never;
@@ -20999,6 +21225,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["LoginSession"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    stop_ai_conversation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["StopAIConversationInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["StopAIConversationResult"];
                 };
             };
             /** @description Error */

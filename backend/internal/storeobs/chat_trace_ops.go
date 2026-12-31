@@ -236,7 +236,7 @@ func chatTraceSteps(messages []ai.Message, mask func(string) string) []AIChatTra
 		case ai.RoleUser:
 			kind := traceStepNotice
 			switch {
-			case aiconversations.StaffSpoke(message):
+			case aiconversations.StaffSpoke(message), strings.HasPrefix(message.Content, aiconversations.TaskPrefix):
 				kind = traceStepUser
 			case strings.HasPrefix(message.Content, aiconversations.EventPrefix):
 				kind = traceStepEvent

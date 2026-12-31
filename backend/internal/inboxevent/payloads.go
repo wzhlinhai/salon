@@ -114,6 +114,8 @@ type EscalationResolvedPayload struct {
 type ChatMessagePayload struct {
 	MessageID uuid.UUID  `json:"message_id"`
 	DraftID   *uuid.UUID `json:"draft_id,omitempty"`
+	// TaskTitle 不为空表示这句话是员工的定时任务到点发的，值是任务标题。
+	TaskTitle string `json:"task_title,omitempty"`
 }
 
 // DraftResolvedPayload 是草稿已解决事件的载荷。

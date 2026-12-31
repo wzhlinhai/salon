@@ -18,6 +18,7 @@ export function useAiChat() {
     sendMessage: body => api.POST('/api/ops/send_ai_message', { body }),
     getConversation: id => api.POST('/api/ops/get_ai_conversation', { body: { id } }),
     rewindConversation: (id, message_id) => api.POST('/api/ops/rewind_ai_conversation', { body: { id, message_id } }),
+    stopConversation: id => api.POST('/api/ops/stop_ai_conversation', { body: { id } }),
     undoAction: id => api.POST('/api/ops/undo_ai_action', { body: { id } }),
     followStream: (id, signal, onEvent) => followStream(`${useRuntimeConfig().public.apiBase}/api/ai/conversations/${id}/stream`, getToken(), signal, onEvent),
     sleep: ms => new Promise(resolve => setTimeout(resolve, ms)),

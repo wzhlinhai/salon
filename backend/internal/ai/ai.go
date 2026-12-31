@@ -176,6 +176,11 @@ type Chat struct {
 	// runID 是这一轮员工对话的 AI 运行编号（触发事件 ID）；Ask 把它放进工具执行的 ctx，
 	// 供直接执行/起草按运行幂等（#727）。没有（评测等）时为零值。
 	runID uuid.UUID
+	// stop 和 steer 见 WithStop、WithSteer。
+	stop  <-chan struct{}
+	steer func(ctx context.Context) (Steer, error)
+	// authorized 见 WithAuthorization。
+	authorized func(Message) bool
 }
 
 // Extension 是调用方给一次对话附加的工具和提示：工具由调用方自己执行，不进操作注册表。
@@ -370,6 +375,7 @@ func (c *Chat) PromptFingerprint(caller ops.Caller) string {
 func (c *Chat) Guarded() bool { return c.guardOn }
 
 // Ask 用调用者本人的权限回答一组 user/assistant 消息；draftID 是人在草稿卡上点「修改」的那张草稿。
+// 员工点了停止时返回 ErrStopped，同时 Answer 带上停止前已经起草、直接办了和查到的（Reply 为空）。
 func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, history []Message) (Answer, error) {
 	model := c.model()
 	if model == nil {
@@ -399,6 +405,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	extension := c.extension
 	extension.external, extension.deferred = mcp.PromptBlock().Text, deferredPromptText(deferred)
 	extension.noSkills, extension.noHowTo = c.off.Has(ConstraintSkills), c.off.Has(ConstraintHowTo)
+	base := ctx
+	ctx, release := StopContext(base, c.stop)
+	defer release()
 	sources := []Source{}
 	answerDrafts := []DraftView{}
 	skillLoads := map[string]int{}
@@ -462,6 +471,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			if c.extension.Browser != nil && strings.HasPrefix(call.Name, BrowsePrefix) {
 				return c.extension.Browser.Call(ctx, caller, call.Name, call.Arguments)
 			}
+			ctx = uninterrupted{Context: ctx, base: base}
 			if c.extension.handles(call.Name) && call.Name != "update_draft_params" {
 				return c.extension.Call(ctx, call.Name, call.Arguments)
 			}
@@ -539,6 +549,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		OnCompacted: guard.Reset,
 		ModelDone: func(ctx context.Context, err error) *Stop {
 			if err != nil {
+				if Stopped(ctx) {
+					return &Stop{Err: ErrStopped}
+				}
 				return &Stop{Err: askError(ctx, err)}
 			}
 			if errors.Is(ctx.Err(), context.DeadlineExceeded) {
@@ -555,13 +568,34 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 			}
 			return tools
 		}
-		loop.BeforeModel = func(ctx context.Context, _ []Message) ([]Message, error) {
+	}
+	loop.BeforeModel = func(ctx context.Context, _ []Message) ([]Message, error) {
+		if Stopped(ctx) {
+			return nil, ErrStopped
+		}
+		if guard != nil {
 			guard.Check(ctx)
 			if text, ok := guard.Notice(ConversationWrapUpNotice); ok {
 				return []Message{{Role: RoleUser, Content: text}}, nil
 			}
+		}
+		// 软收尾时没有工具可用，补充的话留给下一次回答。
+		if c.steer == nil || guard.Reason() != "" {
 			return nil, nil
 		}
+		added, err := c.steer(uninterrupted{Context: ctx, base: base})
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range added.DraftIDs {
+			// 改不了的草稿不放行，模型去改时按规则拒绝。
+			if c.registry.CheckDraftEdit(ctx, caller, now, id) == nil {
+				allowedDrafts[id] = true
+			}
+		}
+		staffWords = append(staffWords, c.staffWords(added.Messages)...)
+		facts.AddHistory(added.Messages, false, nil)
+		return added.Messages, nil
 	}
 	loop.MCP, loop.Deferred = mcp, deferred
 	replayed := map[string]bool{}
@@ -579,6 +613,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	loop.BeforeTool = func(ctx context.Context, call ToolCall) (string, bool) {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return "已中止：" + ErrTimeout.Error(), true
+		}
+		if Stopped(ctx) {
+			return "已中止：" + ErrStopped.Error(), true
 		}
 		if guard.Reason() != "" {
 			// 已经在收尾：模型没有工具可用，仍然调了的一律不执行。
@@ -610,6 +647,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		return "", false
 	}
 	loop.AfterTool = func(ctx context.Context, call ToolCall, result *ToolResult) {
+		ctx = uninterrupted{Context: ctx, base: base}
 		defer guard.AfterCall(call, result)
 		if replayed[call.ID] {
 			// 重复的只读调用没有重新执行，来源里已经有第一次的记录。
@@ -667,6 +705,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 			return &Stop{Err: ErrTimeout}
 		}
+		if Stopped(ctx) {
+			return &Stop{Err: ErrStopped}
+		}
 		return nil
 	}
 	messages := make([]Message, len(history))
@@ -711,6 +752,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	if c.trace != nil {
 		c.trace(context.WithoutCancel(ctx), messages, err)
 	}
+	if err != nil && Stopped(ctx) {
+		return Answer{Sources: sources, Drafts: answerDrafts, Actions: answerActions, Cards: answerCards, Skills: skillLoads}, ErrStopped
+	}
 	if err != nil {
 		return Answer{}, err
 	}
@@ -748,7 +792,7 @@ func (c *Chat) staffWords(history []Message) []string {
 		if m.Role == RoleAssistant {
 			break
 		}
-		if m.Role == RoleUser && request(m) && !isSummaryMessage(m) && strings.TrimSpace(m.Content) != "" {
+		if m.Role == RoleUser && request(m) && (c.authorized == nil || c.authorized(m)) && !isSummaryMessage(m) && strings.TrimSpace(m.Content) != "" {
 			words = append([]string{m.Content}, words...)
 		}
 	}

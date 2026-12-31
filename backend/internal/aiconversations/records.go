@@ -24,12 +24,12 @@ type recordedEvent struct {
 	} `json:"payload"`
 }
 
-// StaffSpoke 判断一条 user 消息是不是员工本人说的话：系统转来的草稿结果、页面上下文、摘要、召回的记忆、续写提示和数字核对的打回提示都不算。
+// StaffSpoke 判断一条 user 消息是不是员工本人说的话：系统转来的草稿结果、定时任务、页面上下文、摘要、召回的记忆、续写提示和数字核对的打回提示都不算。
 func StaffSpoke(m ai.Message) bool {
 	if m.Role != ai.RoleUser || strings.TrimSpace(m.Content) == "" {
 		return false
 	}
-	for _, prefix := range []string{EventPrefix, PagePrefix, ai.SummaryPrefix, strings.TrimSpace(RecallHeader), ai.ContinueNotice, ai.NoticePrefix} {
+	for _, prefix := range []string{EventPrefix, TaskPrefix, PagePrefix, ai.SummaryPrefix, strings.TrimSpace(RecallHeader), ai.ContinueNotice, ai.NoticePrefix} {
 		if strings.HasPrefix(m.Content, prefix) {
 			return false
 		}
@@ -37,14 +37,19 @@ func StaffSpoke(m ai.Message) bool {
 	return true
 }
 
-// ChatThisRound 取员工对话调用过程里本轮的部分：从最后一条员工的话或草稿结果消息截起（再往前接上紧挨着的草稿结果消息）；
+// ChatThisRound 取员工对话调用过程里本轮的部分：从最后一条员工的话、定时任务或草稿结果消息截起（再往前接上紧挨着的草稿结果消息）；
+// 工具调用只有本轮的在里面，所以有工具调用时从第一次调用往前找，员工中途补充的话不会把本轮截断；
 // 没有这样的消息（只有 AI 和工具）就整段都算本轮。
 func ChatThisRound(messages []ai.Message) []ai.Message {
 	isStart := func(m ai.Message) bool {
-		return m.Role == ai.RoleUser && (StaffSpoke(m) || strings.HasPrefix(m.Content, EventPrefix))
+		return m.Role == ai.RoleUser && (StaffSpoke(m) || strings.HasPrefix(m.Content, TaskPrefix) || strings.HasPrefix(m.Content, EventPrefix))
+	}
+	end := slices.IndexFunc(messages, func(m ai.Message) bool { return len(m.ToolCalls) > 0 })
+	if end < 0 {
+		end = len(messages)
 	}
 	start := -1
-	for i := len(messages) - 1; i >= 0; i-- {
+	for i := end - 1; i >= 0; i-- {
 		if isStart(messages[i]) {
 			start = i
 			break
