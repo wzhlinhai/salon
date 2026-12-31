@@ -39,7 +39,7 @@ const pays = computed(() => [...(props.totals?.on_site ?? []), ...(props.totals?
     <FigureSkeleton v-else-if="!shown && !totals" large :rows="0" />
     <template v-else>
       <NuxtLink to="/reports" class="mt-2 block w-fit text-amount font-semibold tracking-tight tabular-nums" data-testid="home-today"><MoneyText :value="shown ? revenue(shown) : totals?.service_revenue" /></NuxtLink>
-      <p class="text-base text-dimmed tabular-nums">
+      <p class="text-sm text-dimmed tabular-nums">
         <template v-if="shown">{{ weekdayOf(shown) }}全天，{{ formatGuest(byDay.get(shown)?.guest_total ?? 0) }} 位</template>
         <template v-else>{{ guests ? `已结 ${formatGuest(guests)} 位` : '暂无结账' }}<template v-if="revenue(lastWeek)">，上{{ weekdayOf(lastWeek) }}全天 {{ yuan(revenue(lastWeek)) }}</template><template v-if="!zeroText(totals?.sales_revenue ?? '0')">，另有办卡充值 {{ yuan(totals?.sales_revenue) }}</template></template>
       </p>

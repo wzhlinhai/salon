@@ -773,7 +773,7 @@ onBeforeUnmount(() => {
           <h2 class="text-lead font-semibold">历史到店</h2>
           <ul class="mt-1 divide-y divide-line">
             <li v-for="visit in showAll ? earlier : earlier.slice(0, EARLIER_SHOWN)" :key="visit.orderID" class="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-4 gap-y-3 py-4 sm:grid-cols-[3.25rem_8rem_minmax(0,1fr)_auto]" data-testid="customer-visit">
-              <StaffFace :name="visit.lead" class="size-13 rounded-photo text-lead" />
+              <StaffFace :name="visit.lead" class="size-13 rounded-photo text-figure" />
               <div class="min-w-0">
                 <p class="text-base font-medium tabular-nums">{{ dayText(visit.date) }}</p>
                 <p class="text-sm wrap-anywhere text-muted">{{ visit.staff }}</p>
@@ -945,7 +945,7 @@ onBeforeUnmount(() => {
         <div v-if="customer && other" class="grid grid-cols-1 gap-6 sm:grid-cols-2">
           <div v-for="c in [customer, other]" :key="c.id" class="min-w-0">
             <dl class="space-y-2 text-sm">
-              <dt class="text-lead font-semibold">{{ customerName(c) }}</dt>
+              <dt class="text-figure font-semibold">{{ customerName(c) }}</dt>
               <dd>手机号：{{ c.phone || '未填写' }}</dd>
               <dd>性别：{{ genderName(c.gender) }}</dd>
               <dd>来源：{{ c.source?.name || '未填写' }}</dd>

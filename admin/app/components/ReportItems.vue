@@ -47,7 +47,7 @@ function cells(r: Omit<Row, 'item_id' | 'item_kind' | 'item_name'>): Record<stri
     <template v-else>
       <!-- 合计金额就是上面的实收，这里只写做了多少次。 -->
       <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="times">{{ countText(data.totals.times) }}</span> 次</p>
-      <p v-if="note" class="text-base text-dimmed tabular-nums">{{ note }}</p>
+      <p v-if="note" class="text-sm text-dimmed tabular-nums">{{ note }}</p>
       <ReportMix v-if="mix.length > 1" :parts="mix" />
       <ReportRank :rows="ranked" class="mt-6" />
       <ReportTable :title="`全部项目 ${rows.length} 个`" first="项目" :columns="columns" :rows="rows.map(r => ({ key: r.item_id, label: r.item_name, cells: cells(r) }))" :totals="cells(data.totals)" testid="item-table" />

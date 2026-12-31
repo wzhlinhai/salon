@@ -192,7 +192,7 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
 @keyframes grow-left { from { clip-path: inset(0 0 45% 50% round 16px); } to { clip-path: inset(0 0 0 0 round 16px); } }
 @media (width >= 60rem) {
   .small .photo { width: 56px; aspect-ratio: 1; margin-bottom: 8px; border-radius: var(--radius-card); }
-  .small .face { place-items: center; padding: 0; font-size: var(--text-lead); }
+  .small .face { place-items: center; padding: 0; font-size: var(--text-figure); }
   .small .next::after { border-radius: var(--radius-card); }
   .small .cover, .small .spare { display: none; }
   .small .pane::before { width: 56px; aspect-ratio: 1; margin-bottom: 34px; }

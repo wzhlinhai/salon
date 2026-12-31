@@ -163,9 +163,9 @@ const remove = () => removal.post(
     <LoadError v-if="loadError && !payroll" title="工资加载失败" :hint="loadError" @retry="load()" />
     <FigureSkeleton v-else-if="!payroll" large />
     <template v-else>
-      <p v-if="unset" class="mt-2 text-item font-semibold text-dimmed" data-testid="pay-total">尚无工资</p>
+      <p v-if="unset" class="mt-2 text-base font-medium text-muted" data-testid="pay-total">尚无工资</p>
       <p v-else class="mt-2 text-amount font-semibold tracking-tight tabular-nums" data-testid="pay-total"><MoneyText :value="line?.total ?? 0" /></p>
-      <p class="text-base text-dimmed">{{ unset ? '底薪未设置，本月没有提成' : status }}</p>
+      <p class="text-sm text-dimmed">{{ unset ? '底薪未设置，本月没有提成' : status }}</p>
       <dl class="mt-5 text-base tabular-nums">
         <div class="pay-row" data-col="base_pay">
           <dt>{{ line?.mode === 'guarantee' ? '保底' : '底薪' }}</dt>

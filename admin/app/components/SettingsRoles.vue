@@ -149,7 +149,7 @@ async function confirmRemove() {
         <button v-for="l in redLines" :key="l.key" type="button" class="group/line text-start" :aria-pressed="redLine === l.key" :data-line="l.key" @click="toggleRedLine(l.key)">
           <span class="block text-base font-semibold">{{ l.label }}</span>
           <span class="block text-meta text-dimmed">{{ l.hint }}</span>
-          <span class="mt-1.5 block text-lead underline-offset-4" :class="[!l.holders.length && 'text-dimmed', redLine === l.key ? 'underline decoration-2' : 'group-hover/line:underline group-hover/line:decoration-1']">{{ l.holders.length ? l.holders.join('、') : '仅老板' }}</span>
+          <span class="mt-1.5 block text-base underline-offset-4" :class="[!l.holders.length && 'text-dimmed', redLine === l.key ? 'underline decoration-2' : 'group-hover/line:underline group-hover/line:decoration-1']">{{ l.holders.length ? l.holders.join('、') : '仅老板' }}</span>
         </button>
       </div>
 
@@ -190,7 +190,7 @@ async function confirmRemove() {
                 <tbody v-for="g in shownGroups" :key="g.key">
                   <tr>
                     <td class="sticky left-0 bg-page pt-6 pb-2 pe-3">
-                      <span class="text-lead font-semibold">{{ g.label }}</span>
+                      <span class="text-base font-semibold">{{ g.label }}</span>
                     </td>
                     <td v-for="r in columns" :key="r.id" class="pt-6 pb-2 text-center text-meta tabular-nums text-muted">
                       {{ g.defs.filter(d => grantOf(r, d.name)).length }}/{{ g.defs.length }}
