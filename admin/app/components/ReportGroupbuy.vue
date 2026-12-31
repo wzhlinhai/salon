@@ -89,9 +89,11 @@ const save = () => form.post(
       <p v-if="data.unlinked_no_deal" class="mt-3 text-meta text-dimmed" data-testid="unlinked-no-deal">未关联的券中 {{ data.unlinked_no_deal }} 张无团购商品信息</p>
       <template v-if="data.history.length">
         <button type="button" class="unfold mt-4" :aria-expanded="showHistory" @click="showHistory = !showHistory">{{ showHistory ? '收起录入记录' : `录入记录 ${data.history.length} 条` }}</button>
-        <ul v-if="showHistory" data-testid="settlement-history">
-          <li v-for="(h, i) in data.history" :key="i" class="flex items-start justify-between gap-4 border-b border-line last:border-0 py-2.5 text-base"><span class="min-w-0">{{ h.entered_by_name }}<span class="block text-meta text-dimmed wrap-anywhere">{{ storeDateTimeCell(h.created_at) }}{{ h.note ? `，${h.note}` : '' }}</span></span><span>{{ yuanFixed(h.amount) }}</span></li>
-        </ul>
+        <FoldBox>
+          <ul v-if="showHistory" data-testid="settlement-history">
+            <li v-for="(h, i) in data.history" :key="i" class="flex items-start justify-between gap-4 border-b border-line last:border-0 py-2.5 text-base"><span class="min-w-0">{{ h.entered_by_name }}<span class="block text-meta text-dimmed wrap-anywhere">{{ storeDateTimeCell(h.created_at) }}{{ h.note ? `，${h.note}` : '' }}</span></span><span>{{ yuanFixed(h.amount) }}</span></li>
+          </ul>
+        </FoldBox>
       </template>
     </div>
     <FormModal v-model:open="open" :title="`录入 ${monthLabel(month)}${choices.find(c => c[0] === platform)![1]}结算额`" submit-label="保存" :loading="saving" @submit="save">

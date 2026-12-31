@@ -98,29 +98,31 @@ function save() {
       <UIcon v-if="editable" name="i-lucide-chevron-down" class="size-4 shrink-0 text-dimmed transition-transform" :class="open && 'rotate-180'" aria-hidden="true" />
     </component>
 
-    <form v-if="open && editable && !toggles" class="edit-panel mb-3" :aria-label="`修改${setting.label}`" @submit.prevent="save" @keydown.esc.stop.prevent="emit('toggle')">
-      <p v-if="setting.hint" class="max-w-140 text-sm text-pretty text-muted">{{ setting.hint }}</p>
-      <div class="flex flex-wrap items-start gap-x-4 gap-y-4">
-        <template v-if="setting.kind === 'time_range'">
-          <UFormField label="开门" :error="timeError(form.open)" class="w-36"><TimeInput v-model="form.open" class="w-full" /></UFormField>
-          <UFormField label="关门" :error="timeError(form.close)" class="w-36"><TimeInput v-model="form.close" class="w-full" /></UFormField>
-        </template>
-        <UFormField v-else-if="setting.kind === 'choice'" label="选项" :class="setting.options!.length > 3 ? 'w-64' : 'w-full'">
-          <USelect v-if="setting.options!.length > 3" v-model="form.choice" aria-label="选项" :items="setting.options" value-key="value" label-key="label" class="w-full" />
-          <MethodPicker v-else v-model="form.choice" label="选项" :items="setting.options!" />
-        </UFormField>
-        <UFormField v-else-if="setting.kind === 'integer'" :label="setting.label" :error="integerError" :help="integerHelp" class="w-48">
-          <UInput v-model.number="form.integer" type="number" :min="setting.min" :max="setting.max" :step="1" class="w-full" />
-        </UFormField>
-        <UFormField v-else-if="setting.kind === 'text'" :label="setting.label" class="w-80"><UInput v-model="form.text" :maxlength="setting.max" :aria-label="setting.label" class="w-full" /></UFormField>
-        <UFormField v-else label="时间" :error="timeError(form.time)" class="w-36"><TimeInput v-model="form.time" class="w-full" /></UFormField>
-        <UFormField label="生效日期" class="w-44"><DateInput v-model="form.from" :min="today" class="w-full" /></UFormField>
-      </div>
-      <div class="flex items-center justify-end gap-2">
-        <UButton v-if="!setting.is_default || setting.upcoming.length" size="sm" color="neutral" variant="ghost" :disabled="saving" class="me-auto" @click="change(null, form.from)">恢复默认：{{ text(setting.default) || '空' }}</UButton>
-        <UButton size="sm" color="neutral" variant="ghost" :disabled="saving" @click="emit('toggle')">取消</UButton>
-        <UButton type="submit" size="sm" :loading="saving" :disabled="invalid">保存</UButton>
-      </div>
-    </form>
+    <FoldBox>
+      <form v-if="open && editable && !toggles" class="edit-panel mb-3" :aria-label="`修改${setting.label}`" @submit.prevent="save" @keydown.esc.stop.prevent="emit('toggle')">
+        <p v-if="setting.hint" class="max-w-140 text-sm text-pretty text-muted">{{ setting.hint }}</p>
+        <div class="flex flex-wrap items-start gap-x-4 gap-y-4">
+          <template v-if="setting.kind === 'time_range'">
+            <UFormField label="开门" :error="timeError(form.open)" class="w-36"><TimeInput v-model="form.open" class="w-full" /></UFormField>
+            <UFormField label="关门" :error="timeError(form.close)" class="w-36"><TimeInput v-model="form.close" class="w-full" /></UFormField>
+          </template>
+          <UFormField v-else-if="setting.kind === 'choice'" label="选项" :class="setting.options!.length > 3 ? 'w-64' : 'w-full'">
+            <USelect v-if="setting.options!.length > 3" v-model="form.choice" aria-label="选项" :items="setting.options" value-key="value" label-key="label" class="w-full" />
+            <MethodPicker v-else v-model="form.choice" label="选项" :items="setting.options!" />
+          </UFormField>
+          <UFormField v-else-if="setting.kind === 'integer'" :label="setting.label" :error="integerError" :help="integerHelp" class="w-48">
+            <UInput v-model.number="form.integer" type="number" :min="setting.min" :max="setting.max" :step="1" class="w-full" />
+          </UFormField>
+          <UFormField v-else-if="setting.kind === 'text'" :label="setting.label" class="w-80"><UInput v-model="form.text" :maxlength="setting.max" :aria-label="setting.label" class="w-full" /></UFormField>
+          <UFormField v-else label="时间" :error="timeError(form.time)" class="w-36"><TimeInput v-model="form.time" class="w-full" /></UFormField>
+          <UFormField label="生效日期" class="w-44"><DateInput v-model="form.from" :min="today" class="w-full" /></UFormField>
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <UButton v-if="!setting.is_default || setting.upcoming.length" size="sm" color="neutral" variant="ghost" :disabled="saving" class="me-auto" @click="change(null, form.from)">恢复默认：{{ text(setting.default) || '空' }}</UButton>
+          <UButton size="sm" color="neutral" variant="ghost" :disabled="saving" @click="emit('toggle')">取消</UButton>
+          <UButton type="submit" size="sm" :loading="saving" :disabled="invalid">保存</UButton>
+        </div>
+      </form>
+    </FoldBox>
   </div>
 </template>

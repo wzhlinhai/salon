@@ -331,21 +331,23 @@ async function confirmDisable() {
 
       <section v-if="grouped.archived.length" data-testid="skills-archived">
         <button type="button" class="unfold" :aria-expanded="archivedOpen" data-testid="skills-archived-toggle" @click="archivedOpen = !archivedOpen">{{ archivedOpen ? '收起历史' : `历史 ${grouped.archived.length} 条` }}</button>
-        <template v-if="archivedOpen">
-          <ul class="row-list mt-1 [--row-inset:12px]">
-            <SkillRow
-              v-for="item in allArchived ? grouped.archived : grouped.archived.slice(0, SHORT)"
-              :key="item.id"
-              :item="item"
-              :open="opened === item.id"
-              :meta="`${SKILL_STATUS_LABELS[item.status]}，${formatStamp(item.updated_at)}`"
-              @toggle="toggle(item)"
-            >
-              <p v-if="item.status === 'rejected' && item.review_reason" class="text-meta text-muted" data-testid="skill-review-reason">驳回理由：{{ item.review_reason }}</p>
-            </SkillRow>
-          </ul>
-          <ShowAll v-model="allArchived" :total="grouped.archived.length" :short="SHORT" unit="条" />
-        </template>
+        <FoldBox>
+          <div v-if="archivedOpen">
+            <ul class="row-list mt-1 [--row-inset:12px]">
+              <SkillRow
+                v-for="item in allArchived ? grouped.archived : grouped.archived.slice(0, SHORT)"
+                :key="item.id"
+                :item="item"
+                :open="opened === item.id"
+                :meta="`${SKILL_STATUS_LABELS[item.status]}，${formatStamp(item.updated_at)}`"
+                @toggle="toggle(item)"
+              >
+                <p v-if="item.status === 'rejected' && item.review_reason" class="text-meta text-muted" data-testid="skill-review-reason">驳回理由：{{ item.review_reason }}</p>
+              </SkillRow>
+            </ul>
+            <ShowAll v-model="allArchived" :total="grouped.archived.length" :short="SHORT" unit="条" />
+          </div>
+        </FoldBox>
       </section>
     </div>
 

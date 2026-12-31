@@ -16,12 +16,14 @@ defineEmits<{ toggle: [] }>()
       <span v-if="meta" class="shrink-0 pt-0.5 text-meta text-muted tabular-nums">{{ meta }}</span>
       <UIcon name="i-lucide-chevron-down" class="mt-1 size-4 shrink-0 text-dimmed transition-transform motion-reduce:transition-none" :class="open && 'rotate-180'" aria-hidden="true" />
     </button>
-    <div v-if="open" class="space-y-3 px-3 pt-1 pb-4">
-      <p class="text-sm break-words whitespace-pre-wrap" data-testid="skill-body">{{ item.body }}</p>
-      <slot />
-      <div v-if="$slots.actions" class="flex flex-wrap items-center gap-2">
-        <slot name="actions" />
+    <FoldBox>
+      <div v-if="open" class="space-y-3 px-3 pt-1 pb-4">
+        <p class="text-sm break-words whitespace-pre-wrap" data-testid="skill-body">{{ item.body }}</p>
+        <slot />
+        <div v-if="$slots.actions" class="flex flex-wrap items-center gap-2">
+          <slot name="actions" />
+        </div>
       </div>
-    </div>
+    </FoldBox>
   </li>
 </template>

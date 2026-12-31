@@ -291,11 +291,13 @@ function onReread(fresh: Schema['Payroll']) {
 
         <div v-if="idle.length" class="mt-6" data-testid="staff-idle">
           <button type="button" class="unfold" :aria-expanded="showIdle" @click="showIdle = !showIdle">{{ showIdle ? '收起已停用员工' : `已停用 ${idle.length} 人` }}</button>
-          <ul v-if="showIdle" class="row-list -mx-3 [--row-inset:12px]">
-            <li v-for="s in idle" :key="s.id">
-              <NuxtLink :to="link(s.id)" class="flex min-h-11 items-center gap-3 px-3 text-base hover:bg-row-hover" data-testid="staff-row"><span data-staff-name>{{ s.name }}</span><span class="text-meta text-dimmed">{{ staffJobs(s).join('，') }}</span></NuxtLink>
-            </li>
-          </ul>
+          <FoldBox>
+            <ul v-if="showIdle" class="row-list -mx-3 [--row-inset:12px]">
+              <li v-for="s in idle" :key="s.id">
+                <NuxtLink :to="link(s.id)" class="flex min-h-11 items-center gap-3 px-3 text-base hover:bg-row-hover" data-testid="staff-row"><span data-staff-name>{{ s.name }}</span><span class="text-meta text-dimmed">{{ staffJobs(s).join('，') }}</span></NuxtLink>
+              </li>
+            </ul>
+          </FoldBox>
         </div>
       </div>
     </div>

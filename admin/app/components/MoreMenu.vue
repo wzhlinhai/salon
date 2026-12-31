@@ -99,25 +99,27 @@ const focusSelf = (event: Event) => (event.currentTarget as HTMLElement).focus({
       :aria-expanded="open"
       @click="show"
     />
-    <div v-if="open" class="unroll absolute z-30 flex min-w-34 flex-col rounded-card bg-fill p-1 shadow-lift" :class="[up ? '-bottom-1' : '-top-1', '-right-1']" role="menu" :aria-label="ariaLabel">
-      <button type="button" role="menuitem" class="flex h-8 w-full items-center justify-between gap-6 rounded-md px-3 text-sm whitespace-nowrap text-muted outline-none focus:text-default" :class="up && 'order-1'" @mousemove="focusSelf" @click="close">
-        收起<UIcon name="i-lucide-chevron-up" class="size-4" :class="up && 'rotate-180'" aria-hidden="true" />
-      </button>
-      <button
-        v-for="item in items"
-        :key="item.label"
-        type="button"
-        role="menuitem"
-        class="flex h-8 w-full items-center rounded-md px-3 text-start text-sm whitespace-nowrap outline-none focus:bg-page focus:shadow-picked disabled:text-dimmed"
-        :class="item.danger && 'text-error'"
-        :disabled="item.disabled"
-        :data-testid="item.testid"
-        @mousemove="focusSelf"
-        @click="choose(item)"
-      >
-        {{ item.label }}
-      </button>
-    </div>
+    <FoldBox over>
+      <div v-if="open" class="unroll absolute z-30 flex min-w-34 flex-col rounded-card bg-fill p-1 shadow-lift" :class="[up ? '-bottom-1' : '-top-1', '-right-1']" role="menu" :aria-label="ariaLabel">
+        <button type="button" role="menuitem" class="flex h-8 w-full items-center justify-between gap-6 rounded-md px-3 text-sm whitespace-nowrap text-muted outline-none focus:text-default" :class="up && 'order-1'" @mousemove="focusSelf" @click="close">
+          收起<UIcon name="i-lucide-chevron-up" class="size-4" :class="up && 'rotate-180'" aria-hidden="true" />
+        </button>
+        <button
+          v-for="item in items"
+          :key="item.label"
+          type="button"
+          role="menuitem"
+          class="flex h-8 w-full items-center rounded-md px-3 text-start text-sm whitespace-nowrap outline-none focus:bg-page focus:shadow-picked disabled:text-dimmed"
+          :class="item.danger && 'text-error'"
+          :disabled="item.disabled"
+          :data-testid="item.testid"
+          @mousemove="focusSelf"
+          @click="choose(item)"
+        >
+          {{ item.label }}
+        </button>
+      </div>
+    </FoldBox>
   </div>
 </template>
 
@@ -130,6 +132,6 @@ const focusSelf = (event: Event) => (event.currentTarget as HTMLElement).focus({
   to { clip-path: inset(0 0 0 0 round 12px); }
 }
 @media (prefers-reduced-motion: reduce) {
-  .unroll { animation: none; }
+  .unroll { animation: fade-in 0.12s ease-out; }
 }
 </style>

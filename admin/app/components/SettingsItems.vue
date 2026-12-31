@@ -283,16 +283,18 @@ const moreItems = computed<MoreAction[]>(() => [
       <span>{{ noPosition.length }} 个项目未设置岗位，开单时不能选择服务人员</span>
       <UButton size="sm" color="neutral" variant="ghost" @click="positionsModal?.start()">设置岗位</UButton>
     </div>
-    <form v-if="categoryOpen && !categoryEditing" class="edit-panel my-2" aria-label="新建类别" @submit.prevent="saveCategory" @keydown.esc.stop.prevent="categoryOpen = false">
-      <div class="flex flex-wrap items-start gap-4">
-        <UFormField label="类别名称" class="w-64"><UInput v-model="categoryDraft.name" :maxlength="40" class="w-full" aria-label="类别名称" /></UFormField>
-        <UFormField label="业绩比例" :error="ratioError" class="w-32"><UInput v-model.number="categoryDraft.ratio" type="number" min="0" max="100" class="w-full" aria-label="业绩比例"><template #trailing>%</template></UInput></UFormField>
-      </div>
-      <div class="flex items-center justify-end gap-2">
-        <UButton size="sm" color="neutral" variant="ghost" @click="categoryOpen = false">取消</UButton>
-        <UButton type="submit" size="sm" :loading="categorySaving" :disabled="!categoryDraft.name.trim() || !!ratioError">保存</UButton>
-      </div>
-    </form>
+    <FoldBox>
+      <form v-if="categoryOpen && !categoryEditing" class="edit-panel my-2" aria-label="新建类别" @submit.prevent="saveCategory" @keydown.esc.stop.prevent="categoryOpen = false">
+        <div class="flex flex-wrap items-start gap-4">
+          <UFormField label="类别名称" class="w-64"><UInput v-model="categoryDraft.name" :maxlength="40" class="w-full" aria-label="类别名称" /></UFormField>
+          <UFormField label="业绩比例" :error="ratioError" class="w-32"><UInput v-model.number="categoryDraft.ratio" type="number" min="0" max="100" class="w-full" aria-label="业绩比例"><template #trailing>%</template></UInput></UFormField>
+        </div>
+        <div class="flex items-center justify-end gap-2">
+          <UButton size="sm" color="neutral" variant="ghost" @click="categoryOpen = false">取消</UButton>
+          <UButton type="submit" size="sm" :loading="categorySaving" :disabled="!categoryDraft.name.trim() || !!ratioError">保存</UButton>
+        </div>
+      </form>
+    </FoldBox>
     <ListView :loading="loading" :error="loadError" :empty="!items.length && !categories.length" error-title="项目加载失败" empty-title="暂无项目" @retry="load()">
       <EmptyState v-if="!groups.length && search.trim()" title="未找到项目" />
       <div class="space-y-12">
@@ -303,17 +305,19 @@ const moreItems = computed<MoreAction[]>(() => [
             <UIcon name="i-lucide-pencil" class="size-3.5 text-dimmed opacity-0 transition-opacity group-hover/cat:opacity-100 group-focus-visible/cat:opacity-100 any-pointer-coarse:opacity-100" aria-hidden="true" />
           </button>
           <h3 v-else class="flex min-h-8 items-center gap-2 text-lead font-semibold">{{ group.name }}</h3>
-          <form v-if="categoryOpen && categoryEditing?.id === group.key" class="edit-panel my-2" :aria-label="categoryEditing ? `修改类别 ${categoryEditing.name}` : '新建类别'" @submit.prevent="saveCategory" @keydown.esc.stop.prevent="categoryOpen = false">
-            <div class="flex flex-wrap items-start gap-4">
-              <UFormField label="类别名称" class="w-64"><UInput v-model="categoryDraft.name" :maxlength="40" class="w-full" aria-label="类别名称" /></UFormField>
-              <UFormField label="业绩比例" :error="ratioError" class="w-32"><UInput v-model.number="categoryDraft.ratio" type="number" min="0" max="100" class="w-full" aria-label="业绩比例"><template #trailing>%</template></UInput></UFormField>
-            </div>
-            <div class="flex items-center justify-end gap-2">
-              <USwitch v-if="categoryEditing" v-model="categoryDraft.active" label="启用类别" class="me-auto" />
-              <UButton size="sm" color="neutral" variant="ghost" @click="categoryOpen = false">取消</UButton>
-              <UButton type="submit" size="sm" :loading="categorySaving" :disabled="!categoryDraft.name.trim() || !!ratioError">保存</UButton>
-            </div>
-          </form>
+          <FoldBox>
+            <form v-if="categoryOpen && categoryEditing?.id === group.key" class="edit-panel my-2" :aria-label="categoryEditing ? `修改类别 ${categoryEditing.name}` : '新建类别'" @submit.prevent="saveCategory" @keydown.esc.stop.prevent="categoryOpen = false">
+              <div class="flex flex-wrap items-start gap-4">
+                <UFormField label="类别名称" class="w-64"><UInput v-model="categoryDraft.name" :maxlength="40" class="w-full" aria-label="类别名称" /></UFormField>
+                <UFormField label="业绩比例" :error="ratioError" class="w-32"><UInput v-model.number="categoryDraft.ratio" type="number" min="0" max="100" class="w-full" aria-label="业绩比例"><template #trailing>%</template></UInput></UFormField>
+              </div>
+              <div class="flex items-center justify-end gap-2">
+                <USwitch v-if="categoryEditing" v-model="categoryDraft.active" label="启用类别" class="me-auto" />
+                <UButton size="sm" color="neutral" variant="ghost" @click="categoryOpen = false">取消</UButton>
+                <UButton type="submit" size="sm" :loading="categorySaving" :disabled="!categoryDraft.name.trim() || !!ratioError">保存</UButton>
+              </div>
+            </form>
+          </FoldBox>
           <table v-if="group.items.length" class="roster lines">
             <thead class="sr-only"><tr><th scope="col">项目</th><th scope="col">时长</th><th scope="col">本月</th><th scope="col">标准价</th></tr></thead>
             <tbody>
@@ -332,25 +336,27 @@ const moreItems = computed<MoreAction[]>(() => [
         </section>
         <section v-if="inactive.length || stoppedCategories.length" data-testid="inactive-items">
           <button type="button" class="unfold" :aria-expanded="showInactive" @click="showInactive = !showInactive">{{ showInactive ? '收起已停用' : `已停用 ${[inactive.length && `${inactive.length} 个项目`, stoppedCategories.length && `${stoppedCategories.length} 个类别`].filter(Boolean).join('，')}` }}</button>
-          <template v-if="showInactive">
-            <div v-for="category in stoppedCategories" :key="category.id" class="flex min-h-11 items-center border-b border-line last:border-0 text-base" :data-stopped-category="category.name">
-              <span class="flex-1">{{ category.name }}<span class="ms-2 text-meta text-dimmed">类别</span></span>
-              <UButton size="sm" color="neutral" variant="ghost" :aria-label="`启用类别 ${category.name}`" @click="restoreCategory(category)">启用</UButton>
+          <FoldBox>
+            <div v-if="showInactive">
+              <div v-for="category in stoppedCategories" :key="category.id" class="flex min-h-11 items-center border-b border-line last:border-0 text-base" :data-stopped-category="category.name">
+                <span class="flex-1">{{ category.name }}<span class="ms-2 text-meta text-dimmed">类别</span></span>
+                <UButton size="sm" color="neutral" variant="ghost" :aria-label="`启用类别 ${category.name}`" @click="restoreCategory(category)">启用</UButton>
+              </div>
+              <table v-if="inactive.length" class="roster lines">
+                <tbody class="text-dimmed">
+                  <tr v-for="item in inactive" :key="item.id" :data-item="item.name" class="person" @click="openEditor(item)">
+                    <td>
+                      <button type="button" class="block max-w-full truncate text-start font-medium" @click.stop="openEditor(item)">{{ item.name }}</button>
+                      <p v-if="itemMeta(item)">{{ itemMeta(item) }}</p>
+                    </td>
+                    <td class="whitespace-nowrap" :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '' }}</td>
+                    <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `本月 ${countText(times.get(item.id)!)} 次` : '' }}</td>
+                    <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ priceText(item.price, yuanFixed) }}</td>
+                  </tr>
+                </tbody>
+              </table>
             </div>
-            <table v-if="inactive.length" class="roster lines">
-              <tbody class="text-dimmed">
-                <tr v-for="item in inactive" :key="item.id" :data-item="item.name" class="person" @click="openEditor(item)">
-                  <td>
-                    <button type="button" class="block max-w-full truncate text-start font-medium" @click.stop="openEditor(item)">{{ item.name }}</button>
-                    <p v-if="itemMeta(item)">{{ itemMeta(item) }}</p>
-                  </td>
-                  <td class="whitespace-nowrap" :class="!item.duration_minutes && 'text-dimmed'">{{ item.duration_minutes ? `${item.duration_minutes} 分钟` : item.kind === 'service' ? '未填时长' : '' }}</td>
-                  <td class="text-right whitespace-nowrap text-muted">{{ times.get(item.id) ? `本月 ${countText(times.get(item.id)!)} 次` : '' }}</td>
-                  <td class="text-right font-medium whitespace-nowrap" :class="zeroText(item.price) && 'text-dimmed'">{{ priceText(item.price, yuanFixed) }}</td>
-                </tr>
-              </tbody>
-            </table>
-          </template>
+          </FoldBox>
         </section>
       </div>
     </ListView>

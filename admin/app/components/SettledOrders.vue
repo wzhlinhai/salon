@@ -228,21 +228,23 @@ async function submitVoid() {
         <span class="text-meta text-dimmed tabular-nums">{{ storeTime(order.opened_at) }} 开单</span>
         <span class="truncate text-meta text-dimmed">{{ order.status === 'voided' ? '已撤单' : staffNames(order) }}</span>
       </button>
-      <div v-if="opened === order.id" class="px-3 pb-3 text-sm" data-testid="settled-detail">
-        <p v-for="item in activeItems(order)" :key="item.id" class="flex items-baseline gap-4 py-1.5 tabular-nums">
-          <span class="min-w-0 flex-1 truncate">{{ item.item_name }}<span class="ms-3 text-dimmed">{{ [...new Set(sortedPositions(item).filter(p => p.staff_id).map(p => staffName(p.staff_id)))].join('、') }}</span></span>
-          <span>{{ yuanFixed(item.price) }}</span>
-        </p>
-        <p v-if="order.payments.length" class="py-1.5 text-muted tabular-nums">{{ paymentText(order) }}</p>
-        <p v-if="order.void" class="py-1.5 text-muted">撤单原因：{{ order.void.reason }}</p>
-        <p v-for="change in order.staff_changes" :key="change.id" class="py-1.5 text-muted">改人：{{ changeText(order, change) }}</p>
-        <div class="mt-2 flex flex-wrap gap-2">
-          <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
-          <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
-          <UButton v-if="canAftersale(order)" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`售后 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="emit('aftersale', order)">售后</UButton>
-          <UButton v-if="order.status === 'paid' && order.actions?.void" size="sm" color="neutral" variant="ghost" class="bg-page hover:text-error" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
+      <FoldBox>
+        <div v-if="opened === order.id" class="px-3 pb-3 text-sm" data-testid="settled-detail">
+          <p v-for="item in activeItems(order)" :key="item.id" class="flex items-baseline gap-4 py-1.5 tabular-nums">
+            <span class="min-w-0 flex-1 truncate">{{ item.item_name }}<span class="ms-3 text-dimmed">{{ [...new Set(sortedPositions(item).filter(p => p.staff_id).map(p => staffName(p.staff_id)))].join('、') }}</span></span>
+            <span>{{ yuanFixed(item.price) }}</span>
+          </p>
+          <p v-if="order.payments.length" class="py-1.5 text-muted tabular-nums">{{ paymentText(order) }}</p>
+          <p v-if="order.void" class="py-1.5 text-muted">撤单原因：{{ order.void.reason }}</p>
+          <p v-for="change in order.staff_changes" :key="change.id" class="py-1.5 text-muted">改人：{{ changeText(order, change) }}</p>
+          <div class="mt-2 flex flex-wrap gap-2">
+            <UButton v-if="can('payment.collect')" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`收款记录 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="showCollections(order)">收款记录</UButton>
+            <UButton v-if="order.status === 'paid' && order.actions?.change_staff" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`更换服务人员 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editStaff(order)">更换服务人员</UButton>
+            <UButton v-if="canAftersale(order)" size="sm" color="neutral" variant="ghost" class="bg-page" :aria-label="`售后 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="emit('aftersale', order)">售后</UButton>
+            <UButton v-if="order.status === 'paid' && order.actions?.void" size="sm" color="neutral" variant="ghost" class="bg-page hover:text-error" :aria-label="`撤单 ${customerName(order.customer_id)} ${yuanFixed(order.net)}`" @click="editVoid(order)">撤单</UButton>
+          </div>
         </div>
-      </div>
+      </FoldBox>
     </li>
   </ul>
   <CashierCollections

@@ -183,18 +183,20 @@ const remove = () => removal.post(
       <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="adjustments.loadMore">加载更多加减项</UButton>
 
       <button type="button" class="unfold mt-3" :aria-expanded="showCommissions" @click="toggleCommissions">{{ showCommissions ? '收起提成明细' : '提成明细' }}</button>
-      <div v-if="showCommissions">
-        <ListSkeleton v-if="commissions.loading.value && !commissions.items.value.length" :rows="3" />
-        <EmptyState v-else-if="!commissions.items.value.length" title="本月暂无提成" />
-        <ul v-else>
-          <li v-for="c in commissions.items.value" :key="c.id" class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 border-b border-line py-2.5 text-base last:border-0" data-testid="payroll-commission">
-            <span class="min-w-0 truncate">{{ c.explanation.origin.item?.name ?? commissionSourceNames[c.source] }}<span v-if="c.reversal" class="tag ms-2">冲回</span></span>
-            <span class="tabular-nums" :class="c.reversal && 'text-dimmed'">{{ yuanFixed(c.amount) }}</span>
-            <span class="col-span-2 text-meta text-dimmed tabular-nums">{{ dayLabel(c.business_date) }}，{{ commissionExplanation(c) }}</span>
-          </li>
-        </ul>
-        <UButton v-if="commissions.hasMore.value" :loading="commissions.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="commissions.loadMore">加载更多</UButton>
-      </div>
+      <FoldBox>
+        <div v-if="showCommissions">
+          <ListSkeleton v-if="commissions.loading.value && !commissions.items.value.length" :rows="3" />
+          <EmptyState v-else-if="!commissions.items.value.length" title="本月暂无提成" />
+          <ul v-else>
+            <li v-for="c in commissions.items.value" :key="c.id" class="grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 border-b border-line py-2.5 text-base last:border-0" data-testid="payroll-commission">
+              <span class="min-w-0 truncate">{{ c.explanation.origin.item?.name ?? commissionSourceNames[c.source] }}<span v-if="c.reversal" class="tag ms-2">冲回</span></span>
+              <span class="tabular-nums" :class="c.reversal && 'text-dimmed'">{{ yuanFixed(c.amount) }}</span>
+              <span class="col-span-2 text-meta text-dimmed tabular-nums">{{ dayLabel(c.business_date) }}，{{ commissionExplanation(c) }}</span>
+            </li>
+          </ul>
+          <UButton v-if="commissions.hasMore.value" :loading="commissions.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="commissions.loadMore">加载更多</UButton>
+        </div>
+      </FoldBox>
     </template>
 
     <FormModal v-model:open="salaryOpen" title="设置底薪" :description="`从 ${monthLabel(month)} 起执行`" submit-label="保存" :loading="salarySaving" @submit="saveSalary">

@@ -99,6 +99,13 @@ function toggle(row: Row) {
   if (row.entry.kind === 'draft') void loadDetail(row.entry.draft.id)
 }
 
+// 一行换成详情、详情取回来变长，都从原来的高度走过去。
+const rowOf = (id?: string) => id ? document.querySelector<HTMLElement>(`[data-inbox="${CSS.escape(id)}"]`) : null
+watch(opened, (now, before) => {
+  for (const id of [now, before]) void easeHeight(rowOf(id))
+})
+watch(details, () => void easeHeight(rowOf(opened.value)))
+
 // 点开着的草稿在别处被改过，重取：看到的就是要确认的。
 watch(pending, (drafts) => {
   for (const draft of drafts) {
@@ -134,7 +141,8 @@ watch(() => pending.value.map(draft => draft.id), (now, before) => {
     <LoadError v-if="!loaded && loadError" class="mt-3" whole title="待处理加载失败" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="!loaded" :rows="3" />
     <EmptyState v-else-if="!rows.length" title="暂无待处理" data-testid="inbox-empty" />
-    <ul v-else class="row-list [--row-inset:12px]" data-testid="inbox-rows">
+    <!-- 处理完的一条收掉，下面的跟上来。 -->
+    <TransitionGroup v-else name="fold" type="transition" tag="ul" class="row-list [--row-inset:12px]" data-testid="inbox-rows" @before-leave="el => (el as HTMLElement).inert = true">
       <li v-for="row in shown" :key="row.id" class="-mx-3 rounded-md" :class="opened === row.id ? 'bg-row-hover' : 'hover:bg-row-hover'" :data-inbox="row.id">
         <div v-if="opened === row.id" class="px-3 py-2.5" data-testid="inbox-detail">
           <button type="button" class="tap-area float-right ms-4 flex items-center gap-1 text-meta text-muted hover:text-default" aria-expanded="true" @click="toggle(row)">收起<UIcon name="i-lucide-chevron-up" class="size-4" aria-hidden="true" /></button>
@@ -153,22 +161,26 @@ watch(() => pending.value.map(draft => draft.id), (now, before) => {
           <UButton v-else-if="row.review" size="sm" color="neutral" variant="ghost" class="mt-2.5 shrink-0" data-testid="home-inbox-review" @click="toggle(row)">{{ row.review }}</UButton>
         </div>
       </li>
-    </ul>
+    </TransitionGroup>
 
     <div v-if="loaded" class="mt-2 flex flex-wrap items-center gap-x-5">
       <ShowAll v-model="all" :total="rows.length" :short="SHORT" unit="项" data-testid="inbox-all" class="mt-0!" />
       <button v-if="groups.seen.length" type="button" class="unfold" :aria-expanded="seenOpen" data-testid="inbox-seen-toggle" @click="seenOpen = !seenOpen">已读 {{ groups.seen.length }}</button>
       <button type="button" class="unfold" :aria-expanded="doneOpen" data-testid="inbox-done-toggle" @click="toggleDone">已处理</button>
     </div>
-    <ul v-if="seenOpen && groups.seen.length" class="row-list" data-testid="inbox-seen">
-      <template v-for="entry in groups.seen" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id">
-        <li v-if="entry.kind === 'reminder'" class="py-3"><InboxReminder :reminder="entry.reminder" :drafts="entry.drafts" :details="details" @open="loadDetail" /></li>
-      </template>
-    </ul>
-    <div v-if="doneOpen" data-testid="inbox-done">
-      <div v-if="done.items.value.length" class="row-list"><DraftCard v-for="draft in done.items.value" :key="draft.id" class="py-3" :draft="draft" inline /></div>
-      <EmptyState v-else-if="!done.loading.value" title="暂无已处理草稿" />
-      <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
-    </div>
+    <FoldBox>
+      <ul v-if="seenOpen && groups.seen.length" class="row-list" data-testid="inbox-seen">
+        <template v-for="entry in groups.seen" :key="entry.kind === 'reminder' ? entry.reminder.id : entry.draft.id">
+          <li v-if="entry.kind === 'reminder'" class="py-3"><InboxReminder :reminder="entry.reminder" :drafts="entry.drafts" :details="details" @open="loadDetail" /></li>
+        </template>
+      </ul>
+    </FoldBox>
+    <FoldBox>
+      <div v-if="doneOpen" data-testid="inbox-done">
+        <div v-if="done.items.value.length" class="row-list"><DraftCard v-for="draft in done.items.value" :key="draft.id" class="py-3" :draft="draft" inline /></div>
+        <EmptyState v-else-if="!done.loading.value" title="暂无已处理草稿" />
+        <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
+      </div>
+    </FoldBox>
   </HomeWidget>
 </template>

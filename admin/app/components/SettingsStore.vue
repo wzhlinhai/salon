@@ -86,13 +86,15 @@ onMounted(loadSources)
             <span>{{ storeName }}</span>
             <UIcon v-if="can('settings.manage')" name="i-lucide-chevron-down" class="size-4 shrink-0 text-dimmed transition-transform" :class="renameOpen && 'rotate-180'" aria-hidden="true" />
           </component>
-          <form v-if="renameOpen" class="edit-panel mb-3" aria-label="修改门店名" @submit.prevent="rename" @keydown.esc.stop.prevent="renameOpen = false">
-            <UFormField label="门店名" class="w-80"><UInput v-model="newName" :maxlength="100" class="w-full" aria-label="门店名" /></UFormField>
-            <div class="flex items-center justify-end gap-2">
-              <UButton size="sm" color="neutral" variant="ghost" @click="renameOpen = false">取消</UButton>
-              <UButton type="submit" size="sm" :loading="renaming" :disabled="!newName.trim() || newName.trim() === storeName">保存</UButton>
-            </div>
-          </form>
+          <FoldBox>
+            <form v-if="renameOpen" class="edit-panel mb-3" aria-label="修改门店名" @submit.prevent="rename" @keydown.esc.stop.prevent="renameOpen = false">
+              <UFormField label="门店名" class="w-80"><UInput v-model="newName" :maxlength="100" class="w-full" aria-label="门店名" /></UFormField>
+              <div class="flex items-center justify-end gap-2">
+                <UButton size="sm" color="neutral" variant="ghost" @click="renameOpen = false">取消</UButton>
+                <UButton type="submit" size="sm" :loading="renaming" :disabled="!newName.trim() || newName.trim() === storeName">保存</UButton>
+              </div>
+            </form>
+          </FoldBox>
         </div>
         <SettingBlock section="store" block="hours" />
       </div>

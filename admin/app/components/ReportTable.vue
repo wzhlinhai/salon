@@ -14,30 +14,32 @@ const shown = computed(() => props.columns.filter(c => c.always || [...props.row
 <template>
   <div v-if="rows.length" class="mt-4">
     <button type="button" class="unfold" :aria-expanded="open" :data-testid="`${testid}-toggle`" @click="open = !open">{{ open ? `收起${title}` : title }}</button>
-    <div v-if="open" class="mt-2">
-      <slot />
-      <div class="-mx-2 overflow-x-auto">
-        <table class="data-table tabular-nums" :data-testid="testid">
-          <thead>
-            <tr>
-              <th scope="col" class="sticky left-0 bg-page text-left">{{ first }}</th>
-              <th v-for="c in shown" :key="c.key" scope="col" class="text-right whitespace-nowrap">{{ c.label }}</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="row in rows" :key="row.key" :data-row="row.key">
-              <th scope="row" class="sticky left-0 bg-page text-left font-normal whitespace-nowrap">{{ row.label }}</th>
-              <td v-for="c in shown" :key="c.key" class="text-right whitespace-nowrap" :class="cell(row.cells, c.key) === EMPTY && 'text-dimmed'" :data-col="c.key">{{ cell(row.cells, c.key) }}</td>
-            </tr>
-          </tbody>
-          <tfoot v-if="totals" class="font-semibold">
-            <tr class="border-t border-line" :data-testid="`${testid}-totals`">
-              <th scope="row" class="sticky left-0 bg-page text-left">合计</th>
-              <td v-for="c in shown" :key="c.key" class="text-right whitespace-nowrap" :data-col="c.key">{{ cell(totals, c.key) }}</td>
-            </tr>
-          </tfoot>
-        </table>
+    <FoldBox>
+      <div v-if="open" class="mt-2">
+        <slot />
+        <div class="-mx-2 overflow-x-auto">
+          <table class="data-table tabular-nums" :data-testid="testid">
+            <thead>
+              <tr>
+                <th scope="col" class="sticky left-0 bg-page text-left">{{ first }}</th>
+                <th v-for="c in shown" :key="c.key" scope="col" class="text-right whitespace-nowrap">{{ c.label }}</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="row in rows" :key="row.key" :data-row="row.key">
+                <th scope="row" class="sticky left-0 bg-page text-left font-normal whitespace-nowrap">{{ row.label }}</th>
+                <td v-for="c in shown" :key="c.key" class="text-right whitespace-nowrap" :class="cell(row.cells, c.key) === EMPTY && 'text-dimmed'" :data-col="c.key">{{ cell(row.cells, c.key) }}</td>
+              </tr>
+            </tbody>
+            <tfoot v-if="totals" class="font-semibold">
+              <tr class="border-t border-line" :data-testid="`${testid}-totals`">
+                <th scope="row" class="sticky left-0 bg-page text-left">合计</th>
+                <td v-for="c in shown" :key="c.key" class="text-right whitespace-nowrap" :data-col="c.key">{{ cell(totals, c.key) }}</td>
+              </tr>
+            </tfoot>
+          </table>
+        </div>
       </div>
-    </div>
+    </FoldBox>
   </div>
 </template>

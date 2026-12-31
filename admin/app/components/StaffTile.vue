@@ -119,39 +119,41 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
       <span v-if="clash || person.line !== NO_BOOKING" class="line text-meta tabular-nums" :class="[open ? 'block truncate' : 'line-clamp-2 text-balance break-keep', small && !person.next && 'spare', person.hot ? 'text-default' : 'text-dimmed']">{{ clash ? '将延迟，' : '' }}{{ person.line }}</span>
     </button>
 
-    <div v-if="open" class="pane absolute z-30 grid rounded-sheet bg-fill p-2 text-meta text-muted tabular-nums shadow-lift" role="group" :aria-label="person.name">
-      <div class="info min-w-0 pt-1 pe-1">
-        <template v-if="person.current">
-          <p class="text-base leading-snug font-semibold text-default">{{ person.current.title }}</p>
-          <p v-if="person.current.items.length" class="mt-1">{{ person.current.items.join('、') }}</p>
-          <p>{{ span(person.current) }}</p>
-          <SafetyNote :labels="glance?.customer.active_safety_labels" class="mt-2" />
-          <p v-if="glance?.balance" class="mt-2">卡余额<br>{{ yuan(money(glance.balance)) }}</p>
-          <p v-if="glance?.counts" class="mt-2">次卡剩 {{ glance.counts }} 次</p>
-          <p v-if="unread" class="mt-2 text-error">{{ unread }}加载失败</p>
-        </template>
-        <template v-else>
-          <p class="text-base leading-snug font-semibold text-default">{{ person.cover }}</p>
-          <p class="mt-1">{{ person.line }}</p>
-        </template>
+    <FoldBox over>
+      <div v-if="open" class="pane absolute z-30 grid rounded-sheet bg-fill p-2 text-meta text-muted tabular-nums shadow-lift" role="group" :aria-label="person.name">
+        <div class="info min-w-0 pt-1 pe-1">
+          <template v-if="person.current">
+            <p class="text-base leading-snug font-semibold text-default">{{ person.current.title }}</p>
+            <p v-if="person.current.items.length" class="mt-1">{{ person.current.items.join('、') }}</p>
+            <p>{{ span(person.current) }}</p>
+            <SafetyNote :labels="glance?.customer.active_safety_labels" class="mt-2" />
+            <p v-if="glance?.balance" class="mt-2">卡余额<br>{{ yuan(money(glance.balance)) }}</p>
+            <p v-if="glance?.counts" class="mt-2">次卡剩 {{ glance.counts }} 次</p>
+            <p v-if="unread" class="mt-2 text-error">{{ unread }}加载失败</p>
+          </template>
+          <template v-else>
+            <p class="text-base leading-snug font-semibold text-default">{{ person.cover }}</p>
+            <p class="mt-1">{{ person.line }}</p>
+          </template>
+        </div>
+        <p v-if="glance?.formula" class="col-span-full pb-2">{{ dayLabel(glance.formula.date) }} {{ glance.formula.item }}配方<br>{{ glance.formula.formula }}</p>
+        <p v-if="clash" class="col-span-full pb-2 text-default" data-testid="clash">{{ clash }}</p>
+        <div class="acts col-span-full grid">
+          <NuxtLink v-if="canOpen" :to="{ path: '/cashier', query: { open: 'walkin', staff: person.id } }" class="act" data-testid="tile-open-order">开单<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></NuxtLink>
+          <NuxtLink v-if="canBook" :to="{ path: '/bookings', query: { open: 'new', staff: person.id } }" class="act" data-testid="tile-book">新建预约<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></NuxtLink>
+          <button v-if="person.current" type="button" class="act" @click="pick(person.current)">{{ person.current.orderId ? '查看单据' : '查看预约' }}<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></button>
+          <button v-for="block in person.others" :key="block.key" type="button" class="act" @click="pick(block)">
+            <span class="min-w-0"><span class="block truncate">{{ BLOCK_STATE_LABELS[block.state] }} {{ block.title }}</span><small class="block truncate text-xs text-muted">{{ block.items.join('、') }}</small></span>
+            <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
+          </button>
+          <button v-if="person.next" type="button" class="act" @click="pick(person.next)">
+            <span class="min-w-0"><span class="block truncate">下一位 {{ storeTime(person.next.startsAt) }} {{ person.next.title }}</span><small class="block truncate text-xs text-muted">{{ person.next.items.join('、') }}{{ person.next.state === 'pending' ? '，待确认' : '' }}</small></span>
+            <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
+          </button>
+        </div>
+        <StaffTurn v-if="turns.length" class="col-span-full" :class="(person.current || person.others.length || person.next || canOpen || canBook) && 'mt-2 border-t border-line pt-2'" :staff-id="person.id" :name="person.name" :queues="turns" :orders="orders" @done="turned" />
       </div>
-      <p v-if="glance?.formula" class="col-span-full pb-2">{{ dayLabel(glance.formula.date) }} {{ glance.formula.item }}配方<br>{{ glance.formula.formula }}</p>
-      <p v-if="clash" class="col-span-full pb-2 text-default" data-testid="clash">{{ clash }}</p>
-      <div class="acts col-span-full grid">
-        <NuxtLink v-if="canOpen" :to="{ path: '/cashier', query: { open: 'walkin', staff: person.id } }" class="act" data-testid="tile-open-order">开单<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></NuxtLink>
-        <NuxtLink v-if="canBook" :to="{ path: '/bookings', query: { open: 'new', staff: person.id } }" class="act" data-testid="tile-book">新建预约<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></NuxtLink>
-        <button v-if="person.current" type="button" class="act" @click="pick(person.current)">{{ person.current.orderId ? '查看单据' : '查看预约' }}<UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" /></button>
-        <button v-for="block in person.others" :key="block.key" type="button" class="act" @click="pick(block)">
-          <span class="min-w-0"><span class="block truncate">{{ BLOCK_STATE_LABELS[block.state] }} {{ block.title }}</span><small class="block truncate text-xs text-muted">{{ block.items.join('、') }}</small></span>
-          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
-        </button>
-        <button v-if="person.next" type="button" class="act" @click="pick(person.next)">
-          <span class="min-w-0"><span class="block truncate">下一位 {{ storeTime(person.next.startsAt) }} {{ person.next.title }}</span><small class="block truncate text-xs text-muted">{{ person.next.items.join('、') }}{{ person.next.state === 'pending' ? '，待确认' : '' }}</small></span>
-          <UIcon name="i-lucide-chevron-right" class="size-4 shrink-0 text-dimmed" aria-hidden="true" />
-        </button>
-      </div>
-      <StaffTurn v-if="turns.length" class="col-span-full" :class="(person.current || person.others.length || person.next || canOpen || canBook) && 'mt-2 border-t border-line pt-2'" :staff-id="person.id" :name="person.name" :queues="turns" :orders="orders" @done="turned" />
-    </div>
+    </FoldBox>
   </li>
 </template>
 
@@ -197,5 +199,5 @@ const span = (block: DayBlock) => `${storeTime(block.startsAt)} 到 ${storeTime(
 }
 @media (width <= 1150px) { .tile { --n: 3; } }
 @media (width < 40rem) { .tile { --n: 2; } }
-@media (prefers-reduced-motion: reduce) { .pane { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .pane { animation: fade-in 0.12s ease-out; } }
 </style>

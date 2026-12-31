@@ -302,15 +302,17 @@ function changeSource(o: OverrideForm) {
       <div class="mt-3">
         <p v-if="scheduled" class="text-sm text-muted tabular-nums">版本 {{ scheduled.version }} 已安排，{{ scheduled.effective_from }} 起执行</p>
         <button v-if="versions.items.value.length > 1" type="button" class="unfold" :aria-expanded="showVersions" data-testid="versions-toggle" @click="showVersions = !showVersions">{{ showVersions ? '收起历次版本' : '历次版本' }}</button>
-        <ul v-if="showVersions || !detail">
-          <li v-for="v in versions.items.value" :key="v.version" :data-version="v.version">
-            <button type="button" class="-mx-3 flex min-h-11 w-[calc(100%+24px)] items-center gap-6 border-b border-line px-3 text-start text-base hover:bg-row-hover" :aria-current="selected === v.version || undefined" :aria-label="`版本 ${v.version}`" @click="selectVersion(v.version)">
-              <span class="w-32" :class="selected === v.version && 'font-semibold'">版本 {{ v.version }}<span v-if="versionState(v)" class="ms-2 text-sm font-normal text-muted">{{ versionState(v) }}</span></span>
-              <span class="flex-1 tabular-nums">{{ v.effective_from }} 起</span>
-              <span class="text-meta text-dimmed tabular-nums">{{ v.saved_by.name }}，{{ storeDateTimeCell(v.saved_at) }} 保存</span>
-            </button>
-          </li>
-        </ul>
+        <FoldBox>
+          <ul v-if="showVersions || !detail">
+            <li v-for="v in versions.items.value" :key="v.version" :data-version="v.version">
+              <button type="button" class="-mx-3 flex min-h-11 w-[calc(100%+24px)] items-center gap-6 border-b border-line px-3 text-start text-base hover:bg-row-hover" :aria-current="selected === v.version || undefined" :aria-label="`版本 ${v.version}`" @click="selectVersion(v.version)">
+                <span class="w-32" :class="selected === v.version && 'font-semibold'">版本 {{ v.version }}<span v-if="versionState(v)" class="ms-2 text-sm font-normal text-muted">{{ versionState(v) }}</span></span>
+                <span class="flex-1 tabular-nums">{{ v.effective_from }} 起</span>
+                <span class="text-meta text-dimmed tabular-nums">{{ v.saved_by.name }}，{{ storeDateTimeCell(v.saved_at) }} 保存</span>
+              </button>
+            </li>
+          </ul>
+        </FoldBox>
         <UButton v-if="showVersions && versions.hasMore.value" :loading="versions.loading.value" color="neutral" variant="ghost" class="mt-3" @click="versions.loadMore">加载更多</UButton>
       </div>
     </template>
