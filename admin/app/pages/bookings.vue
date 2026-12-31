@@ -1301,7 +1301,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
           <ListSkeleton v-if="detailLoading" :rows="4" />
           <div v-else-if="detail" class="-mx-2 min-h-0 overflow-y-auto px-2" data-appointment-detail :data-detail-id="detail.id" :data-detail-status="detail.status">
             <header class="flex items-baseline gap-3 pe-6">
-              <h2 class="min-w-0 truncate text-title font-semibold" data-detail-customer>{{ entryTitle(detail) }}</h2>
+              <h2 class="min-w-0 truncate text-title leading-tight font-semibold" data-detail-customer>{{ entryTitle(detail) }}</h2>
               <span class="ms-auto shrink-0 text-sm tabular-nums" :class="toneOf(detail) === 'late' || (serving(detail) && overText(detail)) ? 'text-error' : 'text-muted'" :data-testid="serving(detail) ? 'detail-serving' : undefined">{{ stateText(detail) }}</span>
             </header>
             <p v-if="detail.items.length" class="mt-3 text-base">{{ detail.items.map(item => item.duration_minutes ? `${item.name} ${item.duration_minutes} 分钟` : item.name).join('、') }}</p>

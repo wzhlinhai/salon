@@ -104,7 +104,7 @@ defineExpose({ begin })
       <LoadError v-if="checkFailed" title="号码核对失败" :hint="checkFailed" @retry="lookup" />
       <div v-else-if="found" role="status" data-testid="identify-found">
         <p class="text-sm text-muted">该号码已有档案</p>
-        <p class="mt-1 text-lead font-semibold wrap-anywhere">{{ who }}</p>
+        <p class="mt-1 text-figure font-semibold wrap-anywhere">{{ who }}</p>
         <p class="mt-1 text-meta text-muted">归入后不可撤销，请先与顾客核对姓名</p>
       </div>
       <UFormField v-else label="称呼" hint="选填">

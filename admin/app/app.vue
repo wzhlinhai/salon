@@ -222,7 +222,7 @@ onBeforeUnmount(() => {
               <UIcon name="i-lucide-arrow-left" class="size-5 shrink-0" aria-hidden="true" /><span v-if="!titleInBar">{{ phoneBack.label }}</span>
             </NuxtLink>
             <!-- 正文里的 h1 只留给读屏，这里是给眼睛看的同一个标题。 -->
-            <span v-if="titleInBar" class="min-w-0 flex-1 truncate text-lead font-semibold" aria-hidden="true" data-testid="phone-title">{{ pageTitle }}</span>
+            <span v-if="titleInBar" class="min-w-0 flex-1 truncate text-figure font-semibold" aria-hidden="true" data-testid="phone-title">{{ pageTitle }}</span>
             <div v-else class="flex-1" />
           </template>
           <button type="button" class="grid size-11 shrink-0 place-items-center rounded-md hover:bg-hover" aria-label="搜索" title="搜索（Ctrl K）" data-testid="search-button" @click="openSearch">

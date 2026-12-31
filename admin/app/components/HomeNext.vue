@@ -76,7 +76,7 @@ const click = (row: DayBlock, event: MouseEvent) => emit('pick', row, event.curr
           :data-block="row.key"
           @click="row.appointmentId && click(row, $event)"
         >
-          <time class="text-lead font-medium" :datetime="row.startsAt">{{ storeTime(row.startsAt) }}</time>
+          <time class="text-figure font-medium" :datetime="row.startsAt">{{ storeTime(row.startsAt) }}</time>
           <b class="truncate font-medium" :title="row.title">{{ row.title }}</b>
           <span class="min-w-0 truncate text-sm text-muted max-sm:col-start-2 max-sm:row-start-2">{{ row.state === 'hold' ? '占位' : row.items.join('、') }}</span>
           <span v-if="!staffId" class="text-end text-sm text-muted">{{ staffName(row.staffId) }}</span>

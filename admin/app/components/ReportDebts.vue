@@ -62,7 +62,7 @@ const cells = (t: { amount: string, repaid: string, outstanding: string }) => ({
     <EmptyState v-else-if="zeroText(summary.amount)" title="暂无欠款" />
     <template v-else>
       <p class="mt-2 text-sum font-semibold tabular-nums" data-figure="outstanding"><MoneyText :value="summary.outstanding" whole /></p>
-      <p class="text-base text-dimmed tabular-nums">{{ zeroText(summary.outstanding) ? '已全部结清' : ['截至今天', people ? `${people} 位顾客` : '', `累计欠款 ${yuan(summary.amount)}`, `已还 ${yuan(summary.repaid)}`].filter(Boolean).join('，') }}</p>
+      <p class="text-sm text-dimmed tabular-nums">{{ zeroText(summary.outstanding) ? '已全部结清' : ['截至今天', people ? `${people} 位顾客` : '', `累计欠款 ${yuan(summary.amount)}`, `已还 ${yuan(summary.repaid)}`].filter(Boolean).join('，') }}</p>
       <ul v-if="debts?.length" class="mt-6 border-t border-line text-base tabular-nums" data-testid="debt-list">
         <li v-for="d in shown" :key="d.id" class="border-b border-line last:border-0">
           <NuxtLink :to="`/customers/${d.customer.id}`" class="-mx-3 flex items-center gap-4 rounded-md px-3 py-2.5 hover:bg-row-hover" data-testid="debt-row" :data-kind="d.kind">

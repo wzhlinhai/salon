@@ -135,7 +135,7 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
             <ViewTabs :model-value="months ? 'months' : 'days'" small label="实收的看法" :items="[{ key: 'days', label: '每日' }, { key: 'months', label: '近 12 个月' }]" @update:model-value="months = $event === 'months'" />
           </template>
           <p class="mt-2 text-amount font-semibold tracking-tight tabular-nums" data-figure="service_revenue"><MoneyText :value="(hovered ?? totals).service_revenue" /></p>
-          <p class="min-h-6 text-base text-muted tabular-nums" data-testid="revenue-gap">
+          <p class="min-h-6 text-sm text-muted tabular-nums" data-testid="revenue-gap">
             <template v-if="hovered">{{ formatGuest(hovered.guest_total) }} 位顾客，结账 {{ hovered.checkout_count }} 单</template>
             <template v-else-if="gap">{{ against.label }}<b class="ms-1.5 font-semibold text-default">{{ gap.amount }}</b><template v-if="gap.pct">，{{ gap.pct }}</template></template>
           </p>

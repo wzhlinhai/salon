@@ -79,7 +79,7 @@ function dayCells(r: StoredRow): Record<string, string> {
     <FigureSkeleton v-else-if="!stored" />
     <template v-else>
       <p class="mt-2 text-sum font-semibold tabular-nums" data-figure="closing"><MoneyText :value="closing" whole /></p>
-      <p class="text-base text-dimmed tabular-nums">本金 {{ yuan(stored.totals.closing_principal) }}<template v-if="!zeroText(stored.totals.closing_bonus)">，赠送 {{ yuan(stored.totals.closing_bonus) }}</template></p>
+      <p class="text-sm text-dimmed tabular-nums">本金 {{ yuan(stored.totals.closing_principal) }}<template v-if="!zeroText(stored.totals.closing_bonus)">，赠送 {{ yuan(stored.totals.closing_bonus) }}</template></p>
       <ReportRank :rows="flows" class="mt-6" />
     </template>
     <LoadError v-if="cardsFailed && !cards" class="mt-6" title="卡项数据加载失败" :hint="cardsFailed" @retry="loadCards()" />

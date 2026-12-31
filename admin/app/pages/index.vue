@@ -277,7 +277,7 @@ onMounted(loadQueues)
           <RotationLog v-if="people.length" class="mt-5" :queues="queues" :orders="orders">
             <ShowAll v-model="everyone" :total="people.length" :short="WALL" unit="位" data-testid="wall-toggle" class="mt-0!" />
           </RotationLog>
-          <p v-if="noQueue && !quiet" class="mt-5 flex items-center gap-3 text-base text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
+          <p v-if="noQueue && !quiet" class="mt-5 flex items-center gap-3 text-sm text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
         </section>
 
         <!-- 闲时：左边实收和走势，右边把待处理、稍后到店、回访叠成一栏，空着的各只占两行，一屏看完。 -->
