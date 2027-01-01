@@ -79,14 +79,14 @@ const emptyTitle = computed(() => status.value === 'voided' ? '暂无撤单' : p
 
 <template>
   <section class="min-w-0" data-testid="settled-orders" :aria-busy="busy">
-    <HomeWidget title="已结账">
+    <BoxSection rows title="已结账">
       <template #aside>
-        <ViewTabs v-model="status" small label="单据状态" :items="[{ key: 'all', label: '全部' }, { key: 'voided', label: '已撤单' }]" />
+        <ViewTabs v-model="status" track small label="单据状态" :items="[{ key: 'all', label: '全部' }, { key: 'voided', label: '已撤单' }]" />
       </template>
       <LoadError v-if="failed && !ready" whole title="单据加载失败" :hint="failed" @retry="load()" />
       <ListSkeleton v-else-if="!ready" :rows="4" />
       <EmptyState v-else-if="!orders.length" :title="emptyTitle" />
-      <p v-if="ready && orders.length && listedDay !== day" class="text-sm text-muted" data-testid="settled-earlier">今日未结账，以下是 {{ dayLabel(listedDay) }}</p>
+      <p v-if="ready && orders.length && listedDay !== day" class="pt-2 text-sm text-muted" data-testid="settled-earlier">今日未结账，以下是 {{ dayLabel(listedDay) }}</p>
       <div v-if="ready && orders.length" :class="busy && 'opacity-60'">
         <SettledOrders :orders="shown" :customer-name="customerName" :staff-items="staffItems" :staff-name="staffName" :aftersale-since="addDays(today, -windowDays)" @changed="emit('changed')" @voided="order => emit('voided', order)" @aftersale="order => emit('aftersale', order)" />
         <div v-if="total > SHORT" class="mt-2 flex items-center gap-4">
@@ -94,6 +94,6 @@ const emptyTitle = computed(() => status.value === 'voided' ? '暂无撤单' : p
           <UButton v-if="all && total > orders.length" size="sm" color="neutral" variant="ghost" :loading="busy" data-testid="settled-more" @click="load(true)">再看 {{ Math.min(PAGE, total - orders.length) }} 单</UButton>
         </div>
       </div>
-    </HomeWidget>
+    </BoxSection>
   </section>
 </template>

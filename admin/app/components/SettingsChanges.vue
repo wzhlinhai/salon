@@ -21,17 +21,19 @@ function text(key: string, value: unknown) {
     <SettingsHead title="修改记录" />
     <ListSkeleton v-if="changes.loading.value && !changes.items.value.length" />
     <EmptyState v-else-if="!changes.items.value.length" title="暂无修改记录" />
-    <table v-else class="roster">
-      <thead><tr><th scope="col">设置</th><th scope="col">改动</th><th scope="col">生效日期</th><th scope="col" class="text-right">修改人</th></tr></thead>
-      <tbody>
-        <tr v-for="c in changes.items.value" :key="c.id">
-          <td class="font-medium">{{ c.label }}</td>
-          <td><span class="text-dimmed">{{ text(c.key, c.old_value) }} → </span>{{ text(c.key, c.value) }}{{ c.is_default ? '（恢复默认）' : '' }}</td>
-          <td class="whitespace-nowrap">{{ c.effective_from }}</td>
-          <td class="text-right whitespace-nowrap">{{ c.changed_by.name }}<p>{{ storeDateTimeCell(c.changed_at) }}</p></td>
-        </tr>
-      </tbody>
-    </table>
+    <div v-else class="table-box">
+      <table class="roster">
+        <thead><tr><th scope="col">设置</th><th scope="col">改动</th><th scope="col">生效日期</th><th scope="col" class="text-right">修改人</th></tr></thead>
+        <tbody>
+          <tr v-for="c in changes.items.value" :key="c.id">
+            <td class="font-medium">{{ c.label }}</td>
+            <td><span class="text-dimmed">{{ text(c.key, c.old_value) }} → </span>{{ text(c.key, c.value) }}{{ c.is_default ? '（恢复默认）' : '' }}</td>
+            <td class="whitespace-nowrap">{{ c.effective_from }}</td>
+            <td class="text-right whitespace-nowrap">{{ c.changed_by.name }}<p>{{ storeDateTimeCell(c.changed_at) }}</p></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
     <UButton v-if="changes.hasMore.value" :loading="changes.loading.value" color="neutral" variant="ghost" class="mt-4" @click="changes.loadMore">加载更多</UButton>
   </div>
 </template>

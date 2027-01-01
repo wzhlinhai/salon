@@ -143,9 +143,9 @@ async function confirmRemove() {
 
     <LoadError v-if="loadError && !roles.length" title="角色加载失败" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="loading && !catalogue.length" :rows="5" />
-    <div v-else-if="catalogue.length" class="space-y-12">
+    <div v-else-if="catalogue.length" class="space-y-6">
       <!-- 最要盯的三类事：写出除老板以外谁能做；点一条，下面的对照表只留那几项。 -->
-      <div class="grid gap-x-10 gap-y-6 sm:grid-cols-3" data-testid="red-lines">
+      <div class="grid gap-x-10 gap-y-6 rounded-card bg-side px-5 py-4 sm:grid-cols-3" data-testid="red-lines">
         <button v-for="l in redLines" :key="l.key" type="button" class="group/line text-start" :aria-pressed="redLine === l.key" :data-line="l.key" @click="toggleRedLine(l.key)">
           <span class="block text-base font-semibold">{{ l.label }}</span>
           <span class="block text-meta text-dimmed">{{ l.hint }}</span>
@@ -153,9 +153,9 @@ async function confirmRemove() {
         </button>
       </div>
 
-      <section aria-label="角色">
+      <BoxSection rows aria-label="角色">
         <FoldBox>
-          <RoleEditor v-if="editing === 'new'" :role="null" :groups="groups" :changed="load" class="mb-3" @close="editing = ''" />
+          <RoleEditor v-if="editing === 'new'" :role="null" :groups="groups" :changed="load" class="my-3" @close="editing = ''" />
         </FoldBox>
         <div v-if="owner" class="flex min-h-11 items-center gap-6 border-b border-line text-base">
           <span class="w-40 font-medium">{{ owner.name }}</span><span class="flex-1 text-muted">拥有全部权限</span>
@@ -170,7 +170,7 @@ async function confirmRemove() {
             <RoleEditor v-if="editing === r.id" :role="r" :groups="groups" :focus="focus" :changed="load" class="mb-3" @close="editing = ''" @remove="askRemove(r)" />
           </FoldBox>
         </div>
-      </section>
+      </BoxSection>
 
       <section>
         <button type="button" class="unfold" :aria-expanded="showMatrix" data-testid="matrix-toggle" @click="showMatrix = !showMatrix">{{ showMatrix ? '收起权限对照表' : '权限对照表' }}</button>

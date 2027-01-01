@@ -120,7 +120,7 @@ usePageContext(() => isToday.value
         </template>
       </CashierCounter>
       <!-- 不开单的人（只对账、只审批）看今天，只有右边那几块。 -->
-      <div v-else-if="!canOrder && isToday" class="max-w-140 space-y-12">
+      <div v-else-if="!canOrder && isToday" class="max-w-140 space-y-6">
         <CashierMoney v-if="canClose" :today="today" :refresh-key="tick" />
         <CashierPending v-if="canClose" :today="today" :day="today" :refresh-key="tick" @go="day = $event" />
         <CashierAftersales v-if="canAftersale" v-model:opened="openedAftersale" :today="today" :refresh-key="tick" :settings="setting" @decided="moved" />
@@ -128,7 +128,7 @@ usePageContext(() => isToday.value
 
       <div v-if="!isToday" :key="day" class="items-start" :class="canOrder && canClose ? 'home-two' : 'max-w-160'">
         <CashierOrders v-if="canOrder" :day="day" :today="today" :refresh-key="tick" :window-days="windowDays" @voided="moved" @changed="moved" @aftersale="order => newAftersale(order.id)" />
-        <div v-if="canClose" class="space-y-12">
+        <div v-if="canClose" class="space-y-6">
           <CashierClose ref="close" :day="day" :today="today" :refresh-key="tick" @go="day = $event" @saved="moved" />
           <CashierPending :today="today" :day="day" :refresh-key="tick" @go="day = $event" />
         </div>

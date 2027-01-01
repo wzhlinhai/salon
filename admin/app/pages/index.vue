@@ -2,8 +2,9 @@
 import { colorDay, type DayBlock } from '~/utils/colorDay'
 import { floorWall, onWall, withAbsent } from '~/utils/floorWall'
 import type { components } from '~/utils/api'
+import type { StripItem } from '~/components/FigureStrip.vue'
 
-// 今天：照片墙说每位员工此刻在做什么、轮到谁，点开就地看顾客、派轮牌，点进去收款；往下是稍后到店和待处理、今天实收和回访。待处理多时标题旁补一个今天实收。
+// 今天：能看报表的先看一条关键数字；照片墙说每位员工此刻在做什么、轮到谁，点开就地看顾客、派轮牌，点进去收款；往下是稍后到店和待处理、近一个月实收和回访。
 // 管店、收银、派轮牌的人看全店；其余员工看自己的，钱的部分换成本人今天的业绩提成。有打卡权限的没打卡时最上面提醒一句。
 definePageMeta({ title: '今天', canvas: true })
 
@@ -135,15 +136,31 @@ const noStylist = computed(() => !!wallFloor.value && !people.value.length)
 // 全店都空着：照片墙收成一行小头像，不拿一整面「空闲」压住下面的事。预约读完才算数，免得先收起再铺开。
 const settledDay = computed(() => day.loaded.value || !can('booking.manage'))
 const quiet = computed(() => !mine.value && settledDay.value && people.value.length > 1 && people.value.every(person => person.idle))
-// 稍后也没有预约：今天实收和近一个月的走势提到最前。
-const moneyFirst = computed(() => quiet.value && !all.value.some(block => ['late', 'waiting', 'pending', 'hold'].includes(block.state) && Date.parse(block.endsAt) > day.now.value))
+// 还没来的几种状态。
+const LATER = ['late', 'waiting', 'pending', 'hold']
+// 稍后也没有预约：近一个月的走势提到最前。
+const moneyFirst = computed(() => quiet.value && !all.value.some(block => LATER.includes(block.state) && Date.parse(block.endsAt) > day.now.value))
 const pageFailed = computed(() => settingsError.value || day.failed.value)
 
 const figures = useShopFigures(() => businessDate.value)
-// 待处理多了，或员工多到照片墙排成两排，会把今天实收挤出首屏，这时才在日期旁补一个。
-const { groups: inbox } = useInbox()
-const buried = computed(() => inbox.value.confirm.length + inbox.value.reminders.length + inbox.value.mine.length > 2 || shownPeople.value.length > 12)
 const moneyShown = computed(() => can('report.view') && !!businessDate.value)
+// 顶上的数字条：今天和本月收了多少、来了几位、还有几位要来。今天的合计没读到时不画，由「近一个月实收」那块写加载失败。
+const strip = computed<StripItem[] | undefined>(() => {
+  const t = totals.value
+  if (!t) return undefined
+  const ago = addDays(businessDate.value, -7)
+  const before = figures.days.value.find(row => row.period === ago)
+  const now = figures.month.value
+  const past = figures.lastMonth.value
+  const gap = now && past ? Number(now.service_revenue) - Number(past.service_revenue) : null
+  const coming = all.value.filter(block => LATER.includes(block.state) && Date.parse(block.endsAt) > day.now.value).sort((a, b) => a.start - b.start)
+  return [
+    { key: 'today', label: '今天实收', money: t.service_revenue, to: '/reports', note: !zeroText(t.sales_revenue) ? `另有办卡充值 ${yuan(t.sales_revenue)}` : before && Number(before.service_revenue) ? `上${weekdayOf(ago)}全天 ${yuan(before.service_revenue)}` : '' },
+    { key: 'guests', label: '已结顾客', text: Number(t.guest_total) ? formatGuest(t.guest_total) : '0', unit: '位' },
+    ...(can('booking.manage') ? [{ key: 'coming', label: '稍后到店', text: day.loaded.value ? String(coming.length) : undefined, unit: '位', note: day.failed.value && !day.loaded.value ? '加载失败' : coming[0] ? `最早 ${storeTime(coming[0].startsAt)}` : '' }] : []),
+    { key: 'month', label: '本月实收', money: now?.service_revenue, to: '/reports', note: figures.monthFailed.value ? '加载失败' : gap === null ? '' : gap ? `较上月同期${gap > 0 ? '多' : '少'} ${yuan(Math.abs(gap))}` : '和上月同期持平' }
+  ]
+})
 const moneyProps = computed(() => ({ date: businessDate.value, totals: totals.value, figures, now: day.now.value, failed: day.totalsFailed.value }))
 
 // 单、预约、在岗一起重读：钟每走一分钟、AI 改了东西、收了款都来一次。
@@ -242,7 +259,6 @@ onMounted(loadQueues)
       <header class="mb-6 flex min-h-8 flex-wrap items-center gap-x-3 gap-y-2">
         <div class="flex flex-wrap items-baseline gap-x-3">
           <h1 data-testid="home-greeting" class="text-title font-semibold whitespace-nowrap">{{ shortDate(titleDay) }}<span class="ms-2.5 text-base font-normal text-dimmed">{{ weekdayOf(titleDay) }}</span></h1>
-          <NuxtLink v-if="can('report.view') && totals && !zeroText(totals.service_revenue) && !moneyFirst && buried" to="/reports" class="tap-area text-base text-dimmed tabular-nums hover:text-default" data-testid="home-sum">实收 <b class="font-medium text-default">{{ yuan(totals.service_revenue) }}</b></NuxtLink>
           <!-- 看全店的人在个人菜单里看自己几点打的卡，这里留给今天的生意。 -->
           <span v-if="!wholeStore && todayClockIn" class="text-meta text-dimmed tabular-nums" data-testid="home-punch-time">已打卡 {{ clockTime(todayClockIn) }}</span>
         </div>
@@ -258,10 +274,13 @@ onMounted(loadQueues)
       <ErrorGroup>
         <LoadError v-if="pageFailed" class="mb-8" whole title="今日安排加载失败" :hint="pageFailed" @retry="settingsError ? retrySettings() : day.load()" />
 
-        <section v-if="people.length || !pageFailed" aria-label="店里现在" data-testid="home-floor" :data-quiet="quiet || undefined" class="mb-12">
-          <header v-if="quiet" class="mb-2 flex min-h-7 items-baseline gap-x-4">
-            <h2 class="text-lead font-semibold tabular-nums">{{ people.length }} 人空闲</h2>
-            <p v-if="noQueue" class="ms-auto flex items-baseline gap-3 text-meta text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
+        <FigureStrip v-if="moneyShown && (totals || !day.totalsFailed.value)" :items="strip" class="mb-6" data-testid="home-strip" />
+
+        <!-- 都空着时和别的块一样装进框里；平时照片墙自己就是一面，不再加框。 -->
+        <section v-if="people.length || !pageFailed" aria-label="店里现在" data-testid="home-floor" :data-quiet="quiet || undefined" class="mb-6" :class="quiet && 'rounded-card border border-fill-hover'">
+          <header v-if="quiet" class="flex min-h-12 items-center gap-x-4 border-b border-line px-5 py-1.5">
+            <h2 class="text-base font-semibold tabular-nums">{{ people.length }} 人空闲</h2>
+            <p v-if="noQueue" class="ms-auto flex items-center gap-3 text-meta text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
           </header>
           <LoadError v-if="!people.length && floor.failed.value" whole title="员工状态加载失败" :hint="floor.failed.value" @retry="floor.load()" />
           <div v-else-if="!people.length && !noStylist" class="wall" role="status" aria-label="加载中">
@@ -270,11 +289,11 @@ onMounted(loadQueues)
           <EmptyState v-else-if="noStylist" title="未设置员工岗位">
             <UButton v-if="can('staff.manage')" to="/staff" color="neutral" variant="ghost">设置岗位</UButton>
           </EmptyState>
-          <ul v-else class="wall" :class="[oneRow && 'crew', quiet && 'quiet']" :style="{ '--all': shownPeople.length, '--half': Math.ceil(shownPeople.length / 2) }">
+          <ul v-else class="wall" :class="[oneRow && 'crew', quiet && 'quiet px-5 pt-4 pb-2']" :style="{ '--all': shownPeople.length, '--half': Math.ceil(shownPeople.length / 2) }">
             <StaffTile v-for="person in shownPeople" :key="person.id" :person="person" :me="person.id === mine" :clash="clashes[person.id]" :queues="queues" :orders="orders" :small="quiet" @pick="openBlock" @turned="refresh" />
           </ul>
           <!-- 展开员工和接客记录并在一行；没有轮牌时只剩前一个。 -->
-          <RotationLog v-if="people.length" class="mt-5" :queues="queues" :orders="orders">
+          <RotationLog v-if="people.length" :class="quiet ? 'px-5 not-empty:pb-4' : 'mt-5'" :queues="queues" :orders="orders">
             <ShowAll v-model="everyone" :total="people.length" :short="WALL" unit="位" data-testid="wall-toggle" class="mt-0!" />
           </RotationLog>
           <p v-if="noQueue && !quiet" class="mt-5 flex items-center gap-3 text-sm text-dimmed" data-testid="home-rotation-hint">轮牌未开启<UButton to="/settings/rotation" size="sm" color="neutral" variant="ghost">设置轮牌</UButton></p>
@@ -283,7 +302,7 @@ onMounted(loadQueues)
         <!-- 闲时：左边实收和走势，右边把待处理、稍后到店、回访叠成一栏，空着的各只占两行，一屏看完。 -->
         <div v-if="moneyFirst && moneyShown" class="home-two">
           <HomeMoney v-bind="moneyProps" @retry="day.load()" />
-          <div class="min-w-0 space-y-12">
+          <div class="min-w-0 space-y-6">
             <HomeInbox />
             <HomeNext v-if="can('booking.manage')" :day="day" :blocks="all" :staff-name="staffName" @pick="openBlock" />
             <HomeRevisits v-if="can('customer.view')" :date="businessDate" />
@@ -338,5 +357,5 @@ onMounted(loadQueues)
 /* 窄屏排成一列，回访仍在最后。 */
 .column { display: contents; }
 .last { order: 1; }
-@media (width >= 60rem) { .column { display: grid; align-content: start; gap: 48px; min-width: 0; } }
+@media (width >= 60rem) { .column { display: grid; align-content: start; gap: 24px; min-width: 0; } }
 </style>

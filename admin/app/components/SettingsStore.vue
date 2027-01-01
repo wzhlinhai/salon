@@ -72,8 +72,8 @@ onMounted(loadSources)
 <template>
   <div>
     <SettingsHead title="门店" />
-    <div class="space-y-12">
-      <div>
+    <div class="space-y-6">
+      <BoxSection rows>
         <div data-setting="store_name" class="border-b border-line">
           <component
             :is="can('settings.manage') ? 'button' : 'div'"
@@ -96,12 +96,11 @@ onMounted(loadSources)
             </form>
           </FoldBox>
         </div>
-        <SettingBlock section="store" block="hours" />
-      </div>
+        <SettingBlock section="store" block="hours" bare />
+      </BoxSection>
       <SettingBlock section="store" block="books" title="补录与封账" />
       <SettingBlock section="store" block="other" title="其他" />
-      <section data-setting="customer_sources">
-        <h3 class="mb-1 text-lead font-semibold">顾客来源</h3>
+      <BoxSection title="顾客来源" rows sub data-setting="customer_sources">
         <div v-for="source in allSources ? sources : sources.slice(0, SHORT)" :key="source.id" class="flex min-h-11 items-center gap-6 border-b border-line last-of-type:border-0 text-base">
           <template v-if="can('settings.manage')">
             <UInput v-model="source.name" variant="none" :aria-label="`顾客来源 ${source.name}`" class="min-w-0 flex-1" :ui="{ base: `px-0 text-base! font-medium ${source.active ? '' : 'text-dimmed'}` }" @change="saveSource(source)" />
@@ -110,11 +109,11 @@ onMounted(loadSources)
           <span v-else class="font-medium" :class="!source.active && 'text-dimmed'">{{ source.name }}{{ source.active ? '' : '，停用' }}</span>
         </div>
         <ShowAll v-model="allSources" :total="sources.length" :short="SHORT" unit="个" />
-        <form v-if="can('settings.manage')" class="mt-3 flex items-center gap-2" @submit.prevent="addSource">
+        <form v-if="can('settings.manage')" class="my-3 flex items-center gap-2" @submit.prevent="addSource">
           <UInput v-model="sourceName" aria-label="新顾客来源" placeholder="新顾客来源" class="w-56" />
           <UButton v-if="sourceName || sourceSaving" type="submit" color="neutral" variant="ghost" :loading="sourceSaving">添加</UButton>
         </form>
-      </section>
+      </BoxSection>
     </div>
   </div>
 </template>

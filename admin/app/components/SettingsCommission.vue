@@ -4,7 +4,7 @@ const { can } = useMe()
 </script>
 
 <template>
-  <div class="space-y-12">
+  <div class="space-y-6">
     <CommissionScheme v-if="can('settings.manage')" />
     <SettingsHead v-else title="业绩与提成" />
     <SettingBlock section="commission" block="performance" title="业绩归属" />

@@ -92,7 +92,7 @@ defineExpose({ load })
   <!-- 没有未关联的券就整块不出现（DESIGN.md 取舍：不写「没有」的区块），平时收银台少一块。
        单根加 v-show：原来区块 v-if 和弹窗并列成两个根，区块从无到有时 Vue 偶发 nextSibling 空引用；弹窗本来就传送到 body。 -->
   <section v-show="canGroupbuy && unlinked.length" data-testid="unlinked-coupons">
-    <HomeWidget title="未关联团购券">
+    <BoxSection rows title="未关联团购券">
       <template #aside>近 90 天 {{ unlinked.length }} 张</template>
       <div class="row-list">
         <div v-for="row in all ? unlinked : unlinked.slice(0, SHORT)" :key="row.id" class="flex items-center gap-2 py-2">
@@ -102,7 +102,7 @@ defineExpose({ load })
         </div>
       </div>
       <ShowAll v-model="all" :total="unlinked.length" :short="SHORT" unit="张" data-testid="unlinked-toggle" />
-    </HomeWidget>
+    </BoxSection>
     <FormModal
       v-model:open="linkOpen"
       title="关联团购券到挂单"

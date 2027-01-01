@@ -98,7 +98,7 @@ test('保存各角色和外壳的验收截图', async ({ page }) => {
   await page.setViewportSize(sizes[0]!)
   await login(page, owner.account, owner.password)
   await expect(page.getByTestId('home-floor')).toBeVisible()
-  await expect(page.getByTestId('home-today')).toHaveText(/¥[1-9]/)
+  await expect(page.locator('[data-figure="today"]')).toHaveText(/¥[1-9]/)
   await expect(page.getByTestId('personal-menu')).toContainText('王老板')
   await shot('home-owner')
 

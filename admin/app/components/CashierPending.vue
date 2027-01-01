@@ -35,7 +35,7 @@ const long = computed(() => others.value.length > SHORT + 1)
 
 <template>
   <LoadError v-if="failed" whole title="未日结的日子加载失败" :hint="failed" @retry="load()" />
-  <HomeWidget v-else-if="others.length" :title="day === today ? '未日结' : '其他未日结'" data-testid="pending-days">
+  <BoxSection v-else-if="others.length" rows :title="day === today ? '未日结' : '其他未日结'" data-testid="pending-days">
     <template #aside>{{ others.length }} 天</template>
     <ul class="row-list [--row-inset:12px]">
       <li v-for="d in all || !long ? others : others.slice(0, SHORT)" :key="d" class="-mx-3">
@@ -43,5 +43,5 @@ const long = computed(() => others.value.length > SHORT + 1)
       </li>
     </ul>
     <ShowAll v-model="all" :total="others.length" :short="SHORT + 1" unit="天" />
-  </HomeWidget>
+  </BoxSection>
 </template>

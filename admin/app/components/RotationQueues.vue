@@ -103,20 +103,22 @@ const actions = (queue: Queue): MoreAction[] => [
     </SettingsHead>
     <LoadError v-if="failed && !loaded" title="轮牌队列加载失败" :hint="failed" @retry="load()" />
     <ListSkeleton v-else-if="loading && !loaded" :rows="2" />
-    <EmptyState v-else-if="loaded && !queues.length" title="暂无轮牌队列" />
-    <ul v-else>
-      <li v-for="queue in sorted" :key="queue.id" class="flex items-start gap-4 border-b border-line last:border-0 py-2.5 text-base" :data-queue="queue.name">
-        <div class="min-w-0 flex-1" :class="!queue.active && 'text-dimmed'">
-          <p class="font-medium">{{ queue.name }}<span v-if="!queue.active" class="ms-2 text-meta font-normal">已停用</span></p>
-          <p class="mt-0.5 text-meta text-dimmed wrap-anywhere">{{ queue.members.length ? memberNames(queue) : '未选择成员' }}</p>
-        </div>
-        <template v-if="canOperate">
-          <UButton v-if="queue.active" size="sm" color="neutral" variant="ghost" :aria-label="`${queue.name}的成员和顺序`" @click="members?.start(queue)">成员和顺序</UButton>
-          <MoreMenu v-if="queue.active" :items="actions(queue)" :aria-label="`${queue.name}的操作`" />
-          <UButton v-else size="sm" color="neutral" variant="ghost" :loading="activeSaving" @click="setActive(queue, true)">启用</UButton>
-        </template>
-      </li>
-    </ul>
+    <BoxSection v-else-if="loaded && !queues.length" rows><EmptyState title="暂无轮牌队列" /></BoxSection>
+    <BoxSection v-else rows>
+      <ul>
+        <li v-for="queue in sorted" :key="queue.id" class="flex items-start gap-4 border-b border-line last:border-0 py-2.5 text-base" :data-queue="queue.name">
+          <div class="min-w-0 flex-1" :class="!queue.active && 'text-dimmed'">
+            <p class="font-medium">{{ queue.name }}<span v-if="!queue.active" class="ms-2 text-meta font-normal">已停用</span></p>
+            <p class="mt-0.5 text-meta text-dimmed wrap-anywhere">{{ queue.members.length ? memberNames(queue) : '未选择成员' }}</p>
+          </div>
+          <template v-if="canOperate">
+            <UButton v-if="queue.active" size="sm" color="neutral" variant="ghost" :aria-label="`${queue.name}的成员和顺序`" @click="members?.start(queue)">成员和顺序</UButton>
+            <MoreMenu v-if="queue.active" :items="actions(queue)" :aria-label="`${queue.name}的操作`" />
+            <UButton v-else size="sm" color="neutral" variant="ghost" :loading="activeSaving" @click="setActive(queue, true)">启用</UButton>
+          </template>
+        </li>
+      </ul>
+    </BoxSection>
 
     <FormModal v-model:open="nameOpen" :title="nameForm.id ? '队列改名' : '新建轮牌队列'" body-class="" :submit-label="nameForm.id ? '保存' : '新建'" :loading="nameSaving" :blocked="nameForm.name.trim() ? '' : '请填写名称'" @submit="submitName">
       <UFormField label="名称" required>

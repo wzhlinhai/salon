@@ -61,9 +61,10 @@ const click = (row: DayBlock, event: MouseEvent) => emit('pick', row, event.curr
 </script>
 
 <template>
-  <HomeWidget :title="staffId ? '我的预约' : '稍后到店'" to="/bookings" link-label="打开预约" data-testid="home-next">
+  <BoxSection rows :title="staffId ? '我的预约' : '稍后到店'" data-testid="home-next">
+    <template #aside><UButton to="/bookings" size="sm" color="neutral" variant="ghost">打开预约</UButton></template>
     <LoadError v-if="failed" class="mt-3" whole title="今日预约加载失败" :hint="failed" @retry="load()" />
-    <ListSkeleton v-else-if="!loaded" :rows="3" class="mt-2" />
+    <ListSkeleton v-else-if="!loaded" :rows="3" />
     <EmptyState v-else-if="loaded && !rows.length" title="今日暂无待到店预约" />
     <LoadError v-if="loaded && !failed && unread" class="mt-3" title="顾客资料加载失败" hint="过敏等安全提醒未显示" data-testid="next-unread" @retry="load()" />
     <ul v-if="loaded && !failed && rows.length" class="-mx-3 tabular-nums">
@@ -88,7 +89,7 @@ const click = (row: DayBlock, event: MouseEvent) => emit('pick', row, event.curr
     </ul>
     <NuxtLink v-if="rows.length > LIMIT" to="/bookings" class="tap-area mt-2 inline-block text-meta text-dimmed tabular-nums hover:text-default" data-testid="next-later">还有 {{ rows.length - LIMIT }} 位</NuxtLink>
     <p v-if="done" class="mt-2 text-meta text-dimmed tabular-nums" data-testid="next-done">今日已完成 {{ done }} 个预约</p>
-  </HomeWidget>
+  </BoxSection>
 </template>
 
 <style scoped>

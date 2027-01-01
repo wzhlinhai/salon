@@ -284,10 +284,9 @@ async function confirmDisable() {
     <ListSkeleton v-if="!loaded && !loadError" />
     <LoadError v-else-if="!loaded" title="门店流程加载失败" :hint="loadError" @retry="load()" />
 
-    <div v-else class="space-y-12">
-      <section v-if="grouped.pending.length" data-testid="skills-pending">
-        <h3 class="text-lead font-semibold">待批准</h3>
-        <ul class="row-list mt-1 [--row-inset:12px]">
+    <div v-else class="space-y-6">
+      <BoxSection v-if="grouped.pending.length" title="待批准" rows sub data-testid="skills-pending">
+        <ul class="row-list [--row-inset:12px]">
           <SkillRow
             v-for="item in grouped.pending"
             :key="item.id"
@@ -307,12 +306,11 @@ async function confirmDisable() {
             </template>
           </SkillRow>
         </ul>
-      </section>
+      </BoxSection>
 
-      <section data-testid="skills-approved">
-        <h3 v-if="grouped.pending.length" class="text-lead font-semibold">使用中</h3>
+      <BoxSection title="使用中" rows sub data-testid="skills-approved">
         <EmptyState v-if="!grouped.approved.length" title="暂无使用中的流程" />
-        <ul v-else class="row-list [--row-inset:12px]" :class="grouped.pending.length ? 'mt-1' : ''">
+        <ul v-else class="row-list [--row-inset:12px]">
           <SkillRow
             v-for="item in allApproved ? grouped.approved : grouped.approved.slice(0, SHORT)"
             :key="item.id"
@@ -327,7 +325,7 @@ async function confirmDisable() {
           </SkillRow>
         </ul>
         <ShowAll v-model="allApproved" :total="grouped.approved.length" :short="SHORT" unit="条" />
-      </section>
+      </BoxSection>
 
       <section v-if="grouped.archived.length" data-testid="skills-archived">
         <button type="button" class="unfold" :aria-expanded="archivedOpen" data-testid="skills-archived-toggle" @click="archivedOpen = !archivedOpen">{{ archivedOpen ? '收起历史' : `历史 ${grouped.archived.length} 条` }}</button>

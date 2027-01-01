@@ -239,11 +239,10 @@ async function saveRule() {
     <SettingsHead title="卡与储值">
       <PrimaryAction v-if="canManage"><UButton @click="edit(null)">新建卡类型</UButton></PrimaryAction>
     </SettingsHead>
-    <div v-if="canManage" class="mb-12">
+    <div v-if="canManage" class="mb-6">
       <ListView :loading="loading" :error="loadError" :empty="!items.length" :rows="3" error-title="卡类型加载失败" empty-title="暂无卡类型" @retry="load()">
-        <div class="space-y-12">
-          <section v-for="group in groups" :key="group.key" :data-card-kind="group.key">
-            <h3 class="flex min-h-8 items-center gap-2 text-lead font-semibold">{{ group.label }}</h3>
+        <div class="space-y-6">
+          <BoxSection v-for="group in groups" :key="group.key" :title="group.label" flush sub :data-card-kind="group.key">
             <table class="roster lines">
               <thead class="sr-only"><tr><th scope="col">名称</th><th scope="col">有效期</th><th scope="col">折扣</th></tr></thead>
               <tbody>
@@ -257,12 +256,12 @@ async function saveRule() {
                 </tr>
               </tbody>
             </table>
-            <ShowAll v-model="expanded[group.key]" :total="group.items.length" :short="SHORT" unit="种" />
-          </section>
+            <div class="px-5 pb-2 empty:hidden"><ShowAll v-model="expanded[group.key]" :total="group.items.length" :short="SHORT" unit="种" /></div>
+          </BoxSection>
           <section v-if="stopped.length">
             <button type="button" class="unfold" :aria-expanded="showStopped" @click="showStopped = !showStopped">{{ showStopped ? '收起已停用' : `已停用 ${stopped.length} 种` }}</button>
             <FoldBox>
-              <div v-if="showStopped">
+              <div v-if="showStopped" class="table-box mt-3">
                 <table class="roster lines">
                   <tbody class="text-dimmed">
                     <tr v-for="item in stopped" :key="item.id" :data-card-type="item.name" class="person" @click="edit(item)">
@@ -278,21 +277,18 @@ async function saveRule() {
               </div>
             </FoldBox>
           </section>
-          <section aria-label="升级规则">
-            <header class="flex min-h-8 items-center gap-2">
-              <h3 class="me-auto text-lead font-semibold">充值升级</h3>
-              <UButton size="sm" color="neutral" variant="ghost" @click="editRule(null)">新建升级规则</UButton>
-            </header>
+          <BoxSection title="充值升级" rows sub aria-label="升级规则">
+            <template #aside><UButton size="sm" color="neutral" variant="ghost" @click="editRule(null)">新建升级规则</UButton></template>
             <EmptyState v-if="!upgradeRules.length" title="暂无升级规则" />
             <button v-for="rule in upgradeRules" :key="rule.id" type="button" data-testid="upgrade-rule" class="-mx-3 flex min-h-11 w-[calc(100%+24px)] items-center gap-6 border-b border-line last:border-0 px-3 py-2.5 text-start text-base hover:bg-row-hover" :class="!rule.active && 'text-dimmed'" @click="editRule(rule)">
               <span class="min-w-0 flex-1 font-medium">{{ rule.from_type_name }} 升 {{ rule.to_type_name }}</span>
               <span class="tabular-nums">{{ rule.condition_kind === 'single_recharge' ? '单次' : '累计' }}充值满 {{ yuan(rule.threshold) }}{{ rule.active ? '' : '，停用' }}</span>
             </button>
-          </section>
+          </BoxSection>
         </div>
       </ListView>
     </div>
-    <div class="space-y-12">
+    <div class="space-y-6">
       <SettingBlock section="card-types" block="use" title="用卡与积分" />
       <SettingBlock section="card-types" block="refund" title="退卡" />
     </div>

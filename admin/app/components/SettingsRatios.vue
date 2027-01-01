@@ -36,17 +36,16 @@ async function save() {
   )
 }
 
-const box = useTemplateRef<HTMLElement>('box')
-watch(open, () => void easeHeight(box.value))
+const box = useTemplateRef<{ $el: HTMLElement }>('box')
+watch(open, () => void easeHeight(box.value?.$el))
 </script>
 
 <template>
-  <section v-if="ratios.length" ref="box" data-setting="performance_ratios">
-    <header class="flex min-h-8 items-center gap-2">
-      <h3 class="me-auto text-lead font-semibold">各支付方式计入业绩</h3>
-      <UButton v-if="editable && !open" size="sm" color="neutral" variant="ghost" aria-label="修改各支付方式业绩比例" @click="edit">修改</UButton>
-    </header>
-    <form v-if="open" class="edit-panel" aria-label="修改各支付方式业绩比例" @submit.prevent="save" @keydown.esc.stop.prevent="open = false">
+  <BoxSection v-if="ratios.length" ref="box" title="各支付方式计入业绩" rows sub data-setting="performance_ratios">
+    <template v-if="editable && !open" #aside>
+      <UButton size="sm" color="neutral" variant="ghost" aria-label="修改各支付方式业绩比例" @click="edit">修改</UButton>
+    </template>
+    <form v-if="open" class="edit-panel my-3" aria-label="修改各支付方式业绩比例" @submit.prevent="save" @keydown.esc.stop.prevent="open = false">
       <div class="grid grid-cols-2 gap-4 sm:grid-cols-4">
         <UFormField v-for="s in ratios" :key="s.key" :data-ratio="s.key" :label="ratioName(s.label)" :error="settingIntegerError(s, form[s.key])">
           <UInput v-model.number="form[s.key]" type="number" :min="s.min" :max="s.max" :step="1" class="w-full" :aria-label="`${ratioName(s.label)}比例`"><template #trailing>%</template></UInput>
@@ -59,10 +58,10 @@ watch(open, () => void easeHeight(box.value))
       </div>
     </form>
     <dl v-else class="grid grid-cols-2 gap-x-12 sm:grid-cols-2" data-testid="ratio-table">
-      <div v-for="s in ratios" :key="s.key" :data-setting="s.key" class="flex min-h-11 items-center justify-between gap-6 border-b border-line py-2.5 text-base" :class="flash === s.key && 'bg-row-hover'">
+      <div v-for="s in ratios" :key="s.key" :data-setting="s.key" class="flex min-h-11 items-center justify-between gap-6 border-b border-line py-2.5 text-base last:border-0" :class="flash === s.key && 'bg-row-hover'">
         <dt class="font-medium">{{ ratioName(s.label) }}</dt>
         <dd class="text-end tabular-nums">{{ s.value }}%<span v-for="u in s.upcoming" :key="u.effective_from" class="block text-meta text-dimmed">{{ u.effective_from }} 起改为 {{ u.value }}%</span></dd>
       </div>
     </dl>
-  </section>
+  </BoxSection>
 </template>

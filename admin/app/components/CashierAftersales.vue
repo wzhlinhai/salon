@@ -148,7 +148,7 @@ function reject(row: Aftersale) {
 
 <template>
   <LoadError v-if="failed && !pending" whole title="售后单加载失败" :hint="failed" @retry="load()" />
-  <HomeWidget v-else-if="pending" id="aftersales" :title="pending.length ? '售后待审批' : '售后'" data-testid="cashier-aftersales">
+  <BoxSection v-else-if="pending" id="aftersales" rows :title="pending.length ? '售后待审批' : '售后'" data-testid="cashier-aftersales">
     <template v-if="pending.length" #aside>{{ pending.length }} 单</template>
     <template v-for="group in [{ key: 'pending', rows: pending }, { key: 'done', rows: showDone ? done ?? [] : [] }]" :key="group.key">
       <button v-if="group.key === 'done'" type="button" class="unfold mt-2" :aria-expanded="showDone" data-testid="aftersales-done" @click="showDone = !showDone">{{ showDone ? '收起已处理' : '近 90 天已处理' }}</button>
@@ -198,5 +198,5 @@ function reject(row: Aftersale) {
         </li>
       </ul>
     </template>
-  </HomeWidget>
+  </BoxSection>
 </template>

@@ -36,11 +36,10 @@ function cost(f: Figures): string {
 </script>
 
 <template>
-  <section data-setting="ai_usage">
-    <h3 class="mb-1 text-lead font-semibold">AI 用量（近 7 个营业日）</h3>
+  <BoxSection title="AI 用量（近 7 个营业日）" rows sub data-setting="ai_usage">
     <LoadError v-if="error" title="AI 用量加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="loading" :rows="3" />
-    <div v-else-if="summary" class="-mx-2 overflow-x-auto">
+    <div v-else-if="summary" class="-mx-2 overflow-x-auto py-2">
       <table class="data-table w-full">
         <thead class="text-left">
           <tr>
@@ -75,5 +74,5 @@ function cost(f: Figures): string {
         </tbody>
       </table>
     </div>
-  </section>
+  </BoxSection>
 </template>

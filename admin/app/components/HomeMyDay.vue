@@ -53,8 +53,8 @@ const orders = computed(() => {
 </script>
 
 <template>
-  <HomeWidget v-if="today" title="今日业绩" data-testid="home-my-day">
-    <p class="mt-2 text-amount font-semibold tracking-tight tabular-nums"><MoneyText :value="itemAmount" whole /></p>
+  <BoxSection v-if="today" title="今日业绩" data-testid="home-my-day">
+    <p class="text-amount font-semibold tracking-tight tabular-nums"><MoneyText :value="itemAmount" whole /></p>
     <p class="text-sm text-dimmed tabular-nums">{{ orders ? `${orders} 单` : '暂无结账' }}<template v-if="change !== null">，较上周同日{{ change >= 0 ? '多' : '少' }} {{ Math.abs(change) }}%</template></p>
     <ul class="mt-6 text-base tabular-nums">
       <li v-if="commissions" class="border-b border-line">
@@ -85,5 +85,5 @@ const orders = computed(() => {
         </ul>
       </template>
     </USlideover>
-  </HomeWidget>
+  </BoxSection>
 </template>

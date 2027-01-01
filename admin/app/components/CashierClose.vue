@@ -319,12 +319,12 @@ defineExpose({ busy: closing })
 
 <template>
   <section class="min-w-0" data-testid="cashier-close" :aria-busy="loading">
-    <HomeWidget title="当日现场收款">
+    <BoxSection title="当日现场收款">
       <template v-if="stateText" #aside><span data-testid="closed-state">{{ stateText }}</span></template>
       <LoadError v-if="failed" :title="knownVersion ? `第 ${knownVersion} 版日结已保存，账目加载不完整` : '当日账目加载失败'" :hint="failed" @retry="load()" />
       <ListSkeleton v-else-if="!figures" :rows="6" />
       <template v-else>
-        <p class="mt-2 flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site"><MoneyText :value="systemTotal" /></span><span v-if="nonSite.length" class="text-sm text-muted" data-testid="off-site">{{ offSiteText(nonSite) }}</span></p>
+        <p class="flex flex-wrap items-baseline gap-x-4 tabular-nums"><span class="text-amount font-semibold tracking-tight" data-figure="on_site"><MoneyText :value="systemTotal" /></span><span v-if="nonSite.length" class="text-sm text-muted" data-testid="off-site">{{ offSiteText(nonSite) }}</span></p>
         <ReportBrief :parts="brief" plain data-testid="close-brief" />
 
         <div class="mt-5">
@@ -407,7 +407,7 @@ defineExpose({ busy: closing })
           </FoldBox>
         </template>
       </template>
-    </HomeWidget>
+    </BoxSection>
 
     <FormModal v-model:open="sealForm.open.value" :title="`提前封账到${shortDate(day)}`" body-class="space-y-2 text-sm" submit-label="封账" :loading="sealForm.saving.value" @submit="saveSeal">
       <!-- 封之前把这天的数再摆一遍：收了多少、日结对出的差。 -->

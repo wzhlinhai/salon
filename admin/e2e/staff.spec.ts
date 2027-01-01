@@ -329,7 +329,7 @@ test('鼠标停在名册上就先读，点进去每样只读一次', async ({ pa
   await hoverThenOpen(row, customer.name, ['get_settings', 'get_customer', 'list_customer_overview', 'list_service_history', 'list_customer_cards'])
 })
 
-test('助理看自己的业绩：客数是零不写，写「暂无主做的顾客」；没设提成方案写「未设置」', async ({ page }) => {
+test('助理看自己的业绩：客数是零写「—」，写「暂无主做的顾客」；没设提成方案写「未设置」', async ({ page }) => {
   const { staff } = await seedShop('协助')
   let missing = true
   await page.route('**/api/ops/get_staff_report', async (route) => {
@@ -350,10 +350,10 @@ test('助理看自己的业绩：客数是零不写，写「暂无主做的顾�
   const today = page.getByTestId('commission-unset')
   await expect(today).toHaveText(/提成\s*未设置/)
   await page.goto(`/staff/${staff.id}`)
-  const month = page.getByTestId('staff-month')
-  await expect(month).toContainText(/服务项次\s*1,191 次/)
-  await expect(month).toContainText(/预计提成\s*未设置/)
-  await expect(month).not.toContainText('服务顾客')
+  const month = page.getByTestId('staff-summary')
+  await expect(month).toContainText(/服务项次\s*1,191\s*次/)
+  await expect(month).toContainText(/预计提成\s*—\s*未设置提成方案/)
+  await expect(month).toContainText(/服务顾客\s*—\s*本月没有主做/)
   await expect(month).not.toContainText('指定')
   await expect(page.getByTestId('staff-history')).toContainText('暂无主做的顾客')
 

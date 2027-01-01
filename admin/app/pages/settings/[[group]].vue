@@ -81,8 +81,8 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
               v-for="s in g.items"
               :key="s.key"
               :to="`/settings/${s.key}`"
-              class="flex min-h-8 items-center text-base"
-              :class="!searching && section === s.key ? 'font-semibold' : 'text-muted hover:text-default'"
+              class="-mx-3 flex min-h-8 items-center rounded-full px-3 text-base"
+              :class="!searching && section === s.key ? 'bg-fill font-medium' : 'text-muted hover:text-default'"
               :aria-current="!searching && section === s.key ? 'page' : undefined"
               :data-testid="`settings-section-${s.key}`"
               @click="term = ''"
@@ -97,7 +97,7 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
           <section v-else-if="searching" data-testid="settings-results">
             <SettingsHead :title="hits.length ? `找到 ${hits.length} 项` : '搜索结果'" />
             <EmptyState v-if="!hits.length" :title="`未找到与「${term.trim()}」相关的设置`" />
-            <SettingRow v-for="s in hits" :key="s.key" :setting="s" :place="sectionLabel(placeOf(s).section)" :open="opened === s.key" @toggle="opened = opened === s.key ? '' : s.key" />
+            <BoxSection v-else rows><SettingRow v-for="s in hits" :key="s.key" :setting="s" :place="sectionLabel(placeOf(s).section)" :open="opened === s.key" @toggle="opened = opened === s.key ? '' : s.key" /></BoxSection>
           </section>
           <template v-else>
             <SettingsStore v-if="section === 'store'" />

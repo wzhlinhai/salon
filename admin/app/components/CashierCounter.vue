@@ -732,8 +732,8 @@ defineExpose({
 
     <!-- 源码顺序就是窄屏一栏时的顺序（也是键盘顺序）：找顾客 → 进行中 → 当前单 → 已结账 → 右边那一栏。 -->
     <LoadError v-if="initError" whole title="收银台加载失败" :hint="initError" @retry="init()" />
-    <section v-show="!orderShown && !picking && (!initError || openOrders.length)" class="open min-w-0" :class="!working && 'ruled'">
-      <h2 class="mb-1 text-lead font-semibold">进行中<span v-if="ordersReady || openOrders.length" class="ms-2 text-sm font-normal text-dimmed tabular-nums">{{ openOrders.length }}</span></h2>
+    <BoxSection v-show="!orderShown && !picking && (!initError || openOrders.length)" title="进行中" rows class="open">
+      <template v-if="ordersReady || openOrders.length" #aside>{{ openOrders.length }} 单</template>
       <div class="row-list [--row-inset:12px]" data-testid="open-orders">
         <!-- 营业日还没读到时也算加载中，不能先说「没有进行中的订单」。 -->
         <ListSkeleton v-if="!openOrders.length && !ordersReady && !listed && !ordersError && !initError" :rows="3" />
@@ -779,7 +779,7 @@ defineExpose({
         <span>最近一次结账 {{ yuan(lastReceipt.total) }}</span>
         <UButton size="xs" color="neutral" variant="ghost" class="ms-auto" @click="receipt = lastReceipt">补打小票</UButton>
       </div>
-    </section>
+    </BoxSection>
 
     <div v-show="phone ? orderShown : working" ref="panelBox" class="panel min-w-0 scroll-mt-4">
       <CashierOrderPanel
@@ -804,7 +804,7 @@ defineExpose({
 
     <CashierOrders v-show="!working && !picking" class="settled" :day="today" :today="today" :refresh-key="refreshKey" :window-days="windowDays" @voided="onVoided" @changed="emit('moved')" @aftersale="order => emit('aftersale', order)" />
 
-    <div v-show="!working" class="side min-w-0 space-y-12">
+    <div v-show="!working" class="side min-w-0 space-y-6">
       <slot name="side" />
       <CashierUnlinkedCoupons
         ref="unlinkedList"
@@ -823,12 +823,12 @@ defineExpose({
 
 <style scoped>
 /* 平时两栏：左边找顾客、进行中、已结账，右边今日收款和待办；收一张单时左边只留一窄列单子。 */
-.desk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 40px; align-items: start; }
+.desk { display: grid; grid-template-columns: minmax(0, 1fr); gap: 24px; align-items: start; }
 @media (width >= 64rem) {
-  .desk { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr; column-gap: 72px; }
+  .desk { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-rows: auto auto 1fr; }
   .desk > * { grid-column: 1; }
   .desk > .side { grid-column: 2; grid-row: 1 / span 4; }
-  .working { grid-template-columns: 18rem minmax(0, 1fr); column-gap: 48px; row-gap: 28px; }
+  .working { grid-template-columns: 18rem minmax(0, 1fr); }
   .working > .find { grid-column: 1 / -1; }
   .working > .panel { grid-column: 2; grid-row: 2 / span 3; }
 }

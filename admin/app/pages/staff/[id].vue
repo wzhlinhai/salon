@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import type { MoreAction } from '~/components/MoreMenu.vue'
+import type { StripItem } from '~/components/FigureStrip.vue'
 
-// 员工详情：先是这个人：名字、岗位、做过的项目和常来找他的顾客，不分月份；再往下按月看：左边工资和业绩，右边考勤月历和资料。
+// 员工详情：名字、岗位，选月份，一条这个月的关键数字；下面左边工资和业绩明细，右边考勤月历和资料；最后是做过的项目和常来找他的顾客，不分月份。
 // 每块只在有对应权限时出现。发型师自己进来只看得到本人业绩。
 definePageMeta({ permission: STAFF_PERMISSIONS, title: '员工', bare: true })
 
@@ -100,6 +101,17 @@ const moreItems = computed<MoreAction[]>(() => {
   ]
 })
 const right = computed(() => can('attendance.manage') || !!staff.value)
+
+// 数字条上的数由下面各块读到后交上来，不另外读一遍；有一块还没读到就先画占位。
+const payFigures = ref<StripItem[]>()
+const workFigures = ref<StripItem[]>()
+const dayFigures = ref<StripItem[]>()
+const strip = computed(() => {
+  const parts = [workFigures.value]
+  if (can('payroll.manage')) parts.unshift(payFigures.value)
+  if (can('attendance.manage')) parts.push(dayFigures.value)
+  return parts.every(part => !!part) ? parts.flat() as StripItem[] : undefined
+})
 </script>
 
 <template>
@@ -121,26 +133,27 @@ const right = computed(() => can('attendance.manage') || !!staff.value)
           </div>
         </header>
 
-        <StaffHistory v-if="can('performance.view')" :staff-id="id" :today="today" class="mt-12" />
+        <MonthPicker v-model="month" label="月份" :max="currentMonth" class="-ms-2 mt-6" />
+        <FigureStrip v-if="can('performance.view')" class="mt-3" :items="strip" data-testid="staff-summary" />
 
-        <!-- 从这里往下跟着月份走，选月份的放在这一段的开头。 -->
-        <MonthPicker v-model="month" label="月份" :max="currentMonth" class="-ms-2 mt-16" />
-        <div class="mt-6" :class="right && 'home-two items-start'">
-          <div class="min-w-0 space-y-12">
-            <StaffPay v-if="can('payroll.manage')" :month="month" :staff-id="id" />
-            <StaffPerformance v-if="can('performance.view')" :month="month" :today="today" :staff-id="id" :lead="!can('payroll.manage')" :wide="!right" />
+        <!-- 两列各排各的，框跟着内容高。 -->
+        <div class="mt-6 grid items-start gap-6" :class="right && 'lg:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]'">
+          <div class="min-w-0 space-y-6 empty:hidden">
+            <StaffPay v-if="can('payroll.manage')" v-model:figures="payFigures" :month="month" :staff-id="id" />
+            <StaffPerformance v-if="can('performance.view')" v-model:figures="workFigures" :month="month" :today="today" :staff-id="id" :commission="!can('payroll.manage')" :lines="!can('attendance.manage')" :wide="!right" />
+            <StaffHistory v-if="can('performance.view')" :staff-id="id" :today="today" :customers-to="right ? '#staff-customers' : undefined" />
           </div>
-          <div v-if="right" class="min-w-0 space-y-12">
-            <StaffAttendance v-if="can('attendance.manage')" :month="month" :today="today" :staff-id="id" :active="active" />
-            <section v-if="staff" class="ruled">
-              <h2 class="text-lead font-semibold">资料</h2>
-              <dl class="mt-1" data-testid="staff-fields">
+          <div v-if="right" class="min-w-0 space-y-6">
+            <StaffAttendance v-if="can('attendance.manage')" v-model:figures="dayFigures" :month="month" :today="today" :staff-id="id" :active="active" />
+            <BoxSection v-if="staff" title="资料">
+              <dl class="-my-2" data-testid="staff-fields">
                 <div v-for="field in fields" :key="field.label" class="flex min-h-11 items-center justify-between gap-6 border-b border-line last:border-0 text-base">
                   <dt class="shrink-0 text-muted">{{ field.label }}</dt>
                   <dd class="flex items-center gap-3 text-right"><span :data-field="field.label">{{ field.value }}</span><UButton v-if="field.edit" size="sm" color="neutral" variant="ghost" :aria-label="`修改${field.label}`" @click="field.edit">修改</UButton></dd>
                 </div>
               </dl>
-            </section>
+            </BoxSection>
+            <div id="staff-customers" class="empty:hidden" />
           </div>
         </div>
       </template>

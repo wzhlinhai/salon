@@ -263,7 +263,7 @@ test('今天、收银：没记过敏的顾客做染烫时提醒先问，记了�
   }
 })
 
-test('今天：稍后到店和今天实收都在首屏；待处理多了，标题旁才补一个实收', async ({ page }) => {
+test('今天：今天实收在最上面，和稍后到店都在首屏；待处理多、员工多也不挤下去', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 })
   // 有人在做，才是平常的排法；全店空着另有一条。
   const shop = await seedShop('首屏')
@@ -295,20 +295,19 @@ test('今天：稍后到店和今天实收都在首屏；待处理多了，标�
     }))
   } }))
   await loginOwner(page)
-  await expect(page.getByTestId('home-today')).toBeInViewport({ ratio: 1 })
-  await expect(page.getByTestId('home-sum')).toHaveCount(0)
+  await expect(page.locator('[data-figure="today"]')).toBeInViewport({ ratio: 1 })
   await expect(page.getByTestId('home-next').getByRole('heading', { name: '稍后到店' })).toBeInViewport()
-  const [next, money] = await Promise.all([page.getByTestId('home-next').boundingBox(), page.getByTestId('home-today').boundingBox()])
-  expect(next!.y).toBeLessThan(money!.y)
+  const [next, money] = await Promise.all([page.getByTestId('home-next').boundingBox(), page.locator('[data-figure="today"]').boundingBox()])
+  expect(money!.y).toBeLessThan(next!.y)
 
   waiting = 3
   await page.reload()
-  await expect(page.getByTestId('home-sum')).toContainText('实收 ¥')
+  await expect(page.locator('[data-figure="today"]')).toBeInViewport({ ratio: 1 })
 
   waiting = 0
   crew = 13
   await page.reload()
-  await expect(page.getByTestId('home-sum')).toContainText('实收 ¥')
+  await expect(page.locator('[data-figure="today"]')).toBeInViewport({ ratio: 1 })
 })
 
 // 全店都空着：没有预约、没有在做的单，也没开轮牌。
@@ -334,13 +333,11 @@ test('今天：全店空着时照片墙收成一行，实收和走势提到前�
   const floor = page.getByTestId('home-floor')
   await expect(floor.getByRole('heading', { name: '2 人空闲' })).toBeVisible()
   await expect(floor.getByTestId('floor-row')).toHaveCount(2)
-  expect((await floor.boundingBox())!.height).toBeLessThan(180)
-  const [money, inbox, next] = await Promise.all(['home-today', 'home-inbox', 'home-next'].map(id => page.getByTestId(id).boundingBox()))
+  expect((await floor.boundingBox())!.height).toBeLessThan(200)
+  const [money, inbox, next] = await Promise.all(['home-money', 'home-inbox', 'home-next'].map(id => page.getByTestId(id).boundingBox()))
   expect(money!.x).toBeLessThan(inbox!.x)
   expect(next!.y).toBeGreaterThan(inbox!.y)
   await expect(page.getByTestId('home-next').getByTestId('empty-state')).toBeVisible()
-  // 大字已经写了今天实收，标题旁不再写一遍。
-  await expect(page.getByTestId('home-sum')).toHaveCount(0)
 
   const tile = page.locator(`[data-testid="floor-row"][data-staff="${shop.staff.id}"]`)
   await photoOf(tile).click()
@@ -381,7 +378,7 @@ test('今天：好几块都没读到时合成一条，重试后一起回来，�
   await errors.getByRole('button', { name: '重试', exact: true }).click()
   await expect(errors).toHaveCount(0)
   await expect(page.getByTestId('home-next')).toBeVisible()
-  await expect(page.getByTestId('home-today')).toHaveText(/^¥/)
+  await expect(page.locator('[data-figure="today"]')).toHaveText(/^¥/)
 })
 
 test('今天：营业报表没读到时写加载失败，不写成 ¥0.00，重试后出现金额', async ({ page }) => {
@@ -391,14 +388,13 @@ test('今天：营业报表没读到时写加载失败，不写成 ¥0.00，重�
   await expect(failed).toContainText('今天实收加载失败')
   // 今天的和本月的一起没读到，只写一条。
   await expect(page.getByTestId('home-month-unread')).toHaveCount(0)
-  await expect(page.getByTestId('home-today')).toHaveCount(0)
-  await expect(page.getByTestId('home-sum')).toHaveCount(0)
+  await expect(page.locator('[data-figure="today"]')).toHaveCount(0)
   await expect(page.getByText('¥0.00', { exact: true })).toHaveCount(0)
 
   await page.unroute('**/api/ops/get_business_report')
   await failed.getByRole('button', { name: '重试', exact: true }).click()
-  await expect(page.getByTestId('home-today')).toHaveText(/^¥/)
-  await expect(page.getByTestId('home-month')).toContainText(/本月实收\s*¥/)
+  await expect(page.locator('[data-figure="today"]')).toHaveText(/^¥/)
+  await expect(page.locator('[data-figure="month"]')).toHaveText(/^¥/)
   await expect(failed).toHaveCount(0)
 
   // 读过一次以后再失败，留着旧的数。
@@ -406,7 +402,7 @@ test('今天：营业报表没读到时写加载失败，不写成 ¥0.00，重�
   const again = page.waitForResponse(r => r.url().endsWith('/api/ops/get_business_report') && r.status() === 500)
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')))
   await again
-  await expect(page.getByTestId('home-today')).toHaveText(/^¥/)
+  await expect(page.locator('[data-figure="today"]')).toHaveText(/^¥/)
   await expect(failed).toHaveCount(0)
 })
 

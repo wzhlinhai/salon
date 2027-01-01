@@ -68,8 +68,8 @@ function deactivateShift() {
     <SettingsHead title="班次">
       <PrimaryAction><UButton @click="openCreateShift">新建班次</UButton></PrimaryAction>
     </SettingsHead>
-    <div class="space-y-12">
-      <section data-testid="shifts-table" :aria-busy="loading">
+    <div class="space-y-6">
+      <BoxSection rows data-testid="shifts-table" :aria-busy="loading">
         <ListView :loading="loading" :error="error" :empty="!shifts.length" :rows="3" error-title="班次加载失败" empty-title="暂无班次" @retry="load()">
           <ul>
             <li v-for="shift in active" :key="shift.id" class="flex min-h-11 items-center gap-6 border-b border-line last:border-0 text-base" :data-shift="shift.name">
@@ -90,7 +90,7 @@ function deactivateShift() {
             </FoldBox>
           </template>
         </ListView>
-      </section>
+      </BoxSection>
       <SettingBlock section="shifts" block="attendance" title="迟到和早退" />
     </div>
 

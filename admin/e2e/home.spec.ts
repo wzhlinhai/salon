@@ -54,8 +54,8 @@ test('店长首页：今天实收去营业报表，稍后到店去预约', async
   const next = page.getByTestId('home-next')
   await expect(next.getByRole('heading', { name: '稍后到店' })).toBeVisible()
   await expect(next.getByRole('link', { name: '打开预约' })).toHaveAttribute('href', '/bookings')
-  await expect(page.getByText(/已结 [\d.]+ 位/)).toBeVisible()
-  await page.getByTestId('home-today').click()
+  await expect(page.locator('[data-figure="guests"]').getByText(/^[\d.]+\s*位$/)).toBeVisible()
+  await page.locator('[data-figure="today"] a').click()
   await expect(page).toHaveURL(/\/reports(\?|$)/)
 })
 

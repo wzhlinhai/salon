@@ -86,19 +86,18 @@ function shown(key: string) {
 <template>
   <div>
     <SettingsHead title="岗位与级别" />
-    <div class="grid items-start gap-12 lg:grid-cols-2">
-      <section v-for="k in kinds" :key="k.key" :data-kind="k.key">
-        <h3 class="mb-1 text-lead font-semibold">{{ k.title }}</h3>
+    <div class="grid items-start gap-6 lg:grid-cols-2">
+      <BoxSection v-for="k in kinds" :key="k.key" :title="k.title" rows sub :data-kind="k.key">
         <div v-for="o in shown(k.key)" :key="o.id" class="flex min-h-11 items-center gap-6 border-b border-line last-of-type:border-0">
           <UInput v-model="o.name" variant="none" :aria-label="`${k.title}名称`" :disabled="saving[o.id]" class="min-w-0 flex-1" :ui="{ base: `px-0 text-base! font-medium ${o.active ? '' : 'text-dimmed'}` }" @change="save(k, o)" />
           <USwitch v-model="o.active" :loading="saving[o.id]" :aria-label="`${o.name}启用`" @update:model-value="save(k, o)" />
         </div>
         <ShowAll v-model="all[k.key]" :total="items[k.key]?.length ?? 0" :short="SHORT" unit="个" />
-        <form class="mt-3 flex items-center gap-2" @submit.prevent="add(k)">
+        <form class="my-3 flex items-center gap-2" @submit.prevent="add(k)">
           <UInput v-model="draft[k.key]" :placeholder="`新${k.title}`" :aria-label="`新${k.title}`" class="w-56" />
           <UButton v-if="draft[k.key] || saving[k.key]" :loading="saving[k.key]" type="submit" color="neutral" variant="ghost">添加</UButton>
         </form>
-      </section>
+      </BoxSection>
     </div>
   </div>
 </template>

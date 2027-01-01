@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import type { MoreAction } from '~/components/MoreMenu.vue'
+import type { StripItem } from '~/components/FigureStrip.vue'
 
-// 员工：一个月一页。上面是这个月要发多少工资、谁的考勤要核对；下面每人一行，班次、业绩、出勤、工资都在这一行里。
+// 员工：一个月一页。顶上一条这个月的关键数字，接着是谁的考勤要核对；下面一个框，每人一行，班次、业绩、出勤、工资都在这一行里。
 // 每一列只在有对应权限时出现。改档案、底薪、补卡都在点进去的员工详情。
 definePageMeta({ permission: STAFF_PERMISSIONS, title: '员工' })
 
@@ -125,27 +126,6 @@ const noBase = computed(() => {
   return count ? count === lines.length ? '均未设底薪' : `${count} 人未设底薪` : ''
 })
 
-// 大数字：管工资的看工资合计，只看业绩的、或工资还没设的看业绩合计。
-const headline = computed(() => {
-  if (payroll.value && !payUnset.value) return { title: `${monthName.value}工资`, amount: payroll.value.totals.total }
-  if (sources.value.report) return { title: `${monthName.value}项目业绩`, amount: sources.value.report.totals.item_performance }
-  return null
-})
-// 右边几个数：没有考勤要核对时，说清这些业绩是怎么来的。
-const facts = computed(() => {
-  const t = sources.value.report?.totals
-  // 两个人同做一单时各记各的业绩，人均按每人名下的数算，不能拿全店合计去除。
-  const earned = rows.value.filter(r => Number(r.performance ?? 0) > 0)
-  if (!t || !earned.length) return []
-  const average = earned.reduce((sum, r) => sum + cents(r.performance ?? '0'), 0) / 100 / earned.length
-  return [
-    ...(headline.value?.amount === t.item_performance ? [] : [{ label: '项目业绩', value: yuanFixed(t.item_performance) }]),
-    { label: earned.length === rows.value.length ? '人均业绩' : `人均业绩（${earned.length} 人有业绩）`, value: yuanFixed(average) },
-    { label: '服务顾客', value: `${formatGuest(t.guest_total)} 位` },
-    ...(zeroText(t.guest_designated) ? [] : [{ label: '指定', value: `${formatGuest(t.guest_designated)} 位` }])
-  ]
-})
-
 // 当月才过一部分，和上个月整月比没有意义，所以只有过完的月份才写。
 const against = computed(() => {
   const now = payroll.value
@@ -166,6 +146,28 @@ const lockText = computed(() => {
   }
   if (status.value?.has_open_backfill) return '补录单未结账，结清后才能锁定工资'
   return p.auto_lock_date ? `${dayLabel(p.auto_lock_date)}自动锁定` : '未锁定'
+})
+// 第一格管工资的看工资合计，只看业绩的、或工资还没设的看业绩合计。
+const strip = computed<StripItem[]>(() => {
+  const t = sources.value.report?.totals
+  const p = payroll.value
+  const list: StripItem[] = []
+  if (t) {
+    // 两个人同做一单时各记各的业绩，人均按每人名下的数算，不能拿全店合计去除。
+    const earned = rows.value.filter(r => Number(r.performance ?? 0) > 0)
+    const average = earned.length ? earned.reduce((sum, r) => sum + cents(r.performance ?? '0'), 0) / 100 / earned.length : 0
+    list.push({ key: 'performance', label: '项目业绩', money: t.item_performance, note: average ? `${earned.length === rows.value.length ? '' : `${earned.length} 人有业绩，`}人均 ${yuan(average)}` : '' })
+  }
+  if (p) {
+    const pay = { key: 'pay', label: '工资' }
+    if (payUnset.value) list.push({ ...pay, note: '暂不计算' })
+    else list.unshift({ ...pay, money: p.totals.total, note: [noBase.value, against.value, lockText.value].filter(Boolean).join('，') })
+  }
+  if (!list.length) return list
+  list[0]!.label = `${monthName.value}${list[0]!.label}`
+  if (t) list.push({ key: 'guests', label: '服务顾客', text: Number(t.guest_total) ? formatGuest(t.guest_total) : undefined, unit: '位', note: zeroText(t.guest_designated) ? '' : `指定 ${formatGuest(t.guest_designated)} 位` })
+  list.push({ key: 'people', label: '员工', text: String(rows.value.length), unit: '人', note: odd.value.length ? `考勤待核对 ${odd.value.length} 人` : '' })
+  return list
 })
 const canLock = computed(() => ready.value && !loading.value && !!status.value?.lockable && !status.value.locked && !payroll.value?.locked)
 const moreItems = computed<MoreAction[]>(() => canLock.value ? [{ label: '提前锁定工资', run: () => lockBox.value?.ask() }] : [])
@@ -196,100 +198,92 @@ function onReread(fresh: Schema['Payroll']) {
     <LoadError v-if="loadError && !ready" title="员工加载失败" :hint="loadError" @retry="load()" />
     <StaffListSkeleton v-else-if="!ready" />
     <div v-else :aria-busy="loading">
-      <div v-if="headline || odd.length" class="home-two items-start pt-2" data-testid="staff-overview">
-        <section v-if="headline" class="ruled" :data-testid="payroll ? 'payroll-brief' : undefined">
-          <h2 class="text-lead font-semibold">{{ headline.title }}</h2>
-          <p class="mt-3 text-amount font-semibold tracking-tight tabular-nums"><MoneyText :value="headline.amount" /></p>
-          <p class="text-sm text-dimmed tabular-nums">{{ [`${payroll?.lines.length || rows.length} 人`, noBase, against, payUnset ? '' : lockText].filter(Boolean).join('，') }}</p>
-          <p v-if="payUnset" class="mt-3 flex items-center gap-3 text-base" data-testid="pay-unset">未设置底薪和提成，工资暂不计算<UButton v-if="can('settings.manage')" to="/settings/commission" size="sm" color="neutral" variant="ghost">设置提成</UButton></p>
-        </section>
-        <section v-if="odd.length" class="ruled" data-testid="attendance-odd">
-          <h2 class="text-lead font-semibold">考勤待核对 {{ odd.length }} 人</h2>
-          <ul class="mt-1">
-            <li v-for="r in allOdd ? odd : odd.slice(0, 4)" :key="r.id" class="border-b border-line last:border-0">
-              <NuxtLink :to="link(r.id)" class="-mx-3 flex min-h-11 items-center gap-3 rounded-md px-3 text-base hover:bg-row-hover">
-                <StaffFace :name="r.name" class="size-7.5 rounded-full text-meta" />
-                <span class="font-medium">{{ r.name }}</span>
-                <span class="ms-auto text-muted tabular-nums">{{ attendanceOdds(r.attendance) }}</span>
-              </NuxtLink>
-            </li>
-          </ul>
-          <ShowAll v-model="allOdd" :total="odd.length" :short="4" unit="人" />
-        </section>
-        <dl v-else-if="facts.length" class="ruled pt-2! tabular-nums" data-testid="staff-facts">
-          <div v-for="fact in facts" :key="fact.label" class="flex min-h-11 items-center justify-between border-b border-line text-base last:border-0"><dt class="text-muted">{{ fact.label }}</dt><dd class="font-medium">{{ fact.value }}</dd></div>
-        </dl>
-      </div>
+      <FigureStrip v-if="strip.length" :items="strip" :data-testid="payroll ? 'payroll-brief' : 'staff-facts'" />
+      <p v-if="payUnset" class="mt-3 flex items-center gap-3 text-sm text-muted" data-testid="pay-unset">未设置底薪和提成，工资暂不计算<UButton v-if="can('settings.manage')" to="/settings/commission" size="sm" color="neutral" variant="ghost">设置提成</UButton></p>
+      <BoxSection v-if="odd.length" :title="`考勤待核对 ${odd.length} 人`" rows class="mt-6" data-testid="attendance-odd">
+        <ul class="grid gap-x-10 sm:grid-cols-2">
+          <li v-for="r in allOdd ? odd : odd.slice(0, 4)" :key="r.id">
+            <NuxtLink :to="link(r.id)" class="-mx-3 flex min-h-11 items-center gap-3 rounded-md px-3 text-base hover:bg-row-hover">
+              <StaffFace :name="r.name" class="size-7.5 rounded-full text-meta" />
+              <span class="font-medium">{{ r.name }}</span>
+              <span class="ms-auto text-muted tabular-nums">{{ attendanceOdds(r.attendance) }}</span>
+            </NuxtLink>
+          </li>
+        </ul>
+        <ShowAll v-model="allOdd" :total="odd.length" :short="4" unit="人" />
+      </BoxSection>
 
-      <EmptyState v-if="!rows.length" title="暂无员工" />
-      <div v-else class="mt-12 tabular-nums" data-testid="staff-list">
-        <table v-if="!phone" class="roster middle" :class="has.performance && !has.shift && !has.attendance && !has.pay && 'lean'">
-          <thead>
-            <tr>
-              <th scope="col">员工</th>
-              <th v-if="has.shift" scope="col">今日班次</th>
-              <th v-if="has.attendance" scope="col">出勤</th>
-              <th v-if="has.performance" scope="col" class="bar"><span class="sr-only">业绩占比</span></th>
-              <th v-if="has.performance" scope="col" class="text-right">项目业绩</th>
-              <th v-if="has.pay" scope="col" class="text-right">工资</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="r in rows" :key="r.id" class="person" data-testid="staff-row" v-bind="warmRow(r.id)" @click="navigateTo(link(r.id))">
-              <td>
-                <span class="flex min-w-0 items-center gap-3">
-                  <StaffFace :name="r.name" class="size-13 rounded-photo text-figure" />
-                  <span class="min-w-0">
-                    <NuxtLink :to="link(r.id)" class="block truncate font-medium" data-staff-name @click.stop>{{ r.name }}</NuxtLink>
-                    <span v-if="r.jobs.length || !r.active" class="block text-meta text-dimmed" data-testid="staff-jobs">{{ [...(r.active ? [] : ['已停用']), ...r.jobs].join('，') }}</span>
+      <EmptyState v-if="!rows.length" title="暂无员工" class="mt-6" />
+      <div v-else class="mt-6 tabular-nums" data-testid="staff-list">
+        <div class="table-box">
+          <table v-if="!phone" class="roster middle" :class="has.performance && !has.shift && !has.attendance && !has.pay && 'lean'">
+            <thead>
+              <tr>
+                <th scope="col">员工</th>
+                <th v-if="has.shift" scope="col">今日班次</th>
+                <th v-if="has.attendance" scope="col">出勤</th>
+                <th v-if="has.performance" scope="col" class="bar"><span class="sr-only">业绩占比</span></th>
+                <th v-if="has.performance" scope="col" class="text-right">项目业绩</th>
+                <th v-if="has.pay" scope="col" class="text-right">工资</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr v-for="r in rows" :key="r.id" class="person" data-testid="staff-row" v-bind="warmRow(r.id)" @click="navigateTo(link(r.id))">
+                <td>
+                  <span class="flex min-w-0 items-center gap-3">
+                    <StaffFace :name="r.name" class="size-13 rounded-photo text-figure" />
+                    <span class="min-w-0">
+                      <NuxtLink :to="link(r.id)" class="block truncate font-medium" data-staff-name @click.stop>{{ r.name }}</NuxtLink>
+                      <span v-if="r.jobs.length || !r.active" class="block text-meta text-dimmed" data-testid="staff-jobs">{{ [...(r.active ? [] : ['已停用']), ...r.jobs].join('，') }}</span>
+                    </span>
                   </span>
-                </span>
-              </td>
-              <td v-if="has.shift" :class="!r.shift && 'text-dimmed'">{{ r.shift || (r.active ? '未排班' : '') }}</td>
-              <td v-if="has.attendance" data-col="attendance">
-                <span :class="!r.attendance?.attendance_days && 'text-dimmed'">{{ r.attendance?.attendance_days ? `${r.attendance.attendance_days} 天` : '—' }}</span>
-              </td>
-              <td v-if="has.performance" class="bar" aria-hidden="true"><i v-if="share(r) > 0" class="block h-2.5 min-w-1 rounded-tick bg-bar" :style="{ width: `${share(r)}%` }" /></td>
-              <td v-if="has.performance" class="text-right whitespace-nowrap" :class="dimZero(r.performance)" data-testid="staff-performance">{{ yuanCell(r.performance ?? 0) }}</td>
-              <td v-if="has.pay" class="text-right font-semibold whitespace-nowrap" :class="dimZero(r.pay)" data-col="total">{{ yuanCell(r.pay ?? 0) }}</td>
-            </tr>
-          </tbody>
-          <tbody>
-            <tr v-if="unassigned">
-              <td class="text-muted">未分配到员工</td>
-              <td v-if="has.shift" />
-              <td v-if="has.attendance" />
-              <td class="bar" />
-              <td class="text-right">{{ yuanCell(unassigned.item_performance) }}</td>
-              <td v-if="has.pay" />
-            </tr>
-            <tr v-if="has.performance || has.pay" class="font-semibold" data-testid="payroll-totals">
-              <td>合计</td>
-              <td v-if="has.shift" />
-              <td v-if="has.attendance" />
-              <td v-if="has.performance" class="bar" />
-              <td v-if="has.performance" class="text-right whitespace-nowrap" data-col="performance">{{ yuanCell(sources.report?.totals.item_performance) }}</td>
-              <td v-if="has.pay" class="text-right whitespace-nowrap" data-col="total">{{ yuanCell(payroll?.totals.total) }}</td>
-            </tr>
-          </tbody>
-        </table>
+                </td>
+                <td v-if="has.shift" :class="!r.shift && 'text-dimmed'">{{ r.shift || (r.active ? '未排班' : '') }}</td>
+                <td v-if="has.attendance" data-col="attendance">
+                  <span :class="!r.attendance?.attendance_days && 'text-dimmed'">{{ r.attendance?.attendance_days ? `${r.attendance.attendance_days} 天` : '—' }}</span>
+                </td>
+                <td v-if="has.performance" class="bar" aria-hidden="true"><i v-if="share(r) > 0" class="block h-2.5 min-w-1 rounded-tick bg-bar" :style="{ width: `${share(r)}%` }" /></td>
+                <td v-if="has.performance" class="text-right whitespace-nowrap" :class="dimZero(r.performance)" data-testid="staff-performance">{{ yuanCell(r.performance ?? 0) }}</td>
+                <td v-if="has.pay" class="text-right font-semibold whitespace-nowrap" :class="dimZero(r.pay)" data-col="total">{{ yuanCell(r.pay ?? 0) }}</td>
+              </tr>
+            </tbody>
+            <tbody>
+              <tr v-if="unassigned">
+                <td class="text-muted">未分配到员工</td>
+                <td v-if="has.shift" />
+                <td v-if="has.attendance" />
+                <td class="bar" />
+                <td class="text-right">{{ yuanCell(unassigned.item_performance) }}</td>
+                <td v-if="has.pay" />
+              </tr>
+              <tr v-if="has.performance || has.pay" class="font-semibold" data-testid="payroll-totals">
+                <td>合计</td>
+                <td v-if="has.shift" />
+                <td v-if="has.attendance" />
+                <td v-if="has.performance" class="bar" />
+                <td v-if="has.performance" class="text-right whitespace-nowrap" data-col="performance">{{ yuanCell(sources.report?.totals.item_performance) }}</td>
+                <td v-if="has.pay" class="text-right whitespace-nowrap" data-col="total">{{ yuanCell(payroll?.totals.total) }}</td>
+              </tr>
+            </tbody>
+          </table>
 
-        <!-- 手机：左边认人，右边看工资和业绩。 -->
-        <div v-else>
-          <NuxtLink v-for="r in rows" :key="r.id" :to="link(r.id)" class="flex items-center gap-3 border-b border-line last:border-0 py-3" data-testid="staff-row">
-            <StaffFace :name="r.name" class="size-13 rounded-photo text-figure" />
-            <span class="min-w-0 flex-1">
-              <span class="block truncate text-base font-medium" data-staff-name>{{ r.name }}</span>
-              <span class="block truncate text-meta text-dimmed">{{ [r.active ? '' : '已停用', ...r.jobs, attendanceOdds(r.attendance)].filter(Boolean).join('，') }}</span>
-            </span>
-            <span class="shrink-0 text-right">
-              <span v-if="has.pay" class="block text-base font-semibold" :class="dimZero(r.pay)" data-col="total">{{ yuanCell(r.pay ?? 0) }}</span>
-              <span v-if="has.performance" class="block text-meta text-dimmed" data-testid="staff-performance">业绩 {{ yuan(r.performance ?? 0) }}</span>
-            </span>
-          </NuxtLink>
+          <!-- 手机：左边认人，右边看工资和业绩。 -->
+          <div v-else class="px-4">
+            <NuxtLink v-for="r in rows" :key="r.id" :to="link(r.id)" class="flex items-center gap-3 border-b border-line last:border-0 py-3" data-testid="staff-row">
+              <StaffFace :name="r.name" class="size-13 rounded-photo text-figure" />
+              <span class="min-w-0 flex-1">
+                <span class="block truncate text-base font-medium" data-staff-name>{{ r.name }}</span>
+                <span class="block truncate text-meta text-dimmed">{{ [r.active ? '' : '已停用', ...r.jobs, attendanceOdds(r.attendance)].filter(Boolean).join('，') }}</span>
+              </span>
+              <span class="shrink-0 text-right">
+                <span v-if="has.pay" class="block text-base font-semibold" :class="dimZero(r.pay)" data-col="total">{{ yuanCell(r.pay ?? 0) }}</span>
+                <span v-if="has.performance" class="block text-meta text-dimmed" data-testid="staff-performance">业绩 {{ yuan(r.performance ?? 0) }}</span>
+              </span>
+            </NuxtLink>
+          </div>
         </div>
 
-        <div v-if="idle.length" class="mt-6" data-testid="staff-idle">
+        <div v-if="idle.length" class="mt-4" data-testid="staff-idle">
           <button type="button" class="unfold" :aria-expanded="showIdle" @click="showIdle = !showIdle">{{ showIdle ? '收起已停用员工' : `已停用 ${idle.length} 人` }}</button>
           <FoldBox>
             <ul v-if="showIdle" class="row-list -mx-3 [--row-inset:12px]">

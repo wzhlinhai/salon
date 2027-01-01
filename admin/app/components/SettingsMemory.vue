@@ -288,17 +288,16 @@ async function remove() {
 <template>
   <div>
     <SettingsHead title="AI 记忆">
-      <ViewTabs v-if="owner" v-model="scope" :items="tabs" label="记忆范围" testid="memory-scope" />
+      <ViewTabs v-if="owner" v-model="scope" track :items="tabs" label="记忆范围" testid="memory-scope" />
     </SettingsHead>
 
     <ListSkeleton v-if="!loaded && !loadError" />
     <LoadError v-else-if="!loaded" title="AI 记忆加载失败" :hint="loadError" @retry="load()" />
 
     <!-- 先是写给 AI 的规则，再是它自己记下的东西。 -->
-    <div v-else class="space-y-12">
-      <div class="space-y-12">
-        <section data-testid="memory-instructions">
-          <h3 class="mb-3 text-lead font-semibold">AI 规则</h3>
+    <div v-else class="space-y-6">
+      <div class="space-y-6">
+        <BoxSection title="AI 规则" sub data-testid="memory-instructions">
           <UTextarea
             v-model="draft"
             :rows="6"
@@ -314,24 +313,20 @@ async function remove() {
             <UButton v-if="dirty" color="neutral" variant="ghost" @click="draft = saved">放弃修改</UButton>
             <UButton :disabled="!dirty || tooLong" :loading="saving" data-testid="memory-instructions-save" @click="save">保存</UButton>
           </div>
-        </section>
+        </BoxSection>
 
-        <section v-if="rules.length" data-testid="memory-core">
-          <h3 class="text-lead font-semibold">常驻规则（AI 总结）</h3>
-          <ul class="row-list mt-1 text-base text-pretty *:py-2.5" data-testid="memory-core-rules">
+        <BoxSection v-if="rules.length" title="常驻规则（AI 总结）" rows sub data-testid="memory-core">
+          <ul class="row-list text-base text-pretty *:py-2.5" data-testid="memory-core-rules">
             <li v-for="(rule, i) in rules" :key="i">{{ rule }}</li>
           </ul>
           <div class="mt-2 flex">
             <UButton class="me-auto" color="neutral" variant="ghost" size="sm" aria-label="常驻规则历史版本" data-testid="memory-core-history" @click="openHistory('core.md', '常驻规则（AI 总结）')">历史版本</UButton>
           </div>
-        </section>
+        </BoxSection>
       </div>
-      <div class="space-y-12">
-        <section data-testid="memory-files">
-          <div class="flex min-h-8 items-center justify-between gap-2">
-            <h3 class="text-lead font-semibold">记忆条目</h3>
-            <UButton size="sm" color="neutral" variant="ghost" data-testid="memory-note-new" @click="openNew">新建</UButton>
-          </div>
+      <div class="space-y-6">
+        <BoxSection title="记忆条目" rows sub data-testid="memory-files">
+          <template #aside><UButton size="sm" color="neutral" variant="ghost" data-testid="memory-note-new" @click="openNew">新建</UButton></template>
           <EmptyState v-if="!noted.length" title="暂无记忆条目" />
           <ul v-else>
             <li v-for="file in allNotes ? noted : noted.slice(0, SHORT)" :key="file.path" class="group border-b border-line last:border-0 py-2.5" :data-memory-file="file.path">
@@ -359,7 +354,7 @@ async function remove() {
             </li>
           </ul>
           <ShowAll v-model="allNotes" :total="noted.length" :short="SHORT" unit="条" />
-        </section>
+        </BoxSection>
 
         <section data-testid="memory-deleted">
           <details @toggle="toggleDeleted">

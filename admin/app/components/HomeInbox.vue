@@ -144,7 +144,7 @@ watch(() => pending.value.map(draft => draft.id), (now, before) => {
 </script>
 
 <template>
-  <HomeWidget id="inbox" title="待处理" data-testid="home-inbox">
+  <BoxSection id="inbox" rows title="待处理" data-testid="home-inbox">
     <template v-if="groups.count" #aside>{{ groups.count }} 项</template>
     <LoadError v-if="!loaded && loadError" class="mt-3" whole title="待处理加载失败" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="!loaded" :rows="3" />
@@ -191,5 +191,5 @@ watch(() => pending.value.map(draft => draft.id), (now, before) => {
         <UButton v-if="done.hasMore.value" :loading="done.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" data-testid="inbox-done-more" @click="done.loadMore">加载更多</UButton>
       </div>
     </FoldBox>
-  </HomeWidget>
+  </BoxSection>
 </template>

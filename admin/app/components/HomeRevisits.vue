@@ -110,7 +110,7 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
 </script>
 
 <template>
-  <HomeWidget v-if="loaded && items.length" title="今日回访" data-testid="home-revisits">
+  <BoxSection v-if="loaded && items.length" rows title="今日回访" data-testid="home-revisits">
     <template v-if="handled" #aside>已处理 {{ handled }}</template>
     <EmptyState v-if="!open.length" title="今日回访已全部处理" />
     <ul v-else>
@@ -139,5 +139,5 @@ async function mark(item: MyRevisit, status: Mark, reaction?: Reaction) {
         </FoldBox>
       </li>
     </ul>
-  </HomeWidget>
+  </BoxSection>
 </template>

@@ -1,11 +1,13 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import type { StripItem } from '~/components/FigureStrip.vue'
 import { formatAttendanceDateTime, formatAttendanceTime } from '~/utils/attendance'
 
 // 一个人一个月的考勤：月历上只标异常，点一天在下面看打卡、核准、补卡；班次也在这里换。
 type Schema = components['schemas']
 type Day = Schema['AttendanceDay']
 const props = defineProps<{ month: string, today: string, staffId: string, active: boolean }>()
+const figures = defineModel<StripItem[]>('figures')
 const api = useApi()
 const toast = useToast()
 const attendance = ref<Schema['StaffAttendance']>()
@@ -51,16 +53,20 @@ const needsCheck = (day: Day) => (day.late || day.early || day.missing) && !day.
 const byDate = computed(() => new Map(attendance.value?.days.map(day => [day.business_date, day])))
 const day = computed(() => byDate.value.get(picked.value))
 
-const summary = computed(() => {
+const odd = computed(() => {
   const s = attendance.value?.summary
   if (!s) return ''
   return [
-    `出勤 ${s.attendance_days} 天`,
     s.late_count ? `迟到 ${s.late_count} 次共 ${s.late_minutes} 分钟` : '',
     s.early_count ? `早退 ${s.early_count} 次共 ${s.early_minutes} 分钟` : '',
     s.missing_count ? `缺卡 ${s.missing_count} 次` : '',
     s.approved_count ? `已核准 ${s.approved_count} 次` : ''
   ].filter(Boolean).join('，')
+})
+watchEffect(() => {
+  const days = { key: 'attendance', label: '出勤' }
+  if (!attendance.value) figures.value = loadError.value ? [{ ...days, note: '加载失败' }] : undefined
+  else figures.value = [{ ...days, text: String(attendance.value.summary.attendance_days), unit: '天', note: odd.value }]
 })
 
 function oddText(d: Day) {
@@ -185,15 +191,12 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
 </script>
 
 <template>
-  <section class="ruled" data-testid="attendance-detail" :aria-busy="busy">
-    <header class="flex min-h-8 items-center justify-between gap-3">
-      <h2 class="text-lead font-semibold">考勤</h2>
-      <UButton size="sm" color="neutral" variant="ghost" @click="askPunch">补卡</UButton>
-    </header>
+  <BoxSection title="考勤" data-testid="attendance-detail" :aria-busy="busy">
+    <template #aside><UButton size="sm" color="neutral" variant="ghost" @click="askPunch">补卡</UButton></template>
     <LoadError v-if="loadError && !attendance" title="考勤加载失败" :hint="loadError" @retry="load()" />
     <ListSkeleton v-else-if="!attendance" :rows="5" />
     <template v-else>
-      <p class="text-sm text-muted tabular-nums" data-testid="attendance-summary-line">{{ summary }}</p>
+      <p class="text-sm text-muted tabular-nums" data-testid="attendance-summary-line">出勤 {{ attendance.summary.attendance_days }} 天<template v-if="odd">，{{ odd }}</template></p>
 
       <div class="days mt-4 tabular-nums" role="group" :aria-label="`${monthLabel(month)}考勤`">
         <span v-for="name in '一二三四五六日'" :key="name" class="pb-1 text-center text-meta text-dimmed" aria-hidden="true">{{ name }}</span>
@@ -233,7 +236,7 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
         </ul>
       </div>
 
-      <div v-if="active" class="mt-3 flex min-h-11 items-center justify-between gap-4 text-base" data-field="班次">
+      <div v-if="active" class="mt-3 -mb-2 flex min-h-11 items-center justify-between gap-4 border-t border-line pt-2 text-base" data-field="班次">
         <span class="text-muted">班次</span>
         <span class="flex items-center gap-3 tabular-nums">
           <span class="text-right" :class="!shiftEntry?.current && 'text-dimmed'">{{ shiftEntry?.current ? shiftText(shiftEntry.current.shift) : '未指定' }}<span v-for="next in shiftEntry?.upcoming" :key="next.effective_from" class="block text-meta text-dimmed">{{ dayLabel(next.effective_from) }}起 {{ shiftText(next.shift) }}</span></span>
@@ -263,7 +266,7 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
       <UFormField label="班次"><USelect v-model="assign.shift_id" :items="shiftItems" placeholder="选择班次" aria-label="班次" class="w-full" /></UFormField>
       <UFormField label="生效日期" help="生效日之前按原班次计算"><DateInput v-model="assign.effective_from" :min="today" class="w-full" /></UFormField>
     </FormModal>
-  </section>
+  </BoxSection>
 </template>
 
 <style scoped>

@@ -172,9 +172,8 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <section data-setting="platform_connections" data-testid="platform-connections">
-    <h3 class="text-lead font-semibold">商家后台</h3>
-    <p class="mb-1 text-meta text-dimmed text-pretty">AI 只读取数据，不回复、不核销、不改价</p>
+  <BoxSection title="商家后台" rows sub data-setting="platform_connections" data-testid="platform-connections">
+    <p class="py-2 text-meta text-dimmed text-pretty">AI 只读取数据，不回复、不核销、不改价</p>
     <LoadError v-if="error" title="商家后台连接加载失败" :hint="error" @retry="load()" />
     <ListSkeleton v-else-if="!state" :rows="2" />
     <template v-else>
@@ -251,5 +250,5 @@ onBeforeUnmount(() => {
     <FormModal :open="!!confirming" :title="`断开${confirming?.label ?? ''}`" body-class="" submit-label="断开" submit-color="error" :loading="disconnecting" @update:open="v => { if (!v) confirming = null }" @submit="disconnect">
       <p class="text-sm">断开后 AI 无法读取{{ confirming?.label }}商家后台，已存登录信息将删除，再次使用须重新登录。</p>
     </FormModal>
-  </section>
+  </BoxSection>
 </template>

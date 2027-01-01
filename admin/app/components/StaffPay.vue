@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import type { StripItem } from '~/components/FigureStrip.vue'
 import { LOG_PAGE_SIZE } from '~/utils/paging'
 
-// 一个人一个月的工资：大数字是实发，下面一行一项写它怎么加出来的，加减项直接排在里面；底薪、加减项就在这里改。
+// 一个人一个月的工资：一行一项写怎么加出来的，加减项直接排在里面，最后一行是合计；底薪、加减项就在这里改。合计也交给页面顶上的数字条。
 type Schema = components['schemas']
 const props = defineProps<{ month: string, staffId: string }>()
+const figures = defineModel<StripItem[]>('figures')
 const api = useApi()
 const toast = useToast()
 
@@ -45,7 +47,7 @@ const status = computed(() => {
   if (p.locked) return '已锁定'
   return p.auto_lock_date ? `${dayLabel(p.auto_lock_date)}自动锁定` : '未锁定'
 })
-// 底薪没设、本月也没有提成：大字不写成真的零。
+// 底薪没设、本月也没有提成：合计不写成真的零。
 const unset = computed(() => !locked.value && !salary.value && (!line.value || zeroText(line.value.total)) && !adjustments.items.value.length)
 const parts = computed(() => {
   const l = line.value
@@ -63,6 +65,12 @@ const adjustments = useCursorList(async (beforeId) => {
   const { data, error } = await api.POST('/api/ops/list_payroll_adjustments', { body: { month: props.month, staff_id: props.staffId, limit: LOG_PAGE_SIZE, before_id: beforeId } })
   return { data: data?.entries, error }
 }, { keep: { name: 'payroll-adjustments', params: () => [props.month, props.staffId] } })
+// 有上次留下的数时这里一建好就会跑，要放在加减项后面。
+watchEffect(() => {
+  const pay = { key: 'pay', label: '工资' }
+  if (!payroll.value) figures.value = loadError.value ? [{ ...pay, note: '加载失败' }] : undefined
+  else figures.value = [unset.value ? { ...pay, note: '底薪未设置，本月没有提成' } : { ...pay, money: line.value?.total ?? '0', note: status.value }]
+})
 const commissions = useCursorList(async (beforeId) => {
   const { data, error } = await api.POST('/api/ops/list_payroll_commissions', { body: { month: props.month, staff_id: props.staffId, limit: LOG_PAGE_SIZE, before_id: beforeId } })
   return { data: data?.entries, error }
@@ -155,18 +163,15 @@ const remove = () => removal.post(
 </script>
 
 <template>
-  <section class="ruled" data-testid="payroll-detail" :aria-busy="busy">
-    <header class="flex min-h-8 items-center justify-between gap-3">
-      <h2 class="text-lead font-semibold">工资</h2>
-      <UButton v-if="payroll && !locked" size="sm" color="neutral" variant="ghost" @click="addExtra">添加加减项</UButton>
-    </header>
+  <BoxSection title="工资" data-testid="payroll-detail" :aria-busy="busy">
+    <template v-if="payroll" #aside>
+      <span v-if="locked" class="text-muted">已锁定</span>
+      <UButton v-else size="sm" color="neutral" variant="ghost" @click="addExtra">添加加减项</UButton>
+    </template>
     <LoadError v-if="loadError && !payroll" title="工资加载失败" :hint="loadError" @retry="load()" />
-    <FigureSkeleton v-else-if="!payroll" large />
+    <ListSkeleton v-else-if="!payroll" :rows="4" />
     <template v-else>
-      <p v-if="unset" class="mt-2 text-base font-medium text-muted" data-testid="pay-total">尚无工资</p>
-      <p v-else class="mt-2 text-amount font-semibold tracking-tight tabular-nums" data-testid="pay-total"><MoneyText :value="line?.total ?? 0" /></p>
-      <p class="text-sm text-dimmed">{{ unset ? '底薪未设置，本月没有提成' : status }}</p>
-      <dl class="mt-5 text-base tabular-nums">
+      <dl class="-mt-2 text-base tabular-nums">
         <div class="pay-row" data-col="base_pay">
           <dt>{{ line?.mode === 'guarantee' ? '保底' : '底薪' }}</dt>
           <dd>
@@ -179,10 +184,14 @@ const remove = () => removal.post(
           <dt class="min-w-0"><span class="text-default">{{ a.name }}</span><p class="truncate text-meta text-dimmed" data-testid="adjustment-meta"><template v-if="a.note">{{ a.note }}，</template>{{ a.created_by.name }}，{{ storeDateTime(a.created_at) }}</p></dt>
           <dd>{{ signed(a.amount) }}<UButton v-if="!locked" size="sm" color="neutral" variant="ghost" @click="askRemove(a)">删除</UButton></dd>
         </div>
+        <div class="pay-row">
+          <dt class="font-medium text-default">合计</dt>
+          <dd data-testid="pay-total" :class="unset ? 'text-dimmed' : 'text-figure font-semibold'">{{ unset ? '尚无工资' : yuanFixed(line?.total ?? 0) }}</dd>
+        </div>
       </dl>
       <UButton v-if="adjustments.hasMore.value" :loading="adjustments.loading.value" size="sm" color="neutral" variant="ghost" class="mt-2" @click="adjustments.loadMore">加载更多加减项</UButton>
 
-      <button type="button" class="unfold mt-3" :aria-expanded="showCommissions" @click="toggleCommissions">{{ showCommissions ? '收起提成明细' : '提成明细' }}</button>
+      <button type="button" class="unfold" :aria-expanded="showCommissions" @click="toggleCommissions">{{ showCommissions ? '收起提成明细' : '提成明细' }}</button>
       <FoldBox>
         <div v-if="showCommissions">
           <ListSkeleton v-if="commissions.loading.value && !commissions.items.value.length" :rows="3" />
@@ -209,11 +218,12 @@ const remove = () => removal.post(
       <UFormField label="备注"><UTextarea v-model="extra.note" :maxlength="100" class="w-full" /></UFormField>
     </FormModal>
     <FormModal v-model:open="removeOpen" :title="`删除加减项「${target?.name ?? ''}」？`" :has-body="false" submit-label="删除" submit-color="error" :loading="removing" @submit="remove" />
-  </section>
+  </BoxSection>
 </template>
 
 <style scoped>
 .pay-row { display: flex; min-height: 44px; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--color-line); padding-block: 6px; }
-.pay-row dt { color: var(--ui-text-muted); }
+.pay-row:last-child { border-bottom: 0; }
+.pay-row dt:not(.text-default) { color: var(--ui-text-muted); }
 .pay-row dd { display: flex; flex-shrink: 0; align-items: center; gap: 12px; }
 </style>

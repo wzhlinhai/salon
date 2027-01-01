@@ -24,23 +24,24 @@ watch(flash, (key) => {
 <template>
   <div>
     <SettingsHead title="AI 助理" />
-    <div class="space-y-12">
-      <section v-for="group in groups" :key="group.key" :data-ai-subgroup="group.key">
-        <h3 class="mb-1 text-lead font-semibold">{{ group.label }}</h3>
+    <div class="space-y-6">
+      <BoxSection v-for="group in groups" :key="group.key" :title="group.label" rows sub :data-ai-subgroup="group.key">
         <SettingRow v-for="s in group.items" :key="s.key" :setting="s" :open="opened === s.key" @toggle="toggle(s.key)" />
-      </section>
-      <section v-if="limits" data-ai-subgroup="budget">
-        <button type="button" class="flex min-h-8 w-full items-center gap-2 text-start" :aria-expanded="showLimits" data-testid="ai-advanced-toggle" @click="showLimits = !showLimits">
-          <h3 class="text-lead font-semibold">{{ limits.label }}</h3>
-          <span class="text-sm text-dimmed">{{ limits.items.length }} 项</span>
-          <UIcon name="i-lucide-chevron-down" class="ms-auto size-4 text-dimmed transition-transform" :class="showLimits && 'rotate-180'" aria-hidden="true" />
-        </button>
+      </BoxSection>
+      <BoxSection v-if="limits" flush data-ai-subgroup="budget">
+        <template #title>
+          <button type="button" class="flex min-h-9 flex-1 items-center gap-2 text-start" :aria-expanded="showLimits" data-testid="ai-advanced-toggle" @click="showLimits = !showLimits">
+            <h3 class="text-base font-semibold">{{ limits.label }}</h3>
+            <span class="text-sm text-dimmed">{{ limits.items.length }} 项</span>
+            <UIcon name="i-lucide-chevron-down" class="ms-auto size-4 text-dimmed transition-transform" :class="showLimits && 'rotate-180'" aria-hidden="true" />
+          </button>
+        </template>
         <FoldBox>
-          <div v-if="showLimits">
+          <div v-if="showLimits" class="px-5 pt-1.5 pb-2">
             <SettingRow v-for="s in limits.items" :key="s.key" :setting="s" :open="opened === s.key" @toggle="toggle(s.key)" />
           </div>
         </FoldBox>
-      </section>
+      </BoxSection>
       <AiUsage v-if="editable" />
     </div>
   </div>

@@ -270,13 +270,12 @@ function changeSource(o: OverrideForm) {
       </PrimaryAction>
     </SettingsHead>
     <LoadError v-if="loadError" title="提成方案加载失败" :hint="loadError" @retry="reload()" />
-    <EmptyState v-else-if="noScheme" title="暂无提成方案，当前不计提成" />
+    <BoxSection v-else-if="noScheme" title="提成方案" rows sub><EmptyState title="暂无提成方案，当前不计提成" /></BoxSection>
     <template v-else>
       <ListSkeleton v-if="!detail" :rows="6" />
-      <section v-else data-testid="scheme-detail" :class="detailLoading && 'opacity-60'">
-        <h3 class="text-lead font-semibold">提成方案</h3>
-        <p class="mt-1 text-sm text-dimmed tabular-nums">版本 {{ detail.version }}，{{ detail.effective_from }} 起执行</p>
-        <div v-for="source in shownSources(detail.scheme.rules.some(r => r.source === 'labor'))" :key="source.value" class="mt-6" :data-source="source.value">
+      <BoxSection v-else title="提成方案" sub data-testid="scheme-detail" :class="detailLoading && 'opacity-60'">
+        <template #aside>版本 {{ detail.version }}，{{ detail.effective_from }} 起执行</template>
+        <div v-for="source in shownSources(detail.scheme.rules.some(r => r.source === 'labor'))" :key="source.value" class="not-first:mt-6" :data-source="source.value">
           <template v-for="rule in detail.scheme.rules.filter(r => r.source === source.value)" :key="rule.source">
             <h4 class="flex items-baseline gap-2 text-base font-semibold">{{ source.label }}<span class="text-sm font-normal text-dimmed">按{{ bases.find(b => b.value === rule.base)?.label }}计</span></h4>
             <CommissionGrid v-if="rule.cells.length" v-slot="{ cell }" :cells="rule.cells" :position="positionName"><CommissionValue :value="cell" /></CommissionGrid>
@@ -297,7 +296,7 @@ function changeSource(o: OverrideForm) {
           </ul>
         </div>
         <p v-if="detail.scheme.excluded_staff.length" class="flex items-start justify-between gap-6 border-b border-line py-2.5 text-base"><span class="font-medium whitespace-nowrap">不计提成的员工</span><span class="text-end">{{ detail.scheme.excluded_staff.map(s => s.staff.name).join('、') }}</span></p>
-      </section>
+      </BoxSection>
 
       <div class="mt-3">
         <p v-if="scheduled" class="text-sm text-muted tabular-nums">版本 {{ scheduled.version }} 已安排，{{ scheduled.effective_from }} 起执行</p>

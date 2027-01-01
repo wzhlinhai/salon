@@ -297,16 +297,18 @@ const moreItems = computed<MoreAction[]>(() => [
     </FoldBox>
     <ListView :loading="loading" :error="loadError" :empty="!items.length && !categories.length" error-title="项目加载失败" empty-title="暂无项目" @retry="load()">
       <EmptyState v-if="!groups.length && search.trim()" title="未找到项目" />
-      <div class="space-y-12">
-        <section v-for="group in groups" :key="group.key" :data-category="group.name" :class="!group.items.length && 'not-first:mt-2'">
-          <button v-if="group.category" type="button" class="group/cat -mx-3 flex min-h-8 items-center gap-2 rounded-md px-3 text-start hover:bg-row-hover" :aria-expanded="categoryOpen && categoryEditing?.id === group.key" :aria-label="`修改类别 ${group.name}`" @click="editCategory(group.category)">
-            <h3 class="text-lead font-semibold">{{ group.name }}</h3>
-            <span class="text-sm text-dimmed tabular-nums empty:hidden">{{ [group.category.performance_ratio === 100 ? '' : `业绩按 ${group.category.performance_ratio}% 计`, group.category.active ? '' : '类别已停用'].filter(Boolean).join('，') }}</span>
-            <UIcon name="i-lucide-pencil" class="size-3.5 text-dimmed opacity-0 transition-opacity group-hover/cat:opacity-100 group-focus-visible/cat:opacity-100 any-pointer-coarse:opacity-100" aria-hidden="true" />
-          </button>
-          <h3 v-else class="flex min-h-8 items-center gap-2 text-lead font-semibold">{{ group.name }}</h3>
+      <div class="space-y-6">
+        <BoxSection v-for="group in groups" :key="group.key" flush :data-category="group.name">
+          <template #title>
+            <button v-if="group.category" type="button" class="group/cat -mx-3 flex min-h-9 items-center gap-2 rounded-md px-3 text-start hover:bg-row-hover" :aria-expanded="categoryOpen && categoryEditing?.id === group.key" :aria-label="`修改类别 ${group.name}`" @click="editCategory(group.category)">
+              <h3 class="text-base font-semibold">{{ group.name }}</h3>
+              <span class="text-sm text-dimmed tabular-nums empty:hidden">{{ [group.category.performance_ratio === 100 ? '' : `业绩按 ${group.category.performance_ratio}% 计`, group.category.active ? '' : '类别已停用'].filter(Boolean).join('，') }}</span>
+              <UIcon name="i-lucide-pencil" class="size-3.5 text-dimmed opacity-0 transition-opacity group-hover/cat:opacity-100 group-focus-visible/cat:opacity-100 any-pointer-coarse:opacity-100" aria-hidden="true" />
+            </button>
+            <h3 v-else class="text-base font-semibold">{{ group.name }}</h3>
+          </template>
           <FoldBox>
-            <form v-if="categoryOpen && categoryEditing?.id === group.key" class="edit-panel my-2" :aria-label="categoryEditing ? `修改类别 ${categoryEditing.name}` : '新建类别'" @submit.prevent="saveCategory" @keydown.esc.stop.prevent="categoryOpen = false">
+            <form v-if="categoryOpen && categoryEditing?.id === group.key" class="edit-panel mx-5 my-3" :aria-label="categoryEditing ? `修改类别 ${categoryEditing.name}` : '新建类别'" @submit.prevent="saveCategory" @keydown.esc.stop.prevent="categoryOpen = false">
               <div class="flex flex-wrap items-start gap-4">
                 <UFormField label="类别名称" class="w-64"><UInput v-model="categoryDraft.name" :maxlength="40" class="w-full" aria-label="类别名称" /></UFormField>
                 <UFormField label="业绩比例" :error="ratioError" class="w-32"><UInput v-model.number="categoryDraft.ratio" type="number" min="0" max="100" class="w-full" aria-label="业绩比例"><template #trailing>%</template></UInput></UFormField>
@@ -332,13 +334,13 @@ const moreItems = computed<MoreAction[]>(() => [
               </tr>
             </tbody>
           </table>
-          <ShowAll v-if="!search.trim()" v-model="expanded[group.key]" :total="group.items.length" :short="SHORT" unit="个" />
-        </section>
+          <div class="px-5 pb-2 empty:hidden"><ShowAll v-if="!search.trim()" v-model="expanded[group.key]" :total="group.items.length" :short="SHORT" unit="个" /></div>
+        </BoxSection>
         <section v-if="inactive.length || stoppedCategories.length" data-testid="inactive-items">
           <button type="button" class="unfold" :aria-expanded="showInactive" @click="showInactive = !showInactive">{{ showInactive ? '收起已停用' : `已停用 ${[inactive.length && `${inactive.length} 个项目`, stoppedCategories.length && `${stoppedCategories.length} 个类别`].filter(Boolean).join('，')}` }}</button>
           <FoldBox>
-            <div v-if="showInactive">
-              <div v-for="category in stoppedCategories" :key="category.id" class="flex min-h-11 items-center border-b border-line last:border-0 text-base" :data-stopped-category="category.name">
+            <div v-if="showInactive" class="table-box mt-3">
+              <div v-for="category in stoppedCategories" :key="category.id" class="flex min-h-11 items-center border-b border-line px-5 last:border-0 text-base" :data-stopped-category="category.name">
                 <span class="flex-1">{{ category.name }}<span class="ms-2 text-meta text-dimmed">类别</span></span>
                 <UButton size="sm" color="neutral" variant="ghost" :aria-label="`启用类别 ${category.name}`" @click="restoreCategory(category)">启用</UButton>
               </div>
