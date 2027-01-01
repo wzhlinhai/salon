@@ -592,6 +592,9 @@ test('新建预约默认约给做服务的人，不替人挑没有岗位的老�
 test('新建预约先找老顾客：没找到时不能提交，点「新顾客」把搜的名字带过去', async ({ page }) => {
   const { suffix } = await seed()
   const name = `没来过${suffix}`
+  // 快打烊时默认时间会约到关门以后，按钮变成「加班预约」：固定在上午。
+  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai' }).format(new Date())
+  await page.clock.setFixedTime(new Date(`${today}T10:00:00+08:00`))
   await loginOwner(page, '/bookings')
   await page.getByRole('button', { name: '新建预约', exact: true }).click()
   const booking = page.getByRole('dialog', { name: '新建预约', exact: true })
