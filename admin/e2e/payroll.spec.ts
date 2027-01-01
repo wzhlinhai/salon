@@ -350,7 +350,7 @@ test('工资旧请求结束不能冒充新月份', async ({ page }) => {
   await expect(page.getByTestId('staff-list')).toHaveCount(0)
   await finishOp(page, 'get_payroll', second.gate.resolve, { match: body => body.month === previous })
   await expect(page.getByTestId('staff-list')).toBeVisible()
-  await expect(page.getByTestId('payroll-brief')).toContainText(`${Number(previous.slice(5))}月工资`)
+  await expect(page.getByTestId('payroll-brief')).toContainText(new RegExp(`^${Number(previous.slice(5))}月(工资|项目业绩)`)) // 上月还没设工资时写业绩
 })
 
 test('删除加减项拒绝和断网后可重试且空备注没有前导分隔符', async ({ page }) => {

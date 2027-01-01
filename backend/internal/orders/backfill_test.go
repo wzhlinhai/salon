@@ -236,7 +236,7 @@ func (s *fixture) lockPayrollMonth(paper time.Time) {
 
 func TestBackfillPayrollMonthLocked(t *testing.T) {
 	s := open(t)
-	paper := settings.Date(s.Now()).AddDate(0, 0, -1)
+	paper := settings.Date(s.Now())
 	paper = time.Date(paper.Year(), paper.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
 	paperText := paper.Format(settings.DateLayout)
 	s.call("change_setting", map[string]any{"key": settings.KeyBackfillMaxDays, "value": 31, "effective_from": s.date(0)}, 200)
@@ -253,7 +253,7 @@ func TestBackfillPayrollMonthLocked(t *testing.T) {
 
 func TestCheckoutBackfillPayrollMonthLockedAfterOpen(t *testing.T) {
 	s := open(t)
-	paper := settings.Date(s.Now()).AddDate(0, 0, -1)
+	paper := settings.Date(s.Now())
 	paper = time.Date(paper.Year(), paper.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, -1)
 	paperText := paper.Format(settings.DateLayout)
 	s.call("change_setting", map[string]any{"key": settings.KeyBackfillMaxDays, "value": 31, "effective_from": s.date(0)}, 200)
