@@ -74,7 +74,7 @@ function dayCells(r: StoredRow): Record<string, string> {
 </script>
 
 <template>
-  <ReportPanel id="cards" title="卡内余额" data-testid="report-cards" :aria-busy="loading">
+  <BoxSection id="cards" title="卡内余额" data-testid="report-cards" :aria-busy="loading">
     <LoadError v-if="failed && !stored" whole title="储值数据加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!stored" />
     <template v-else>
@@ -94,7 +94,7 @@ function dayCells(r: StoredRow): Record<string, string> {
       <ReportTable class="mt-4" title="卡项对账" first="卡类型" :columns="cardColumns" :rows="cards.rows.map(r => ({ key: r.card_type.id, label: r.card_type.name, cells: cardCells(r) }))" :totals="cardCells(cards.totals)" testid="card-table" />
     </template>
     <ReportTable v-if="stored" title="每日余额" first="日期" :columns="[...dayColumns]" :rows="[...stored.rows].reverse().map(r => ({ key: r.business_date, label: `${r.business_date.slice(5)} ${weekdayOf(r.business_date)}`, cells: dayCells(r) }))" :totals="dayCells(stored.totals)" testid="stored-value-table">
-      <ViewTabs v-model="part" track class="mb-2" :items="parts" label="统计口径" testid="stored-value-part" />
+      <ViewTabs v-model="part" track small class="mb-2" :items="parts" label="统计口径" testid="stored-value-part" />
     </ReportTable>
-  </ReportPanel>
+  </BoxSection>
 </template>

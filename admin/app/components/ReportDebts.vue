@@ -56,7 +56,7 @@ const cells = (t: { amount: string, repaid: string, outstanding: string }) => ({
 </script>
 
 <template>
-  <ReportPanel id="debts" title="顾客欠款" data-testid="report-debts" :aria-busy="busy">
+  <BoxSection id="debts" title="顾客欠款" data-testid="report-debts" :aria-busy="busy">
     <LoadError v-if="failed && !summary" whole title="欠款加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!summary" />
     <EmptyState v-else-if="zeroText(summary.amount)" title="暂无欠款" />
@@ -74,5 +74,5 @@ const cells = (t: { amount: string, repaid: string, outstanding: string }) => ({
       <ShowAll v-model="all" :total="debts?.length ?? 0" :short="SHORT" unit="笔" />
       <ReportTable class="mt-4" title="按来源对账" first="来源" :columns="columns" :rows="[{ key: 'order', label: '结账挂账', cells: cells(summary.order) }, { key: 'historical', label: '历史欠款', cells: cells(summary.historical) }]" :totals="cells(summary)" testid="debt-table" />
     </template>
-  </ReportPanel>
+  </BoxSection>
 </template>

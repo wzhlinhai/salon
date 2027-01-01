@@ -28,13 +28,11 @@ async function cardLoad() {
   )
 }
 
-// 有效的储值类卡合计成一个大数字；多张时大数字下面逐张列。
 const active = computed(() => cardCards.value.filter(card => card.status === 'active'))
 const stored = computed(() => active.value.filter(card => card.kind !== 'count'))
 const counted = computed(() => active.value.filter(card => card.kind === 'count'))
 const refunded = computed(() => cardCards.value.filter(card => card.status !== 'active'))
 const cardSum = (card: CustomerCard) => ((cents(card.principal) + cents(card.bonus)) / 100).toFixed(2)
-const storedTotal = computed(() => (stored.value.reduce((sum, card) => sum + cents(card.principal) + cents(card.bonus), 0) / 100).toFixed(2))
 // 只写有期限的，不限期的不提。
 const expiryText = (card: CustomerCard) => card.expires_on ? `有效期至 ${card.expires_on}` : ''
 
@@ -409,58 +407,44 @@ defineExpose({ open: () => cardEdit(null) })
 </script>
 
 <template>
-  <!-- 顾客档案右栏的卡：储值余额是大数字，次卡、赠送次数一项一行，退了的收成灰行。流水类明细从右侧滑出。 -->
-  <section class="ruled" data-testid="customer-cards">
-    <div :data-card="stored.length === 1 ? stored[0]!.id : undefined">
-      <div class="flex min-h-7 items-center gap-2">
-        <h2 class="me-auto text-lead font-semibold">{{ stored.length ? '储值余额' : '卡项' }}</h2>
-        <template v-if="stored.length === 1">
-          <UButton v-if="canRecharge(stored[0]!)" size="sm" color="neutral" variant="ghost" @click="cardEdit(stored[0]!)">充值</UButton>
-          <MoreMenu :items="cardMenu(stored[0]!)" :aria-label="`${stored[0]!.card_type_name} 的操作`" />
-        </template>
-        <UButton v-else-if="!active.length && !cardLoading && can('card.sell')" size="sm" color="neutral" variant="ghost" @click="cardEdit(null)">开卡</UButton>
-      </div>
-      <ListSkeleton v-if="cardLoading && !cardCards.length" :rows="2" />
-      <EmptyState v-else-if="!cardCards.length" title="暂无卡" />
-
-      <p v-if="stored.length" class="mt-2 text-name font-semibold tabular-nums"><MoneyText :value="storedTotal" /></p>
-      <div v-for="card in stored" :key="card.id" :data-card="stored.length > 1 ? card.id : undefined" :class="stored.length > 1 ? 'fact' : ''">
-        <div class="min-w-0 flex-1 text-sm text-muted tabular-nums">
-          <p v-if="stored.length > 1" class="truncate text-base text-default" :title="card.card_type_name">{{ card.card_type_name }}</p>
-          <p>本金 {{ yuan(card.principal) }}，赠送金 {{ yuan(card.bonus) }}</p>
-          <p>{{ [stored.length === 1 && card.card_type_name, card.points && `积分 ${card.points}`, expiryText(card)].filter(Boolean).join('，') }}</p>
-          <div v-if="card.items.length" class="mt-2">
-            <p v-for="item in card.items" :key="item.item_id" class="count" data-testid="remaining-counts"><span class="me-auto">{{ item.item_name }}</span>{{ ' ' }}<b>剩 {{ item.paid_remaining + item.gift_remaining }} 次</b>{{ ' ' }}<span class="text-meta">购买 {{ item.paid_remaining }}，赠送 {{ item.gift_remaining }}</span></p>
-            <p class="text-meta">次数售价 {{ yuan(card.counts_price) }}</p>
-          </div>
+  <!-- 顾客档案右栏的卡：一张一行，储值写本金和赠送，次卡写剩几次，退了的收成灰行；余额合计在页面顶上的数字条里。流水类明细从右侧滑出。 -->
+  <BoxSection title="卡项" data-testid="customer-cards">
+    <template v-if="!active.length && !cardLoading && can('card.sell')" #aside>
+      <UButton size="sm" color="neutral" variant="ghost" @click="cardEdit(null)">开卡</UButton>
+    </template>
+    <ListSkeleton v-if="cardLoading && !cardCards.length" :rows="2" />
+    <EmptyState v-else-if="!cardCards.length" title="暂无卡" />
+    <div v-for="card in stored" :key="card.id" :data-card="card.id" class="fact">
+      <div class="min-w-0 flex-1 text-sm text-muted tabular-nums">
+        <p class="truncate text-base text-default" :title="card.card_type_name">{{ card.card_type_name }}</p>
+        <p>本金 {{ yuan(card.principal) }}，赠送金 {{ yuan(card.bonus) }}</p>
+        <p v-if="card.points || card.expires_on">{{ [card.points && `积分 ${card.points}`, expiryText(card)].filter(Boolean).join('，') }}</p>
+        <div v-if="card.items.length" class="mt-2">
+          <p v-for="item in card.items" :key="item.item_id" class="count" data-testid="remaining-counts"><span class="me-auto">{{ item.item_name }}</span>{{ ' ' }}<b>剩 {{ item.paid_remaining + item.gift_remaining }} 次</b>{{ ' ' }}<span class="text-meta">购买 {{ item.paid_remaining }}，赠送 {{ item.gift_remaining }}</span></p>
+          <p class="text-meta">次数售价 {{ yuan(card.counts_price) }}</p>
         </div>
-        <template v-if="stored.length > 1">
-          <span class="text-base font-medium tabular-nums">{{ yuanFixed(cardSum(card)) }}</span>
-          <UButton v-if="canRecharge(card)" size="sm" color="neutral" variant="ghost" @click="cardEdit(card)">充值</UButton>
-          <MoreMenu :items="cardMenu(card)" :aria-label="`${card.card_type_name} 的操作`" />
-        </template>
       </div>
+      <span v-if="stored.length > 1" class="text-base font-medium tabular-nums">{{ yuanFixed(cardSum(card)) }}</span>
+      <UButton v-if="canRecharge(card)" size="sm" color="neutral" variant="ghost" @click="cardEdit(card)">充值</UButton>
+      <MoreMenu :items="cardMenu(card)" :aria-label="`${card.card_type_name} 的操作`" />
     </div>
-
-    <div class="facts" :class="counted.length || refunded.length ? 'mt-3' : ''">
-      <div v-for="card in counted" :key="card.id" :data-card="card.id" class="fact">
-        <div class="min-w-0 flex-1 text-sm">
-          <p class="text-muted">{{ [card.card_type_name, expiryText(card)].filter(Boolean).join('，') }}</p>
-          <p v-if="hasInvalidCountBalance(card)" class="text-meta text-error">
-            次卡余额异常：本金 {{ yuan(card.principal) }}，赠送金 {{ yuan(card.bonus) }}。
-            {{ can('card.adjust') ? '请在「调整」中核对并更正。' : '请联系有调卡权限的同事核对。' }}
-          </p>
-          <p v-for="item in card.items" :key="item.item_id" class="count" data-testid="remaining-counts"><span class="me-auto text-base text-default">{{ item.item_name }}</span>{{ ' ' }}<b>剩 {{ item.paid_remaining + item.gift_remaining }} 次</b>{{ ' ' }}<span class="text-meta">购买 {{ item.paid_remaining }}，赠送 {{ item.gift_remaining }}</span></p>
-          <p v-if="card.items.length" class="text-meta text-muted tabular-nums">次数售价 {{ yuan(card.counts_price) }}</p>
-        </div>
-        <MoreMenu :items="cardMenu(card)" :aria-label="`${card.card_type_name} 的操作`" />
+    <div v-for="card in counted" :key="card.id" :data-card="card.id" class="fact">
+      <div class="min-w-0 flex-1 text-sm">
+        <p class="text-muted">{{ [card.card_type_name, expiryText(card)].filter(Boolean).join('，') }}</p>
+        <p v-if="hasInvalidCountBalance(card)" class="text-meta text-error">
+          次卡余额异常：本金 {{ yuan(card.principal) }}，赠送金 {{ yuan(card.bonus) }}。
+          {{ can('card.adjust') ? '请在「调整」中核对并更正。' : '请联系有调卡权限的同事核对。' }}
+        </p>
+        <p v-for="item in card.items" :key="item.item_id" class="count" data-testid="remaining-counts"><span class="me-auto text-base text-default">{{ item.item_name }}</span>{{ ' ' }}<b>剩 {{ item.paid_remaining + item.gift_remaining }} 次</b>{{ ' ' }}<span class="text-meta">购买 {{ item.paid_remaining }}，赠送 {{ item.gift_remaining }}</span></p>
+        <p v-if="card.items.length" class="text-meta text-muted tabular-nums">次数售价 {{ yuan(card.counts_price) }}</p>
       </div>
-      <div v-for="card in refunded" :key="card.id" :data-card="card.id" class="fact text-muted">
-        <span class="min-w-0 flex-1 truncate" :title="card.card_type_name">{{ card.card_type_name }}，已退</span>
-        <MoreMenu :items="cardMenu(card)" :aria-label="`${card.card_type_name} 的操作`" />
-      </div>
+      <MoreMenu :items="cardMenu(card)" :aria-label="`${card.card_type_name} 的操作`" />
     </div>
-  </section>
+    <div v-for="card in refunded" :key="card.id" :data-card="card.id" class="fact text-muted">
+      <span class="min-w-0 flex-1 truncate" :title="card.card_type_name">{{ card.card_type_name }}，已退</span>
+      <MoreMenu :items="cardMenu(card)" :aria-label="`${card.card_type_name} 的操作`" />
+    </div>
+  </BoxSection>
   <USlideover :open="!!ledgerCard" :title="ledgerTitle" @update:open="v => { if (!v) closeLedgers() }">
     <template #body>
       <!-- 明细一条一块：上行写发生了什么和时间，中间每项变动一行（变动为 0 的不写），下面一行灰字写谁经手、原因。 -->

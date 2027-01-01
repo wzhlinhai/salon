@@ -40,7 +40,7 @@ function cells(r: Omit<Row, 'item_id' | 'item_kind' | 'item_name'>): Record<stri
 </script>
 
 <template>
-  <ReportPanel id="items" title="项目收入" data-testid="report-items" :aria-busy="loading">
+  <BoxSection id="items" title="项目收入" data-testid="report-items" :aria-busy="loading">
     <LoadError v-if="failed && !data" whole title="项目数据加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" :rows="6" />
     <EmptyState v-else-if="!rows.length" title="所选期间暂无项目收入" />
@@ -52,5 +52,5 @@ function cells(r: Omit<Row, 'item_id' | 'item_kind' | 'item_name'>): Record<stri
       <ReportRank :rows="ranked" class="mt-6" />
       <ReportTable class="mt-4" :title="`全部项目 ${rows.length} 个`" first="项目" :columns="columns" :rows="rows.map(r => ({ key: r.item_id, label: r.item_name, cells: cells(r) }))" :totals="cells(data.totals)" testid="item-table" />
     </template>
-  </ReportPanel>
+  </BoxSection>
 </template>

@@ -914,6 +914,32 @@ test('顾客档案只数已结订单：挂单不算，同日两单也不推断�
   await expect(dialog.getByRole('option').filter({ hasText: number })).toContainText('已结 2 单')
 })
 
+test('关键数字读不出来时写明失败，点「重试」后出现；重读时留着旧数', async ({ page }) => {
+  const { customer } = await seedShop('档案数字')
+  await loginOwner(page)
+  await page.route('**/api/ops/list_customer_overview', route => route.fulfill({ status: 500, json: { title: 'x' } }))
+  await page.goto(`/customers/${customer.id}`)
+  const error = page.getByTestId('load-error')
+  await expect(error).toContainText('余额和消费加载失败')
+  await expect(page.getByTestId('customer-last')).toContainText('暂无服务记录')
+  await page.unroute('**/api/ops/list_customer_overview')
+  await error.getByRole('button', { name: '重试', exact: true }).click()
+  const summary = page.getByTestId('customer-summary')
+  await expect(summary).toContainText('暂无已结订单')
+  await expect(error).toHaveCount(0)
+
+  // 改了资料重读时，新数没到之前留着旧数，不退回占位。
+  let asked = false
+  await page.route('**/api/ops/list_customer_overview', () => {
+    asked = true
+  })
+  await page.getByRole('button', { name: '编辑偏好：未记录' }).click()
+  await page.getByLabel('偏好', { exact: true }).fill('短一点')
+  await page.getByTestId('customer-memory').getByRole('button', { name: '保存', exact: true }).click()
+  await expect.poll(() => asked).toBe(true)
+  await expect(summary).toContainText('暂无已结订单')
+})
+
 test('名册写上次做的项目，没来过的写暂无已结订单；没有卡不写', async ({ page }) => {
   const { token, customer, item, staff } = await seedShop('名册色块', { required: false })
   const order = await openOrder(token, { customerId: customer.id, itemId: item.id, staffId: staff.id })

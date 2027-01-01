@@ -69,9 +69,9 @@ const save = () => form.post(
 </script>
 
 <template>
-  <ReportPanel id="groupbuy" title="团购对账" data-testid="report-groupbuy" :aria-busy="busy">
+  <BoxSection id="groupbuy" title="团购对账" data-testid="report-groupbuy" :aria-busy="busy">
     <template #aside>
-      <MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" class="shrink-0 text-default" /><ViewTabs v-model="platform" track label="平台" :items="choices.map(([key, label]) => ({ key, label }))" />
+      <MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" class="shrink-0 text-default" /><ViewTabs v-model="platform" track small label="平台" :items="choices.map(([key, label]) => ({ key, label }))" />
     </template>
     <LoadError v-if="failed" whole title="团购对账加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" />
@@ -100,5 +100,5 @@ const save = () => form.post(
       <UFormField label="结算额"><UInput v-model="entry.amount" inputmode="decimal" aria-label="结算额" class="w-full" /></UFormField>
       <UFormField label="备注"><UInput v-model="entry.note" :maxlength="500" aria-label="结算备注" class="w-full" /></UFormField>
     </FormModal>
-  </ReportPanel>
+  </BoxSection>
 </template>

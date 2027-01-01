@@ -114,7 +114,7 @@ defineExpose({ editIssue })
 
 <template>
   <!-- 顾客档案右栏：有红包才出现，可用的一个一行，用过、过期、撤回的收起。发放红包在页头「更多」里（defineExpose）。 -->
-  <section v-if="packets.length" class="facts" data-testid="red-packets" aria-label="红包">
+  <BoxSection v-if="packets.length" title="红包" data-testid="red-packets">
     <template v-for="(group, k) in [usable, spent]" :key="k">
       <button v-if="k && spent.length" type="button" class="unfold" :aria-expanded="showSpent" @click="showSpent = !showSpent">{{ showSpent ? '收起历史红包' : `历史红包 ${spent.length} 个` }}</button>
       <template v-if="!k || showSpent">
@@ -131,7 +131,7 @@ defineExpose({ editIssue })
         </div>
       </template>
     </template>
-  </section>
+  </BoxSection>
   <FormModal v-model:open="issueOpen" title="发放红包" submit-label="发放" :loading="issuing" :blocked="issueBlocked" @submit="issue">
     <div class="grid grid-cols-1 gap-4 sm:grid-cols-2">
       <UFormField label="发放方式"><MethodPicker v-model="kind" label="发放方式" :items="[{ label: '售卖', value: 'sold' }, { label: '赠送', value: 'gift' }]" /></UFormField>

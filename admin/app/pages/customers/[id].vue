@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
+import type { StripItem } from '~/components/FigureStrip.vue'
 import { isImeKey } from '~/utils/ime'
 
-// 顾客档案：页头是姓名和过敏信息；左边上次到店（可以按此开单）和偏好禁忌，右边卡项、红包、欠款和到店间隔，下面是历史到店和资料。
+// 顾客档案：页头是姓名和过敏信息，下面一条关键数字；左边上次到店（可以按此开单）、历史到店和资料，右边偏好禁忌、卡项、红包、欠款和到店间隔。
 definePageMeta({ permission: 'customer.view', title: '顾客', canvas: true })
 
 type Customer = components['schemas']['Customer']
@@ -77,7 +78,7 @@ async function load(withHistory = true) {
   // 修改记录收在侧滑里，开着才读；关着先清掉，下次打开重读，看到的总是最新的。
   if (can('audit_log.view') && logsOpen.value) logs.reload()
   else logs.clear()
-  loadOverview(keep)
+  loadOverview()
   if (withHistory) {
     historyAction.invalidate()
     if (!keep) {
@@ -229,12 +230,20 @@ const overview = ref<Overview | null>(null)
 const overviewGuard = useRequestGuard()
 const keptOverview = useKept('customer-overview', { overview }, () => [props.id])
 
-async function loadOverview(keep = false) {
+const overviewFailed = ref('')
+
+// 同一位顾客重读时留着旧数，顶上的数字不闪；换了人才清掉。
+async function loadOverview() {
   const current = overviewGuard.next()
-  if (!keep) overview.value = null
-  const { data } = await api.POST('/api/ops/list_customer_overview', { body: { customer_id: props.id, limit: 1 } })
+  if (overview.value?.customer.id !== props.id) overview.value = null
+  overviewFailed.value = ''
+  const { data, error } = await api.POST('/api/ops/list_customer_overview', { body: { customer_id: props.id, limit: 1 } })
   if (!current()) return
-  if (!data) return keptOverview.drop()
+  if (!data) {
+    keptOverview.drop()
+    overviewFailed.value = errorText(error)
+    return
+  }
   overview.value = data.items.find(row => row.customer.id === props.id) ?? null
   keptOverview.save()
 }
@@ -317,18 +326,22 @@ const gaps = computed(() => {
 })
 const gapPeak = computed(() => Math.max(1, ...gaps.value.map(gap => gap.days)))
 const gapAt = ref<number | null>(null)
-const rhythmTitle = computed(() => overview.value?.cycle_days ? `平均间隔 ${overview.value.cycle_days} 天` : '到店间隔')
-const rhythmLine = computed(() => {
+const gapText = computed(() => {
   const gap = gapAt.value === null ? null : gaps.value[gapAt.value]
-  if (gap) return `间隔 ${gap.days} 天，${dayText(gap.from)}至${dayText(gap.to)}`
+  return gap ? `${dayText(gap.from)}至${dayText(gap.to)}，${gap.days} 天` : ''
+})
+// 页面顶上的关键数字：没有的写「—」，不写成零。
+const strip = computed<StripItem[] | undefined>(() => {
   const o = overview.value
-  if (!o) return ''
+  if (!o) return undefined
+  const since = o.days_since_last_visit
   const next = o.next_appointment
   return [
-    settledOrderCount(o),
-    o.overdue_days && o.days_since_last_visit ? `距上次结账 ${o.days_since_last_visit} 天` : '',
-    next ? `下次 ${nextText(next.starts_at)} ${next.staff.name}` : ''
-  ].filter(Boolean).join('，')
+    { key: 'stored_balance', label: '储值余额', money: zeroText(o.stored_balance) ? undefined : o.stored_balance, note: o.count_remaining ? `次卡另剩 ${countText(o.count_remaining)} 次` : '' },
+    { key: 'total_spend', label: '累计消费', money: o.visit_count ? o.total_spend : undefined, note: settledOrderCount(o) },
+    { key: 'since_last', label: '距上次到店', text: since === null ? '' : since ? countText(since) : '今天', unit: since ? '天' : '', note: next ? `下次 ${nextText(next.starts_at)} ${next.staff.name}` : '' },
+    { key: 'cycle_days', label: o.cycle_days ? '平均间隔' : '到店间隔', text: o.cycle_days ? countText(o.cycle_days) : '', unit: '天', note: o.overdue_days ? `已超 ${countText(o.overdue_days)} 天` : '' }
+  ]
 })
 
 // 页头「更多」菜单
@@ -352,8 +365,7 @@ const facts = computed(() => {
   return [
     { label: '来源', text: c.source?.name ?? '未填写' },
     { label: '性别', text: genderName(c.gender) },
-    { label: '建档', text: createdOn.value },
-    ...(overview.value ? [{ label: '累计消费', text: yuanFixed(overview.value.total_spend) }] : [])
+    { label: '建档', text: createdOn.value }
   ]
 })
 
@@ -677,19 +689,17 @@ onBeforeUnmount(() => {
           <UButton v-if="can('customer.safety_label') && today" size="sm" color="neutral" variant="ghost" @click="openLabel">添加安全标签</UButton>
         </div>
 
-        <div class="mt-8 grid gap-x-18 gap-y-12 md:grid-cols-[minmax(0,1.2fr)_minmax(0,1fr)] max-xl:gap-x-10">
-          <div class="min-w-0 space-y-12">
-            <section v-if="!customer.merged_into" class="ruled" data-testid="customer-last">
-              <div class="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
-                <h2 class="me-auto text-lead font-semibold">上次到店</h2>
-                <template v-if="lastVisit">
-                  <span class="text-sm text-muted tabular-nums">{{ dayText(lastVisit.date) }}</span>
-                  <span class="text-sm text-muted">{{ lastVisit.staff }}</span>
-                </template>
-              </div>
+        <LoadError v-if="!customer.merged_into && overviewFailed" class="mt-6" title="余额和消费加载失败" :hint="overviewFailed" @retry="loadOverview()" />
+        <FigureStrip v-else-if="!customer.merged_into" class="mt-6" :items="strip" data-testid="customer-summary" />
+
+        <!-- 两列各排各的，框跟着内容高。 -->
+        <div class="mt-6 grid items-start gap-6 md:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)]" data-columns>
+          <div class="min-w-0 space-y-6">
+            <BoxSection v-if="!customer.merged_into" title="上次到店" data-testid="customer-last">
+              <template v-if="lastVisit" #aside><span class="text-muted">{{ dayText(lastVisit.date) }}，{{ lastVisit.staff }}</span></template>
               <ListSkeleton v-if="historyLoading && !visits.length" :rows="2" />
               <EmptyState v-else-if="!lastVisit" title="暂无服务记录" />
-              <div v-else class="mt-2 space-y-5" data-testid="customer-open-visit">
+              <div v-else class="space-y-5" data-testid="customer-open-visit">
                 <ServiceNote
                   v-for="(item, i) in lastVisit.items"
                   :key="item.order_item_id"
@@ -702,11 +712,63 @@ onBeforeUnmount(() => {
                   <UButton v-if="!i && can('order.create')" size="sm" color="neutral" variant="ghost" :to="againLink(lastVisit)">按此开单</UButton>
                 </ServiceNote>
               </div>
-            </section>
+            </BoxSection>
 
-            <section class="ruled" data-testid="customer-memory">
-              <h2 class="text-lead font-semibold">偏好与禁忌</h2>
-              <div class="mt-1">
+            <BoxSection v-if="earlier.length" title="历史到店" data-testid="customer-history">
+              <!-- 头像之间一道竖线，把几次串成一条时间线；最后一次下面没有线。 -->
+              <ol>
+                <li v-for="visit in showAll ? earlier : earlier.slice(0, EARLIER_SHOWN)" :key="visit.orderID" class="group/visit relative flex gap-4 pb-6 last:pb-0" data-testid="customer-visit">
+                  <i class="absolute top-10 bottom-1 left-4.5 border-l border-fill-hover group-last/visit:hidden" aria-hidden="true" />
+                  <StaffFace :name="visit.lead" class="size-9 rounded-full text-sm" />
+                  <div class="min-w-0 flex-1">
+                    <div class="flex min-h-9 flex-wrap items-center gap-x-3 gap-y-1">
+                      <p class="text-base font-medium tabular-nums">{{ dayText(visit.date) }}</p>
+                      <p class="min-w-0 text-sm wrap-anywhere text-muted">{{ visit.staff }}</p>
+                    </div>
+                    <div class="mt-1 space-y-2">
+                      <ServiceNote
+                        v-for="(item, n) in visit.items"
+                        :key="item.order_item_id"
+                        :item="item"
+                        :editing="recordEditing === item.order_item_id"
+                        @update:editing="recordEditing = $event ? item.order_item_id : null"
+                        @saved="recordSaved(item, $event)"
+                      >
+                        <UButton v-if="!n && can('order.create')" size="sm" color="neutral" variant="ghost" :to="againLink(visit)" :aria-label="`按${dayText(visit.date)}的项目开单`">按此开单</UButton>
+                      </ServiceNote>
+                    </div>
+                  </div>
+                </li>
+              </ol>
+              <div v-if="earlier.length > EARLIER_SHOWN" class="mt-4 flex items-center gap-5">
+                <ShowAll v-model="showAll" :total="earlier.length" :short="EARLIER_SHOWN" :more="historyHasMore" unit="次" class="mt-0!" />
+                <UButton v-if="showAll && historyHasMore" :loading="historyLoading" size="sm" color="neutral" variant="ghost" @click="fetchHistory(historyItems.length)">加载更多</UButton>
+              </div>
+            </BoxSection>
+
+            <BoxSection title="资料">
+              <template #aside>
+                <span class="flex gap-2">
+                  <UButton v-if="can('audit_log.view')" size="sm" color="neutral" variant="ghost" @click="logsOpen = true">修改记录</UButton>
+                  <UButton v-if="!customer.merged_into && can('customer.edit')" size="sm" color="neutral" variant="ghost" @click="edit">修改资料</UButton>
+                </span>
+              </template>
+              <dl class="-my-2 divide-y divide-line text-base tabular-nums [&>div]:flex [&>div]:min-h-11 [&>div]:items-center [&_dt]:w-24 [&_dt]:shrink-0 [&_dt]:text-sm [&_dt]:text-muted">
+                <div>
+                  <dt>负责人</dt>
+                  <dd class="min-w-0 flex-1" data-testid="customer-responsible">
+                    <USelect v-if="can('customer.assign') && !customer.merged_into" :model-value="customer.responsible?.id ?? NONE" :items="responsibleItems" aria-label="负责人" class="w-full max-w-50" @update:model-value="assignResponsible($event === NONE ? null : $event)" />
+                    <template v-else>{{ customer.responsible?.name ?? '不设负责人' }}</template>
+                  </dd>
+                </div>
+                <div v-for="fact in facts" :key="fact.label"><dt>{{ fact.label }}</dt><dd class="min-w-0 flex-1">{{ fact.text }}</dd></div>
+              </dl>
+            </BoxSection>
+          </div>
+
+          <div class="min-w-0 space-y-6">
+            <BoxSection title="偏好与禁忌" data-testid="customer-memory">
+              <div>
                 <div v-for="field in memoryShown" :key="field.key" :data-memory="field.key">
                   <div v-if="memoryEditing === field.key" class="py-2">
                     <p class="mb-1 text-sm text-muted">{{ field.label }}</p>
@@ -734,7 +796,7 @@ onBeforeUnmount(() => {
                     />
                   </button>
                 </div>
-                <div v-if="memoryBlank.length" class="flex min-h-8 flex-wrap items-center gap-2 text-sm" data-testid="memory-blank">
+                <div v-if="memoryBlank.length" class="flex min-h-7 flex-wrap items-center gap-2 text-sm" data-testid="memory-blank">
                   <span class="me-1 text-muted">未记录</span>
                   <template v-for="field in memoryBlank" :key="field.key">
                     <UButton v-if="can('customer.edit') && !customer.merged_into" size="sm" color="neutral" variant="ghost" :aria-label="`编辑${field.label}：未记录`" @click="editMemory(field.key)">{{ field.label }}</UButton>
@@ -742,78 +804,29 @@ onBeforeUnmount(() => {
                   </template>
                 </div>
               </div>
-            </section>
-          </div>
+            </BoxSection>
 
-          <!-- 已合并的顾客，卡、欠款、红包都随合并转到保留的那位，后端对这里按不存在处理：不挂载，免得读一次弹一次错。 -->
-          <aside v-if="!customer.merged_into" class="min-w-0 space-y-12" data-testid="customer-rail">
-            <div>
-              <CustomerCards :id="customer.id" ref="cards" @changed="loadOverview" />
+            <!-- 已合并的顾客，卡、欠款、红包都随合并转到保留的那位，后端对这里按不存在处理：不挂载，免得读一次弹一次错。 -->
+            <aside v-if="!customer.merged_into" class="space-y-6" data-testid="customer-rail">
+              <CustomerCards :id="customer.id" ref="cards" @changed="loadOverview()" />
               <CustomerRedPackets :id="customer.id" ref="redPackets" />
               <CustomerDebts :id="customer.id" ref="debts" :today="today" />
-            </div>
-            <section class="ruled" data-testid="customer-summary" @mouseleave="gapAt = null">
-              <h2 class="text-lead font-semibold">{{ rhythmTitle }}</h2>
-              <p class="mt-1 min-h-5 text-sm text-muted tabular-nums">{{ rhythmLine }}</p>
-              <!-- 次数少时每根一样宽、靠左排，不撑满一栏。 -->
-              <div v-if="gaps.length > 1" :style="{ maxWidth: `${Math.max(gaps.length * 56, 144)}px` }">
-                <ol class="mt-4 flex h-38 gap-1.5 tabular-nums" aria-label="最近到店间隔">
-                  <li v-for="(gap, i) in gaps" :key="gap.to" class="flex flex-1 flex-col items-center justify-end" @mouseenter="gapAt = i">
-                    <small class="mb-1 text-meta text-muted">{{ gap.days }}<span class="sr-only"> 天</span></small>
-                    <i class="w-full max-w-8 rounded-tick" :class="i === gaps.length - 1 ? 'bg-ink' : gapAt === i ? 'bg-bar-hover' : 'bg-bar'" :style="{ height: `calc((100% - 28px) * ${gap.days / gapPeak})` }" aria-hidden="true" />
-                  </li>
-                </ol>
-                <p class="mt-2 flex justify-between text-meta text-muted tabular-nums"><span>{{ dayText(gaps[0]!.from) }}</span><span>{{ dayText(gaps[gaps.length - 1]!.to) }}</span></p>
-              </div>
-            </section>
-          </aside>
+              <BoxSection v-if="gaps.length > 1" title="到店间隔" data-testid="customer-gaps" @mouseleave="gapAt = null">
+                <template v-if="gapText" #aside><span class="text-muted">{{ gapText }}</span></template>
+                <!-- 次数少时每根一样宽、靠左排，不撑满一栏。 -->
+                <div :style="{ maxWidth: `${Math.max(gaps.length * 56, 200)}px` }">
+                  <ol class="flex h-38 gap-1.5 tabular-nums" aria-label="最近到店间隔">
+                    <li v-for="(gap, i) in gaps" :key="gap.to" class="flex flex-1 flex-col items-center justify-end" @mouseenter="gapAt = i">
+                      <small class="mb-1 text-meta text-muted">{{ gap.days }}<span class="sr-only"> 天</span></small>
+                      <i class="w-full max-w-8 rounded-tick" :class="i === gaps.length - 1 ? 'bg-ink' : gapAt === i ? 'bg-bar-hover' : 'bg-bar'" :style="{ height: `calc((100% - 28px) * ${gap.days / gapPeak})` }" aria-hidden="true" />
+                    </li>
+                  </ol>
+                  <p class="mt-2 flex justify-between gap-3 text-meta whitespace-nowrap text-muted tabular-nums"><span>{{ dayText(gaps[0]!.from) }}</span><span>{{ dayText(gaps[gaps.length - 1]!.to) }}</span></p>
+                </div>
+              </BoxSection>
+            </aside>
+          </div>
         </div>
-
-        <section v-if="earlier.length" class="ruled mt-18" data-testid="customer-history">
-          <h2 class="text-lead font-semibold">历史到店</h2>
-          <ul class="mt-1 divide-y divide-line">
-            <li v-for="visit in showAll ? earlier : earlier.slice(0, EARLIER_SHOWN)" :key="visit.orderID" class="grid grid-cols-[3.25rem_minmax(0,1fr)] gap-x-4 gap-y-3 py-4 sm:grid-cols-[3.25rem_8rem_minmax(0,1fr)_auto]" data-testid="customer-visit">
-              <StaffFace :name="visit.lead" class="size-13 rounded-photo text-figure" />
-              <div class="min-w-0">
-                <p class="text-base font-medium tabular-nums">{{ dayText(visit.date) }}</p>
-                <p class="text-sm wrap-anywhere text-muted">{{ visit.staff }}</p>
-              </div>
-              <div class="min-w-0 space-y-3 max-sm:col-span-2">
-                <ServiceNote
-                  v-for="item in visit.items"
-                  :key="item.order_item_id"
-                  :item="item"
-                  :editing="recordEditing === item.order_item_id"
-                  @update:editing="recordEditing = $event ? item.order_item_id : null"
-                  @saved="recordSaved(item, $event)"
-                />
-              </div>
-              <UButton v-if="can('order.create')" size="sm" color="neutral" variant="ghost" class="self-start justify-self-start max-sm:col-span-2" :to="againLink(visit)" :aria-label="`按${dayText(visit.date)}的项目开单`">按此开单</UButton>
-            </li>
-          </ul>
-          <div class="mt-2 flex items-center gap-5">
-            <ShowAll v-model="showAll" :total="earlier.length" :short="EARLIER_SHOWN" :more="historyHasMore" unit="次" class="mt-0!" />
-            <UButton v-if="showAll && historyHasMore" :loading="historyLoading" size="sm" color="neutral" variant="ghost" @click="fetchHistory(historyItems.length)">加载更多</UButton>
-          </div>
-        </section>
-
-        <section class="ruled mt-18">
-          <div class="flex flex-wrap items-center gap-2">
-            <h2 class="me-auto text-lead font-semibold">资料</h2>
-            <UButton v-if="can('audit_log.view')" color="neutral" variant="ghost" @click="logsOpen = true">修改记录</UButton>
-            <UButton v-if="!customer.merged_into && can('customer.edit')" color="neutral" variant="ghost" @click="edit">修改资料</UButton>
-          </div>
-          <dl class="mt-2 grid grid-cols-2 gap-x-10 gap-y-5 text-base tabular-nums md:grid-cols-3">
-            <div>
-              <dt class="text-sm text-muted">负责人</dt>
-              <dd class="mt-0.5" data-testid="customer-responsible">
-                <USelect v-if="can('customer.assign') && !customer.merged_into" :model-value="customer.responsible?.id ?? NONE" :items="responsibleItems" aria-label="负责人" class="w-full max-w-50" @update:model-value="assignResponsible($event === NONE ? null : $event)" />
-                <template v-else>{{ customer.responsible?.name ?? '不设负责人' }}</template>
-              </dd>
-            </div>
-            <div v-for="fact in facts" :key="fact.label"><dt class="text-sm text-muted">{{ fact.label }}</dt><dd class="mt-0.5">{{ fact.text }}</dd></div>
-          </dl>
-        </section>
       </template>
       <LoadError v-else-if="loadError" title="顾客档案加载失败" :hint="loadError" @retry="load()" />
       <CustomerSkeleton v-else :named="!!incoming" />

@@ -101,7 +101,7 @@ defineExpose({ editHistory })
 
 <template>
   <!-- 顾客档案右栏：有欠款才出现，未还清的一笔一行，还清的收起。登记历史欠款在页头「更多」里（defineExpose）。 -->
-  <section v-if="debts.length" class="facts" data-testid="debts" aria-label="欠款">
+  <BoxSection v-if="debts.length" title="欠款" data-testid="debts">
     <div v-for="debt in owing" :key="debt.id" :data-debt="debt.id" class="fact">
       <div class="min-w-0 flex-1">
         <p class="text-muted">{{ debt.kind === 'order' ? '挂账' : '历史欠款' }}</p>
@@ -127,7 +127,7 @@ defineExpose({ editHistory })
         </div>
       </FoldBox>
     </template>
-  </section>
+  </BoxSection>
   <FormModal v-model:open="historyOpen" title="登记历史欠款" description="系统上线前产生、无关联订单的欠款" submit-label="登记" :loading="historySaving" :blocked="historyBlocked" @submit="registerHistory">
     <UFormField label="欠款金额" required><UInput v-model="history.amount" inputmode="decimal" class="w-full" /></UFormField>
     <UFormField label="欠款日期" required><DateInput v-model="history.incurredOn" :max="today" /></UFormField>

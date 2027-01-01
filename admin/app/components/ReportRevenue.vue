@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import type { Bar } from '~/components/BarColumns.vue'
-import type { StripItem } from '~/components/ReportStrip.vue'
+import type { StripItem } from '~/components/FigureStrip.vue'
 import type { ReportRange } from '~/utils/report'
 
 // 营业：顶上一条关键数字（实收、客数、客单价、新客，和上一段比），下面每天一根柱占三分之二宽，右边是钱怎么收进来的。
@@ -145,11 +145,11 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
     <LoadError v-if="failed && !data" whole title="营业数据加载失败" :hint="failed" @retry="load()" />
     <ReportRevenueSkeleton v-else-if="!totals" />
     <template v-else>
-      <ReportStrip :items="strip" />
+      <FigureStrip :items="strip" data-testid="report-strip" />
       <div class="grid gap-6 min-[60rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" data-columns>
-        <ReportPanel :title="chartTitle">
+        <BoxSection :title="chartTitle">
           <template #aside>
-            <ViewTabs :model-value="months ? 'months' : 'days'" track label="实收的看法" :items="[{ key: 'days', label: '每日' }, { key: 'months', label: '近 12 个月' }]" @update:model-value="months = $event === 'months'" />
+            <ViewTabs :model-value="months ? 'months' : 'days'" track small label="实收的看法" :items="[{ key: 'days', label: '每日' }, { key: 'months', label: '近 12 个月' }]" @update:model-value="months = $event === 'months'" />
           </template>
           <LoadError v-if="months && yearFailed && !year" title="营业数据加载失败" :hint="yearFailed" @retry="loadYear()" />
           <FigureSkeleton v-else-if="months && !year" bare chart :rows="0" />
@@ -157,8 +157,8 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
             <p class="min-h-6 text-sm text-muted tabular-nums" data-testid="revenue-caption">{{ caption }}</p>
             <BarColumns v-if="bars.length > 1" v-model:at="at" :bars="bars" labels class="mt-4 h-72" />
           </template>
-        </ReportPanel>
-        <ReportPanel title="收款方式">
+        </BoxSection>
+        <BoxSection title="收款方式">
           <template v-if="hovered" #aside><span class="text-muted">{{ periodName(hovered.period) }}</span></template>
           <EmptyState v-if="!methods.length" title="暂无收款" />
           <ReportRank v-else class="mt-0!" :rows="methods" />
@@ -166,7 +166,7 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
             <div v-for="(row, i) in sources" :key="row.label" class="flex items-center justify-between text-base" :class="i ? 'min-h-9 ps-4 text-muted' : 'min-h-11 border-t border-line font-medium'"><dt>{{ row.label }}</dt><dd>{{ yuanFixed(row.value) }}</dd></div>
           </dl>
           <p v-if="voided" class="mt-4 flex min-h-11 items-center justify-between border-t border-line text-base"><span class="text-muted">撤单</span><span class="font-medium tabular-nums">{{ voided }} 单</span></p>
-        </ReportPanel>
+        </BoxSection>
       </div>
       <ReportTable v-if="shown" class="rounded-card border border-fill-hover px-5 py-2" :title="months ? '每月明细' : '每日明细'" :first="months ? '月份' : '日期'" :columns="columns" :rows="tableRows" :totals="cells(shown.totals)" testid="business-table" />
     </template>

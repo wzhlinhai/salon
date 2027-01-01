@@ -60,9 +60,9 @@ function left(row: Row) {
 </script>
 
 <template>
-  <ReportPanel id="expiring" :title="title" data-testid="report-expiring" :aria-busy="busy">
+  <BoxSection id="expiring" :title="title" data-testid="report-expiring" :aria-busy="busy">
     <template #aside>
-      <ViewTabs v-model="within" track label="到期时间" :items="choices.map(([key, label]) => ({ key, label }))" />
+      <ViewTabs v-model="within" track small label="到期时间" :items="choices.map(([key, label]) => ({ key, label }))" />
     </template>
     <LoadError v-if="failed" whole title="持卡数据加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!report" />
@@ -81,5 +81,5 @@ function left(row: Row) {
       <ShowAll v-model="all" :total="live.length" :short="SHORT" unit="张" />
       <button v-if="expired.length" type="button" class="unfold mt-2 tabular-nums" :aria-expanded="showExpired" data-testid="show-expired" @click="showExpired = !showExpired">{{ showExpired ? '收起已过期的卡' : noneLeft ? '查看已过期的卡' : `已过期 ${expired.length} 张，剩余价值 ${yuan(expiredValue)}` }}</button>
     </div>
-  </ReportPanel>
+  </BoxSection>
 </template>

@@ -1,15 +1,15 @@
 <script setup lang="ts">
-// 经营页顶上的一条关键数字：浅灰底、细线隔开，每格一个数、一句和上一段比。没传 items 就是还在读，占位和真内容一样高。
+// 页面顶上的一条关键数字（经营、顾客档案），固定四格：浅灰底、细线隔开，每格一个数、一句对比或补充。没传 items 就是还在读，占位和真内容一样高。
 export interface StripItem { key: string, label: string, money?: string, text?: string, unit?: string, note?: string }
 defineProps<{ items?: StripItem[] }>()
 </script>
 
 <template>
-  <dl class="strip grid grid-cols-2 overflow-hidden rounded-card bg-side tabular-nums" data-testid="report-strip" :role="items ? undefined : 'status'">
+  <dl class="strip grid grid-cols-2 overflow-hidden rounded-card bg-side tabular-nums" :role="items ? undefined : 'status'">
     <template v-if="items">
       <div v-for="item in items" :key="item.key" class="min-w-0 px-5 py-4">
         <dt class="text-sm text-muted">{{ item.label }}</dt>
-        <dd class="mt-1 truncate text-sum font-semibold tracking-tight" :class="!item.money && !item.text && 'text-dimmed'" :data-figure="item.key"><MoneyText v-if="item.money" :value="item.money" /><template v-else>{{ item.text || '—' }}<small v-if="item.text && item.unit" class="ms-1 text-unit font-medium tracking-normal">{{ item.unit }}</small></template></dd>
+        <dd class="mt-1 truncate text-sum font-semibold tracking-tight" :class="!item.money && !item.text && 'text-dimmed'" :data-figure="item.key"><MoneyText v-if="item.money" :value="item.money" /><span v-else-if="!item.text" class="text-unit font-normal">—</span><template v-else>{{ item.text }}<small v-if="item.unit" class="ms-1 text-unit font-medium tracking-normal">{{ item.unit }}</small></template></dd>
         <dd class="mt-1 min-h-5 text-meta text-muted" :data-testid="`${item.key}-note`">{{ item.note }}</dd>
       </div>
     </template>

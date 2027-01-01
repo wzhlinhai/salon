@@ -348,101 +348,104 @@ async function handover() {
         </PrimaryAction>
       </header>
 
-      <ViewTabs v-model="segment" :items="tiles" label="顾客分组" testid="segment" class="mt-4" />
+      <ViewTabs v-model="segment" track :items="tiles" label="顾客分组" testid="segment" class="mt-4" />
 
-      <div class="mt-3 flex min-h-8 flex-wrap items-center gap-2" :data-testid="inSelectionMode ? 'bulk-bar' : undefined" :role="inSelectionMode ? 'toolbar' : undefined" :aria-label="inSelectionMode ? '批量操作' : undefined">
-        <template v-if="inSelectionMode">
-          <p class="me-2 text-sm tabular-nums">已选 {{ selected.length }} 位</p>
-          <UButton color="neutral" variant="ghost" :disabled="!selected.length" @click="openAssign">更换负责人</UButton>
-          <UButton color="neutral" variant="ghost" @click="clearSelection">取消</UButton>
+      <!-- 搜索、筛选、名单和翻页在同一个框里。 -->
+      <div class="table-box mt-4">
+        <div class="flex min-h-14 flex-wrap items-center gap-2 border-b border-line px-5 py-3 max-sm:px-4" :data-testid="inSelectionMode ? 'bulk-bar' : undefined" :role="inSelectionMode ? 'toolbar' : undefined" :aria-label="inSelectionMode ? '批量操作' : undefined">
+          <template v-if="inSelectionMode">
+            <p class="me-2 text-sm tabular-nums">已选 {{ selected.length }} 位</p>
+            <UButton color="neutral" variant="ghost" :disabled="!selected.length" @click="openAssign">更换负责人</UButton>
+            <UButton color="neutral" variant="ghost" @click="clearSelection">取消</UButton>
+          </template>
+          <template v-else>
+            <UInput
+              v-if="!byOrder"
+              v-model="query"
+              icon="i-lucide-search"
+              aria-label="搜索顾客"
+              placeholder="姓名、手机号或后四位"
+              class="w-full sm:w-62"
+              :ui="{ base: 'rounded-full' }"
+              @keydown.enter="!isImeKey($event) && search()"
+            />
+            <USelect v-model="responsible" :items="responsibleItems" aria-label="负责人" class="w-40 rounded-full max-sm:flex-1" />
+            <USelect v-if="!byOrder" v-model="sort" :items="sortItems" aria-label="排序" class="w-40 rounded-full max-sm:flex-1" />
+            <p v-if="activeHint" class="ms-auto text-sm text-dimmed tabular-nums max-sm:hidden">{{ activeHint }}</p>
+          </template>
+        </div>
+        <span class="sr-only" aria-live="polite" aria-atomic="true">{{ selected.length ? `已选 ${selected.length} 位顾客` : '' }}</span>
+
+        <UnidentifiedOrders v-if="byOrder" :responsible-id="responsibleID" @identified="loadSegments" />
+        <LoadError v-else-if="loadError && !loading" class="p-5" title="顾客名册加载失败" :hint="loadError" @retry="load()" />
+        <template v-else-if="!items.length && !loading">
+          <EmptyState v-if="query || responsible !== NONE" :title="nobody" class="px-5 py-4">
+            <UButton color="neutral" variant="ghost" @click="clearFilters">清除筛选</UButton>
+          </EmptyState>
+          <EmptyState v-else v-bind="emptyTexts[segment]" class="px-5 py-4" />
         </template>
-        <template v-else>
-          <UInput
-            v-if="!byOrder"
-            v-model="query"
-            icon="i-lucide-search"
-            aria-label="搜索顾客"
-            placeholder="姓名、手机号或后四位"
-            class="w-full sm:w-62"
-            :ui="{ base: 'rounded-full' }"
-            @keydown.enter="!isImeKey($event) && search()"
-          />
-          <USelect v-model="responsible" :items="responsibleItems" aria-label="负责人" class="w-40 rounded-full max-sm:flex-1" />
-          <USelect v-if="!byOrder" v-model="sort" :items="sortItems" aria-label="排序" class="w-40 rounded-full max-sm:flex-1" />
-          <p v-if="activeHint" class="ms-auto text-sm text-dimmed tabular-nums max-sm:hidden">{{ activeHint }}</p>
-        </template>
-      </div>
-      <span class="sr-only" aria-live="polite" aria-atomic="true">{{ selected.length ? `已选 ${selected.length} 位顾客` : '' }}</span>
+        <ListSkeleton v-else-if="!items.length" class="px-2" />
 
-      <UnidentifiedOrders v-if="byOrder" class="mt-4" :responsible-id="responsibleID" @identified="loadSegments" />
-      <LoadError v-else-if="loadError && !loading" class="mt-6" title="顾客名册加载失败" :hint="loadError" @retry="load()" />
-      <template v-else-if="!items.length && !loading">
-        <EmptyState v-if="query || responsible !== NONE" :title="nobody" class="mt-6">
-          <UButton color="neutral" variant="ghost" @click="clearFilters">清除筛选</UButton>
-        </EmptyState>
-        <EmptyState v-else v-bind="emptyTexts[segment]" class="mt-6" />
-      </template>
-      <ListSkeleton v-else-if="!items.length" class="mt-6" />
+        <div v-else ref="list" data-testid="customer-list" :aria-busy="loading" class="tabular-nums max-sm:px-4">
+          <table v-if="!compact" class="roster">
+            <thead>
+              <tr>
+                <th v-if="inSelectionMode"><span class="sr-only">选择</span></th>
+                <th :class="sparse && 'w-1/4'">顾客</th><th :class="sparse && 'w-3/10'">上次项目</th><th :class="sparse && 'w-3/20'">平均间隔</th><th v-if="has.next">下次预约</th><th v-if="has.responsible">负责人</th><th class="text-right">累计消费</th><th class="text-right">卡余额</th>
+              </tr>
+            </thead>
+            <tbody v-for="group in groups" :key="group.title">
+              <tr v-if="group.title" class="group-title"><th :colspan="columns" scope="rowgroup">{{ group.title }}</th></tr>
+              <tr v-for="row in group.rows" :key="row.customer.id" class="person" :class="selected.includes(row.customer.id) && 'picked'" data-testid="customer-row" v-bind="warmRow(row.customer.id)" @click="inSelectionMode ? toggle(row.customer.id, !selected.includes(row.customer.id)) : openDetail(row.customer.id)">
+                <td v-if="inSelectionMode" @click.stop>
+                  <UCheckbox :aria-label="`选择顾客 ${displayName(row.customer)}`" :model-value="selected.includes(row.customer.id)" @update:model-value="v => toggle(row.customer.id, v)" />
+                </td>
+                <td>
+                  <button type="button" :data-name="row.customer.id" class="block text-start font-medium wrap-anywhere" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
+                  <p><span data-testid="customer-phone">{{ row.customer.phone || '未留手机号' }}</span><span v-for="label in row.customer.active_safety_labels" :key="label.id" class="ms-2" :class="label.kind === 'allergy' && 'text-error'">{{ safetyLabelNames[label.kind] }}</span></p>
+                </td>
+                <!-- empty-state-exempt: 表格里的一格，不是列表空了 -->
+                <td>{{ row.last_visit_items.join('、') }}<span v-if="!row.last_visit_date" class="text-dimmed">暂无已结订单</span><p v-if="row.last_visit_date" :title="row.last_visit_date">{{ lastVisitText(row) }}</p></td>
+                <td><template v-if="row.cycle_days">{{ row.cycle_days }} 天</template><span v-else-if="!row.overdue_days" class="text-dimmed">—</span><p v-if="row.overdue_days" :class="!row.next_appointment && 'text-default!'">逾期 {{ row.overdue_days }} 天</p></td>
+                <td v-if="has.next"><template v-if="row.next_appointment">{{ nextText(row.next_appointment.starts_at) }}<p>{{ nextStaff(row) }}</p></template><span v-else class="text-dimmed">—</span></td>
+                <td v-if="has.responsible">
+                  <span v-if="row.customer.responsible" class="flex items-center gap-2.5"><StaffFace :name="row.customer.responsible.name" class="face -my-1 size-7.5 rounded-full text-meta" />{{ row.customer.responsible.name }}</span>
+                  <span v-else class="text-dimmed">—</span>
+                </td>
+                <td class="text-right whitespace-nowrap">{{ yuanFixed(row.total_spend) }}<p>已结 {{ row.visit_count }} 单</p></td>
+                <td class="text-right whitespace-nowrap"><span :class="dimZero(row.stored_balance)">{{ yuanCell(row.stored_balance) }}</span><p v-if="countsText(row)">{{ countsText(row) }}</p></td>
+              </tr>
+            </tbody>
+          </table>
 
-      <div v-else ref="list" data-testid="customer-list" :aria-busy="loading" class="mt-4 tabular-nums">
-        <table v-if="!compact" class="roster">
-          <thead>
-            <tr>
-              <th v-if="inSelectionMode"><span class="sr-only">选择</span></th>
-              <th :class="sparse && 'w-1/4'">顾客</th><th :class="sparse && 'w-3/10'">上次项目</th><th :class="sparse && 'w-3/20'">平均间隔</th><th v-if="has.next">下次预约</th><th v-if="has.responsible">负责人</th><th class="text-right">累计消费</th><th class="text-right">卡余额</th>
-            </tr>
-          </thead>
-          <tbody v-for="group in groups" :key="group.title">
-            <tr v-if="group.title" class="group-title"><th :colspan="columns" scope="rowgroup">{{ group.title }}</th></tr>
-            <tr v-for="row in group.rows" :key="row.customer.id" class="person" :class="selected.includes(row.customer.id) && 'picked'" data-testid="customer-row" v-bind="warmRow(row.customer.id)" @click="inSelectionMode ? toggle(row.customer.id, !selected.includes(row.customer.id)) : openDetail(row.customer.id)">
-              <td v-if="inSelectionMode" @click.stop>
+          <!-- 手机：一人三行，左边认人，右边看钱和下次。 -->
+          <section v-for="group in groups" v-else :key="group.title">
+            <h2 v-if="group.title" class="mt-4 mb-1 text-meta text-dimmed">{{ group.title }}</h2>
+            <div v-for="row in group.rows" :key="row.customer.id" class="flex items-start gap-3 border-b border-line last:border-0 py-3" data-testid="customer-row" @click="openDetail(row.customer.id)">
+              <span v-if="selecting" class="grid min-h-6 place-items-center" @click.stop>
                 <UCheckbox :aria-label="`选择顾客 ${displayName(row.customer)}`" :model-value="selected.includes(row.customer.id)" @update:model-value="v => toggle(row.customer.id, v)" />
-              </td>
-              <td>
-                <button type="button" :data-name="row.customer.id" class="block text-start font-medium wrap-anywhere" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
+              </span>
+              <div class="min-w-0 flex-1 text-meta text-dimmed">
+                <button type="button" :data-name="row.customer.id" class="tap-area block min-h-0! text-start text-base font-medium break-all text-default" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
                 <p><span data-testid="customer-phone">{{ row.customer.phone || '未留手机号' }}</span><span v-for="label in row.customer.active_safety_labels" :key="label.id" class="ms-2" :class="label.kind === 'allergy' && 'text-error'">{{ safetyLabelNames[label.kind] }}</span></p>
-              </td>
-              <!-- empty-state-exempt: 表格里的一格，不是列表空了 -->
-              <td>{{ row.last_visit_items.join('、') }}<span v-if="!row.last_visit_date" class="text-dimmed">暂无已结订单</span><p v-if="row.last_visit_date" :title="row.last_visit_date">{{ lastVisitText(row) }}</p></td>
-              <td><template v-if="row.cycle_days">{{ row.cycle_days }} 天</template><span v-else-if="!row.overdue_days" class="text-dimmed">—</span><p v-if="row.overdue_days" :class="!row.next_appointment && 'text-default!'">逾期 {{ row.overdue_days }} 天</p></td>
-              <td v-if="has.next"><template v-if="row.next_appointment">{{ nextText(row.next_appointment.starts_at) }}<p>{{ nextStaff(row) }}</p></template><span v-else class="text-dimmed">—</span></td>
-              <td v-if="has.responsible">
-                <span v-if="row.customer.responsible" class="flex items-center gap-2.5"><StaffFace :name="row.customer.responsible.name" class="face -my-1 size-7.5 rounded-full text-meta" />{{ row.customer.responsible.name }}</span>
-                <span v-else class="text-dimmed">—</span>
-              </td>
-              <td class="text-right whitespace-nowrap">{{ yuanFixed(row.total_spend) }}<p>已结 {{ row.visit_count }} 单</p></td>
-              <td class="text-right whitespace-nowrap"><span :class="dimZero(row.stored_balance)">{{ yuanCell(row.stored_balance) }}</span><p v-if="countsText(row)">{{ countsText(row) }}</p></td>
-            </tr>
-          </tbody>
-        </table>
-
-        <!-- 手机：一人三行，左边认人，右边看钱和下次。 -->
-        <section v-for="group in groups" v-else :key="group.title">
-          <h2 v-if="group.title" class="mt-4 mb-1 text-meta text-dimmed">{{ group.title }}</h2>
-          <div v-for="row in group.rows" :key="row.customer.id" class="flex items-start gap-3 border-b border-line last:border-0 py-3" data-testid="customer-row" @click="openDetail(row.customer.id)">
-            <span v-if="selecting" class="grid min-h-6 place-items-center" @click.stop>
-              <UCheckbox :aria-label="`选择顾客 ${displayName(row.customer)}`" :model-value="selected.includes(row.customer.id)" @update:model-value="v => toggle(row.customer.id, v)" />
-            </span>
-            <div class="min-w-0 flex-1 text-meta text-dimmed">
-              <button type="button" :data-name="row.customer.id" class="tap-area block min-h-0! text-start text-base font-medium break-all text-default" @click.stop="openDetail(row.customer.id)">{{ displayName(row.customer) }}</button>
-              <p><span data-testid="customer-phone">{{ row.customer.phone || '未留手机号' }}</span><span v-for="label in row.customer.active_safety_labels" :key="label.id" class="ms-2" :class="label.kind === 'allergy' && 'text-error'">{{ safetyLabelNames[label.kind] }}</span></p>
-              <p class="truncate">{{ [lastVisitText(row), row.last_visit_items.join('、')].filter(Boolean).join('，') || '暂无已结订单' }}</p>
+                <p class="truncate">{{ [lastVisitText(row), row.last_visit_items.join('、')].filter(Boolean).join('，') || '暂无已结订单' }}</p>
+              </div>
+              <div class="max-w-1/2 min-w-0 shrink-0 text-right text-meta text-dimmed">
+                <p v-if="row.next_appointment" class="text-sm text-default wrap-anywhere">{{ nextText(row.next_appointment.starts_at) }} {{ nextStaff(row) }}</p>
+                <p v-if="row.overdue_days" :class="!row.next_appointment && 'text-default'">逾期 {{ row.overdue_days }} 天</p>
+                <p v-if="sort === 'spend'">累计 {{ yuan(row.total_spend) }}</p>
+                <p v-if="Number(row.stored_balance) > 0">卡余额 {{ yuan(row.stored_balance) }}</p>
+                <p v-if="countsText(row)">{{ countsText(row) }}</p>
+              </div>
             </div>
-            <div class="max-w-1/2 min-w-0 shrink-0 text-right text-meta text-dimmed">
-              <p v-if="row.next_appointment" class="text-sm text-default wrap-anywhere">{{ nextText(row.next_appointment.starts_at) }} {{ nextStaff(row) }}</p>
-              <p v-if="row.overdue_days" :class="!row.next_appointment && 'text-default'">逾期 {{ row.overdue_days }} 天</p>
-              <p v-if="sort === 'spend'">累计 {{ yuan(row.total_spend) }}</p>
-              <p v-if="Number(row.stored_balance) > 0">卡余额 {{ yuan(row.stored_balance) }}</p>
-              <p v-if="countsText(row)">{{ countsText(row) }}</p>
-            </div>
-          </div>
-        </section>
-      </div>
+          </section>
+        </div>
 
-      <div v-if="!byOrder && total > PAGE" class="mt-5 flex items-center justify-end gap-2 text-meta text-dimmed">
-        <UButton size="sm" color="neutral" variant="ghost" :disabled="offset === 0 || loading" @click="changePage(-1)">上一页</UButton>
-        <span class="tabular-nums">第 {{ offset / PAGE + 1 }} 页，共 {{ Math.ceil(total / PAGE) }} 页</span>
-        <UButton size="sm" color="neutral" variant="ghost" :disabled="offset + PAGE >= total || loading" @click="changePage(1)">下一页</UButton>
+        <div v-if="!byOrder && total > PAGE" class="pager flex items-center justify-end gap-2 text-meta text-dimmed">
+          <UButton size="sm" color="neutral" variant="ghost" :disabled="offset === 0 || loading" @click="changePage(-1)">上一页</UButton>
+          <span class="tabular-nums">第 {{ offset / PAGE + 1 }} 页，共 {{ Math.ceil(total / PAGE) }} 页</span>
+          <UButton size="sm" color="neutral" variant="ghost" :disabled="offset + PAGE >= total || loading" @click="changePage(1)">下一页</UButton>
+        </div>
       </div>
     </div>
 

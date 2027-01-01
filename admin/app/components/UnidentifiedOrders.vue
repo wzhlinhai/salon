@@ -69,10 +69,10 @@ function onIdentified() {
 
 <template>
   <div>
-    <LoadError v-if="loadError && !loading" title="散客单加载失败" :hint="loadError" @retry="load()" />
-    <EmptyState v-else-if="loaded && !items.length && !loading" title="暂无散客单" />
-    <ListSkeleton v-else-if="!items.length" />
-    <div v-else class="overflow-x-auto px-3 -mx-3" data-testid="unidentified-orders" :aria-busy="loading">
+    <LoadError v-if="loadError && !loading" class="p-5" title="散客单加载失败" :hint="loadError" @retry="load()" />
+    <EmptyState v-else-if="loaded && !items.length && !loading" title="暂无散客单" class="px-5 py-4" />
+    <ListSkeleton v-else-if="!items.length" class="px-2" />
+    <div v-else class="overflow-x-auto" data-testid="unidentified-orders" :aria-busy="loading">
       <table class="roster">
         <thead>
           <tr><th>到店</th><th>项目</th><th>做的人</th><th class="text-right">实收</th><th v-if="can('customer.edit')"><span class="sr-only">操作</span></th></tr>
@@ -88,7 +88,7 @@ function onIdentified() {
         </tbody>
       </table>
     </div>
-    <div v-if="total > PAGE" class="mt-5 flex items-center justify-end gap-2 text-meta text-dimmed">
+    <div v-if="total > PAGE" class="pager flex items-center justify-end gap-2 text-meta text-dimmed">
       <UButton size="sm" color="neutral" variant="ghost" :disabled="offset === 0 || loading" @click="changePage(-1)">上一页</UButton>
       <span class="tabular-nums">第 {{ offset / PAGE + 1 }} 页，共 {{ Math.ceil(total / PAGE) }} 页</span>
       <UButton size="sm" color="neutral" variant="ghost" :disabled="offset + PAGE >= total || loading" @click="changePage(1)">下一页</UButton>

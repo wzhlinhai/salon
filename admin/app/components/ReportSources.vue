@@ -34,7 +34,7 @@ function cells(r: { new_customers: number, returning: number, revenue: string })
 </script>
 
 <template>
-  <ReportPanel id="sources" title="新客来源" data-testid="report-sources" :aria-busy="loading">
+  <BoxSection id="sources" title="新客来源" data-testid="report-sources" :aria-busy="loading">
     <LoadError v-if="failed && !data" whole title="新客来源加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" />
     <template v-else>
@@ -44,5 +44,5 @@ function cells(r: { new_customers: number, returning: number, revenue: string })
       <p v-if="data.unidentified_orders" class="mt-3 text-meta text-dimmed" data-testid="unidentified-orders">另有 {{ countText(data.unidentified_orders) }} 单顾客无手机号，无法判定是否新客，未计入</p>
       <ReportTable class="mt-4" title="来源明细" first="来源" :columns="columns" :rows="rows.map(r => ({ key: r.source_id ?? '', label: nameOf(r.source_name), cells: cells(r) }))" :totals="cells(data.totals)" testid="source-table" />
     </template>
-  </ReportPanel>
+  </BoxSection>
 </template>
