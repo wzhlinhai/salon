@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 import type { Bar } from '~/components/BarColumns.vue'
+import type { StripItem } from '~/components/ReportStrip.vue'
 import type { ReportRange } from '~/utils/report'
 
-// 营业：这段时间实收多少（整页唯一的大数字）、和上一段差多少、每天一根柱，占三分之二宽；右边是钱怎么收进来的。
-// 主图可以换成近 12 个月，下面的明细表跟着换；其余各区仍按页面的时间范围。
+// 营业：顶上一条关键数字（实收、客数、客单价、新客，和上一段比），下面每天一根柱占三分之二宽，右边是钱怎么收进来的。
+// 主图和明细表可以换成近 12 个月；数字条、收款方式和其余各区仍按页面的时间范围。移到某一根柱上，收款方式跟着看那一天（月）。
 type Report = components['schemas']['BusinessReport']
 type Row = components['schemas']['BusinessReportRow']
-const props = defineProps<{ range: ReportRange, today: string }>()
+const props = defineProps<{ range: ReportRange, today: string, newcomers?: components['schemas']['CustomerSourceReport']['totals'] }>()
 const months = defineModel<boolean>('months', { required: true })
 
 const api = useApi()
@@ -16,6 +17,10 @@ const { data, loading, failed, load } = useRangeData<Report>('report-revenue', (
 const against = computed(() => compareRange(props.range, props.today))
 // 上一段可能超出本人能查的时间窗口，查不到就不比。
 const { data: before } = useRangeData<Report>('report-before', () => against.value.range, fetchReport)
+// 只选了一天时一根柱子看不出什么，图上画到那天为止的 14 天；查不到就不画。
+const single = computed(() => props.range.from === props.range.to)
+const recentRange = computed<ReportRange>(() => ({ granularity: 'day', from: addDays(props.range.to, -13), to: props.range.to }))
+const { data: recent } = useRangeData<Report>('report-recent', () => recentRange.value, range => single.value ? fetchReport(range) : Promise.resolve({}))
 
 const yearRange = computed<ReportRange>(() => ({ granularity: 'month', from: addMonths(props.today.slice(0, 7), -11), to: props.today.slice(0, 7) }))
 const year = shallowRef<Report>()
@@ -36,45 +41,57 @@ watch(months, (value) => {
   if (value && !year.value) void loadYear()
 }, { immediate: true })
 
+// shown 是明细表看的那份，charted 是图上画的那份，totals 是页面所选范围的合计。
 const shown = computed(() => months.value ? year.value : data.value)
-const totals = computed(() => shown.value?.totals)
+const charted = computed(() => months.value ? year.value : single.value ? recent.value : data.value)
+const totals = computed(() => data.value?.totals)
 const at = ref<string | null>(null)
-watch(shown, () => {
+watch(charted, () => {
   at.value = null
 })
-const hovered = computed(() => shown.value?.rows.find(r => r.period === at.value))
-const spanName = computed(() => months.value ? '近 12 个月' : presetOf(props.range, props.today) || rangeText(props.range, props.today))
+const hovered = computed(() => charted.value?.rows.find(r => r.period === at.value))
+const spanName = computed(() => presetOf(props.range, props.today) || rangeText(props.range, props.today))
 const periodName = (period: string) => months.value ? monthLabel(period) : `${dayLabel(period)} ${weekdayOf(period)}`
-const title = computed(() => `${hovered.value ? periodName(hovered.value.period) : spanName.value}实收`)
 
-// 和上一段差多少钱、差百分之几：上一段没读到就不比，上一段是 0 只写金额。
-const gap = computed(() => {
-  if (months.value || !totals.value || !before.value) return null
-  const now = totals.value.service_revenue
-  const past = before.value.totals.service_revenue
-  const diff = (cents(now) - cents(past)) / 100
-  const pct = percentChange(now, past)
-  return { amount: diff ? `${diff > 0 ? '多' : '少'} ${yuan(Math.abs(diff))}` : '持平', pct: diff && pct ? `${Math.abs(pct)}%` : '' }
+const perGuest = (row: Pick<Row, 'service_revenue' | 'guest_total'>) => Number(row.guest_total) >= 1 ? Math.round(Number(row.service_revenue) / Number(row.guest_total)) : 0
+
+// 和上一段差多少：上一段没读到就不比，上一段是 0 只写差多少、不写百分比。
+function versus(now: number, past: number, write: (value: number) => string) {
+  const diff = now - past
+  const pct = percentChange(String(now), String(past))
+  return `${against.value.label}${diff ? `${diff > 0 ? '多' : '少'} ${write(Math.abs(diff))}` : '持平'}${diff && pct ? `，${Math.abs(pct)}%` : ''}`
+}
+
+const strip = computed<StripItem[]>(() => {
+  const now = totals.value
+  const past = before.value?.totals
+  if (!now) return []
+  const unit = perGuest(now)
+  const unitBefore = past ? perGuest(past) : 0
+  const fresh = props.newcomers
+  return [
+    { key: 'service_revenue', label: `${spanName.value}实收`, money: now.service_revenue, note: past && versus(cents(now.service_revenue) / 100, cents(past.service_revenue) / 100, yuan) },
+    { key: 'guest_total', label: '客数', text: formatGuest(now.guest_total), unit: '位', note: past && versus(Number(now.guest_total), Number(past.guest_total), value => `${formatGuest(String(value))} 位`) },
+    { key: 'per_guest', label: '客单价', text: unit ? yuan(unit) : '', note: unit && unitBefore ? versus(unit, unitBefore, yuan) : '' },
+    { key: 'newcomers', label: '新客', text: fresh && countText(fresh.new_customers), unit: '位', note: fresh?.returning ? `其中 ${countText(fresh.returning)} 位再次到店` : '' }
+  ]
 })
 
 const bars = computed<Bar[]>(() => {
-  const rows = shown.value?.rows ?? []
+  const rows = charted.value?.rows ?? []
   return rows.map((r) => {
     const day = Number(r.period.slice(8))
     const label = months.value ? `${Number(r.period.slice(5))}月` : rows.length <= 31 ? String(day) : day === 1 || day === 15 ? chartDay(r.period) : ''
-    return { key: r.period, label, value: Math.max(0, Number(r.service_revenue)), title: `${periodName(r.period)}，${yuan(r.service_revenue)}`, current: r.period === (months.value ? props.today.slice(0, 7) : props.today) }
+    return { key: r.period, label, value: Math.max(0, Number(r.service_revenue)), title: `${periodName(r.period)}，${yuan(r.service_revenue)}`, current: r.period === (months.value ? props.today.slice(0, 7) : single.value ? props.range.to : props.today) }
   })
 })
-
-const facts = computed(() => {
-  const t = hovered.value ?? totals.value
-  if (!t) return []
-  const guests = Number(t.guest_total)
-  return [
-    { label: '客数', value: `${formatGuest(t.guest_total)} 位` },
-    { label: '客单价', value: guests >= 1 ? yuan(Math.round(Number(t.service_revenue) / guests)) : '' },
-    { label: '撤单', value: t.void_count ? `${t.void_count} 单` : '' }
-  ].filter(fact => fact.value)
+const chartTitle = computed(() => months.value ? '近 12 个月实收' : single.value ? '近 14 天实收' : '每日实收')
+// 图上方一句：移到哪根就写哪根，平时写最高的那根。
+const caption = computed(() => {
+  const row = hovered.value
+  if (row) return [periodName(row.period), yuan(row.service_revenue), `${formatGuest(row.guest_total)} 位顾客`, `结账 ${countText(row.checkout_count)} 单`].join('，')
+  const top = bars.value.reduce<Bar | undefined>((best, bar) => bar.value > (best?.value ?? 0) ? bar : best, undefined)
+  return top ? `最高 ${top.title}` : '暂无实收'
 })
 
 // 钱怎么收进来的：现场收的和卡、团购、挂账抵的放在一起排；没用过的不列。
@@ -93,9 +110,11 @@ const sources = computed(() => {
   return all && (all.total !== Number(t.service_revenue) || all.parts.length > 1) ? [{ label: '收款合计', value: all.total }, ...all.parts] : []
 })
 
+const voided = computed(() => (hovered.value ?? totals.value)?.void_count)
+
 const columns = computed(() => [
   { key: 'service_revenue', label: '实收', always: true },
-  ...[...(totals.value?.on_site ?? []), ...(totals.value?.non_site ?? [])].map(m => ({ key: m.method, label: m.label })),
+  ...[...(shown.value?.totals.on_site ?? []), ...(shown.value?.totals.non_site ?? [])].map(m => ({ key: m.method, label: m.label })),
   { key: 'debt_repayment', label: '挂账还款' },
   { key: 'aftersale_refund', label: '售后退款' },
   { key: 'sales_revenue', label: '办卡充值', always: true },
@@ -112,8 +131,8 @@ function cells(row: Row): Record<string, string> {
     aftersale_refund: yuanCell(row.aftersale_refund),
     sales_revenue: yuanCell(row.sales_revenue),
     guest_total: Number(row.guest_total) ? formatGuest(row.guest_total) : '',
-    checkout_count: row.checkout_count ? String(row.checkout_count) : '',
-    void_count: row.void_count ? String(row.void_count) : ''
+    checkout_count: row.checkout_count ? countText(row.checkout_count) : '',
+    void_count: row.void_count ? countText(row.void_count) : ''
   }
 }
 
@@ -122,37 +141,34 @@ const tableRows = computed(() => [...(shown.value?.rows ?? [])].reverse().map(r 
 </script>
 
 <template>
-  <section data-testid="report-revenue" :aria-busy="loading">
-    <LoadError v-if="(months ? yearFailed : failed) && !shown" whole title="营业数据加载失败" :hint="months ? yearFailed : failed" @retry="months ? loadYear() : load()" />
-    <div v-else-if="!shown || !totals" class="home-two items-start min-[60rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]!">
-      <HomeWidget :title="title"><FigureSkeleton large chart :rows="0" /></HomeWidget>
-      <HomeWidget title="收款方式"><FigureSkeleton :rows="4" /></HomeWidget>
-    </div>
+  <section class="space-y-6" data-testid="report-revenue" :aria-busy="loading">
+    <LoadError v-if="failed && !data" whole title="营业数据加载失败" :hint="failed" @retry="load()" />
+    <ReportRevenueSkeleton v-else-if="!totals" />
     <template v-else>
-      <div class="home-two items-start min-[60rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]!">
-        <HomeWidget :title="title">
+      <ReportStrip :items="strip" />
+      <div class="grid gap-6 min-[60rem]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" data-columns>
+        <ReportPanel :title="chartTitle">
           <template #aside>
-            <ViewTabs :model-value="months ? 'months' : 'days'" small label="实收的看法" :items="[{ key: 'days', label: '每日' }, { key: 'months', label: '近 12 个月' }]" @update:model-value="months = $event === 'months'" />
+            <ViewTabs :model-value="months ? 'months' : 'days'" track label="实收的看法" :items="[{ key: 'days', label: '每日' }, { key: 'months', label: '近 12 个月' }]" @update:model-value="months = $event === 'months'" />
           </template>
-          <p class="mt-2 text-amount font-semibold tracking-tight tabular-nums" data-figure="service_revenue"><MoneyText :value="(hovered ?? totals).service_revenue" /></p>
-          <p class="min-h-6 text-sm text-muted tabular-nums" data-testid="revenue-gap">
-            <template v-if="hovered">{{ formatGuest(hovered.guest_total) }} 位顾客，结账 {{ hovered.checkout_count }} 单</template>
-            <template v-else-if="gap">{{ against.label }}<b class="ms-1.5 font-semibold text-default">{{ gap.amount }}</b><template v-if="gap.pct">，{{ gap.pct }}</template></template>
-          </p>
-          <BarColumns v-if="bars.length > 1" v-model:at="at" :bars="bars" labels class="mt-6 h-90" />
-        </HomeWidget>
-        <HomeWidget title="收款方式">
+          <LoadError v-if="months && yearFailed && !year" title="营业数据加载失败" :hint="yearFailed" @retry="loadYear()" />
+          <FigureSkeleton v-else-if="months && !year" bare chart :rows="0" />
+          <template v-else>
+            <p class="min-h-6 text-sm text-muted tabular-nums" data-testid="revenue-caption">{{ caption }}</p>
+            <BarColumns v-if="bars.length > 1" v-model:at="at" :bars="bars" labels class="mt-4 h-72" />
+          </template>
+        </ReportPanel>
+        <ReportPanel title="收款方式">
+          <template v-if="hovered" #aside><span class="text-muted">{{ periodName(hovered.period) }}</span></template>
           <EmptyState v-if="!methods.length" title="暂无收款" />
-          <ReportRank v-else :rows="methods" />
+          <ReportRank v-else class="mt-0!" :rows="methods" />
           <dl v-if="sources.length" class="mt-4 tabular-nums" data-testid="money-sources">
             <div v-for="(row, i) in sources" :key="row.label" class="flex items-center justify-between text-base" :class="i ? 'min-h-9 ps-4 text-muted' : 'min-h-11 border-t border-line font-medium'"><dt>{{ row.label }}</dt><dd>{{ yuanFixed(row.value) }}</dd></div>
           </dl>
-          <dl class="mt-4">
-            <div v-for="fact in facts" :key="fact.label" class="flex min-h-11 items-center justify-between border-t border-line text-base"><dt class="text-muted">{{ fact.label }}</dt><dd class="font-medium tabular-nums">{{ fact.value }}</dd></div>
-          </dl>
-        </HomeWidget>
+          <p v-if="voided" class="mt-4 flex min-h-11 items-center justify-between border-t border-line text-base"><span class="text-muted">撤单</span><span class="font-medium tabular-nums">{{ voided }} 单</span></p>
+        </ReportPanel>
       </div>
-      <ReportTable :title="months ? '每月明细' : '每日明细'" :first="months ? '月份' : '日期'" :columns="columns" :rows="tableRows" :totals="cells(totals)" testid="business-table" />
+      <ReportTable v-if="shown" class="rounded-card border border-fill-hover px-5 py-2" :title="months ? '每月明细' : '每日明细'" :first="months ? '月份' : '日期'" :columns="columns" :rows="tableRows" :totals="cells(shown.totals)" testid="business-table" />
     </template>
   </section>
 </template>

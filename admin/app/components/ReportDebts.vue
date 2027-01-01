@@ -56,12 +56,12 @@ const cells = (t: { amount: string, repaid: string, outstanding: string }) => ({
 </script>
 
 <template>
-  <HomeWidget id="debts" title="顾客欠款" data-testid="report-debts" :aria-busy="busy">
+  <ReportPanel id="debts" title="顾客欠款" data-testid="report-debts" :aria-busy="busy">
     <LoadError v-if="failed && !summary" whole title="欠款加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!summary" />
     <EmptyState v-else-if="zeroText(summary.amount)" title="暂无欠款" />
     <template v-else>
-      <p class="mt-2 text-sum font-semibold tabular-nums" data-figure="outstanding"><MoneyText :value="summary.outstanding" whole /></p>
+      <p class="text-item font-semibold tabular-nums" data-figure="outstanding"><MoneyText :value="summary.outstanding" whole /></p>
       <p class="text-sm text-dimmed tabular-nums">{{ zeroText(summary.outstanding) ? '已全部结清' : ['截至今天', people ? `${people} 位顾客` : '', `累计欠款 ${yuan(summary.amount)}`, `已还 ${yuan(summary.repaid)}`].filter(Boolean).join('，') }}</p>
       <ul v-if="debts?.length" class="mt-6 border-t border-line text-base tabular-nums" data-testid="debt-list">
         <li v-for="d in shown" :key="d.id" class="border-b border-line last:border-0">
@@ -72,7 +72,7 @@ const cells = (t: { amount: string, repaid: string, outstanding: string }) => ({
         </li>
       </ul>
       <ShowAll v-model="all" :total="debts?.length ?? 0" :short="SHORT" unit="笔" />
-      <ReportTable title="按来源对账" first="来源" :columns="columns" :rows="[{ key: 'order', label: '结账挂账', cells: cells(summary.order) }, { key: 'historical', label: '历史欠款', cells: cells(summary.historical) }]" :totals="cells(summary)" testid="debt-table" />
+      <ReportTable class="mt-4" title="按来源对账" first="来源" :columns="columns" :rows="[{ key: 'order', label: '结账挂账', cells: cells(summary.order) }, { key: 'historical', label: '历史欠款', cells: cells(summary.historical) }]" :totals="cells(summary)" testid="debt-table" />
     </template>
-  </HomeWidget>
+  </ReportPanel>
 </template>

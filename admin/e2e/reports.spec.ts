@@ -81,8 +81,13 @@ test('店长看营业：合计等于各行之和，能翻月、按月看，超�
 
   // 近 12 个月：一月一行。
   const revenue = page.getByTestId('report-revenue')
+  const strip = revenue.getByTestId('report-strip')
+  await expect(strip).toContainText('本月实收')
   await revenue.getByRole('button', { name: '近 12 个月', exact: true }).click()
   await expect(table.locator(`tr[data-row="${month}"]`)).toBeVisible()
+  // 只换图和明细表，顶上的数字条仍是本月。
+  await expect(revenue.getByRole('heading', { name: '近 12 个月实收' })).toBeVisible()
+  await expect(strip).toContainText('本月实收')
   await expect(table.locator('tbody tr')).toHaveCount(12)
   await expectTotalsAreSums(page, 'business-table', 5, ['guest_total'])
 

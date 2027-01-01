@@ -40,17 +40,17 @@ function cells(r: Omit<Row, 'item_id' | 'item_kind' | 'item_name'>): Record<stri
 </script>
 
 <template>
-  <HomeWidget id="items" title="项目收入" data-testid="report-items" :aria-busy="loading">
+  <ReportPanel id="items" title="项目收入" data-testid="report-items" :aria-busy="loading">
     <LoadError v-if="failed && !data" whole title="项目数据加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" :rows="6" />
     <EmptyState v-else-if="!rows.length" title="所选期间暂无项目收入" />
     <template v-else>
       <!-- 合计金额就是上面的实收，这里只写做了多少次。 -->
-      <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="times">{{ countText(data.totals.times) }}</span> 次</p>
+      <p class="text-item font-semibold tabular-nums"><span data-figure="times">{{ countText(data.totals.times) }}</span> 次</p>
       <p v-if="note" class="text-sm text-dimmed tabular-nums">{{ note }}</p>
       <ReportMix v-if="mix.length > 1" :parts="mix" />
       <ReportRank :rows="ranked" class="mt-6" />
-      <ReportTable :title="`全部项目 ${rows.length} 个`" first="项目" :columns="columns" :rows="rows.map(r => ({ key: r.item_id, label: r.item_name, cells: cells(r) }))" :totals="cells(data.totals)" testid="item-table" />
+      <ReportTable class="mt-4" :title="`全部项目 ${rows.length} 个`" first="项目" :columns="columns" :rows="rows.map(r => ({ key: r.item_id, label: r.item_name, cells: cells(r) }))" :totals="cells(data.totals)" testid="item-table" />
     </template>
-  </HomeWidget>
+  </ReportPanel>
 </template>

@@ -164,8 +164,8 @@ export async function measureRedlines(page: Page): Promise<RedlineReport> {
       }
     }
 
-    // 4. 两栏同层分区标题齐平（.home-two）
-    const twoCols = Array.from(document.querySelectorAll('.home-two')).filter(visible)
+    // 4. 两栏同层分区标题齐平（.home-two，和加了 data-columns 的栅格）
+    const twoCols = Array.from(document.querySelectorAll('.home-two, [data-columns]')).filter(visible)
     for (const grid of twoCols) {
       const children = Array.from(grid.children).filter(visible)
       for (let i = 0; i + 1 < children.length; i += 2) {

@@ -60,15 +60,15 @@ function left(row: Row) {
 </script>
 
 <template>
-  <HomeWidget id="expiring" :title="title" data-testid="report-expiring" :aria-busy="busy">
+  <ReportPanel id="expiring" :title="title" data-testid="report-expiring" :aria-busy="busy">
     <template #aside>
-      <ViewTabs v-model="within" small label="到期时间" :items="choices.map(([key, label]) => ({ key, label }))" />
+      <ViewTabs v-model="within" track label="到期时间" :items="choices.map(([key, label]) => ({ key, label }))" />
     </template>
     <LoadError v-if="failed" whole title="持卡数据加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!report" />
     <EmptyState v-else-if="!report.rows.length" title="暂无到期的卡" />
     <div v-else :class="busy && 'opacity-60'">
-      <p class="mt-2 text-sum font-semibold tabular-nums"><span data-figure="cards">{{ report.totals.cards }}</span> 张<template v-if="noneLeft">已过期</template></p>
+      <p class="text-item font-semibold tabular-nums"><span data-figure="cards">{{ report.totals.cards }}</span> 张<template v-if="noneLeft">已过期</template></p>
       <p class="text-sm text-dimmed tabular-nums">剩余价值 {{ yuan(report.totals.remaining_value) }}，不含赠送<template v-if="noneLeft">，{{ within }} 天内没有新到期的</template><template v-if="report.truncated">，仅列最近 {{ report.rows.length }} 张</template></p>
       <ul v-if="listed.length" class="mt-6 border-t border-line text-base tabular-nums">
         <li v-for="row in listed" :key="row.card_id" class="border-b border-line last:border-0">
@@ -81,5 +81,5 @@ function left(row: Row) {
       <ShowAll v-model="all" :total="live.length" :short="SHORT" unit="张" />
       <button v-if="expired.length" type="button" class="unfold mt-2 tabular-nums" :aria-expanded="showExpired" data-testid="show-expired" @click="showExpired = !showExpired">{{ showExpired ? '收起已过期的卡' : noneLeft ? '查看已过期的卡' : `已过期 ${expired.length} 张，剩余价值 ${yuan(expiredValue)}` }}</button>
     </div>
-  </HomeWidget>
+  </ReportPanel>
 </template>

@@ -12,16 +12,16 @@ const shown = computed(() => props.columns.filter(c => c.always || [...props.row
 </script>
 
 <template>
-  <div v-if="rows.length" class="mt-4">
+  <div v-if="rows.length">
     <button type="button" class="unfold" :aria-expanded="open" :data-testid="`${testid}-toggle`" @click="open = !open">{{ open ? `收起${title}` : title }}</button>
     <FoldBox>
       <div v-if="open" class="mt-2">
         <slot />
         <div class="-mx-2 overflow-x-auto">
           <table class="data-table tabular-nums" :data-testid="testid">
-            <thead>
+            <thead class="bg-side">
               <tr>
-                <th scope="col" class="sticky left-0 bg-page text-left">{{ first }}</th>
+                <th scope="col" class="sticky left-0 bg-side text-left">{{ first }}</th>
                 <th v-for="c in shown" :key="c.key" scope="col" class="text-right whitespace-nowrap">{{ c.label }}</th>
               </tr>
             </thead>

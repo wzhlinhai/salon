@@ -69,17 +69,17 @@ const save = () => form.post(
 </script>
 
 <template>
-  <HomeWidget id="groupbuy" title="团购对账" data-testid="report-groupbuy" :aria-busy="busy">
+  <ReportPanel id="groupbuy" title="团购对账" data-testid="report-groupbuy" :aria-busy="busy">
     <template #aside>
-      <span class="-my-2 flex items-center gap-4"><MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" class="shrink-0 text-default" /><ViewTabs v-model="platform" small label="平台" :items="choices.map(([key, label]) => ({ key, label }))" /></span>
+      <MonthPicker v-model="month" label="结算月" :max="today.slice(0, 7)" class="shrink-0 text-default" /><ViewTabs v-model="platform" track label="平台" :items="choices.map(([key, label]) => ({ key, label }))" />
     </template>
     <LoadError v-if="failed" whole title="团购对账加载失败" :hint="failed" @retry="load()" />
     <FigureSkeleton v-else-if="!data" />
     <div v-else class="tabular-nums" :class="busy && 'opacity-60'">
-      <div class="mt-2 flex items-start justify-between gap-4">
+      <div class="flex items-start justify-between gap-4">
         <EmptyState v-if="blank" title="本月暂无核销券" data-testid="settlement-amount" />
-        <p v-else class="text-sum font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount"><MoneyText v-if="data.settlement" :value="data.settlement.amount" whole /><template v-else>未录入结算</template></p>
-        <UButton v-if="can('closing.daily')" size="sm" color="neutral" variant="ghost" class="mt-1.5 shrink-0" @click="record">录入结算</UButton>
+        <p v-else class="text-item font-semibold" :class="!data.settlement && 'text-dimmed'" data-testid="settlement-amount"><MoneyText v-if="data.settlement" :value="data.settlement.amount" whole /><template v-else>未录入结算</template></p>
+        <UButton v-if="can('closing.daily')" size="sm" color="neutral" variant="ghost" class="shrink-0" @click="record">录入结算</UButton>
       </div>
       <p v-if="!blank" class="text-sm text-dimmed">核销购买价 <span data-testid="purchase-total">{{ yuan(data.purchase_total) }}</span><template v-if="data.difference && !zeroText(data.difference)">，差额 <span class="text-default" data-testid="difference">{{ yuan(data.difference) }}</span></template></p>
       <EmptyState v-if="!data.redeemed_count && !blank" class="mt-6" title="本月暂无核销券" />
@@ -100,5 +100,5 @@ const save = () => form.post(
       <UFormField label="结算额"><UInput v-model="entry.amount" inputmode="decimal" aria-label="结算额" class="w-full" /></UFormField>
       <UFormField label="备注"><UInput v-model="entry.note" :maxlength="500" aria-label="结算备注" class="w-full" /></UFormField>
     </FormModal>
-  </HomeWidget>
+  </ReportPanel>
 </template>
