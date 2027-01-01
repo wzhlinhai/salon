@@ -62,7 +62,7 @@ watch([() => route.query.item, loaded], async ([item]) => {
 onBeforeUnmount(() => clearTimeout(flashTimer))
 
 // 一行一条规则的页限宽，名称和右边的值、开关离得近；价目、角色、记录这些多列的表铺满。
-const WIDE = ['items', 'card-types', 'groupbuy-deals', 'roles', 'changes', 'cashier']
+const WIDE = ['items', 'card-types', 'groupbuy-deals', 'roles', 'changes', 'cashier', 'ai-results']
 const narrow = computed(() => searching.value || !WIDE.includes(section.value))
 
 provideSettingsPage({ settings, today, editable: computed(() => can('settings.manage')), flash, reload: load })
@@ -114,6 +114,7 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
             <SettingsAi v-else-if="section === 'ai'" />
             <SettingsMemory v-else-if="section === 'ai-memory'" />
             <SettingsStoreSkills v-else-if="section === 'ai-skills'" />
+            <SettingsAiResults v-else-if="section === 'ai-results'" />
             <SettingsChanges v-else-if="section === 'changes'" />
           </template>
         </div>

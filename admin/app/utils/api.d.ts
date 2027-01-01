@@ -5216,6 +5216,8 @@ export interface components {
             triggered_at: string;
         };
         AIHealthExecution: {
+            /** @description 按操作分列的草稿结果与直接执行次数，只列有数的操作，按总次数从多到少、同数按操作名排；各列合计等于上面的总数 */
+            by_operation: components["schemas"]["AIHealthOperation"][];
             /**
              * Format: int64
              * @description 员工对话运行轮数
@@ -5416,6 +5418,45 @@ export interface components {
              */
             sampled_turns: number;
         };
+        AIHealthOperation: {
+            /**
+             * Format: int64
+             * @description 直接确认草稿数
+             */
+            confirmed: number;
+            /**
+             * Format: int64
+             * @description 修改参数后确认草稿数
+             */
+            confirmed_modified: number;
+            /**
+             * Format: int64
+             * @description 低风险直接执行次数
+             */
+            direct: number;
+            /**
+             * Format: int64
+             * @description 已过期草稿数
+             */
+            expired: number;
+            /** @description 操作名 */
+            operation: string;
+            /**
+             * Format: int64
+             * @description 待处理草稿数
+             */
+            pending: number;
+            /**
+             * Format: int64
+             * @description 被拒绝草稿数
+             */
+            rejected: number;
+            /**
+             * Format: int64
+             * @description 直接执行后被撤回次数（包含在 direct 里）
+             */
+            undone: number;
+        };
         AIHealthProactive: {
             /**
              * Format: int64
@@ -5434,7 +5475,7 @@ export interface components {
             events_total: number;
             /**
              * Format: int64
-             * @description 已读/已处理提醒数
+             * @description 已读提醒数
              */
             reminders_acted: number;
             /**
@@ -5491,7 +5532,7 @@ export interface components {
             one_shot_rate: number;
             /**
              * Format: int64
-             * @description 填槽位总调用次数
+             * @description AI 调用 fill_* 填槽位工具的次数（不含员工点选卡片后提交的 submit_fill，本组其余各项同此口径）
              */
             total: number;
         };

@@ -1,10 +1,12 @@
 package reports
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"math"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,11 +48,31 @@ type AIHealthExecution struct {
 	DraftsExpired           int64 `json:"drafts_expired" doc:"已过期草稿数"`
 	DirectActions           int64 `json:"direct_actions" doc:"低风险直接执行次数"`
 	DirectUndone            int64 `json:"direct_undone" doc:"低风险直接执行后被撤回次数"`
+
+	ByOperation []AIHealthOperation `json:"by_operation" nullable:"false" doc:"按操作分列的草稿结果与直接执行次数，只列有数的操作，按总次数从多到少、同数按操作名排；各列合计等于上面的总数"`
+}
+
+// AIHealthOperation 是一个操作在统计期内的草稿结果与直接执行次数，口径同 AIHealthExecution 的总数。
+type AIHealthOperation struct {
+	Operation         string `json:"operation" doc:"操作名"`
+	Confirmed         int64  `json:"confirmed" doc:"直接确认草稿数"`
+	ConfirmedModified int64  `json:"confirmed_modified" doc:"修改参数后确认草稿数"`
+	Rejected          int64  `json:"rejected" doc:"被拒绝草稿数"`
+	Expired           int64  `json:"expired" doc:"已过期草稿数"`
+	Pending           int64  `json:"pending" doc:"待处理草稿数"`
+	Direct            int64  `json:"direct" doc:"低风险直接执行次数"`
+	Undone            int64  `json:"undone" doc:"直接执行后被撤回次数（包含在 direct 里）"`
+}
+
+// total 是这个操作的总次数（草稿加直接执行；撤回的已算在直接执行里）。
+func (o AIHealthOperation) total() int64 {
+	return o.Confirmed + o.ConfirmedModified + o.Rejected + o.Expired + o.Pending + o.Direct
 }
 
 // AIHealthSlotfill 是统计期内填槽位工具的结果分布与一次命中率。
+// 只数 AI 自己调的 fill_*，不数员工点选卡片后提交的 submit_fill（口径见查询 AISlotfillOutcomeSummary，告警同一口径）。
 type AIHealthSlotfill struct {
-	Total       int64   `json:"total" doc:"填槽位总调用次数"`
+	Total       int64   `json:"total" doc:"AI 调用 fill_* 填槽位工具的次数（不含员工点选卡片后提交的 submit_fill，本组其余各项同此口径）"`
 	Direct      int64   `json:"direct" doc:"直接执行次数"`
 	Draft       int64   `json:"draft" doc:"一次生成草稿次数"`
 	Choice      int64   `json:"choice" doc:"返回点选卡片次数"`
@@ -77,7 +99,7 @@ type AIHealthProactive struct {
 	RunsSucceeded    int64 `json:"runs_succeeded" doc:"主动运行成功次数"`
 	RunsFailed       int64 `json:"runs_failed" doc:"主动运行失败或超时次数"`
 	RemindersSent    int64 `json:"reminders_sent" doc:"已发出提醒数"`
-	RemindersActed   int64 `json:"reminders_acted" doc:"已读/已处理提醒数"`
+	RemindersActed   int64 `json:"reminders_acted" doc:"已读提醒数"`
 	BacklogPending   int64 `json:"backlog_pending" doc:"当前积压的待处理事件数"`
 	DeadLetterFailed int64 `json:"dead_letter_failed" doc:"统计期内终态失败（死信）事件数"`
 }
@@ -183,6 +205,15 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 		OnlineQuality: AIHealthOnlineQuality{DailyTrend: []AIHealthOnlineQualityDay{}},
 		ActiveAlerts:  []AIHealthAlert{},
 	}
+	byOperation := map[string]*AIHealthOperation{}
+	operation := func(name string) *AIHealthOperation {
+		o, ok := byOperation[name]
+		if !ok {
+			o = &AIHealthOperation{Operation: name}
+			byOperation[name] = o
+		}
+		return o
+	}
 
 	// 1. 草稿统计
 	draftRows, err := env.Q.UsageDraftOutcomes(ctx, dbgen.UsageDraftOutcomesParams{
@@ -200,6 +231,9 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 		out.Execution.DraftsRejected += row.Rejected
 		out.Execution.DraftsExpired += row.Expired
 		out.Execution.DraftsTotal += row.Confirmed + row.ConfirmedModified + row.Rejected + row.Expired + row.Pending
+		o := operation(row.Operation)
+		o.Confirmed, o.ConfirmedModified, o.Rejected, o.Expired, o.Pending =
+			row.Confirmed, row.ConfirmedModified, row.Rejected, row.Expired, row.Pending
 	}
 
 	// 2. 填槽位汇总
@@ -370,8 +404,12 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 		if err != nil {
 			return nil, err
 		}
-		out.Execution.DirectActions = extra.directActions
-		out.Execution.DirectUndone = extra.directUndone
+		for _, row := range extra.direct {
+			out.Execution.DirectActions += row.Direct
+			out.Execution.DirectUndone += row.Undone
+			o := operation(row.Operation)
+			o.Direct, o.Undone = row.Direct, row.Undone
+		}
 		if extra.firstReplyTurns > 0 {
 			out.LatencyAndCost.FirstReplyP95Ms = int64(math.Round(extra.firstReplyP95Ms))
 		}
@@ -381,12 +419,25 @@ func aiHealthMetrics(ctx context.Context, env ops.Env, in *AIHealthMetricsInput,
 		out.Proactive = extra.proactive
 	}
 
+	out.Execution.ByOperation = make([]AIHealthOperation, 0, len(byOperation))
+	for _, o := range byOperation {
+		out.Execution.ByOperation = append(out.Execution.ByOperation, *o)
+	}
+	slices.SortFunc(out.Execution.ByOperation, func(a, b AIHealthOperation) int {
+		return cmp.Or(cmp.Compare(b.total(), a.total()), strings.Compare(a.Operation, b.Operation))
+	})
+
 	return out, nil
 }
 
+type aiHealthDirect struct {
+	Operation string
+	Direct    int64
+	Undone    int64
+}
+
 type aiHealthExtra struct {
-	directActions   int64
-	directUndone    int64
+	direct          []aiHealthDirect
 	firstReplyTurns int64
 	okTurns         int64
 	firstReplyP95Ms float64
@@ -404,13 +455,19 @@ func queryAIHealthExtra(ctx context.Context, pool *pgxpool.Pool, tenantID, store
 		if _, err := tx.Exec(ctx, "SELECT set_config('app.tenant_id', $1, true)", tenantID.String()); err != nil {
 			return fmt.Errorf("set tenant: %w", err)
 		}
-		if err := tx.QueryRow(ctx, `
-			SELECT count(*)::bigint AS total,
+		rows, err := tx.Query(ctx, `
+			SELECT operation,
+			       count(*)::bigint AS direct,
 			       (count(*) FILTER (WHERE undone_at IS NOT NULL))::bigint AS undone
 			FROM ai_direct_actions
-			WHERE store_id = $1 AND executed_at >= $2 AND executed_at < $3`,
+			WHERE store_id = $1 AND executed_at >= $2 AND executed_at < $3
+			GROUP BY operation`,
 			storeID, start, end,
-		).Scan(&out.directActions, &out.directUndone); err != nil {
+		)
+		if err != nil {
+			return err
+		}
+		if out.direct, err = pgx.CollectRows(rows, pgx.RowToStructByName[aiHealthDirect]); err != nil {
 			return err
 		}
 		if err := tx.QueryRow(ctx, `

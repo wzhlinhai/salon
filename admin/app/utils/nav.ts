@@ -61,7 +61,8 @@ export const navItems: NavItem[] = [
       { label: '班次', to: '/settings/shifts', permission: 'attendance.manage' },
       { label: '角色与权限', to: '/settings/roles', permission: 'role.manage' },
       { label: 'AI 记忆', to: '/settings/ai-memory' },
-      { label: '门店流程', to: '/settings/ai-skills' }
+      { label: '门店流程', to: '/settings/ai-skills' },
+      { label: 'AI 成效', to: '/settings/ai-results', permission: 'report.view' }
     ]
   }
 ]

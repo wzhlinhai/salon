@@ -14,6 +14,7 @@ describe('目录', () => {
     expect(keysFor('platform.browse')).toContain('groupbuy-deals')
     expect(keysFor('settings.manage')).toEqual(expect.arrayContaining(['items', 'groupbuy-deals']))
     expect(keysFor('staff.manage')).toContain('options')
+    expect(keysFor('report.view')).toContain('ai-results')
     expect(keysFor('audit_log.view').at(-1)).toBe('changes')
   })
 

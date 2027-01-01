@@ -742,3 +742,24 @@ func TestAIToolCallsEndToEndChatTelemetry(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 员工点选卡片后的 submit_fill 不进填槽命中率告警：算进去的话下面是 14/20 = 70%，就不告警了。
+func TestAlertSlotfillHitRateIgnoresSubmitFill(t *testing.T) {
+	env := newAlertEnv(t)
+	insert := func(tool, outcome string, n int) {
+		for range n {
+			env.exec(t, `INSERT INTO ai_tool_calls (tenant_id, store_id, called_at, run_kind, tool_name, channel, ok, error_kind, latency_ms, outcome)
+				VALUES ($1,$2,$3,'chat',$4,'ai_chat',true,'none',25,$5)`,
+				env.shop.Res.TenantID, env.shop.Res.StoreID, at(alertDay1, 10, 30), tool, outcome)
+		}
+	}
+	insert("fill_order", ai.ToolOutcomeDraft, 4)
+	insert("fill_order", ai.ToolOutcomeChoice, 6)
+	insert("submit_fill", ai.ToolOutcomeDraft, 10)
+
+	env.tick(t, alertDay1, 11)
+	body := env.requireAlerts(t, 1)[0]
+	if want := "填槽调用 10 次、一次命中 4 次（40%，阈值 50%）。具体看「设置」里的「AI 成效」。"; !strings.Contains(body, want) {
+		t.Fatalf("alert body = %q, want it to contain %q", body, want)
+	}
+}

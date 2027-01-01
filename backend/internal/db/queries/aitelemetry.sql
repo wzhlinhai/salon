@@ -32,7 +32,8 @@ GROUP BY tool_name
 ORDER BY calls DESC, tool_name ASC;
 
 -- name: AISlotfillOutcomeSummary :many
--- 时间段内（左闭右开）填槽位工具（fill_* 与 submit_fill）按结果分类的次数，用于计算一次命中率与点选分流率。
+-- 时间段内（左闭右开）填槽位工具按结果分类的次数，用于计算一次命中率与点选分流率。AI 健康指标和填槽命中率告警共用这一口径：
+-- 只数 AI 自己调的 fill_*，不数员工在点选卡片上点完之后的 submit_fill（算进去命中率会偏高）。
 SELECT tool_name::text AS tool_name,
        count(*)::bigint AS calls,
        (count(*) FILTER (WHERE outcome = 'direct'))::bigint AS direct_count,
@@ -45,7 +46,7 @@ FROM ai_tool_calls
 WHERE store_id = sqlc.arg(store_id)
   AND called_at >= sqlc.arg(since)::timestamptz
   AND called_at < sqlc.arg(until)::timestamptz
-  AND (tool_name LIKE 'fill_%' OR tool_name = 'submit_fill')
+  AND tool_name LIKE 'fill_%'
 GROUP BY tool_name
 ORDER BY tool_name ASC;
 

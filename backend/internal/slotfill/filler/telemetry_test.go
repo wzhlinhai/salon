@@ -41,8 +41,18 @@ func TestSubmitFillRecordsTelemetryOutcomesAndErrors(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		if len(slots) != 1 || slots[0].ToolName != "submit_fill" || slots[0].Calls != 5 || slots[0].DraftCount != 1 || slots[0].ChoiceCount != 1 || slots[0].MissingCount != 1 || slots[0].ErrorCount != 2 {
-			t.Fatalf("slots = %+v", slots)
+		// 员工点选后的 submit_fill 不进填槽命中率口径；结果分类直接看遥测表。
+		if len(slots) != 0 {
+			t.Fatalf("slots = %+v, want submit_fill excluded", slots)
+		}
+		var calls, draft, choice, missing, failed int
+		if err := s.Pool.QueryRow(ctx, `SELECT count(*), count(*) FILTER (WHERE outcome='draft'), count(*) FILTER (WHERE outcome='choice'),
+			count(*) FILTER (WHERE outcome='missing'), count(*) FILTER (WHERE outcome='error')
+			FROM ai_tool_calls WHERE store_id = $1 AND tool_name = 'submit_fill'`, s.Res.StoreID).Scan(&calls, &draft, &choice, &missing, &failed); err != nil {
+			return err
+		}
+		if calls != 5 || draft != 1 || choice != 1 || missing != 1 || failed != 2 {
+			t.Fatalf("submit_fill calls=%d draft=%d choice=%d missing=%d error=%d", calls, draft, choice, missing, failed)
 		}
 		byTool, err := q.AIToolCallSummaryByTool(ctx, dbgen.AIToolCallSummaryByToolParams{StoreID: s.Res.StoreID, Since: since, Until: until})
 		if err != nil {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -466,5 +467,120 @@ func TestGetAIHealthMetricsQueryCount(t *testing.T) {
 	}
 	if got := counter.Count(); got != baseline {
 		t.Fatalf("get_ai_health_metrics queries grew with rows/days: %d -> %d", baseline, got)
+	}
+}
+
+// 命中率只数 AI 调的 fill_*；按操作分列与总数同一口径，排序固定，不混进别的门店。
+func TestGetAIHealthMetricsByOperationAndSubmitFill(t *testing.T) {
+	f := open(t)
+	now := usageAt("2026-11-10", 15, 0)
+	f.SetNow(now)
+	owner := f.MustCaller(f.Owner)
+
+	type metrics struct {
+		Execution struct {
+			DraftsTotal             int64            `json:"drafts_total"`
+			DraftsConfirmed         int64            `json:"drafts_confirmed"`
+			DraftsConfirmedModified int64            `json:"drafts_confirmed_modified"`
+			DraftsRejected          int64            `json:"drafts_rejected"`
+			DraftsExpired           int64            `json:"drafts_expired"`
+			DirectActions           int64            `json:"direct_actions"`
+			DirectUndone            int64            `json:"direct_undone"`
+			ByOperation             []map[string]any `json:"by_operation"`
+		} `json:"execution"`
+		Slotfill map[string]float64 `json:"slotfill"`
+	}
+	get := func() metrics {
+		resp := f.HTTP(t, &owner, "get_ai_health_metrics", map[string]any{"days": 7})
+		if resp.Status != 200 {
+			t.Fatalf("status = %d body = %v", resp.Status, resp.Body)
+		}
+		raw, err := json.Marshal(resp.Body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out metrics
+		if err := json.Unmarshal(raw, &out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	if got := get().Execution.ByOperation; got == nil || len(got) != 0 {
+		t.Fatalf("by_operation without data = %#v, want empty array", got)
+	}
+
+	storeID, tenantID, ownerID := f.Res.StoreID, f.Res.TenantID, f.Res.OwnerID
+	var storeB uuid.UUID
+	tx := dbtest.AppTx(t, f.Pool, tenantID)
+	if err := tx.QueryRow(context.Background(), `INSERT INTO stores (tenant_id, name, created_at) VALUES ($1, '二店', $2) RETURNING id`,
+		tenantID, now.AddDate(-1, 0, 0)).Scan(&storeB); err != nil {
+		t.Fatal(err)
+	}
+	insertDirect := func(store uuid.UUID, operation string, undone bool) {
+		var undoneAt, undoneBy any
+		if undone {
+			undoneAt, undoneBy = now.Add(-time.Minute), ownerID
+		}
+		dbtest.Exec(t, tx, `INSERT INTO ai_direct_actions
+			(tenant_id, store_id, staff_id, operation, input, output, inverse_operation, inverse_params, summary, verdict, business_day, executed_at, undone_at, undone_by)
+			VALUES ($1,$2,$3,$4,'{}','{}','cancel_appointment','{}','摘要','{}','2026-11-10',$5,$6,$7)`,
+			tenantID, store, ownerID, operation, now.Add(-10*time.Minute), undoneAt, undoneBy)
+	}
+	insertDirect(storeID, "create_appointment", true)
+	insertDirect(storeID, "create_appointment", false)
+	insertDirect(storeID, "open_order", false)
+	insertDirect(storeB, "cancel_appointment", false)
+	// submit_fill 全是 draft：算进去会把命中率从 1/4 抬高。
+	for _, call := range []struct{ tool, outcome string }{
+		{"fill_order", ai.ToolOutcomeDraft}, {"fill_order", ai.ToolOutcomeChoice},
+		{"fill_order", ai.ToolOutcomeChoice}, {"fill_appointment", ai.ToolOutcomeMissing},
+		{"submit_fill", ai.ToolOutcomeDraft}, {"submit_fill", ai.ToolOutcomeDirect}, {"submit_fill", ai.ToolOutcomeDraft},
+	} {
+		dbtest.Exec(t, tx, `INSERT INTO ai_tool_calls (tenant_id, store_id, called_at, run_kind, tool_name, channel, ok, error_kind, latency_ms, outcome)
+			VALUES ($1,$2,$3,'chat',$4,'ai_chat',true,'none',10,$5)`, tenantID, storeID, now.Add(-10*time.Minute), call.tool, call.outcome)
+	}
+	dbtest.Commit(t, tx)
+
+	f.insertDraft(storeID, "open_order", "confirmed", "2026-11-10", now.Add(time.Hour))
+	f.insertDraft(storeID, "open_order", "confirmed_modified", "2026-11-10", now.Add(time.Hour))
+	f.insertDraft(storeID, "open_order", "pending", "2026-11-10", now.Add(time.Hour))
+	f.insertDraft(storeID, "add_order_item", "rejected", "2026-11-10", now.Add(time.Hour))
+	f.insertDraft(storeID, "add_order_item", "pending", "2026-11-10", now.Add(-time.Minute))
+	f.insertDraft(storeID, "checkout_order", "expired", "2026-11-10", now.Add(-time.Minute))
+	f.insertDraft(storeB, "create_customer", "confirmed", "2026-11-10", now.Add(time.Hour))
+
+	got := get()
+	if s := got.Slotfill; s["total"] != 4 || s["draft"] != 1 || s["direct"] != 0 || s["choice"] != 2 || s["missing"] != 1 || s["one_shot_rate"] != 0.25 {
+		t.Fatalf("slotfill = %+v, want fill_* only", s)
+	}
+	row := func(op string, confirmed, modified, rejected, expired, pending, direct, undone float64) map[string]any {
+		return map[string]any{"operation": op, "confirmed": confirmed, "confirmed_modified": modified, "rejected": rejected,
+			"expired": expired, "pending": pending, "direct": direct, "undone": undone}
+	}
+	e := got.Execution
+	// 总次数 4、2、2、1；同为 2 的按操作名排，撤回次数不另算进总次数。
+	want := []map[string]any{
+		row("open_order", 1, 1, 0, 0, 1, 1, 0),
+		row("add_order_item", 0, 0, 1, 1, 0, 0, 0),
+		row("create_appointment", 0, 0, 0, 0, 0, 2, 1),
+		row("checkout_order", 0, 0, 0, 1, 0, 0, 0),
+	}
+	if !reflect.DeepEqual(e.ByOperation, want) {
+		t.Fatalf("by_operation = %v, want %v", e.ByOperation, want)
+	}
+	sum := map[string]float64{}
+	for _, o := range e.ByOperation {
+		for k, v := range o {
+			if n, ok := v.(float64); ok {
+				sum[k] += n
+			}
+		}
+	}
+	if int64(sum["confirmed"]) != e.DraftsConfirmed || int64(sum["confirmed_modified"]) != e.DraftsConfirmedModified ||
+		int64(sum["rejected"]) != e.DraftsRejected || int64(sum["expired"]) != e.DraftsExpired ||
+		int64(sum["confirmed"]+sum["confirmed_modified"]+sum["rejected"]+sum["expired"]+sum["pending"]) != e.DraftsTotal ||
+		int64(sum["direct"]) != e.DirectActions || int64(sum["undone"]) != e.DirectUndone || e.DraftsTotal != 6 || e.DirectActions != 3 {
+		t.Fatalf("column sums %v do not match totals %+v", sum, e)
 	}
 }
