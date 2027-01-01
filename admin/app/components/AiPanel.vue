@@ -108,9 +108,8 @@ async function submit() {
   await submitComposed()
 }
 
-async function pickSkill(picked: AiSkill) {
+function pickSkill(picked: AiSkill) {
   skill.value = picked
-  await focusEnd()
 }
 
 async function addFiles(files: File[]) {
@@ -509,7 +508,7 @@ watch(sending, (now, prev) => {
         <!-- 平时就是面板的最下面一行，和页面底部那条输入框在同一个位置；全屏时是一张输入卡。圆形的发送按钮在右下角。 -->
         <!-- one-input-exempt: 外面这张纸才是输入框，里面的多行输入不再画底 -->
         <div :class="[docked ? 'flex items-end rounded-bubble bg-page' : 'rounded-sheet bg-default shadow-dock', dragging ? 'outline-2 outline-dashed outline-primary' : '']" data-testid="ai-composer">
-          <AiAddMenu v-if="docked" class="shrink-0 p-1.5" @files="addFiles" @skill="pickSkill" />
+          <AiAddMenu v-if="docked" class="shrink-0 p-1.5" @files="addFiles" @skill="pickSkill" @refocus="focusEnd" />
           <UTextarea
             ref="input"
             v-model="text"
@@ -527,7 +526,7 @@ watch(sending, (now, prev) => {
             @paste="onPaste"
           />
           <div class="flex items-center" :class="docked ? 'shrink-0 p-1.5' : 'justify-between px-2 pb-2'">
-            <AiAddMenu v-if="!docked" @files="addFiles" @skill="pickSkill" />
+            <AiAddMenu v-if="!docked" @files="addFiles" @skill="pickSkill" @refocus="focusEnd" />
             <UButton
               v-if="showStop"
               color="neutral"

@@ -85,6 +85,8 @@ test('粘贴截图、拖进面板都能加；从表格复制的格子按字粘�
 
 test('选技能：输入框上面标出来，随这句话发出去，发完就收起', async ({ page }) => {
   const { panel, bodies } = await openPanel(page)
+  // 放慢页面：菜单收起得晚时，焦点也要留在输入框。
+  await (await page.context().newCDPSession(page)).send('Emulation.setCPUThrottlingRate', { rate: 8 })
   await panel.getByTestId('ai-add').click()
   await page.getByRole('menuitem', { name: '技能' }).press('ArrowRight')
   await page.getByRole('menuitem', { name: '日结对账' }).click()
