@@ -431,6 +431,43 @@ test('面板空着时列常用的事：开单先填开头和提示，补完再�
   expect(bodies[1]!.content).toBe('查询今日实收，按付款方式列出')
 })
 
+test('全屏时常用的事按类列：换一类换一列，换一条只换开头', async ({ page }) => {
+  const bodies: ChatBody[] = []
+  await mockAiChat(page, (body) => {
+    bodies.push(body)
+    return { reply: '收到。' }
+  })
+  await loginOwner(page)
+  await page.getByTestId('ai-fab').click()
+  const panel = aiPanel(page)
+  await panel.getByTestId('ai-expand').click()
+  const groups = panel.getByTestId('ai-quick-groups')
+  const quick = panel.getByTestId('ai-quick')
+  const input = panel.getByTestId('ai-input')
+  await expect(groups.getByRole('button')).toHaveText(['开单', '预约', '会员', '经营', '定时任务'])
+  await expect(groups.getByRole('button', { name: '开单' })).toHaveAttribute('aria-pressed', 'true')
+
+  await quick.getByRole('button', { name: '给顾客开单' }).click()
+  await expect(input).toBeFocused()
+  await input.pressSequentially('陈女士')
+  await groups.getByRole('button', { name: '会员' }).click()
+  await quick.getByRole('button', { name: '会员卡充值' }).click()
+  await expect(input).toHaveValue('充值：陈女士')
+  await expect(panel.getByTestId('ai-starter')).toContainText('输入顾客和金额')
+  // 展开动画完了再量：换类、提示出现和收起时输入卡都不跳。
+  const top = async () => (await panel.getByTestId('ai-composer').boundingBox())!.y
+  const before = await top()
+  await input.fill('')
+
+  await groups.getByRole('button', { name: '经营' }).click()
+  await expect(panel.getByTestId('ai-starter')).toHaveCount(0)
+  expect(await top()).toBe(before)
+  await quick.getByRole('button', { name: '查询今日实收' }).click()
+  await expect.poll(() => bodies.length).toBe(1)
+  expect(bodies[0]!.content).toBe('查询今日实收，按付款方式列出')
+  await expect(groups).toHaveCount(0)
+})
+
 test('面板常用的事按权限出：发型师没有充值和报表', async ({ page }) => {
   await loginRole(page, '发型师')
   await page.getByTestId('ai-fab').click()

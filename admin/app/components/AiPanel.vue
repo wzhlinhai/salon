@@ -2,7 +2,7 @@
 import { fieldQuestion } from '~/utils/fillCard'
 import type { AiSkill } from '~/utils/aiAttachment'
 import { isImeKey } from '~/utils/ime'
-import { contextualStarters, type QuickStarter } from '~/utils/pageContext'
+import { contextualStarters, starterGroups, type QuickStarter } from '~/utils/pageContext'
 
 // 「问 AI」：从底部输入框原位往上长，不遮暗、不挡后面的页面，可以边看边问；也可以全屏。
 // 人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
@@ -19,6 +19,10 @@ const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
 // 要起草的（开单、预约、充值）点了先把开头填进输入框，上面一行提示要说什么，人补完再发；只是问数的直接发。
 const quick = computed<QuickStarter[]>(() => contextualStarters(currentPageContext(), route.path, can))
 const starter = ref<QuickStarter | null>(null)
+// 全屏地方大，按类分开列，默认选第一类。
+const groups = computed(() => starterGroups(currentPageContext(), route.path, can))
+const groupLabel = ref('')
+const group = computed(() => groups.value.find(g => g.label === groupLabel.value) ?? groups.value[0])
 
 async function pick(q: QuickStarter) {
   if (q.ask) {
@@ -27,7 +31,9 @@ async function pick(q: QuickStarter) {
   }
   // 已经打了字就不覆盖，把开头加在前面。
   const prefix = q.prefix ?? ''
-  const typed = text.value.trim()
+  // 换一条时去掉上一条填的开头，只留人自己打的字。
+  const last = starter.value?.prefix ?? ''
+  const typed = (last && text.value.startsWith(last) ? text.value.slice(last.length) : text.value).trim()
   text.value = typed.startsWith(prefix) ? typed : prefix + typed
   starter.value = q
   await nextTick()
@@ -204,7 +210,7 @@ const phone = usePhone()
 // 平时停在底部输入框的位置，输入那一行就是面板的最下面一行。
 const docked = computed(() => !expanded.value && !phone.value)
 const column = computed(() => expanded.value ? 'mx-auto w-full max-w-3xl' : '')
-// 全屏又还没说话时，形象、大标题和输入卡一起落在页面正中，常用的事横排在输入卡下面。
+// 全屏又还没说话时，形象、大标题和输入卡一起落在页面正中，常用的事按类列在输入卡下面。
 const centered = computed(() => expanded.value && !entries.value.length && !loadingConversation.value)
 const ui = computed(() => ({
   content: `divide-y-0 ${docked.value ? 'ai-dock rounded-bubble shadow-lift' : 'inset-0 h-full max-h-none max-w-none sm:max-w-none'}`,
@@ -346,7 +352,7 @@ watch(sending, (now, prev) => {
         <div class="flex min-h-full flex-col gap-4" :class="column">
           <ListSkeleton v-if="loadingConversation" :rows="3" />
           <!-- 全屏时形象和大标题居中，挨着下面的输入卡。 -->
-          <div v-else-if="centered" class="flex flex-1 flex-col items-center justify-end gap-6 pb-4 text-center">
+          <div v-else-if="centered" class="flex flex-1 flex-col items-center justify-end gap-6 pb-8 text-center">
             <span class="grid size-20 place-items-center rounded-full bg-fill"><AiMark class="size-14" /></span>
             <div class="space-y-2">
               <p class="text-title font-semibold text-highlighted">门店 AI 助手</p>
@@ -495,7 +501,8 @@ watch(sending, (now, prev) => {
           <span class="truncate">修改：{{ editing.summary }}</span>
           <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-x" aria-label="取消修改" class="ms-auto" @click="editing = null" />
         </div>
-        <p v-else-if="starter" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-starter">
+        <!-- 全屏时提示占用上面的空白，输入卡不往下挪。 -->
+        <p v-else-if="starter" class="flex items-center gap-2 text-xs text-muted" :class="centered && '-mt-6'" data-testid="ai-starter">
           <UIcon :name="starter.icon" class="size-3.5 shrink-0" aria-hidden="true" />
           <span class="text-pretty">{{ starter.hint }}</span>
         </p>
@@ -556,14 +563,30 @@ watch(sending, (now, prev) => {
             />
           </div>
         </div>
-        <ul v-if="centered && quick.length && !editing" class="flex flex-wrap justify-center gap-2 pt-4" data-testid="ai-quick">
-          <li v-for="q in quick" :key="q.label">
-            <button type="button" class="flex items-center gap-2 rounded-md px-3 py-2 text-sm text-muted hover:bg-hover hover:text-default focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-primary" :disabled="sending" @click="pick(q)">
-              <UIcon :name="q.icon" class="size-4 shrink-0" aria-hidden="true" />
-              {{ q.label }}
+        <div v-if="centered && group && !editing" class="pt-4">
+          <div role="group" aria-label="常用的事分类" class="flex flex-wrap gap-1" data-testid="ai-quick-groups">
+            <button
+              v-for="g in groups"
+              :key="g.label"
+              type="button"
+              class="flex min-h-8 items-center gap-2 rounded-full px-3 text-sm transition-colors focus-visible:outline-2 focus-visible:outline-primary"
+              :class="g === group ? 'bg-picked text-highlighted' : 'text-muted hover:bg-hover hover:text-default'"
+              :aria-pressed="g === group"
+              @click="groupLabel = g.label"
+            >
+              <UIcon :name="g.icon" class="size-4 shrink-0" aria-hidden="true" />
+              {{ g.label }}
             </button>
-          </li>
-        </ul>
+          </div>
+          <ul class="pt-2" data-testid="ai-quick">
+            <li v-for="q in group.items" :key="q.label">
+              <button type="button" class="flex w-full items-center gap-3 rounded-md px-3 py-2 text-start text-sm text-default hover:bg-hover focus-visible:bg-hover focus-visible:outline-2 focus-visible:outline-primary" :disabled="sending" @click="pick(q)">
+                <UIcon :name="q.icon" class="size-4 shrink-0 text-muted" aria-hidden="true" />
+                {{ q.label }}
+              </button>
+            </li>
+          </ul>
+        </div>
       </div>
     </template>
   </USlideover>

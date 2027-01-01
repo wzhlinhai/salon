@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cleanPageContext, contextualStarters } from '~/utils/pageContext'
+import { cleanPageContext, contextualStarters, starterGroups } from '~/utils/pageContext'
 
 const id = '0b6f3c1e-5d1a-4c47-9a8e-2f1d3b4c5a6e'
 
@@ -39,5 +39,28 @@ describe('contextualStarters', () => {
   it('无专属上下文或无对应权限时退回常用入口', () => {
     const labels = contextualStarters(undefined, '/', p => p === 'order.create').map(s => s.label)
     expect(labels).toEqual(['开单'])
+  })
+})
+
+describe('starterGroups', () => {
+  it('首页列固定的几类，当前页有专属建议时排第一类', () => {
+    const fixed = ['开单', '预约', '会员', '经营', '定时任务']
+    expect(starterGroups(undefined, '/', () => true).map(g => g.label)).toEqual(fixed)
+    const customer = starterGroups({ page: '顾客档案', kind: 'customer', id }, `/customers/${id}`, () => true)
+    expect(customer.map(g => g.label)).toEqual(['当前页面', ...fixed])
+    expect(customer[0]!.items[0]!.label).toBe('上次配方与偏好')
+  })
+
+  it('没权限的不列，一类都没权限就不出这一类', () => {
+    const groups = starterGroups(undefined, '/', p => p === 'booking.manage' || p === 'customer.view')
+    expect(groups.map(g => g.label)).toEqual(['预约', '会员', '定时任务'])
+    expect(groups[1]!.items.map(q => q.label)).toEqual(['查询卡余额和剩余次数', '查询上次做的项目和配方'])
+    expect(groups[2]!.items.map(q => q.label)).toEqual(['每天列出当天的预约'])
+  })
+
+  it('每条要么填进输入框并写提示，要么直接发', () => {
+    for (const q of starterGroups(undefined, '/', () => true).flatMap(g => g.items)) {
+      expect(!!q.ask, q.label).toBe(!(q.prefix && q.hint))
+    }
   })
 })

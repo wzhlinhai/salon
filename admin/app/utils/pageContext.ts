@@ -10,6 +10,13 @@ export interface QuickStarter {
   ask?: string
 }
 
+// 全屏「问 AI」输入框下面的一类，选中后列出这一类能说的话。
+export interface StarterGroup {
+  label: string
+  icon: string
+  items: QuickStarter[]
+}
+
 const PAGE = /^[\p{Script=Han}A-Za-z0-9·]{1,20}$/u
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const DATE = /^\d{4}-\d{2}-\d{2}$/
@@ -41,8 +48,8 @@ function defaultStarters(can: (permission: string) => boolean): QuickStarter[] {
   ])
 }
 
-// 按当前页面上下文和员工权限给出「问 AI」快捷入口；当前页无专属建议或无权限时退回常用入口。
-export function contextualStarters(
+// 当前页面专属的建议；没有专属的或没权限时是空的。
+function pageStarters(
   ctx: PageContext | undefined,
   routePath: string,
   can: (permission: string) => boolean
@@ -95,5 +102,55 @@ export function contextualStarters(
     if (list.length) return list
   }
 
-  return defaultStarters(can)
+  return []
+}
+
+// 按当前页面上下文和员工权限给出「问 AI」快捷入口；当前页无专属建议或无权限时退回常用入口。
+export function contextualStarters(
+  ctx: PageContext | undefined,
+  routePath: string,
+  can: (permission: string) => boolean
+): QuickStarter[] {
+  const list = pageStarters(ctx, routePath, can)
+  return list.length ? list : defaultStarters(can)
+}
+
+// 全屏时按类分开列：当前页有专属建议就排第一类，其余固定；没权限的话不列，一类全没权限就不出这一类。
+export function starterGroups(
+  ctx: PageContext | undefined,
+  routePath: string,
+  can: (permission: string) => boolean
+): StarterGroup[] {
+  const groups: StarterGroup[] = [
+    { label: '当前页面', icon: 'i-lucide-panel-top', items: pageStarters(ctx, routePath, can) },
+    { label: '开单', icon: 'i-lucide-receipt-text', items: pickAllowed([
+      can('order.create') && { label: '给顾客开单', icon: 'i-lucide-scissors', prefix: '开单：', hint: '输入顾客、项目和服务人员，例如「陈女士 剪发 小王」' },
+      can('order.create') && { label: '照手写单开单', icon: 'i-lucide-image', prefix: '照图片里的单子开单', hint: '点「＋」加上手写单的照片，再发送' },
+      can('order.create') && { label: '用团购券开单', icon: 'i-lucide-ticket', prefix: '用团购券开单：', hint: '先验好券，再输入平台、顾客和服务人员，例如「美团 陈女士 小王」' }
+    ]) },
+    { label: '预约', icon: 'i-lucide-calendar-plus', items: pickAllowed([
+      can('booking.manage') && { label: '新建预约', icon: 'i-lucide-calendar-plus', prefix: '预约：', hint: '输入顾客、时间和项目，例如「陈女士 明天下午 3 点 剪发」' },
+      can('booking.manage') && { label: '改约或取消', icon: 'i-lucide-calendar-sync', prefix: '改约：', hint: '输入顾客和新的时间；要取消就写「取消」和原因' },
+      can('booking.manage') && { label: '查询今日空档', icon: 'i-lucide-calendar-clock', ask: '查询今日预约冲突，以及各发型师的空档' },
+      can('booking.manage') && { label: '查询今日未到店的预约', icon: 'i-lucide-clock', ask: '查询今日未到店的预约顾客' }
+    ]) },
+    { label: '会员', icon: 'i-lucide-credit-card', items: pickAllowed([
+      can('card.sell') && { label: '会员卡充值', icon: 'i-lucide-credit-card', prefix: '充值：', hint: '输入顾客和金额，例如「陈女士 充 1000」' },
+      can('customer.view') && { label: '查询卡余额和剩余次数', icon: 'i-lucide-wallet', prefix: '查询卡余额和剩余次数：', hint: '输入顾客姓名或手机号' },
+      can('customer.view') && { label: '查询上次做的项目和配方', icon: 'i-lucide-file-text', prefix: '查询上次的项目和配方：', hint: '输入顾客姓名或手机号' },
+      can('customer.view') && can('customer.assign') && { label: '列出该回访的顾客', icon: 'i-lucide-phone', ask: '列出现在该回访的顾客和原因' }
+    ]) },
+    { label: '经营', icon: 'i-lucide-chart-column', items: pickAllowed([
+      can('report.view') && { label: '查询今日实收', icon: 'i-lucide-banknote', ask: '查询今日实收，按付款方式列出' },
+      can('report.view') && { label: '对比本周与上周的营收', icon: 'i-lucide-trending-up', ask: '对比本周与上周的营收和客单价' },
+      can('report.view') && { label: '列出近一个月的畅销项目', icon: 'i-lucide-chart-column', ask: '查询近一个月服务次数和营收最高的项目' },
+      can('report.view') && { label: '分析营业额下滑的原因', icon: 'i-lucide-search', ask: '对比近 30 天和之前 30 天的营业额，分析下滑的原因' }
+    ]) },
+    { label: '定时任务', icon: 'i-lucide-alarm-clock', items: pickAllowed([
+      can('report.view') && { label: '每天报昨天的营业额', icon: 'i-lucide-banknote', prefix: '每天早上 9 点报昨天的营业额', hint: '可以改时间和内容，再发送' },
+      can('booking.manage') && { label: '每天列出当天的预约', icon: 'i-lucide-calendar-days', prefix: '每天早上 9 点列出当天的预约', hint: '可以改时间和内容，再发送' },
+      can('closing.daily') && { label: '每晚提醒我日结', icon: 'i-lucide-calculator', prefix: '每天晚上 9 点半提醒我日结', hint: '可以改时间和内容，再发送' }
+    ]) }
+  ]
+  return groups.filter(group => group.items.length)
 }
