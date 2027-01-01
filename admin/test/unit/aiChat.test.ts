@@ -46,6 +46,7 @@ function createFakeAdapter(overrides: Partial<AiChatAdapter> = {}) {
     hasUser: () => true,
     sendMessage: vi.fn(async () => ({ data: { conversation_id: 'c1', title: '新对话', message_id: 'm1' } })),
     getConversation: vi.fn(async (id: string) => ({ data: makeConversation(id, []) })),
+    uploadAttachment: vi.fn(async (file: File) => ({ data: { id: `f-${file.name}`, kind: 'image' as const, name: file.name, truncated: false } })),
     rewindConversation: vi.fn(async () => ({ data: { emptied: false } })),
     stopConversation: vi.fn(async () => ({ data: { stopped: true } })),
     undoAction: vi.fn(async (id: string) => ({ data: { ...makeAction(id), undone: true, undoable: false } })),
@@ -429,5 +430,80 @@ describe('aiChatSession', () => {
     expect(adapter.rewindConversation).not.toHaveBeenCalled()
     expect(chat.entries.value.map(e => e.content)).toEqual(['改过的', '新答'])
     expect(chat.input.value).toBe('')
+  })
+
+  const image = (name: string) => new File(['x'], name, { type: 'image/png' })
+  const skill = { name: 'daily_close', title: '日结对账', summary: '', store: false }
+
+  it('附件和技能：传好才能发，没打字也能发，发出后输入框清空', async () => {
+    const gate = deferred<ApiResult<{ id: string, kind: 'image', name: string, truncated: boolean }>>()
+    const { adapter } = createFakeAdapter({ uploadAttachment: vi.fn(() => gate.promise) })
+    const chat = createAiChatSession(ref(createAiChatState()), adapter)
+    const adding = chat.attach([image('单.png')])
+    expect(chat.canSubmit()).toBe(false)
+    await chat.submit()
+    expect(adapter.sendMessage).not.toHaveBeenCalled()
+    gate.resolve({ data: { id: 'f1', kind: 'image', name: '单.png', truncated: false } })
+    await adding
+    expect(chat.canSubmit()).toBe(true)
+    const sending = chat.submit()
+    expect(chat.entries.value[0]).toMatchObject({ content: '看一下这张图', attachments: [{ id: 'f1', kind: 'image', name: '单.png' }] })
+    expect(chat.attachments.value).toEqual([])
+    await sending
+    expect(adapter.sendMessage).toHaveBeenCalledWith(expect.objectContaining({ content: '看一下这张图', attachment_ids: ['f1'], skill: undefined }))
+
+    chat.skill.value = skill
+    await chat.submit()
+    expect(adapter.sendMessage).toHaveBeenLastCalledWith(expect.objectContaining({ content: '日结对账', attachment_ids: undefined, skill: 'daily_close' }))
+    expect(chat.skill.value).toBeNull()
+  })
+
+  it('一句话最多 4 个附件；传不成的去掉并说明原因；传的过程中去掉的不再回来', async () => {
+    const gate = deferred<ApiResult<{ id: string, kind: 'image', name: string, truncated: boolean }>>()
+    const uploadAttachment = vi.fn(async (file: File): Promise<ApiResult<{ id: string, kind: 'image', name: string, truncated: boolean }>> =>
+      file.name === '坏' ? { error: new Error('图片超过 2 MB') } : file.name === '慢' ? gate.promise : { data: { id: file.name, kind: 'image', name: file.name, truncated: false } })
+    const { adapter, toasts } = createFakeAdapter({ uploadAttachment })
+    const chat = createAiChatSession(ref(createAiChatState()), adapter)
+    const adding = chat.attach(['1', '2', '坏', '慢', '5'].map(image))
+    expect(uploadAttachment).toHaveBeenCalledTimes(4)
+    chat.detach(chat.attachments.value.find(a => a.name === '慢')!.key)
+    gate.resolve({ data: { id: '慢', kind: 'image', name: '慢', truncated: false } })
+    await adding
+    expect(chat.attachments.value.map(a => a.id)).toEqual(['1', '2'])
+    expect(toasts.map(t => t.title)).toEqual(['一句话最多带 4 个附件', '图片超过 2 MB'])
+  })
+
+  it('没发成时附件和技能放回输入框；AI 回话时补充的也一样', async () => {
+    const { adapter } = createFakeAdapter({ sendMessage: vi.fn(async () => ({ error: new Error('断网') })) })
+    const state = ref(createAiChatState())
+    const chat = createAiChatSession(state, adapter)
+    for (const steering of [false, true]) {
+      state.value.conversationId = steering ? 'c1' : null
+      state.value.sending = steering
+      state.value.attachments = []
+      await chat.attach([image('单.png')])
+      chat.skill.value = skill
+      await chat.submit()
+      expect(chat.attachments.value.map(a => a.id)).toEqual(['f-单.png'])
+      expect(chat.skill.value).toEqual(skill)
+    }
+  })
+
+  it('修改一句话时原来的附件和技能照样显示；换人登录时没发的附件不留', async () => {
+    const gate = deferred<ApiResult<{ conversation_id: string, title: string, message_id: string }>>()
+    const { adapter } = createFakeAdapter({ sendMessage: vi.fn(() => gate.promise) })
+    const state = ref(createAiChatState())
+    state.value.conversationId = 'c1'
+    const attachments = [{ id: 'f1', kind: 'image' as const, name: '单.png', truncated: false }]
+    state.value.entries = [{ id: 'u1', role: 'user', content: '开单', attachments, skill: '开单结账' }]
+    const chat = createAiChatSession(state, adapter)
+    const revising = chat.revise(0, '开单并结账')
+    expect(chat.entries.value[0]).toMatchObject({ content: '开单并结账', attachments, skill: '开单结账' })
+    gate.resolve({ error: new Error('断网') })
+    await revising
+    await chat.attach([image('b.png')])
+    chat.skill.value = skill
+    chat.reset()
+    expect([chat.attachments.value, chat.skill.value]).toEqual([[], null])
   })
 })

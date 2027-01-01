@@ -136,6 +136,7 @@ func LoadApproved(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID) ([]a
 		}
 		out = append(out, ai.Skill{
 			Name:    row.Slug,
+			Title:   row.Title,
 			Summary: row.Summary,
 			Runs:    slices.Clone(row.Runs),
 			Body:    row.Body,

@@ -1,4 +1,5 @@
 name: revenue_diagnosis
+title: 营业额下滑诊断
 summary: 营业额下滑原因诊断：单量与客单价拆解、项目与发型师归因、团购售后与客群排查
 runs: chat
 ---

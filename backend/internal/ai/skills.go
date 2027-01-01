@@ -25,6 +25,8 @@ var skillFiles embed.FS
 type Skill struct {
 	// Name 是 load_skill 的参数，英文小写加下划线。
 	Name string
+	// Title 是给员工看的中文名，在输入框「＋」里选技能时显示；不进提示。
+	Title string
 	// Summary 是一句话用途，进提示里的技能目录。
 	Summary string
 	// Runs 是适用的运行：RunKindChat（员工对话）、RunKindStaff（员工运行）、RunKindStore（门店运行）。
@@ -244,7 +246,7 @@ func extractRules(file, body string) (string, map[string]string, error) {
 	return plain, rules, nil
 }
 
-// parseSkill 解析一份技能文件：头部是 name、summary、runs 三行「键: 值」（runs 用空格分隔），
+// parseSkill 解析一份技能文件：头部是 name、title、summary、runs 四行「键: 值」（runs 用空格分隔），
 // 单独一行 --- 之后是正文。name 必须和文件名一致。
 func parseSkill(file, text string) (Skill, error) {
 	head, body, ok := strings.Cut(text, "\n---\n")
@@ -254,7 +256,7 @@ func parseSkill(file, text string) (Skill, error) {
 	fields := map[string]string{}
 	for line := range strings.SplitSeq(head, "\n") {
 		key, value, ok := strings.Cut(line, ": ")
-		if !ok || fields[key] != "" || !slices.Contains([]string{"name", "summary", "runs"}, key) {
+		if !ok || fields[key] != "" || !slices.Contains([]string{"name", "title", "summary", "runs"}, key) {
 			return Skill{}, fmt.Errorf("skill %s: bad header line %q", file, line)
 		}
 		fields[key] = strings.TrimSpace(value)
@@ -263,12 +265,12 @@ func parseSkill(file, text string) (Skill, error) {
 	if err != nil {
 		return Skill{}, err
 	}
-	skill := Skill{Name: fields["name"], Summary: fields["summary"], Runs: strings.Fields(fields["runs"]), Body: plain, Rules: rules}
+	skill := Skill{Name: fields["name"], Title: fields["title"], Summary: fields["summary"], Runs: strings.Fields(fields["runs"]), Body: plain, Rules: rules}
 	switch {
 	case !skillNamePattern.MatchString(skill.Name) || skill.Name+".md" != file:
 		return Skill{}, fmt.Errorf("skill %s: name %q must be lower snake case and match the file name", file, skill.Name)
-	case skill.Summary == "" || skill.Body == "":
-		return Skill{}, fmt.Errorf("skill %s: summary and body must not be empty", file)
+	case skill.Title == "" || skill.Summary == "" || skill.Body == "":
+		return Skill{}, fmt.Errorf("skill %s: title, summary and body must not be empty", file)
 	case len(skill.Runs) == 0:
 		return Skill{}, fmt.Errorf("skill %s: runs must not be empty", file)
 	}

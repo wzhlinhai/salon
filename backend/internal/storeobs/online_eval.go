@@ -688,6 +688,11 @@ func buildOnlineJudgePrompt(messages []ai.Message) string {
 				strings.HasPrefix(m.Content, ai.SummaryPrefix) {
 				continue
 			}
+			if ai.IsAttachment(m) {
+				// 员工发的文件是回答的依据，不是员工的提问。
+				contextParts = append(contextParts, m.Content)
+				continue
+			}
 			if trimmed := strings.TrimSpace(m.Content); trimmed != "" {
 				userParts = append(userParts, trimmed)
 			}

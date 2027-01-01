@@ -1,4 +1,5 @@
 name: payroll_explain
+title: 工资提成说明
 summary: 用系统已算好的工资和提成回答员工的疑问，不自己重算
 runs: chat staff
 ---

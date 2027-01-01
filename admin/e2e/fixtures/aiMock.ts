@@ -13,6 +13,8 @@ interface MockAiMessage {
   choices?: unknown[]
   cards?: unknown[]
   scheduled?: boolean
+  attachments?: unknown[]
+  skill?: string
 }
 
 interface MockAiConversation { title: string, messages: MockAiMessage[], pendingPolls: number }
@@ -24,6 +26,8 @@ export interface ChatBody {
   editing?: string
   draft_id?: string
   replace_message_id?: string
+  attachment_ids?: string[]
+  skill?: string
   context?: { page?: string, kind?: string, id?: string, date?: string }
 }
 
@@ -67,7 +71,7 @@ export async function openAiConversation(page: Page, title?: string) {
 export function mockAiMessage(role: MockAiMessage['role'], content: string, extra: Partial<MockAiMessage> = {}): MockAiMessage {
   return {
     id: crypto.randomUUID(), role, content, editing: null, created_at: new Date().toISOString(),
-    drafts: [], failed: false, analyses: [], actions: [], choices: [], cards: [], ...extra
+    drafts: [], failed: false, analyses: [], actions: [], choices: [], cards: [], attachments: [], skill: '', ...extra
   }
 }
 

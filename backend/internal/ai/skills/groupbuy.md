@@ -1,4 +1,5 @@
 name: groupbuy
+title: 团购券
 summary: 团购券开单、关联、对账和什么事 AI 不能做
 runs: chat staff
 ---

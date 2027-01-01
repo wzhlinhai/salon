@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -84,6 +85,14 @@ type Message struct {
 	Usage *Usage `json:"-"`
 	// Truncated 表示模型因为输出长度上限（finish_reason 为 length）而被截断，只在内存里传给工具循环：不进会话的持久化 JSON，也不发回模型。
 	Truncated bool `json:"-"`
+	// Images 是随这条 user 消息发给模型的图片，只在内存里：不进会话的持久化 JSON 和调用过程，图片原件在对话附件表里。
+	Images []Image `json:"-"`
+}
+
+// Image 是发给模型的一张图片：类型（image/jpeg 等）和原字节。图片没法去标识，原样发出。
+type Image struct {
+	MediaType string
+	Data      []byte
 }
 
 // Model 是一次聊天补全的模型适配接口。
@@ -420,7 +429,8 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		allowedDrafts[*draftID] = true
 	}
 	draftCalls, analysisCalls := 0, 0
-	staffWords := c.staffWords(history)
+	turn := slices.Clone(history)
+	staffWords := c.staffWords(turn)
 	var actionsMu sync.Mutex
 	answerActions := []aidirect.ActionView{}
 	executedCalls := map[string]bool{}
@@ -593,7 +603,9 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 				allowedDrafts[id] = true
 			}
 		}
-		staffWords = append(staffWords, c.staffWords(added.Messages)...)
+		// 连同先前的话一起重算：前后任何一句带了附件，这一轮往后都要起草。
+		turn = append(turn, added.Messages...)
+		staffWords = c.staffWords(turn)
 		facts.AddHistory(added.Messages, false, nil)
 		return added.Messages, nil
 	}
@@ -723,7 +735,8 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 		}
 		reply := history[len(history)-1].Content
 		var notices []Message
-		if !c.off.Has(ConstraintNumberBounce) && bounces < MaxNumberBounces {
+		// 看着图回答时不为数字打回：图里读出来的数字本来就核对不了，留到最后标注。
+		if !c.off.Has(ConstraintNumberBounce) && bounces < MaxNumberBounces && !hasImages(history) {
 			// 压缩出来的摘要也是事实；压缩前的工具结果已在 facts 里。
 			for _, message := range history {
 				if isSummaryMessage(message) {
@@ -766,7 +779,11 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 	}
 	// 打回用完或在软收尾里：核对不过的数字不静默放行，在回答末尾标注。
 	if unchecked := facts.Check(reply).Numbers(); len(unchecked) > 0 {
-		reply = AppendUnverified(reply, unchecked)
+		if hasImages(messages) {
+			reply = AppendImageNumbers(reply, unchecked)
+		} else {
+			reply = AppendUnverified(reply, unchecked)
+		}
 	}
 	if guard.Reason() != "" && !strings.HasPrefix(strings.TrimSpace(reply), ConversationIncompletePrefix) {
 		// 进了软收尾：开头标明没查完不能只靠提示，模型没照做就由这里补上。
@@ -784,6 +801,7 @@ func (c *Chat) Ask(ctx context.Context, caller ops.Caller, draftID *uuid.UUID, h
 
 // staffWords 是员工本轮自己说的话：最后一条回答之后的员工请求（不含运行追加的提醒和系统转来的说明），每句一条。
 // 直接执行的分类器只认这些话作为授权；更早的轮次、记忆和工具结果里的话都不算。
+// 这一轮带了附件就一句都不算：要改什么写在图片或文件里，照它办的事都要起草、由人核对。
 func (c *Chat) staffWords(history []Message) []string {
 	request := c.notNotice(c.request)
 	var words []string
@@ -791,6 +809,9 @@ func (c *Chat) staffWords(history []Message) []string {
 		m := history[i]
 		if m.Role == RoleAssistant {
 			break
+		}
+		if IsAttachment(m) {
+			return nil
 		}
 		if m.Role == RoleUser && request(m) && (c.authorized == nil || c.authorized(m)) && !isSummaryMessage(m) && strings.TrimSpace(m.Content) != "" {
 			words = append([]string{m.Content}, words...)

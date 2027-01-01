@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { fieldQuestion } from '~/utils/fillCard'
+import type { AiSkill } from '~/utils/aiAttachment'
 import { isImeKey } from '~/utils/ime'
 import { contextualStarters, type QuickStarter } from '~/utils/pageContext'
 
 // 「问 AI」：从底部输入框原位往上长，不遮暗、不挡后面的页面，可以边看边问；也可以全屏。
 // 人说的话是浅灰圆气泡靠右，AI 的回话不套气泡就是正文；
 // 查到的资料、已执行的更改、待确认的草稿分别显示，同一轮可以同时有这三种结果。
-const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, stopping, syncing, expanded, canSteer, stop, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
+const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, stopping, syncing, expanded, attachments, skill, canSteer, canSubmit, stop, attach, detach, submit: submitComposed, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
 const route = useRoute()
 const intro = '查询直接返回；部分更改直接执行，草稿须确认。'
@@ -44,7 +45,7 @@ watch(text, (value) => {
 const busy = computed(() => sending.value || loadingConversation.value || rewinding.value || syncing.value)
 // AI 在回话时例外：可以接着补充，也可以停止。输入框空着时右下角是停止，打了字就是发送。
 const steerable = computed(() => canSteer())
-const showStop = computed(() => sending.value && !text.value.trim())
+const showStop = computed(() => sending.value && !text.value.trim() && !attachments.value.length && !skill.value)
 
 // 撤回后点的按钮跟着那句话没了，焦点放回输入框。
 async function focusEnd() {
@@ -102,11 +103,59 @@ watch(conversationId, () => {
 })
 
 async function submit() {
-  const value = text.value
-  if (!value.trim() || (busy.value && !steerable.value)) return
-  text.value = ''
+  if (!canSubmit()) return
   starter.value = null
-  await send(value)
+  await submitComposed()
+}
+
+async function pickSkill(picked: AiSkill) {
+  skill.value = picked
+  await focusEnd()
+}
+
+async function addFiles(files: File[]) {
+  void attach(files)
+  await focusEnd()
+}
+
+// 粘贴截图直接当附件；从 Excel 复制的格子同时带字和图，按字粘贴。
+function onPaste(event: ClipboardEvent) {
+  const files = [...event.clipboardData?.files ?? []]
+  if (!files.length || event.clipboardData?.getData('text/plain')) return
+  event.preventDefault()
+  void addFiles(files)
+}
+
+// 把图片、文件拖进面板。拖的是文字时照浏览器原来的做法。
+const dragging = ref(false)
+
+function onDragover(event: DragEvent) {
+  if (!event.dataTransfer?.types.includes('Files')) return
+  event.preventDefault()
+  dragging.value = true
+}
+
+function onDragleave(event: DragEvent) {
+  const panel = event.currentTarget
+  if (panel instanceof Node && event.relatedTarget instanceof Node && panel.contains(event.relatedTarget)) return
+  dragging.value = false
+}
+
+function onDrop(event: DragEvent) {
+  dragging.value = false
+  const files = [...event.dataTransfer?.files ?? []]
+  if (!files.length) return
+  event.preventDefault()
+  void addFiles(files)
+}
+
+// 面板不是模态的：打开不抢焦点，点外面不关；拖放整个面板都接。
+const panelEvents = {
+  onOpenAutoFocus: (event: Event) => event.preventDefault(),
+  onInteractOutside: (event: Event) => event.preventDefault(),
+  onDragover,
+  onDragleave,
+  onDrop
 }
 
 function onKeydown(event: KeyboardEvent) {
@@ -117,10 +166,10 @@ function onKeydown(event: KeyboardEvent) {
 }
 
 // 打开时把焦点放在输入框，不让对话框自动聚焦标题栏的按钮：从指令框回车打开时，回车会误按到"新对话"。
-// 滑出动画还没完人就点了面板里的东西（比如历史下拉）时不抢焦点，不然刚打开的下拉会被关掉。
+// 滑出动画还没完人就点了面板里的东西（比如历史下拉、「＋」菜单）时不抢焦点，不然刚打开的下拉会被关掉。
 function focusInput() {
   const active = document.activeElement
-  if (active?.closest('[data-testid="ai-history"]') || scroller.value?.closest('[role="dialog"]')?.contains(active)) return
+  if (active?.closest('[data-testid="ai-history"], [role="menu"]') || scroller.value?.closest('[role="dialog"]')?.contains(active)) return
   input.value?.textareaRef?.focus()
 }
 
@@ -246,7 +295,7 @@ watch(sending, (now, prev) => {
     side="bottom"
     :modal="false"
     :overlay="false"
-    :content="{ onOpenAutoFocus: (event: Event) => event.preventDefault(), onInteractOutside: (event: Event) => event.preventDefault() }"
+    :content="panelEvents"
     :ui="ui"
     data-testid="ai-panel"
     @after:enter="focusInput"
@@ -323,6 +372,7 @@ watch(sending, (now, prev) => {
           <div v-for="(entry, index) in entries" :key="entryKey(entry)" :data-role="entry.role" data-testid="ai-entry">
             <!-- 人说的话：悬停时气泡下面靠右出复制、修改、撤回，平时不占眼；按钮悬停底色的右边和气泡右边对齐。没发成的话服务端没存，只能复制。 -->
             <div v-if="entry.role === 'user'" class="group flex flex-col items-end gap-1">
+              <AiAttachments v-if="entry.attachments?.length" :items="entry.attachments" class="max-w-[85%] justify-end" />
               <!-- one-input-exempt: 气泡就是输入框，里面的多行输入不再画底 -->
               <div v-if="revising && revising.id === entry.id" class="w-full rounded-bubble bg-elevated p-2" data-testid="ai-revise-form">
                 <UTextarea
@@ -347,6 +397,7 @@ watch(sending, (now, prev) => {
               <div v-else class="w-fit max-w-[85%] rounded-bubble bg-elevated px-4 py-2 text-sm whitespace-pre-wrap text-highlighted">
                 <p v-if="entry.scheduled" class="mb-1 text-xs text-muted" data-testid="ai-scheduled">定时任务</p>
                 <p v-if="entry.editing" class="mb-1 text-xs text-muted">修改：{{ entry.editing }}</p>
+                <p v-if="entry.skill" class="mb-1 text-xs text-muted" data-testid="ai-entry-skill">技能：{{ entry.skill }}</p>
                 <span>{{ entry.content }}</span>
               </div>
               <div v-if="!revising || revising.id !== entry.id" class="flex opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100 any-pointer-coarse:opacity-100" data-testid="ai-user-actions">
@@ -449,9 +500,16 @@ watch(sending, (now, prev) => {
           <UIcon :name="starter.icon" class="size-3.5 shrink-0" aria-hidden="true" />
           <span class="text-pretty">{{ starter.hint }}</span>
         </p>
+        <div v-if="skill" class="flex items-center gap-2 text-xs text-muted" data-testid="ai-skill">
+          <UIcon name="i-lucide-list-checks" class="size-3.5 shrink-0" aria-hidden="true" />
+          <span class="truncate">技能：{{ skill.title }}</span>
+          <UButton color="neutral" variant="ghost" size="xs" icon="i-lucide-x" aria-label="不用这个技能" class="ms-auto" @click="skill = null" />
+        </div>
+        <AiAttachments v-if="attachments.length" :items="attachments" removable @remove="detach($event.key)" />
         <!-- 平时就是面板的最下面一行，和页面底部那条输入框在同一个位置；全屏时是一张输入卡。圆形的发送按钮在右下角。 -->
         <!-- one-input-exempt: 外面这张纸才是输入框，里面的多行输入不再画底 -->
-        <div :class="docked ? 'flex items-end rounded-bubble bg-page' : 'rounded-sheet bg-default shadow-dock'" data-testid="ai-composer">
+        <div :class="[docked ? 'flex items-end rounded-bubble bg-page' : 'rounded-sheet bg-default shadow-dock', dragging ? 'outline-2 outline-dashed outline-primary' : '']" data-testid="ai-composer">
+          <AiAddMenu v-if="docked" class="shrink-0 p-1.5" @files="addFiles" @skill="pickSkill" />
           <UTextarea
             ref="input"
             v-model="text"
@@ -460,14 +518,16 @@ watch(sending, (now, prev) => {
             autoresize
             :maxrows="8"
             :maxlength="MAX_MESSAGE"
-            :placeholder="editing ? '请输入修改要求' : steerable ? '可继续补充或更正' : '输入问题或指令，例如「明天下午的空闲员工」'"
+            :placeholder="dragging ? '松开就加上' : editing ? '请输入修改要求' : steerable ? '可继续补充或更正' : '输入问题或指令，例如「明天下午的空闲员工」'"
             :aria-label="editing ? '请输入修改要求' : '向 AI 发送指令'"
             class="w-full"
-            :ui="{ base: docked ? 'px-3 py-2.5 text-sm' : 'px-4 pt-3 pb-1 text-sm' }"
+            :ui="{ base: docked ? 'px-1 py-2.5 text-sm' : 'px-4 pt-3 pb-1 text-sm' }"
             data-testid="ai-input"
             @keydown="onKeydown"
+            @paste="onPaste"
           />
-          <div class="flex justify-end" :class="docked ? 'shrink-0 p-1.5' : 'px-2 pb-2'">
+          <div class="flex items-center" :class="docked ? 'shrink-0 p-1.5' : 'justify-between px-2 pb-2'">
+            <AiAddMenu v-if="!docked" @files="addFiles" @skill="pickSkill" />
             <UButton
               v-if="showStop"
               color="neutral"
@@ -491,7 +551,7 @@ watch(sending, (now, prev) => {
               class="disabled:bg-panel disabled:text-dimmed/50 disabled:opacity-100"
               aria-label="发送"
               :loading="busy && !steerable"
-              :disabled="!text.trim()"
+              :disabled="!canSubmit()"
               data-testid="ai-send"
               @click="submit"
             />

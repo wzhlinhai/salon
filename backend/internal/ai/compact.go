@@ -228,6 +228,10 @@ func (c *Compactor) summarizeOlder(ctx context.Context, messages []Message, cutA
 	if i := c.requestIndex(messages, system); i >= 0 && i < cut {
 		compaction.Request = messages[i].Content
 		out = append(out, Message{Role: RoleUser, Content: compaction.Request})
+		// 请求带的附件跟着原样留下，摘要里转述不了图片。
+		for j := i + 1; j < cut && IsAttachment(messages[j]); j++ {
+			out = append(out, messages[j])
+		}
 	}
 	for _, message := range messages[cut:] {
 		message.Usage = nil
@@ -236,11 +240,11 @@ func (c *Compactor) summarizeOlder(ctx context.Context, messages []Message, cutA
 	return out, compaction, nil
 }
 
-// requestIndex 返回最近一条当前请求候选（非摘要的 user 消息，且通过 Request 过滤）的下标，没有时 -1；只看 system 之后的消息。
+// requestIndex 返回最近一条当前请求候选（非摘要、非附件的 user 消息，且通过 Request 过滤）的下标，没有时 -1；只看 system 之后的消息。
 func (c *Compactor) requestIndex(messages []Message, system int) int {
 	for i := len(messages) - 1; i >= system; i-- {
 		m := messages[i]
-		if m.Role == RoleUser && !isSummaryMessage(m) && (c.Request == nil || c.Request(m)) {
+		if m.Role == RoleUser && !isSummaryMessage(m) && !IsAttachment(m) && (c.Request == nil || c.Request(m)) {
 			return i
 		}
 	}
@@ -352,11 +356,16 @@ func isSummaryMessage(m Message) bool {
 	return m.Role == RoleUser && strings.HasPrefix(m.Content, SummaryPrefix)
 }
 
+// cutBefore 判断能不能从这条消息起保留：user 或 assistant 消息的开头可以；附件不行，它要和前面那句话在同一边。
+func cutBefore(m Message) bool {
+	return m.Role == RoleAssistant || (m.Role == RoleUser && !IsAttachment(m))
+}
+
 // findCutMessages 返回保留最近 keep 条消息的切点：从倒数第 keep 条往前找最近的合法切点（user 或 assistant 消息的开头，
 // tool 消息不当切点），所以工具调用和它的结果总在同一边。找不到比 start 更靠后的切点时返回 start。
 func findCutMessages(messages []Message, start, keep int) int {
 	for i := len(messages) - keep; i > start; i-- {
-		if role := messages[i].Role; role == RoleUser || role == RoleAssistant {
+		if cutBefore(messages[i]) {
 			return i
 		}
 	}
@@ -375,7 +384,7 @@ func findCut(messages []Message, start, keep int) int {
 			continue
 		}
 		for ; i > start; i-- {
-			if role := messages[i].Role; role == RoleUser || role == RoleAssistant {
+			if cutBefore(messages[i]) {
 				return i
 			}
 		}
@@ -407,7 +416,7 @@ func estimateContext(messages []Message, tools []ops.Tool) int {
 // estimateMessage 估算一条消息的 token：每个 rune 记 1 token。DeepSeek 文档的换算是中文约 0.6、英文约 0.3 token/字符，
 // 按 1 计是有意保守，宁可早压缩。
 func estimateMessage(m Message) int {
-	total := utf8.RuneCountInString(m.Content)
+	total := utf8.RuneCountInString(m.Content) + len(m.Images)*imageTokens
 	for _, call := range m.ToolCalls {
 		total += utf8.RuneCountInString(call.Name) + utf8.RuneCountInString(call.Arguments)
 	}
@@ -503,13 +512,25 @@ const summarySystemPrompt = `你要把一段对话压缩成一份结构化摘要
 // SummaryPrivacyRule 是摘要提示里的隐私要求：摘要会留在会话里长期发给模型，不能带出顾客的身份信息。
 const SummaryPrivacyRule = "摘要里不得写顾客姓名和手机号：原文里出现时，姓名写成「某位顾客」，手机号直接省略。"
 
-// serializeForSummary 把消息写成纯文本，每条一段；工具结果截到 summaryToolResultRunes 字。
+// clipForSummary 把整份原始数据（工具结果、附件里的文字）截到 summaryToolResultRunes 字。
+func clipForSummary(text string) string {
+	if utf8.RuneCountInString(text) > summaryToolResultRunes {
+		return string([]rune(text)[:summaryToolResultRunes]) + "（后略）"
+	}
+	return text
+}
+
+// serializeForSummary 把消息写成纯文本，每条一段；工具结果和附件截到 summaryToolResultRunes 字。
 func serializeForSummary(messages []Message) string {
 	var b strings.Builder
 	for _, m := range messages {
 		switch m.Role {
 		case RoleUser:
-			b.WriteString("[用户] " + m.Content + "\n")
+			text := m.Content
+			if IsAttachment(m) {
+				text = clipForSummary(text)
+			}
+			b.WriteString("[用户] " + text + "\n")
 		case RoleAssistant:
 			if m.Content != "" {
 				b.WriteString("[助手] " + m.Content + "\n")
@@ -518,11 +539,7 @@ func serializeForSummary(messages []Message) string {
 				fmt.Fprintf(&b, "[助手调用工具] %s(%s)\n", call.Name, call.Arguments)
 			}
 		case RoleTool:
-			result := m.Content
-			if utf8.RuneCountInString(result) > summaryToolResultRunes {
-				result = string([]rune(result)[:summaryToolResultRunes]) + "（后略）"
-			}
-			b.WriteString("[工具结果] " + result + "\n")
+			b.WriteString("[工具结果] " + clipForSummary(m.Content) + "\n")
 		}
 	}
 	return strings.TrimSpace(b.String())

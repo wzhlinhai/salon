@@ -2350,6 +2350,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/ops/list_ai_skills": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 列出 AI 对话里能选的技能：系统自带的和本店已批准的门店流程 */
+        post: operations["list_ai_skills"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/ops/list_appointments": {
         parameters: {
             query?: never;
@@ -5742,10 +5759,21 @@ export interface components {
             /** Format: int64 */
             rejects: number;
         };
+        AISkill: {
+            /** @description 发话时填进 skill 的名字 */
+            name: string;
+            /** @description 是不是本店自己的门店流程 */
+            store: boolean;
+            summary: string;
+            title: string;
+        };
         AISkillBaseline: {
             outcomes: components["schemas"]["AISkillOutcomes"];
             /** Format: int64 */
             runs: number;
+        };
+        AISkillList: {
+            skills: components["schemas"]["AISkill"][];
         };
         AISkillOutcomes: {
             /**
@@ -6136,6 +6164,14 @@ export interface components {
             queue_id: string;
             /** @description 点客时指定员工；不填为轮牌自动取第一个等待的员工 */
             staff_id?: string;
+        };
+        Attachment: {
+            id: string;
+            /** @enum {string} */
+            kind: "image" | "file";
+            name: string;
+            /** @description 文件内容太长，AI 只读前面一部分 */
+            truncated: boolean;
         };
         AttendanceApproval: {
             /** Format: date-time */
@@ -7197,6 +7233,7 @@ export interface components {
         ConversationMessage: {
             actions: components["schemas"]["ActionView"][];
             analyses: components["schemas"]["ConversationAnalysis"][];
+            attachments: components["schemas"]["Attachment"][];
             cards: components["schemas"]["ResultCard"][];
             choices: components["schemas"]["FillCard"][];
             content: string;
@@ -7214,6 +7251,8 @@ export interface components {
             role: "user" | "assistant" | "event";
             /** @description 这句话是员工自己的定时任务到点发的，不是当场打的 */
             scheduled: boolean;
+            /** @description 员工发这句话时选的技能的中文名；没选时为空 */
+            skill: string;
         };
         ConversationSummary: {
             archived: boolean;
@@ -8947,6 +8986,7 @@ export interface components {
              */
             scope: "store" | "me";
         };
+        ListAISkillsInput: Record<string, never>;
         ListAftersalesInput: {
             before_id?: string;
             /** Format: date */
@@ -11000,6 +11040,8 @@ export interface components {
             name: string;
         };
         SendAIMessageInput: {
+            /** @description 随这句话发的附件编号，按显示顺序，最多 4 个 */
+            attachment_ids?: string[];
             /** @description 用户说的这句话，最多 4000 字 */
             content: string;
             /** @description 员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查 */
@@ -11020,6 +11062,8 @@ export interface components {
             replace_message_id?: string;
             /** @description 实际发给模型的话，修改草稿时带草稿编号；最多 4000 字 */
             sent?: string;
+            /** @description 员工选的技能名（list_ai_skills 的 name）：AI 先读它再办；修改一句话时不填就沿用原来的 */
+            skill?: string;
         };
         SendAIMessageResult: {
             conversation_id: string;
@@ -16803,6 +16847,39 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["AIRunList"];
+                };
+            };
+            /** @description Error */
+            default: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/problem+json": components["schemas"]["ErrorModel"];
+                };
+            };
+        };
+    };
+    list_ai_skills: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ListAISkillsInput"];
+            };
+        };
+        responses: {
+            /** @description OK */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AISkillList"];
                 };
             };
             /** @description Error */

@@ -11,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/wzhlinhai/salon/backend/internal/aiconversations"
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 )
@@ -104,6 +105,7 @@ type Result struct {
 	InboxEvents      int64
 	Outbox           int64
 	Sessions         int64
+	Attachments      int64
 }
 
 func (r *Result) add(other Result) {
@@ -115,6 +117,7 @@ func (r *Result) add(other Result) {
 	r.InboxEvents += other.InboxEvents
 	r.Outbox += other.Outbox
 	r.Sessions += other.Sessions
+	r.Attachments += other.Attachments
 }
 
 func ts(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
@@ -194,6 +197,14 @@ func PurgeStore(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, now ti
 	}); err != nil {
 		return res, err
 	}
+	// 上传了却没随消息发出去的对话附件；发出去的跟着消息，不在这里清。
+	if res.Attachments, err = deleteBatches(cfg.BatchSize, func(limit int32) (int64, error) {
+		return q.DeleteUnsentAIMessageAttachmentsBatch(ctx, dbgen.DeleteUnsentAIMessageAttachmentsBatchParams{
+			StoreID: storeID, Before: ts(now.Add(-aiconversations.UnsentAttachmentTTL)), RowLimit: limit,
+		})
+	}); err != nil {
+		return res, err
+	}
 	return res, nil
 }
 
@@ -267,6 +278,7 @@ func RunLoop(ctx context.Context, pool *pgxpool.Pool, now func() time.Time, cfg 
 				"inbox_events", res.InboxEvents,
 				"outbox", res.Outbox,
 				"sessions", res.Sessions,
+				"unsent_attachments", res.Attachments,
 			)
 		}
 		select {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,7 +62,10 @@ type SendAIMessageInput struct {
 	Content        string     `json:"content" doc:"用户说的这句话，最多 4000 字"`
 	Sent           string     `json:"sent,omitempty" doc:"实际发给模型的话，修改草稿时带草稿编号；最多 4000 字"`
 	Editing        string     `json:"editing,omitempty" doc:"正在修改的草稿摘要，用于显示「正在改：…」"`
-	DraftID        *uuid.UUID `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
+	// AttachmentIDs 是先用附件接口传好的图片和文件；修改一句话时，原来那句带的附件由后端接过来，不用再传。
+	AttachmentIDs []uuid.UUID `json:"attachment_ids,omitempty" doc:"随这句话发的附件编号，按显示顺序，最多 4 个"`
+	Skill         string      `json:"skill,omitempty" doc:"员工选的技能名（list_ai_skills 的 name）：AI 先读它再办；修改一句话时不填就沿用原来的"`
+	DraftID       *uuid.UUID  `json:"draft_id,omitempty" doc:"人点了「修改」的那张草稿；本次对话只允许改这张和本次新起草的"`
 	// ReplaceMessageID 不为空就是「修改」：先删掉这句和之后的消息，再发这句，一次提交里完成。
 	ReplaceMessageID *uuid.UUID            `json:"replace_message_id,omitempty" format:"uuid" doc:"修改自己说过的一句话：这句和之后的消息换成这次发的；要带 conversation_id，AI 还在处理时不能改"`
 	Context          *aibriefs.PageContext `json:"context,omitempty" doc:"员工说这句话时页面的焦点（工单 #616）；只是提示，后端按调用者权限重新查"`
@@ -88,6 +92,10 @@ func RegisterChat(r *ops.Registry, aiConfigured func() bool) {
 		Name: "stop_ai_conversation", Summary: "停止本人 AI 对话里正在进行的回答；停止前已经办完的不撤回",
 		Kind: ops.Write, Permission: ops.LoggedIn, AI: ops.AINone, Handle: stopAIConversation,
 	})
+	ops.Register(r, ops.Operation[ListAISkillsInput, AISkillList]{
+		Name: "list_ai_skills", Summary: "列出 AI 对话里能选的技能：系统自带的和本店已批准的门店流程",
+		Kind: ops.Read, Permission: ops.LoggedIn, AI: ops.AINone, Handle: listAISkills,
+	})
 	registerStaffTasks(r)
 	r.SetDraftResolved(func(ctx context.Context, env ops.Env, id uuid.UUID, outcome, reason string) error {
 		if err := DraftResolved(ctx, env.Q, env.Now, env.Caller.StoreID, id, outcome, reason); err != nil {
@@ -111,13 +119,26 @@ func sendAIMessage(ctx context.Context, env ops.Env, r *ops.Registry, in *SendAI
 	sent := aiconversations.TrimmedOrNil(in.Sent)
 	editing := aiconversations.TrimmedOrNil(in.Editing)
 	draftID := in.DraftID
+	attachments := slices.Clone(in.AttachmentIDs)
+	intro := ""
+	if in.Skill != "" {
+		skill, err := chatSkill(ctx, env, in.Skill)
+		if err != nil {
+			return nil, err
+		}
+		intro = aiconversations.SkillIntro(skill)
+	}
 	if in.ReplaceMessageID != nil {
 		if in.ConversationID == nil {
 			return nil, ops.Rule("修改一句话时要指明它在哪个对话")
 		}
-		old, err := aiconversations.ReplaceFrom(ctx, env, *in.ConversationID, *in.ReplaceMessageID, content)
+		old, kept, err := aiconversations.ReplaceFrom(ctx, env, *in.ConversationID, *in.ReplaceMessageID, content)
 		if err != nil {
 			return nil, err
+		}
+		attachments = append(kept, attachments...)
+		if intro == "" {
+			intro = aiconversations.SentSkillIntro(old.Sent)
 		}
 		if editing == nil && old.Editing != nil {
 			// 原来那句是在改一张草稿，改完的这句仍然是在改它。
@@ -125,6 +146,17 @@ func sendAIMessage(ctx context.Context, env ops.Env, r *ops.Registry, in *SendAI
 				return nil, err
 			}
 		}
+	}
+	if intro != "" {
+		body := content
+		if sent != nil {
+			body = strings.TrimPrefix(*sent, aiconversations.SentSkillIntro(sent))
+		}
+		body = intro + body
+		if err := aiconversations.ValidateContent(content, body); err != nil {
+			return nil, &ops.ToolError{Messages: []string{err.Error()}}
+		}
+		sent = &body
 	}
 	conversation, err := aiconversations.OpenConversation(ctx, env.Q, caller, env.Now, in.ConversationID, content)
 	if err != nil {
@@ -136,6 +168,9 @@ func sendAIMessage(ctx context.Context, env ops.Env, r *ops.Registry, in *SendAI
 	}
 	message, err := aiconversations.AddUserMessage(ctx, env.Q, caller, conversation.ID, env.Now, content, sent, editing, pageContext)
 	if err != nil {
+		return nil, err
+	}
+	if err := aiconversations.SendAttachments(ctx, env, message.ID, attachments); err != nil {
 		return nil, err
 	}
 	if err := emitChatMessage(ctx, env.Q, env.Now, caller, conversation.ID, inboxevent.ChatMessagePayload{MessageID: message.ID, DraftID: draftID}); err != nil {
@@ -653,7 +688,11 @@ func (r *Runner) steerConversation(ctx context.Context, run *conversationRun) (a
 				run.turn.Now = row.CreatedAt.Time
 			}
 		}
-		steer = ai.Steer{Messages: aiconversations.MessagesFromRows(rows), DraftIDs: added.drafts}
+		messages, err := aiconversations.MessagesFromRows(ctx, q, in.StoreID, rows)
+		if err != nil {
+			return err
+		}
+		steer = ai.Steer{Messages: messages, DraftIDs: added.drafts}
 		for _, note := range added.notes {
 			steer.Messages = append(steer.Messages, ai.Message{Role: ai.RoleUser, Content: aiconversations.EventPrefix + note})
 		}
@@ -759,7 +798,7 @@ func conversationToolCall(conversationID uuid.UUID, runID string, memory func(ct
 	}
 }
 
-// requestText 是员工这一次说的话（最后一条员工的 user 消息）加上随后转来的草稿结果说明，用来召回记忆。
+// requestText 是员工这一次说的话（最后一条员工的 user 消息）加上随后转来的草稿结果说明，用来召回记忆；附件里的内容不算。
 func requestText(asked []ai.Message) string {
 	start := len(asked)
 	for i := len(asked) - 1; i >= 0; i-- {
@@ -772,7 +811,7 @@ func requestText(asked []ai.Message) string {
 	}
 	var parts []string
 	for _, m := range asked[min(start, len(asked)):] {
-		if m.Role == ai.RoleUser {
+		if m.Role == ai.RoleUser && !ai.IsAttachment(m) {
 			parts = append(parts, m.Content)
 		}
 	}
@@ -806,10 +845,10 @@ func (r *Runner) compactConversation(ctx context.Context, in RunInput, turn aico
 	return compacted, nil
 }
 
-// conversationRequest 判断员工对话里哪条 user 消息算「当前请求」：员工的话和到点的定时任务算，系统转来的草稿结果说明和页面上下文（#616）不算。
+// conversationRequest 判断员工对话里哪条 user 消息算「当前请求」：员工的话和到点的定时任务算，系统转来的草稿结果说明、页面上下文（#616）和附件不算。
 // 直接执行认的授权更严，只有员工本轮自己说的话（aiconversations.StaffSpoke），定时任务不算。
 func conversationRequest(m ai.Message) bool {
-	return !strings.HasPrefix(m.Content, aiconversations.EventPrefix) && !strings.HasPrefix(m.Content, aiconversations.PagePrefix)
+	return !strings.HasPrefix(m.Content, aiconversations.EventPrefix) && !strings.HasPrefix(m.Content, aiconversations.PagePrefix) && !ai.IsAttachment(m)
 }
 
 func (r *Runner) conversationModel(in RunInput) ai.Model {
