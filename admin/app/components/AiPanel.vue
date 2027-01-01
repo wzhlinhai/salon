@@ -10,7 +10,7 @@ import { contextualStarters, starterGroups, type QuickStarter } from '~/utils/pa
 const { open, entries, sending, streaming, editing, input: text, conversationId, loadingConversation, rewinding, stopping, syncing, expanded, attachments, skill, canSteer, canSubmit, stop, attach, detach, submit: submitComposed, send, startNew, rewind, revise, setExpanded, restoreExpanded } = useAiChat()
 const { can } = useMe()
 const route = useRoute()
-const intro = '查询直接返回；部分更改直接执行，草稿须确认。'
+const greeting = useGreeting()
 const rewindLabel = '撤回本条及之后的消息，已执行的更改不撤销'
 const scroller = ref<HTMLElement | null>(null)
 const input = useTemplateRef<{ textareaRef?: HTMLTextAreaElement }>('input')
@@ -210,7 +210,7 @@ const phone = usePhone()
 // 平时停在底部输入框的位置，输入那一行就是面板的最下面一行。
 const docked = computed(() => !expanded.value && !phone.value)
 const column = computed(() => expanded.value ? 'mx-auto w-full max-w-3xl' : '')
-// 全屏又还没说话时，形象、大标题和输入卡一起落在页面正中，常用的事按类列在输入卡下面。
+// 全屏又还没说话时，形象、问候和输入卡一起落在页面正中，常用的事按类列在输入卡下面。
 const centered = computed(() => expanded.value && !entries.value.length && !loadingConversation.value)
 const ui = computed(() => ({
   content: `divide-y-0 ${docked.value ? 'ai-dock rounded-bubble shadow-lift' : 'inset-0 h-full max-h-none max-w-none sm:max-w-none'}`,
@@ -351,19 +351,15 @@ watch(sending, (now, prev) => {
       <div ref="scroller" class="flex-1 overflow-y-auto p-4" data-testid="ai-messages">
         <div class="flex min-h-full flex-col gap-4" :class="column">
           <ListSkeleton v-if="loadingConversation" :rows="3" />
-          <!-- 全屏时形象和大标题居中，挨着下面的输入卡。 -->
+          <!-- 全屏时形象和问候居中，挨着下面的输入卡。 -->
           <div v-else-if="centered" class="flex flex-1 flex-col items-center justify-end gap-6 pb-8 text-center">
             <span class="grid size-20 place-items-center rounded-full bg-fill"><AiMark class="size-14" /></span>
-            <div class="space-y-2">
-              <p class="text-title font-semibold text-highlighted">门店 AI 助手</p>
-              <p class="text-sm text-muted text-balance">{{ intro }}</p>
-            </div>
+            <p class="font-greeting text-sum font-medium whitespace-nowrap text-highlighted" data-testid="ai-greeting">{{ greeting }}</p>
           </div>
           <!-- 侧栏还没说话时，形象和一句招呼落在底部，挨着输入框。 -->
           <div v-else-if="!entries.length" class="flex flex-1 flex-col justify-end gap-3 pb-2">
             <span v-if="!docked" class="grid size-16 place-items-center rounded-full bg-fill"><AiMark class="size-11" /></span>
-            <p class="text-base font-semibold text-highlighted">门店 AI 助手</p>
-            <p class="text-sm text-muted text-balance">{{ intro }}</p>
+            <p class="font-greeting text-lead font-medium text-highlighted" data-testid="ai-greeting">{{ greeting }}</p>
             <!-- 正在改一张草稿时不列：这时发的话都算在改那张草稿上。 -->
             <ul v-if="quick.length && !editing" class="-mx-2" data-testid="ai-quick">
               <li v-for="q in quick" :key="q.label">
@@ -563,7 +559,8 @@ watch(sending, (now, prev) => {
             />
           </div>
         </div>
-        <div v-if="centered && group && !editing" class="pt-4">
+        <!-- 整块居中，列表和第一个分类左边对齐。 -->
+        <div v-if="centered && group && !editing" class="mx-auto w-fit max-w-full pt-4">
           <div role="group" aria-label="常用的事分类" class="flex flex-wrap gap-1" data-testid="ai-quick-groups">
             <button
               v-for="g in groups"

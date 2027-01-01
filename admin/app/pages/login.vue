@@ -31,12 +31,7 @@ async function submit() {
   })
 }
 
-// 收银电脑常常开着这一页过夜，问候跟着钟点自己换。
-const greeting = ref(greetingAt(new Date()))
-const timer = setInterval(() => {
-  greeting.value = greetingAt(new Date())
-}, 30_000)
-onBeforeUnmount(() => clearInterval(timer))
+const greeting = useGreeting()
 </script>
 
 <!-- 左边是和侧栏一样的浅灰，正中是店里的招牌；右边是问候、账号密码和一个实心按钮。窄屏招牌收成顶上一条。 -->

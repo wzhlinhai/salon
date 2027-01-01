@@ -3,7 +3,7 @@
 
 /* 设计系统见 DESIGN.md。白底、墨字、冷灰：颜色只用来说状态，红色只给紧急的事。
    写成 static：图表和行内样式直接用 var(--color-*)，工具类扫不到的也要输出。 */
-/* 登录页问候用的宋体（Noto Serif SC 500，OFL），只切了 utils/greeting.ts 里出现的字。改了句子就用
+/* 登录页和「问 AI」问候用的宋体（Noto Serif SC 500，OFL），只切了 utils/greeting.ts 里出现的字。改了句子就用
    https://fonts.googleapis.com/css2?family=Noto+Serif+SC:wght@500&text=<全部用到的字> 重新下载，并更新 unicode-range（单测会核对）。 */
 @font-face {
   font-family: "Greeting";

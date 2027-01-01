@@ -145,7 +145,7 @@ test('轮询时消息和回执编号都没变，也同步已撤回和撤回资�
   await expect(panel.getByTestId('ai-action-undo')).toHaveCount(0)
 })
 
-test('侧栏和全屏都说明哪些需要确认；没有回话时仍显示服务端挂在原消息上的执行回执', async ({ page }) => {
+test('没说话时只有一句问候，不写说明；没有回话时仍显示服务端挂在原消息上的执行回执', async ({ page }) => {
   const content = '阿峰先休息 20 分钟'
   const message = mockAiMessage('user', content, { id: 'm1', actions: [action('a1', '已改：阿峰休息 20 分钟（剪发牌）')] })
   await page.route('**/api/ops/send_ai_message', route => route.fulfill({ json: { conversation_id: conversationID, message_id: message.id, title: content } }))
@@ -159,7 +159,8 @@ test('侧栏和全屏都说明哪些需要确认；没有回话时仍显示服�
   const panel = aiPanel(page)
   for (const expanded of [false, true]) {
     if (expanded) await panel.getByTestId('ai-expand').click()
-    await expect(panel.getByTestId('ai-messages')).toContainText('查询直接返回；部分更改直接执行，草稿须确认。')
+    await expect(panel.getByTestId('ai-greeting')).toHaveText(/^(早|中午|下午|晚上|夜)/)
+    await expect(panel.getByTestId('ai-messages')).not.toContainText('草稿须确认')
     await expect(panel.getByTestId('ai-action')).toHaveCount(0)
   }
   await panel.getByTestId('ai-input').fill(content)
