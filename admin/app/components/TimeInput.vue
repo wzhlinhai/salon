@@ -113,7 +113,7 @@ function step(e: KeyboardEvent) {
               :aria-selected="slot === current"
               :tabindex="slot === (slots.includes(current) ? current : '09:00') ? 0 : -1"
               class="block w-full rounded-md px-3 py-1 text-left text-sm tabular-nums hover:bg-hover focus-visible:bg-hover"
-              :class="slot === current ? 'bg-page font-medium' : ''"
+              :class="slot === current ? 'bg-picked font-medium' : ''"
               @click="pick(slot)"
             >
               {{ slot }}

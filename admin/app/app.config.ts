@@ -167,18 +167,18 @@ export default defineAppConfig({
     dropdownMenu: {
       slots: {
         // 菜单最高约 11 行，长名单在菜单里滚动，不铺满整屏。
-        content: 'rounded-card bg-fill ring-0 shadow-lift p-1 max-h-[min(var(--reka-dropdown-menu-content-available-height),26rem)]',
+        content: 'rounded-card bg-page ring-0 shadow-lift p-1 max-h-[min(var(--reka-dropdown-menu-content-available-height),26rem)]',
         group: 'p-0',
         label: 'font-normal text-muted'
       },
       variants: {
         size: {
-          md: { label: 'px-3 pt-2 pb-1 text-xs gap-2', item: 'min-h-8 items-center px-3 py-1 text-sm gap-2 before:rounded-md data-highlighted:not-data-disabled:before:bg-page data-highlighted:not-data-disabled:before:shadow-picked', itemLeadingIcon: 'size-4', itemTrailingIcon: 'size-4' }
+          md: { label: 'px-3 pt-2 pb-1 text-xs gap-2', item: 'min-h-8 items-center px-3 py-1 text-sm gap-2 before:rounded-md data-highlighted:not-data-disabled:before:bg-hover data-[state=open]:not-data-disabled:before:bg-hover', itemLeadingIcon: 'size-4', itemTrailingIcon: 'size-4' }
         }
       }
     },
     popover: {
-      slots: { content: 'rounded-card bg-fill ring-0 shadow-lift' }
+      slots: { content: 'rounded-card bg-page ring-0 shadow-lift' }
     },
     // 勾选框：白底小方块，5 圆角，描边和输入框同色，勾上变墨色；旁边的字常规字重，不加粗。
     checkbox: {
