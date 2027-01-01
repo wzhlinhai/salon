@@ -644,9 +644,8 @@ defineExpose({
             data-testid="scan-input"
             class="min-w-0 flex-1 basis-40"
             :class="canGroupbuy && 'max-sm:basis-full'"
-            :ui="{ base: 'rounded-full' }"
           />
-          <USelect v-if="canGroupbuy" v-model="platform" :items="couponPlatformItems" class="w-32 rounded-full max-sm:flex-1" aria-label="券码平台" :disabled="coupon?.locked" />
+          <USelect v-if="canGroupbuy" v-model="platform" :items="couponPlatformItems" class="w-32 max-sm:flex-1" aria-label="券码平台" :disabled="coupon?.locked" />
           <UButton type="submit" color="neutral" variant="ghost">确认</UButton>
         </div>
         <span v-if="scanLoading" class="text-meta text-muted">搜索中…</span>

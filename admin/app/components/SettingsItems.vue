@@ -271,7 +271,7 @@ const moreItems = computed<MoreAction[]>(() => [
 <template>
   <div>
     <SettingsHead title="项目与价格">
-      <UInput v-model="search" icon="i-lucide-search" placeholder="项目名" aria-label="搜索项目" class="w-44" :ui="{ base: 'rounded-full' }" />
+      <UInput v-model="search" icon="i-lucide-search" placeholder="项目名" aria-label="搜索项目" class="w-44" />
       <MoreMenu :items="moreItems" label="更多" />
       <PrimaryAction><UButton @click="openEditor(null)">新建项目</UButton></PrimaryAction>
     </SettingsHead>

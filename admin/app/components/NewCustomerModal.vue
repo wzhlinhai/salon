@@ -100,13 +100,13 @@ async function save(thenOrder: boolean) {
               :key="item.id"
               type="button"
               :aria-pressed="source === item.id"
-              class="inline-flex min-h-8 items-center rounded-full px-3 py-1 text-meta transition-colors"
+              class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta transition-colors"
               :class="source === item.id ? 'bg-picked text-picked-text' : 'text-muted hover:bg-hover hover:text-default'"
               @click="pickSource(item.id)"
             >
               {{ item.name }}
             </button>
-            <button v-if="sources.length > FRONT_SOURCES" type="button" class="inline-flex min-h-8 items-center rounded-full px-3 py-1 text-meta text-dimmed transition-colors hover:text-default" :aria-expanded="allSources" @click="allSources = !allSources">
+            <button v-if="sources.length > FRONT_SOURCES" type="button" class="inline-flex min-h-8 items-center rounded-md px-3 py-1 text-meta text-dimmed transition-colors hover:text-default" :aria-expanded="allSources" @click="allSources = !allSources">
               {{ allSources ? '收起' : `更多 ${sources.length - frontSources.length}` }}
             </button>
           </div>

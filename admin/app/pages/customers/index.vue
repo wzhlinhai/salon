@@ -366,11 +366,11 @@ async function handover() {
               aria-label="搜索顾客"
               placeholder="姓名、手机号或后四位"
               class="w-full sm:w-62"
-              :ui="{ base: 'rounded-full' }"
+
               @keydown.enter="!isImeKey($event) && search()"
             />
-            <USelect v-model="responsible" :items="responsibleItems" aria-label="负责人" class="w-40 rounded-full max-sm:flex-1" />
-            <USelect v-if="!byOrder" v-model="sort" :items="sortItems" aria-label="排序" class="w-40 rounded-full max-sm:flex-1" />
+            <USelect v-model="responsible" :items="responsibleItems" aria-label="负责人" class="w-40 max-sm:flex-1" />
+            <USelect v-if="!byOrder" v-model="sort" :items="sortItems" aria-label="排序" class="w-40 max-sm:flex-1" />
             <p v-if="activeHint" class="ms-auto text-sm text-dimmed tabular-nums max-sm:hidden">{{ activeHint }}</p>
           </template>
         </div>

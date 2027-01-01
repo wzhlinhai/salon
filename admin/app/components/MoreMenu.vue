@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // 收起来的操作：点开后按钮在原位变成一列竖着的菜单，首行是「收起」；下方放不下时往上长。
 // above：放在弹窗最下面一排时固定往上长，不被弹窗裁掉。
-// 有 label 的是带字的胶囊（更多），没有的是三个点。
+// 有 label 的是带字的按钮（更多），没有的是三个点。
 export interface MoreAction { label: string, run: () => void, disabled?: boolean, danger?: boolean, testid?: string }
 const props = withDefaults(defineProps<{ items: MoreAction[], label?: string, ariaLabel?: string, disabled?: boolean, loading?: boolean, above?: boolean }>(), { label: '', ariaLabel: '其他操作' })
 
@@ -100,7 +100,7 @@ const focusSelf = (event: Event) => (event.currentTarget as HTMLElement).focus({
       @click="show"
     />
     <FoldBox over>
-      <div v-if="open" class="unroll absolute z-30 flex min-w-34 flex-col rounded-card bg-fill p-1 shadow-lift" :class="[up ? '-bottom-1' : '-top-1', '-right-1']" role="menu" :aria-label="ariaLabel">
+      <div v-if="open" class="unroll absolute z-30 flex min-w-34 flex-col rounded-card bg-page p-1 shadow-lift" :class="[up ? '-bottom-1' : '-top-1', '-right-1']" role="menu" :aria-label="ariaLabel">
         <button type="button" role="menuitem" class="flex h-8 w-full items-center justify-between gap-6 rounded-md px-3 text-sm whitespace-nowrap text-muted outline-none focus:text-default" :class="up && 'order-1'" @mousemove="focusSelf" @click="close">
           收起<UIcon name="i-lucide-chevron-up" class="size-4" :class="up && 'rotate-180'" aria-hidden="true" />
         </button>
@@ -109,7 +109,7 @@ const focusSelf = (event: Event) => (event.currentTarget as HTMLElement).focus({
           :key="item.label"
           type="button"
           role="menuitem"
-          class="flex h-8 w-full items-center rounded-md px-3 text-start text-sm whitespace-nowrap outline-none focus:bg-page focus:shadow-picked disabled:text-dimmed"
+          class="flex h-8 w-full items-center rounded-md px-3 text-start text-sm whitespace-nowrap outline-none focus:bg-hover disabled:text-dimmed"
           :class="item.danger && 'text-error'"
           :disabled="item.disabled"
           :data-testid="item.testid"

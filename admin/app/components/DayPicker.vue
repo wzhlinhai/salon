@@ -26,7 +26,7 @@ const allowed = (day: string) => isDay(day) && (!props.min || day >= props.min) 
 </template>
 
 <style scoped>
-.round { display: grid; flex: none; width: 32px; height: 32px; min-height: 0; place-items: center; border-radius: 50%; transition: background-color 0.15s; }
+.round { display: grid; flex: none; width: 32px; height: 32px; min-height: 0; place-items: center; border-radius: 8px; transition: background-color 0.15s; }
 .round:hover:not(:disabled) { background: var(--color-fill); }
 .round:disabled { color: var(--ui-text-dimmed); opacity: 0.5; }
 </style>

@@ -223,15 +223,15 @@ const saveAssign = () => submit(assignForm, () => api.POST('/api/ops/set_staff_s
       <div v-if="day" class="mt-3 rounded-card bg-fill px-4 py-3 text-sm" data-testid="attendance-picked">
         <div class="flex min-h-8 items-center justify-between gap-3">
           <p class="text-base font-medium tabular-nums">{{ dayLabel(day.business_date) }} {{ weekdayOf(day.business_date) }}<span v-if="oddText(day)" class="ms-2">{{ oddText(day) }}</span></p>
-          <UButton v-if="needsCheck(day)" size="sm" color="neutral" variant="ghost" class="bg-page" @click="askApprove(day)">核准</UButton>
-          <UButton v-else-if="day.approval" size="sm" color="neutral" variant="ghost" class="bg-page" @click="askRevoke(day)">撤销核准</UButton>
+          <UButton v-if="needsCheck(day)" size="sm" color="neutral" variant="ghost" @click="askApprove(day)">核准</UButton>
+          <UButton v-else-if="day.approval" size="sm" color="neutral" variant="ghost" @click="askRevoke(day)">撤销核准</UButton>
         </div>
         <p class="text-muted tabular-nums">{{ day.shift ? shiftText(day.shift) : '无班次' }}，上班 {{ formatAttendanceTime(day.clock_in) }}，下班 {{ formatAttendanceTime(day.clock_out) }}</p>
         <p v-if="day.approval" class="text-muted">已核准，{{ day.approval.reason }}，{{ day.approval.approved_by.name }}，{{ formatAttendanceDateTime(day.approval.approved_at) }}</p>
         <ul v-if="day.punches.length" class="mt-2">
           <li v-for="p in day.punches" :key="p.id" class="flex min-h-9 items-center justify-between gap-3 border-t border-line" data-testid="attendance-punch">
             <span class="tabular-nums" :class="p.voided && 'text-dimmed line-through'">{{ formatAttendanceTime(p.at) }}，{{ punchText(p) }}<template v-if="p.voided">，已作废，{{ p.void_reason }}，{{ p.voided_by?.name }}</template></span>
-            <UButton v-if="p.source === 'manual' && !p.voided" size="sm" color="neutral" variant="ghost" class="bg-page" @click="askVoid(p)">作废</UButton>
+            <UButton v-if="p.source === 'manual' && !p.voided" size="sm" color="neutral" variant="ghost" @click="askVoid(p)">作废</UButton>
           </li>
         </ul>
       </div>

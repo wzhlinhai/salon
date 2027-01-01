@@ -155,7 +155,7 @@ watch(() => pending.value.map(draft => draft.id), (now, before) => {
         <div v-if="opened === row.id" class="px-3 py-2.5" data-testid="inbox-detail">
           <button type="button" class="tap-area float-right ms-4 flex items-center gap-1 text-meta text-muted hover:text-default" aria-expanded="true" @click="toggle(row)">收起<UIcon name="i-lucide-chevron-up" class="size-4" aria-hidden="true" /></button>
           <DraftCard v-if="row.entry.kind === 'draft'" :key="details[row.entry.draft.id]?.version" :draft="details[row.entry.draft.id] ?? row.entry.draft" :solid="!!details[row.entry.draft.id]" inline @open="toggle(row)" />
-          <InboxReminder v-else :reminder="row.entry.reminder" :drafts="row.entry.drafts" :details="details" inline @open="loadDetail" />
+          <InboxReminder v-else :reminder="row.entry.reminder" :drafts="row.entry.drafts" :details="details" @open="loadDetail" />
         </div>
         <div v-else class="flex items-start gap-4 px-3">
           <button type="button" class="relative min-w-0 flex-1 py-2.5 text-start" aria-expanded="false" @click="toggle(row)">

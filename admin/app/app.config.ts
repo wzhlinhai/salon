@@ -2,8 +2,8 @@
 // 由 main.css 的 pointer: coarse 撑到 44，不靠在电脑上也画成 44。
 // 跳转用的按钮渲染成 <a>，main.css 那条只管 <button>，所以按钮这里自己也写上触屏 44。
 // 按钮的 md、lg、xl 完全一样；输入框和下拉的 lg、xl 只是字大一号（text-base），高度一样，同一行里的按钮和输入框等高。按钮和下拉用 min-h，内容折行时能撑高；输入框单行，直接定高。
-const compact = 'min-h-7 pointer-coarse:min-h-11 py-0.5 px-3 text-meta gap-1'
-const regular = 'min-h-8 pointer-coarse:min-h-11 py-1 px-4 text-sm gap-2'
+const compact = 'min-h-7 pointer-coarse:min-h-11 py-0.5 px-2.5 text-meta gap-1'
+const regular = 'min-h-8 pointer-coarse:min-h-11 py-1 px-3 text-sm gap-2'
 const sizes = { xs: { base: compact }, sm: { base: compact }, md: { base: regular }, lg: { base: regular }, xl: { base: regular } }
 const fieldSizes = {
   xs: { base: 'h-7 py-0 px-2 text-meta gap-1' },
@@ -29,18 +29,19 @@ const squares = [
 
 const focusRing = { color: 'primary' as const, variant: ['outline' as const, 'subtle' as const, 'ghost' as const], class: 'outline-none focus-visible:outline-none focus-visible:ring-primary' }
 
-// 输入类控件：灰底加一圈浅灰细线，框靠底色和标签认，悬停深一档；聚焦换成墨线。
+// 输入类控件：白底加一圈浅灰细线，和次按钮同一种线，悬停出一点浅底；聚焦换成墨线。
 // 报错时 Nuxt UI 把 color 换成 error，描线跟着变红，平时不红。
 // ghost 给页面上的搜索、月份、筛选和表格、清单里就地改的格子（DESIGN.md 输入框）：平时只有字，移上去出浅底，点进去才出框；触屏没有悬停，一直留浅底。
-const filled = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-input) hover:not-focus:not-disabled:bg-fill-hover disabled:text-dimmed'
+const outline = 'ring ring-inset ring-(--ui-border-input)'
+const filled = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-input) hover:not-focus:not-disabled:bg-row-hover disabled:bg-fill disabled:text-dimmed'
 const bare = 'text-highlighted bg-transparent ring ring-inset ring-transparent pointer-coarse:bg-hover hover:not-focus:not-disabled:bg-hover'
 const filledField = { variants: { variant: { outline: filled, ghost: `${bare} focus:bg-field` } } }
 // 下拉按钮在弹窗打开时会被脚本聚焦（:focus 但不一定 :focus-visible）：不用 focus-within 变白，只在真正打开菜单或键盘聚焦时变白描线，避免贴在白纸弹窗上隐形。
-const filledSelect = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-input) hover:not-disabled:bg-fill-hover data-[state=open]:bg-fill-hover disabled:text-dimmed'
-// 下拉点开后框本身变成竖向列表，和「更多」（MoreMenu）同一种面：浅灰底，盖在原来的框上，移上去的那项变白。位置和展开动作在 main.css 的 .choice-list。
+const filledSelect = 'text-highlighted bg-field ring ring-inset ring-(--ui-border-input) hover:not-disabled:bg-row-hover data-[state=open]:bg-row-hover disabled:bg-fill disabled:text-dimmed'
+// 下拉点开后框本身变成竖向列表，和「更多」（MoreMenu）同一种面：白底细边，盖在原来的框上，移上去的那项出浅底。位置和展开动作在 main.css 的 .choice-list。
 const listSlots = {
-  content: 'choice-list rounded-card bg-fill ring-0 shadow-lift data-[state=open]:animate-none data-[state=closed]:animate-none',
-  item: 'min-h-8 items-center px-3 py-1 text-sm before:rounded-md data-highlighted:not-data-disabled:before:bg-page data-highlighted:not-data-disabled:before:shadow-picked'
+  content: 'choice-list rounded-card bg-page ring-0 shadow-lift data-[state=open]:animate-none data-[state=closed]:animate-none',
+  item: 'min-h-8 items-center px-3 py-1 text-sm before:rounded-md data-highlighted:not-data-disabled:before:bg-hover'
 }
 const filledSelectField = { variants: { variant: { outline: filledSelect, ghost: `${bare} focus:bg-transparent data-[state=open]:bg-field` } } }
 
@@ -99,7 +100,7 @@ export default defineAppConfig({
       ]
     },
     // 弹窗：16 圆角、四边留 24；标题 18，标题栏和按钮栏不画线，靠留白分开；
-    // 关闭是右上角一颗灰色小圆钮。控件和按钮与页面同一档，不另放大。
+    // 关闭是右上角一颗灰色小方钮。控件和按钮与页面同一档，不另放大。
     // 默认宽 440，项目多的弹窗在页面上写 :ui="{ content: 'sm:max-w-[600px]' }"。
     modal: {
       slots: {
@@ -109,7 +110,7 @@ export default defineAppConfig({
         description: 'mt-1 pe-8 text-meta text-muted',
         body: 'px-6 py-5 sm:px-6 sm:py-5',
         footer: 'shrink-0 justify-end gap-2 px-6 pt-2 pb-6 sm:px-6',
-        close: 'top-5 end-5 size-7 min-h-0 p-0 justify-center rounded-full text-muted hover:bg-elevated hover:text-default focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-primary'
+        close: 'top-5 end-5 size-7 min-h-0 p-0 justify-center rounded-md text-muted hover:bg-elevated hover:text-default focus-visible:ring-0 focus-visible:outline-2 focus-visible:outline-primary'
       },
       variants: {
         // 进场 220ms 减速落定，出场 150ms，一按就动（main.css 的 --ease-enter、--ease-exit）。
@@ -162,8 +163,8 @@ export default defineAppConfig({
         { transition: true, side: 'right', class: { content: 'data-[state=open]:animate-[slide-in-from-right_240ms_var(--ease-enter)] data-[state=closed]:animate-[slide-out-to-right_160ms_var(--ease-exit)]' } }
       ]
     },
-    // 菜单和弹出层：浅灰底，一圈细线加一层很淡的影，分组之间一道细线；危险项红字放最后一组（各处 items 自己排）。
-    // 菜单项高 32、8 圆角，移上去变白。
+    // 菜单和弹出层：白底，一圈细线加一层很淡的影，分组之间一道细线；危险项红字放最后一组（各处 items 自己排）。
+    // 菜单项高 32、8 圆角，移上去出浅底。
     dropdownMenu: {
       slots: {
         // 菜单最高约 11 行，长名单在菜单里滚动，不铺满整屏。
@@ -208,7 +209,7 @@ export default defineAppConfig({
           }
         }
       },
-      // 真的单选按钮铺满整段、透明：点胶囊任何地方都能选（默认藏成 1px，只有点到字上才算）。
+      // 真的单选按钮铺满整段、透明：点哪一格的任何地方都能选（默认藏成 1px，只有点到字上才算）。
       compoundVariants: [
         { variant: 'card', indicator: 'hidden', class: { item: 'relative has-data-[state=checked]:bg-picked', base: 'not-sr-only absolute inset-0 size-auto cursor-pointer rounded-md opacity-0' } }
       ],
@@ -246,20 +247,20 @@ export default defineAppConfig({
       }
     },
     // 禁用的实心按钮用灰底（bg-fill）配淡灰字与禁用光标，不再减透明度，白底弹窗里也看得见边界，和旁边可点的按钮一眼区分。
-    // 其余按钮一律 ghost：灰底胶囊，移上去深一档；不描边。
+    // 其余按钮一律 ghost：白底加一圈浅灰细线，移上去出一点浅底。
     // 实心主按钮是墨色，悬停和按下深一档。
-    // 删除类（移除、撤销、拒绝）和其余次要按钮同一个灰底胶囊，悬停字才变红，免得列表里一排红字。
+    // 删除类（移除、撤销、拒绝）和其余次要按钮同一个样子，悬停字才变红，免得列表里一排红字。
     button: {
       variants: { size: sizes },
       compoundVariants: [
         ...squares,
-        // 按钮全圆；次要按钮（ghost）是灰底胶囊，只有图标的平时没有底。
-        { variant: ['solid', 'ghost'], class: 'rounded-full transition-[color,background-color,scale] duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] motion-safe:not-disabled:not-aria-disabled:active:scale-97' },
+        // 按钮 8 圆角，和框同一种线条；次要按钮（ghost）白底细边，只有图标的平时没有底也没有边。
+        { variant: ['solid', 'ghost'], class: 'rounded-md transition-[color,background-color,scale] duration-160 ease-[cubic-bezier(0.23,1,0.32,1)] motion-safe:not-disabled:not-aria-disabled:active:scale-97' },
         { color: ['primary', 'neutral'], variant: 'ghost', class: 'text-default hover:bg-fill-hover active:bg-fill-hover' },
-        { color: ['primary', 'neutral'], variant: 'ghost', square: false, class: 'bg-fill disabled:bg-fill aria-disabled:bg-fill' },
+        { color: ['primary', 'neutral'], variant: 'ghost', square: false, class: `bg-page hover:bg-row-hover active:bg-fill-hover disabled:bg-page aria-disabled:bg-page ${outline}` },
         { color: 'primary', variant: 'solid', class: 'hover:bg-ink-soft active:bg-ink-soft' },
         { color: 'error', variant: 'ghost', class: 'text-muted hover:bg-fill-hover hover:text-error active:bg-fill-hover' },
-        { color: 'error', variant: 'ghost', square: false, class: 'bg-fill text-default disabled:bg-fill aria-disabled:bg-fill' },
+        { color: 'error', variant: 'ghost', square: false, class: `bg-page text-default hover:bg-row-hover disabled:bg-page aria-disabled:bg-page ${outline}` },
         { color: 'primary', variant: 'solid', class: 'disabled:bg-fill disabled:text-dimmed disabled:opacity-100 disabled:cursor-not-allowed aria-disabled:bg-fill aria-disabled:text-dimmed aria-disabled:opacity-100 aria-disabled:cursor-not-allowed' },
         { color: 'ai', variant: 'solid', class: 'disabled:bg-fill disabled:text-dimmed disabled:opacity-100 disabled:cursor-not-allowed aria-disabled:bg-fill aria-disabled:text-dimmed aria-disabled:opacity-100 aria-disabled:cursor-not-allowed' }
       ]
@@ -285,7 +286,7 @@ export default defineAppConfig({
     select: { slots: listSlots, variants: { size: pickerSizes, ...filledSelectField.variants }, compoundVariants: [focusRing] },
     selectMenu: { slots: listSlots, variants: { size: pickerSizes, ...filledSelectField.variants }, compoundVariants: [focusRing] },
     inputNumber: { variants: { size: numberSizes, ...filledField.variants }, compoundVariants: [focusRing] },
-    inputMenu: { slots: { ...listSlots, content: 'rounded-card bg-fill ring-0 shadow-lift' }, variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
+    inputMenu: { slots: { ...listSlots, content: 'rounded-card bg-page ring-0 shadow-lift' }, variants: { size: pickerSizes, ...filledField.variants }, compoundVariants: [focusRing] },
     card: {
       slots: {
         root: 'rounded-card'

@@ -299,10 +299,10 @@ async function confirmDisable() {
             <p v-if="rowError?.id === item.id" class="text-sm text-error" role="alert" data-testid="skill-row-error">{{ rowError.message }}</p>
             <template #actions>
               <template v-if="canReviewProposal(owner, item)">
-                <UButton size="sm" color="neutral" variant="ghost" class="bg-page" data-testid="skill-approve-btn" :loading="approvingId === item.id" @click="approve(item)">批准</UButton>
-                <UButton size="sm" color="neutral" variant="ghost" class="bg-page" data-testid="skill-reject-btn" @click="askReject(item)">驳回</UButton>
+                <UButton size="sm" color="neutral" variant="ghost" data-testid="skill-approve-btn" :loading="approvingId === item.id" @click="approve(item)">批准</UButton>
+                <UButton size="sm" color="neutral" variant="ghost" data-testid="skill-reject-btn" @click="askReject(item)">驳回</UButton>
               </template>
-              <UButton v-else-if="canWithdrawProposal(owner, staffId, item)" size="sm" color="neutral" variant="ghost" class="bg-page" data-testid="skill-withdraw-btn" @click="askWithdraw(item)">撤回</UButton>
+              <UButton v-else-if="canWithdrawProposal(owner, staffId, item)" size="sm" color="neutral" variant="ghost" data-testid="skill-withdraw-btn" @click="askWithdraw(item)">撤回</UButton>
             </template>
           </SkillRow>
         </ul>
@@ -319,8 +319,8 @@ async function confirmDisable() {
             @toggle="toggle(item)"
           >
             <template #actions>
-              <UButton size="sm" color="neutral" variant="ghost" class="bg-page" data-testid="skill-revise-btn" @click="openPropose(item)">修改</UButton>
-              <UButton v-if="canDisableProposal(owner, item)" size="sm" color="neutral" variant="ghost" class="bg-page" data-testid="skill-disable-btn" @click="askDisable(item)">停用</UButton>
+              <UButton size="sm" color="neutral" variant="ghost" data-testid="skill-revise-btn" @click="openPropose(item)">修改</UButton>
+              <UButton v-if="canDisableProposal(owner, item)" size="sm" color="neutral" variant="ghost" data-testid="skill-disable-btn" @click="askDisable(item)">停用</UButton>
             </template>
           </SkillRow>
         </ul>

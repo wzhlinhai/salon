@@ -176,10 +176,10 @@ function reject(row: Aftersale) {
               </template>
               <p v-else-if="own(row)" class="py-1.5 text-muted" data-testid="own-pending">本单由你提交，须由其他人审批</p>
               <template v-else-if="rejecting">
-                <UTextarea ref="noteBox" v-model="rejectNote" :maxlength="200" :rows="2" placeholder="拒绝原因，可不填" aria-label="拒绝原因" class="mt-2 w-full [&_textarea]:bg-page" data-testid="reject-note" />
+                <UTextarea ref="noteBox" v-model="rejectNote" :maxlength="200" :rows="2" placeholder="拒绝原因，可不填" aria-label="拒绝原因" class="mt-2 w-full" data-testid="reject-note" />
                 <div class="mt-3 flex items-center gap-2">
                   <UButton size="sm" color="error" variant="solid" :loading="deciding" data-testid="reject-confirm" @click="reject(row)">确认拒绝</UButton>
-                  <UButton size="sm" color="neutral" variant="ghost" class="bg-page" :disabled="deciding" @click="rejecting = false">返回</UButton>
+                  <UButton size="sm" color="neutral" variant="ghost" :disabled="deciding" @click="rejecting = false">返回</UButton>
                   <span class="text-meta text-dimmed">拒绝后不可撤回</span>
                 </div>
               </template>
@@ -189,7 +189,7 @@ function reject(row: Aftersale) {
                   <UCheckbox v-model="deductCommission" :disabled="!deductPerformance" label="同时扣减提成" data-testid="deduct-commission" />
                 </div>
                 <div class="mt-2 flex items-center gap-2">
-                  <UButton size="sm" color="neutral" variant="ghost" class="bg-page" :loading="deciding" data-testid="aftersale-approve" @click="approve(row)">{{ isRefundType(row.type) ? `批准，退 ${yuan(refundTotal(row))}` : '批准' }}</UButton>
+                  <UButton size="sm" color="neutral" variant="ghost" :loading="deciding" data-testid="aftersale-approve" @click="approve(row)">{{ isRefundType(row.type) ? `批准，退 ${yuan(refundTotal(row))}` : '批准' }}</UButton>
                   <UButton size="sm" color="error" variant="ghost" :disabled="deciding" data-testid="aftersale-reject" @click="askReject">拒绝</UButton>
                 </div>
               </template>

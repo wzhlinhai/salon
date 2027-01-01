@@ -73,7 +73,7 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
     <div class="grid gap-x-8 px-(--gutter) pt-4 pb-16 sm:pt-6 md:grid-cols-[168px_minmax(0,1fr)]">
       <aside class="self-start md:sticky md:top-6">
         <h1 class="sr-only m-0!">设置</h1>
-        <UInput v-model="term" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" class="w-full" :ui="{ base: 'rounded-full' }" data-testid="settings-search" />
+        <UInput v-model="term" icon="i-lucide-search" placeholder="搜索设置" aria-label="搜索设置" class="w-full" data-testid="settings-search" />
         <nav aria-label="设置目录" class="mt-5 space-y-5" data-testid="settings-sections">
           <div v-for="g in groups" :key="g.label">
             <p class="text-meta text-dimmed">{{ g.label }}</p>
@@ -81,7 +81,7 @@ provideSettingsPage({ settings, today, editable: computed(() => can('settings.ma
               v-for="s in g.items"
               :key="s.key"
               :to="`/settings/${s.key}`"
-              class="-mx-3 flex min-h-8 items-center rounded-full px-3 text-base"
+              class="-mx-3 flex min-h-8 items-center rounded-md px-3 text-base"
               :class="!searching && section === s.key ? 'bg-fill font-medium' : 'text-muted hover:text-default'"
               :aria-current="!searching && section === s.key ? 'page' : undefined"
               :data-testid="`settings-section-${s.key}`"

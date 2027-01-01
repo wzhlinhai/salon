@@ -91,7 +91,7 @@ const zoomOpen = computed({
         size="xs"
         icon="i-lucide-x"
         :aria-label="`去掉 ${item.name}`"
-        class="absolute end-1 top-1"
+        class="absolute end-1 top-1 rounded-full"
         :ui="{ leadingIcon: 'size-3', base: 'size-5 justify-center p-0' }"
         @click="emit('remove', item)"
       />

@@ -48,14 +48,14 @@ onBeforeUnmount(() => document.removeEventListener('pointerdown', away))
     <UButton color="neutral" variant="ghost" class="tabular-nums" trailing-icon="i-lucide-chevron-down" :aria-expanded="open" :aria-label="`时间范围：${text}`" data-testid="range-trigger" @click="open = !open">{{ text }}</UButton>
     <UButton color="neutral" variant="ghost" square icon="i-lucide-chevron-right" aria-label="下一期" data-testid="range-later" :disabled="!later" @click="later && choose(later)" />
     <FoldBox over>
-      <div v-if="open" class="pane absolute -top-2 -right-2 z-40 w-88 rounded-sheet bg-fill p-2 shadow-lift" data-testid="range-popover">
+      <div v-if="open" class="pane absolute -top-2 -right-2 z-40 w-88 rounded-card bg-page p-2 shadow-lift" data-testid="range-popover">
         <button type="button" class="flex h-8 w-full items-center justify-between rounded-md px-3 text-sm text-muted hover:text-default" @click="close">收起<UIcon name="i-lucide-chevron-up" class="size-4" aria-hidden="true" /></button>
-        <button v-for="p in presets" :key="p.label" type="button" class="flex h-8 w-full items-center rounded-md px-3 text-start text-sm" :class="preset === p.label ? 'bg-page font-medium shadow-picked' : 'hover:bg-page'" :aria-pressed="preset === p.label" @click="choose(p.range)">{{ p.label }}</button>
+        <button v-for="p in presets" :key="p.label" type="button" class="flex h-8 w-full items-center rounded-md px-3 text-start text-sm" :class="preset === p.label ? 'bg-picked font-medium' : 'hover:bg-hover'" :aria-pressed="preset === p.label" @click="choose(p.range)">{{ p.label }}</button>
         <div class="px-3 pt-3 pb-2">
           <div class="flex items-center gap-2">
-            <DateInput v-model="custom.from" :max="today" class="min-w-0 flex-1 [&_input]:bg-page" aria-label="开始日期" />
+            <DateInput v-model="custom.from" :max="today" class="min-w-0 flex-1" aria-label="开始日期" />
             <span class="text-meta text-muted">至</span>
-            <DateInput v-model="custom.to" :max="today" class="min-w-0 flex-1 [&_input]:bg-page" aria-label="结束日期" />
+            <DateInput v-model="custom.to" :max="today" class="min-w-0 flex-1" aria-label="结束日期" />
           </div>
           <p v-if="problem" class="mt-2 text-meta" data-testid="range-problem">{{ problem }}</p>
           <UButton class="mt-3" size="sm" :disabled="!!problem" @click="choose({ granularity: 'day', from: custom.from, to: custom.to })">查看这段</UButton>

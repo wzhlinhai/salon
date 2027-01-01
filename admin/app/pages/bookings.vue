@@ -177,7 +177,7 @@ const staffColumns = computed(() => {
 })
 const bookableItems = computed(() => items.value.filter(item => item.active && item.kind === 'service' && item.bookable))
 
-// 代约弹窗的项目：常用的几个做成胶囊摆前面，其余靠搜。
+// 代约弹窗的项目：常用的几个平铺摆前面，其余靠搜。
 // 常用 = 近 30 天做得多的（要 report.view）；看不到报表就取项目列表里排前面的。
 const { times: itemTimes, load: loadItemTimes } = useItemTimes()
 const itemQuery = ref('')
@@ -1179,7 +1179,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
             <component
               :is="alert.entry ? 'button' : can('order.create') ? NuxtLink : 'span'"
               v-bind="alert.entry ? { type: 'button' } : can('order.create') ? { to: `/cashier?order=${alert.orderId}` } : {}"
-              class="grid-cell flex h-7 items-center rounded-full bg-fill px-3 text-meta font-medium transition-colors hover:bg-fill-hover"
+              class="grid-cell flex h-7 items-center rounded-md px-2.5 text-meta font-medium ring ring-inset ring-(--ui-border-input) transition-colors hover:bg-row-hover"
               @click="alert.entry && openDetail(alert.entry)"
             >
               <i v-if="alert.hot" class="me-1.5 size-1.5 shrink-0 rounded-full bg-error" aria-hidden="true" />
@@ -1195,7 +1195,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               v-for="person in [{ id: '', name: '全店' }, ...staffColumns]"
               :key="person.id"
               type="button"
-              class="flex shrink-0 min-h-8 items-center gap-1.5 rounded-full px-3 text-sm font-medium"
+              class="flex shrink-0 min-h-8 items-center gap-1.5 rounded-md px-3 text-sm font-medium"
               :class="person.id === (agendaStaff?.id ?? '') ? 'bg-fill text-default' : 'text-dimmed'"
               :aria-pressed="person.id === (agendaStaff?.id ?? '')"
               @click="onlyStaff = person.id"
@@ -1369,7 +1369,7 @@ const actorLabel = (actor: Actor) => actor.kind !== 'customer' || actor.name ===
               </div>
             </template>
           </footer>
-          <UButton icon="i-lucide-x" color="neutral" variant="ghost" aria-label="关闭" class="absolute end-5 top-7 size-7 min-h-0 justify-center rounded-full bg-transparent p-0 text-muted hover:text-default" @click="detailOpen = false" />
+          <UButton icon="i-lucide-x" color="neutral" variant="ghost" aria-label="关闭" class="absolute end-5 top-7 size-7 min-h-0 justify-center bg-transparent p-0 text-muted hover:text-default" @click="detailOpen = false" />
         </div>
       </template>
     </UModal>

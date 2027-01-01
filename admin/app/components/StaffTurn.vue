@@ -161,8 +161,8 @@ const stepTitle = computed(() => ({ '': '', 'skip': '跳过原因', 'rest': '休
         <template v-if="step === 'skip' || step === 'reason'">
           <button v-if="!typing" type="button" class="act" @click="startTyping">其他</button>
           <form v-else class="mt-1 flex gap-2 px-1.5" @submit.prevent="submitText">
-            <UInput v-model="text" size="sm" maxlength="100" placeholder="填写原因" aria-label="原因" class="min-w-0 flex-1" :ui="{ base: 'bg-page' }" :disabled="busy" />
-            <UButton type="submit" size="sm" color="neutral" variant="ghost" class="bg-page" :loading="busy" :disabled="!text.trim()">确定</UButton>
+            <UInput v-model="text" size="sm" maxlength="100" placeholder="填写原因" aria-label="原因" class="min-w-0 flex-1" :disabled="busy" />
+            <UButton type="submit" size="sm" color="neutral" variant="ghost" :loading="busy" :disabled="!text.trim()">确定</UButton>
           </form>
         </template>
       </template>

@@ -247,7 +247,7 @@ onBeforeUnmount(() => {
           <span v-if="urgentNotice.conversation" class="tag shrink-0">定时任务</span>
           <span v-else class="tag shrink-0 tag-urgent">紧急</span>
           <span class="min-w-0 flex-1 text-pretty">{{ urgentNotice.body }}</span>
-          <UButton :to="urgentNotice.to" size="xs" color="neutral" variant="ghost" class="bg-page" data-testid="urgent-inbox-action" @click="followNotice">
+          <UButton :to="urgentNotice.to" size="xs" color="neutral" variant="ghost" data-testid="urgent-inbox-action" @click="followNotice">
             {{ urgentNotice.actionLabel }}
           </UButton>
           <UButton size="xs" color="neutral" variant="ghost" icon="i-lucide-x" aria-label="关闭提醒" data-testid="urgent-inbox-dismiss" @click="dismissNotice" />

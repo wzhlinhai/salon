@@ -113,8 +113,8 @@ async function save() {
         <div v-for="d in g.defs" :key="d.name" class="flex min-h-10 flex-wrap items-center gap-x-3 gap-y-1 border-b border-line last:border-0 py-1 transition-colors duration-700" :class="lit === d.name && 'bg-page'" :data-perm="d.name">
           <label :for="`perm-${d.name}`" class="flex-1 text-sm" :class="!rows[d.name]?.on && 'text-muted'">{{ d.label }}</label>
           <template v-if="rows[d.name]?.on">
-            <div v-if="d.scoped" class="flex gap-0.5 rounded-full bg-page p-0.5 text-meta" role="group" :aria-label="`${d.label}的范围`">
-              <button v-for="s in scopeItems" :key="s.value" type="button" class="min-h-6 rounded-full px-2.5 transition-colors" :class="rows[d.name]!.scope === s.value ? 'bg-panel font-medium' : 'text-muted hover:text-default'" :aria-pressed="rows[d.name]!.scope === s.value" :disabled="!mine(d.name)" @click="rows[d.name]!.scope = s.value">{{ s.label }}</button>
+            <div v-if="d.scoped" class="flex gap-0.5 rounded-md bg-page p-0.5 text-meta" role="group" :aria-label="`${d.label}的范围`">
+              <button v-for="s in scopeItems" :key="s.value" type="button" class="min-h-6 rounded-tick px-2.5 transition-colors" :class="rows[d.name]!.scope === s.value ? 'bg-panel font-medium' : 'text-muted hover:text-default'" :aria-pressed="rows[d.name]!.scope === s.value" :disabled="!mine(d.name)" @click="rows[d.name]!.scope = s.value">{{ s.label }}</button>
             </div>
             <UInput v-if="d.windowed" v-model="rows[d.name]!.days" size="sm" inputmode="numeric" placeholder="不限" :aria-label="`${d.label}的天数`" :color="daysErrors[d.name] ? 'error' : undefined" :highlight="!!daysErrors[d.name]" :aria-invalid="daysErrors[d.name] ? 'true' : undefined" :disabled="!mine(d.name)" class="w-24" @update:model-value="daysErrors[d.name] = ''"><template #trailing>天内</template></UInput>
           </template>

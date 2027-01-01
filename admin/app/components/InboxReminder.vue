@@ -8,8 +8,8 @@ import { requestOptionLabel } from '~/utils/requestOptions'
 // 这条提醒带出的草稿接在正文下面：本人能确认的画成草稿卡，等别人确认的只写一行。
 // 门店 AI 在这件事上交办给本人、还没处理的，正文下面给处理入口（工单 #421）：要选的点选项，只是通知的点「办好了」，
 // 可以顺手留一句说明。说明只记在交办上，不会发给门店 AI。
-// details：点开核对过的草稿详情，带代码算的改前改后；有了才能确认高风险的。inline：在灰底里展开，按钮和输入框用白底。
-const props = defineProps<{ reminder: MyReminder, drafts?: Draft[], details?: Record<string, DraftView>, inline?: boolean }>()
+// details：点开核对过的草稿详情，带代码算的改前改后；有了才能确认高风险的。
+const props = defineProps<{ reminder: MyReminder, drafts?: Draft[], details?: Record<string, DraftView> }>()
 const emit = defineEmits<{ open: [id: string] }>()
 
 const { can } = useMe()
@@ -109,19 +109,18 @@ function askAiToHandle() {
         class="w-full"
         maxlength="200"
         placeholder="说明（选填）"
-        :ui="inline ? { base: 'bg-page' } : undefined"
         aria-label="说明"
         :disabled="answering"
       />
       <div class="flex flex-wrap gap-2">
         <template v-if="reminder.request.kind === 'inform'">
-          <UButton :class="inline && 'bg-page'" size="sm" color="neutral" variant="ghost" :loading="answeringKey === '__inform__'" :disabled="answering" @click="answer()">标记完成</UButton>
+          <UButton size="sm" color="neutral" variant="ghost" :loading="answeringKey === '__inform__'" :disabled="answering" @click="answer()">标记完成</UButton>
         </template>
         <template v-else>
           <UButton
             v-for="option in reminder.request.options"
             :key="option"
-            :class="inline && 'bg-page'"
+
             size="sm"
             color="neutral"
             variant="ghost"
@@ -135,11 +134,11 @@ function askAiToHandle() {
       </div>
     </div>
     <div class="mt-3 flex flex-wrap gap-2">
-      <UButton v-if="subjectLink?.conversation" :class="inline && 'bg-page'" size="sm" color="neutral" variant="ghost" data-testid="reminder-conversation" @click="openTaskResult(subjectLink.conversation)">{{ subjectLink.label }}</UButton>
-      <UButton v-else-if="subjectLink" :class="inline && 'bg-page'" :to="subjectLink.to" size="sm" color="neutral" variant="ghost">{{ subjectLink.label }}</UButton>
+      <UButton v-if="subjectLink?.conversation" size="sm" color="neutral" variant="ghost" data-testid="reminder-conversation" @click="openTaskResult(subjectLink.conversation)">{{ subjectLink.label }}</UButton>
+      <UButton v-else-if="subjectLink" :to="subjectLink.to" size="sm" color="neutral" variant="ghost">{{ subjectLink.label }}</UButton>
       <UButton
         v-if="!taskReminder(reminder)"
-        :class="inline && 'bg-page'"
+
         size="sm"
         color="neutral"
         variant="ghost"
@@ -150,7 +149,7 @@ function askAiToHandle() {
       </UButton>
       <UButton
         v-if="unread"
-        :class="inline && 'bg-page'"
+
         size="sm"
         color="neutral"
         variant="ghost"

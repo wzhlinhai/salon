@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// 小操作弹窗的大数字：¥ 加大字的金额输入，下面一排快捷胶囊，点一下填进去。改价、充值共用。
+// 小操作弹窗的大数字：¥ 加大字的金额输入，下面一排快捷按钮，点一下填进去。改价、充值共用。
 const model = defineModel<string>({ required: true })
 defineProps<{ label: string, presets?: { label: string, value: string }[] }>()
 </script>
@@ -22,8 +22,8 @@ defineProps<{ label: string, presets?: { label: string, value: string }[] }>()
         v-for="preset in presets"
         :key="preset.label"
         type="button"
-        class="min-h-7 rounded-full px-3 text-sm hover:bg-hover"
-        :class="model === preset.value ? 'bg-picked font-medium text-picked-text' : 'bg-side text-default'"
+        class="min-h-7 rounded-md px-3 text-sm ring ring-inset ring-(--ui-border-input) hover:bg-row-hover"
+        :class="model === preset.value ? 'bg-picked font-medium text-picked-text' : 'bg-page text-default'"
         :aria-pressed="model === preset.value"
         @click="model = preset.value"
       >

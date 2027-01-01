@@ -83,7 +83,7 @@
   --color-notice: #f1f3f7;
   --color-hatch: #e6e9ee;
   --color-scrim: rgba(35, 38, 47, 0.4);
-  --color-field: #f1f3f7;
+  --color-field: #ffffff;
 
   /* 字号：标题 30 text-title，分区 22 text-lead，次级数字 26 text-item，经营页各块的大数 36 text-sum，姓名 44 text-name，
      数字 20 text-figure，列表主文字 16 text-base，正文 14 text-sm，次要 13 text-meta，注 12 text-xs；主数字 56 text-amount，一屏只出现一次。这里写的是窄屏的值，标准和宽屏在下面 :root 里各大一档。 */
@@ -366,7 +366,7 @@ body {
   @apply mb-2 -ms-1 flex w-fit items-center gap-1 text-meta text-muted hover:text-default;
 }
 
-/* 展开、收起一段内容的灰字；只用来切换显示，操作一律用胶囊。 */
+/* 展开、收起一段内容的灰字；只用来切换显示，操作一律用次按钮。 */
 @utility unfold {
   display: flex;
   width: fit-content;
@@ -724,7 +724,7 @@ button[role="switch"]::after {
   .choice-list[data-state='open'] { animation: fade-in 0.12s ease-out; }
 }
 
-/* 设置页里原地展开来改的灰底块：里面的输入框、胶囊和选中项换成白底，才看得出是能点的。 */
+/* 设置页里原地展开来改的灰底块：里面的输入框、按钮和选中项换成白底，才看得出是能点的。 */
 .edit-panel { display: flex; flex-direction: column; gap: 16px; border-radius: var(--radius-sheet); background: var(--color-panel); padding: 16px; --color-field: var(--color-page); --color-fill: var(--color-page); --color-picked: var(--color-page); }
 
 /* 原位展开（FoldBox.vue）：高度和上下留白一起走，下面的内容跟着让开。左右不裁，行的悬停底色能伸出去。

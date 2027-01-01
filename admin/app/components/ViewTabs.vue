@@ -8,13 +8,13 @@ const model = defineModel<K>({ required: true })
 </script>
 
 <template>
-  <div class="flex flex-wrap items-center" :class="track ? 'w-fit gap-x-0.5 rounded-bubble bg-fill p-0.5' : small ? 'gap-x-4' : 'gap-x-5'" role="group" :aria-label="label">
+  <div class="flex flex-wrap items-center" :class="track ? 'w-fit gap-x-0.5 rounded-md bg-fill p-0.5' : small ? 'gap-x-4' : 'gap-x-5'" role="group" :aria-label="label">
     <button
       v-for="v in items"
       :key="v.key"
       type="button"
       class="inline-flex items-center gap-1 transition-colors"
-      :class="[track ? ['tap-area rounded-full', small ? 'min-h-7 px-3 text-meta' : 'min-h-8 px-4 text-sm'] : small ? 'tap-area rounded-md text-meta' : 'min-h-8 rounded-md py-1 text-sm', model === v.key ? ['font-medium text-highlighted', track && 'bg-page shadow-picked'] : 'text-muted hover:text-default']"
+      :class="[track ? ['tap-area rounded-tick', small ? 'min-h-7 px-3 text-meta' : 'min-h-8 px-4 text-sm'] : small ? 'tap-area rounded-md text-meta' : 'min-h-8 rounded-md py-1 text-sm', model === v.key ? ['font-medium text-highlighted', track && 'bg-page shadow-picked'] : 'text-muted hover:text-default']"
       :aria-pressed="model === v.key"
       :data-filter="v.key"
       :data-testid="testid ? `${testid}-${v.key}` : undefined"

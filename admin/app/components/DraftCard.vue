@@ -201,11 +201,11 @@ async function saveReject() {
       草稿已更新，<ULink to="/#inbox" class="underline">在待处理中查看最新内容</ULink>。
     </p>
     <footer v-else-if="isPending" class="flex shrink-0 items-center gap-2 pt-1">
-      <UButton v-if="canConfirm && reviewFirst" color="neutral" variant="ghost" :class="inline && 'bg-page'" data-testid="draft-review" @click="emit('open', props.draft.id)">核对详情</UButton>
-      <UButton v-else-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" :variant="filled ? 'solid' : 'ghost'" :class="[compact && 'flex-1 justify-center', inline && 'bg-page']" @click="confirm">{{ confirmLabel }}</UButton>
+      <UButton v-if="canConfirm && reviewFirst" color="neutral" variant="ghost" data-testid="draft-review" @click="emit('open', props.draft.id)">核对详情</UButton>
+      <UButton v-else-if="canConfirm" color="neutral" :loading="confirming" data-testid="draft-confirm" :variant="filled ? 'solid' : 'ghost'" :class="compact && 'flex-1 justify-center'" @click="confirm">{{ confirmLabel }}</UButton>
       <span v-else class="flex-1 text-meta text-muted text-pretty">无权确认此草稿。</span>
-      <UButton v-if="!isGroup" color="neutral" variant="ghost" :class="inline && 'bg-page'" data-testid="draft-modify" @click="modify">修改</UButton>
-      <UButton color="neutral" variant="ghost" :class="inline && 'bg-page'" data-testid="draft-reject" @click="beginReject">拒绝</UButton>
+      <UButton v-if="!isGroup" color="neutral" variant="ghost" data-testid="draft-modify" @click="modify">修改</UButton>
+      <UButton color="neutral" variant="ghost" data-testid="draft-reject" @click="beginReject">拒绝</UButton>
     </footer>
 
     <DraftEditModal v-if="formEditable" ref="editModal" @saved="load()" />
