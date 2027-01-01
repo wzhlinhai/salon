@@ -181,12 +181,12 @@ func TestAIPayrollPrecheckSettings(t *testing.T) {
 func TestAIDailyCostLimitRejectsOutOfRange(t *testing.T) {
 	s := open(t)
 	for _, value := range []int{-1, 1000001} {
-		r := s.Call(t, s.Owner, "change_setting", map[string]any{"key": settings.KeyAIDailyCostLimitYuan, "value": value, "effective_from": "2026-12-31"}, 409)
+		r := s.Call(t, s.Owner, "change_setting", map[string]any{"key": settings.KeyAIDailyCostLimitYuan, "value": value, "effective_from": day(0)}, 409)
 		if want := "AI 每日费用上限须为 0 到 1000000 的整数"; r.Detail() != want {
 			t.Fatalf("value %d: detail = %q, want %q", value, r.Detail(), want)
 		}
 	}
-	s.Call(t, s.Owner, "change_setting", map[string]any{"key": settings.KeyAIDailyCostLimitYuan, "value": 0, "effective_from": "2026-12-31"}, 200)
+	s.Call(t, s.Owner, "change_setting", map[string]any{"key": settings.KeyAIDailyCostLimitYuan, "value": 0, "effective_from": day(0)}, 200)
 }
 
 // 运行护栏的设置越界时拒绝，说明里写明范围；边界值本身可以存。

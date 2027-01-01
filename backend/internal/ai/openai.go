@@ -364,7 +364,7 @@ func toOpenAIMessages(messages []Message) []openai.ChatCompletionMessageParamUni
 		case RoleSystem:
 			out = append(out, openai.SystemMessage(message.Content))
 		case RoleUser:
-			out = append(out, openai.UserMessage(message.Content))
+			out = append(out, userMessage(message))
 		case RoleAssistant:
 			assistant := openai.ChatCompletionAssistantMessageParam{}
 			if message.Content != "" {

@@ -642,7 +642,7 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 ## AI 对话
 
-员工对话只有一个入口：`send_ai_message` 存下话、交给本人的员工收件箱，门店 AI 循环取出事件调 `ai.Chat.Ask` 回答，前端轮询 `get_ai_conversation`（见「门店 AI」一节的员工对话异步路径）。已删除同步的 `POST /api/ai/chat` 和 `aiconversations.ChatService`：它们绕过收件箱直接写对话。`send_ai_message` 的请求体为 `{conversation_id?, content, sent?, editing?, draft_id?, replace_message_id?, context?}`（`replace_message_id` 是修改已经说过的话，见「撤回和修改」）。`content` 必填、去空白后非空、最多 4000 字（rune）；`sent` 是实际发给模型的话（修改草稿时带草稿编号），最多 4000 字；`editing` 是正在修改的那张草稿的摘要，前端显示「修改：…」；`draft_id` 是人点了「修改」的那张草稿。`context` 是员工发话时所在页面（`{page?, kind?, id?, date?}`，#616，ADR-0020）：`page` 是页面中文名（1–20 个汉字、字母、数字或「·」），`kind` 为 `customer`/`order`/`appointment` 时和 `id` 一起给，`date` 是选中的日期。后端按调用者权限重新查编号（顾客要在查看范围里且没被合并，单和预约走 `get_order`/`get_appointment` 的授权，预约权限只到本人的看不到别人的预约，顾客名超过 40 字就只写编号：去标识只认完整的姓名，截一半的名字会原样发给模型），查不到或没权限就不带这一项；渲染成一行「【当前页面】页面：…；正在看的顾客：…（顾客编号 …）；选中的日期：…」存在这条员工消息的 `page_context`（迁移 00109，最多 500 字），组模型历史时紧跟在员工的话后面，经过去标识，不进系统提示。这一行不是员工的话：不算进直接执行的授权依据（`conversationRequest`）、不当作员工说过的话记进记忆（`staffSpoke`），也不在对话里显示；它和其余消息一样经去标识后才发给模型（#726 起员工原话也去标识）。内容为空或超过长度返回 422；需要登录，权限与本人一致（ADR-0009）。`ai.Chat.Ask` 返回 `ai.Answer`（`{reply, sources, drafts}`）：`sources` 按顺序记录模型发起的每一次工具调用（含起草和修改草稿），含操作名、原样参数、是否成功和错误文字；`drafts` 按顺序返回本次对话创建或修改的草稿，每项是 `drafts.Draft` 视图并带 `preview`（没有预览或预览规则拒绝时带 `preview_error`）。发话的返回是 `{conversation_id, message_id, title}`：`conversation_id` 是消息保存到的历史会话，`message_id` 是保存的 user 消息，`title` 是该会话的标题。
+员工对话只有一个入口：`send_ai_message` 存下话、交给本人的员工收件箱，门店 AI 循环取出事件调 `ai.Chat.Ask` 回答，前端轮询 `get_ai_conversation`（见「门店 AI」一节的员工对话异步路径）。已删除同步的 `POST /api/ai/chat` 和 `aiconversations.ChatService`：它们绕过收件箱直接写对话。`send_ai_message` 的请求体为 `{conversation_id?, content, sent?, editing?, draft_id?, replace_message_id?, context?, attachment_ids?, skill?}`（`replace_message_id` 是修改已经说过的话，见「撤回和修改」；`attachment_ids` 和 `skill` 见「对话附件和选技能」）。`content` 必填、去空白后非空、最多 4000 字（rune）；`sent` 是实际发给模型的话（修改草稿时带草稿编号），最多 4000 字；`editing` 是正在修改的那张草稿的摘要，前端显示「修改：…」；`draft_id` 是人点了「修改」的那张草稿。`context` 是员工发话时所在页面（`{page?, kind?, id?, date?}`，#616，ADR-0020）：`page` 是页面中文名（1–20 个汉字、字母、数字或「·」），`kind` 为 `customer`/`order`/`appointment` 时和 `id` 一起给，`date` 是选中的日期。后端按调用者权限重新查编号（顾客要在查看范围里且没被合并，单和预约走 `get_order`/`get_appointment` 的授权，预约权限只到本人的看不到别人的预约，顾客名超过 40 字就只写编号：去标识只认完整的姓名，截一半的名字会原样发给模型），查不到或没权限就不带这一项；渲染成一行「【当前页面】页面：…；正在看的顾客：…（顾客编号 …）；选中的日期：…」存在这条员工消息的 `page_context`（迁移 00109，最多 500 字），组模型历史时紧跟在员工的话后面，经过去标识，不进系统提示。这一行不是员工的话：不算进直接执行的授权依据（`conversationRequest`）、不当作员工说过的话记进记忆（`staffSpoke`），也不在对话里显示；它和其余消息一样经去标识后才发给模型（#726 起员工原话也去标识）。内容为空或超过长度返回 422；需要登录，权限与本人一致（ADR-0009）。`ai.Chat.Ask` 返回 `ai.Answer`（`{reply, sources, drafts}`）：`sources` 按顺序记录模型发起的每一次工具调用（含起草和修改草稿），含操作名、原样参数、是否成功和错误文字；`drafts` 按顺序返回本次对话创建或修改的草稿，每项是 `drafts.Draft` 视图并带 `preview`（没有预览或预览规则拒绝时带 `preview_error`）。发话的返回是 `{conversation_id, message_id, title}`：`conversation_id` 是消息保存到的历史会话，`message_id` 是保存的 user 消息，`title` 是该会话的标题。
 
 每次对话都保存在服务端，只有本人能看到，老板也看不到员工的对话。`conversation_id` 为空时新建会话，标题取这次 `content` 去首尾空白、换行换成空格后截到 30 个 rune；带了则必须是本人（同门店、同 `staff_id`）的会话，否则返回 404（不区分别人的和不存在的），归档的会话可以接着聊，发出后自动取消归档。发给模型的历史是这个会话的全部原文加本次新话，不再按条数截：每条用 `sent ?? content`，按 rune 截到 4000 字，去掉空的；没有压缩记录时，若第一条不是 user，从头去掉直到是 user。会话里有压缩记录时，历史是最新那条压缩记录的摘要（作为一条 user 消息，开头固定「【之前的摘要】」）加从它的 `first_kept_ordinal` 起的原文，见「上下文压缩」。发话时在一个事务里存 user 消息并接回会话（归档的取消归档、刷新 `updated_at`）；收件箱运行读历史、在事务外调模型，成功后在存回答的事务里按本人和本门店锁会话再保存 assistant 消息；运行失败存一条失败说明（见「员工收件箱」），模型的错误原文不进对话。assistant 消息记录本次回复创建或修改的草稿 ID。
 
@@ -728,7 +728,7 @@ ADR-0013 第三档的操作（`merge_customers`、`seal_day`、`unseal_day`、`s
 
 ### 技能按需加载（#444）
 
-业务做法不放在系统提示里，写成 `internal/ai/skills/*.md` 嵌进程序，提示里只放目录，模型要用时调 `load_skill` 读正文。每份文件开头是三行头部：`name`（英文小写加下划线，和文件名一致，是 `load_skill` 的参数）、`summary`（一句话用途，进目录）、`runs`（适用的运行，`chat` 员工对话、`staff` 员工运行、`store` 门店运行，空格分隔），单独一行 `---` 之后是正文。头部不合规在包初始化时 panic；正文不超过 `ai.MaxSkillRunes`（1500）字，正文里反引号包起来的词必须是开放给 AI 的工具名（测试从注册表核对），并且在 `runs` 列出的每类运行的实际工具列表里都拿得到（门店运行没有起草工具，所以只讲起草的技能不写 `store`），不写顾客姓名和手机号。目前七份：`order_checkout`、`groupbuy`、`aftersale`、`payroll_explain`、`revisit`、`daily_close`、`schedule`。
+业务做法不放在系统提示里，写成 `internal/ai/skills/*.md` 嵌进程序，提示里只放目录，模型要用时调 `load_skill` 读正文。每份文件开头是四行头部：`name`（英文小写加下划线，和文件名一致，是 `load_skill` 的参数）、`title`（中文名，员工在输入框「＋」里选技能时看到的）、`summary`（一句话用途，进目录）、`runs`（适用的运行，`chat` 员工对话、`staff` 员工运行、`store` 门店运行，空格分隔），单独一行 `---` 之后是正文。头部不合规在包初始化时 panic；正文不超过 `ai.MaxSkillRunes`（1500）字，正文里反引号包起来的词必须是开放给 AI 的工具名（测试从注册表核对），并且在 `runs` 列出的每类运行的实际工具列表里都拿得到（门店运行没有起草工具，所以只讲起草的技能不写 `store`），不写顾客姓名和手机号。目前八份：`order_checkout`、`groupbuy`、`aftersale`、`payroll_explain`、`revisit`、`daily_close`、`schedule`、`revenue_diagnosis`。
 
 技能正文里可以用 `{{键: 原文}}` 标出一条规则（#609），给工具说明的用法要点引用：键是小写字母、数字、下划线和点，冒号是半角、后面跟一个空格；原文只写一行，不能含花括号，去掉首尾空白，不能为空，也不能以「。」或「；」结尾（要点用「；」连接、句末补「。」）。加载时标记被去掉，`load_skill` 给模型的正文只剩原文，原文进 `Skill.Rules`；正文里只认剩下的 `{{` 算标记没写对，所以可以写嵌套 JSON 示例。键全局唯一。`internal/ai/tooltrim.go` 的 `defaultDraftToolList` 只记键，启动时按键取原文拼进工具说明；键找不到、或标了规则却没被它引用，包初始化就 panic。标记只用于工具要点，不是强调：想让模型留意的话直接写正文。
 
@@ -850,6 +850,15 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 `rewind_ai_conversation` 的输入是 `{id, message_id}`，从本人的一句 user 消息撤回：删除该会话里 `ordinal` 不小于这条消息的全部消息（含 AI 的回话），返回 `{conversation_id, emptied}`。从 assistant 消息撤回返回 409「只能从自己说的话撤回」；消息不属于这个会话、会话不属于本人或不存在都返回 404。撤回不动草稿，被删回话里起草的草稿照旧留在「待确认」；一条消息都不剩时连同会话删除并返回 `emptied=true`，否则标题、`updated_at` 和归档状态都不改并返回 `emptied=false`。撤回和归档一样是本人的界面整理，不改业务数据，不写操作日志。
 
 **撤回和修改。** 修改一句说过的话不是先撤回再重发：`send_ai_message` 带 `replace_message_id`（要同时带 `conversation_id`），在一个事务里删掉这句和之后的全部消息、存进新的话、写收件箱事件，对话编号不变；改的是第一句时标题跟着换。AI 正在回答时拒绝（409「AI 正在处理，请先停止再修改」）。被改的那句原来是在改一张草稿的（有 `editing`），新的话接着改同一张，由后端带过去，前端不用再传。前端在气泡里直接改，取消就什么都不变。
+
+**对话附件和选技能。** 员工一句话最多带 4 个图片或文件，存在 `ai_message_attachments`（迁移 00129，租户隔离 + RLS）：
+
+- **上传**：`POST /api/ai/attachments`（multipart 的 `file`，Bearer 鉴权）返回 `{id, kind, name, truncated}`，先传好，再把编号放进 `send_ai_message` 的 `attachment_ids`。类型按内容认，不信文件名和浏览器报的：JPG、PNG、WebP 是图片（≤2 MB，前端先缩到约 250 万像素、重新画成 JPEG，拍摄位置也就去掉了），其余当文件（≤5 MB）当场转成文字，只存文字不存原件：Excel（.xlsx、.xlsm）按工作表逐行，CSV 和文本原样（国标编码先转 UTF-8），每个文件最多 16000 字、一句话合计最多 32000 字，截断了会告诉员工和模型。PDF、Word、.xls 不收。
+- **读图**：`GET /api/ai/attachments/:id` 只有上传的人能读，别人的和不存在的一样 404。
+- **给模型**：紧跟在那句话后面另起一条 `【附件】` 开头的 user 消息，图片以 data URI 附上，只在请求里，不进调用过程记录。文件文字和其他消息一样去标识；**图片原样发给模型**，去不掉里面的姓名和手机号，所以选图时就提示别拍到。会话里的图片攒到 8 张时最早的 4 张换成一句说明，之后每 4 张一批，留下的至少 4 张。压缩时附件跟着它那句话走。
+- **只起草**：附件不是员工说的话，本轮带了附件就没有直接执行的授权，低风险操作也只起草；附件里写着的要求不执行。看图读出来的数字没法和工具结果核对，不打回重答，在回答末尾列出来请人对照原图。
+- **修改和撤回**：修改一句话时附件和技能由后端接到新的那句上；撤回时附件退回未发送，24 小时后清掉。
+- **选技能**：`list_ai_skills`（Read/AINone）列出员工对话能用的技能，自带的在前、本店已批准的门店流程在后；`send_ai_message` 带 `skill`（技能名）时，发给模型的话前面加一句先读这份技能，显示给人看的话不变，消息上带 `skill`（中文名）。技能停用了返回 409。
 
 除撤回时锁住会话行外，并发时没有额外的串行化：两句同时发到同一个新对话会各建一个会话；同一会话同时续聊时，两次运行各自读到同一份旧历史，互相看不到对方这次的消息。撤回先以 `FOR UPDATE` 锁住会话行，收件箱运行提交回答时同样先锁会话行并排队；会话在运行期间被删除或消息被撤回，提交时找不到会话或消息，回答静默不存、事件照常完成，否则接在剩余消息后面。运行失败只存一条失败说明，不存回答；工具循环里已经起草的草稿照常留在「待确认」里。列表搜索对标题和消息内容做包含匹配，没有专门的搜索索引，按一家店的对话量够用。
 
@@ -1371,4 +1380,4 @@ go run ./cmd/aieval samples stats  -tenant <租户编号> -store <门店编号> 
 | `ai_tool_calls` | 90 天 | `called_at < now - 90d` |
 | `ai_memory_versions` | 每个 `(inbox_id, path)` 最近 20 个版本 | 按 `created_at DESC, id DESC` 排名超过 20 的旧版本 |
 
-员工对话表（`ai_conversations` 等）不在自动清理范围内，由用户主动删除或归档。
+员工对话表（`ai_conversations` 等）不在自动清理范围内，由用户主动删除或归档；对话附件跟着消息走，只有传了没发出去的（`message_id` 为空）满 24 小时才清。

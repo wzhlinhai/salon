@@ -362,6 +362,22 @@ type AiMemoryVersion struct {
 	CreatedAt  pgtype.Timestamptz
 }
 
+type AiMessageAttachment struct {
+	TenantID  uuid.UUID
+	StoreID   uuid.UUID
+	ID        uuid.UUID
+	StaffID   uuid.UUID
+	MessageID *uuid.UUID
+	Position  int32
+	Kind      string
+	Name      string
+	MediaType string
+	Image     []byte
+	Body      *string
+	Truncated bool
+	AddedAt   pgtype.Timestamptz
+}
+
 type AiModelCall struct {
 	TenantID          uuid.UUID
 	StoreID           uuid.UUID

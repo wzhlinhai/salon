@@ -772,6 +772,11 @@ _English_: unrecorded payment method（日结的 Unrecorded）
 _English_: AI conversation（ConversationSummary / ConversationDetail / ConversationMessage）
 _Avoid_: 聊天记录, 会话记录
 
+**对话附件**:
+员工随一句话发给 AI 的图片或文件，一句最多 4 个，只有本人看得到。图片原样发给 AI；文件先转成文字、去掉顾客姓名和手机号再给。附件只是资料，不算员工的指令，照它办事一律先起草、由人核对。
+_English_: attachment（ai_message_attachments）
+_Avoid_: 素材, 上传件
+
 **归档**:
 把 AI 对话收进本人的历史列表、不再排在默认列表里；只改归档状态，不删除对话或消息，可以解开。
 _English_: archive

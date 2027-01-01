@@ -19,7 +19,7 @@ func TestSelectedCardHistory(t *testing.T) {
  {"op":"fill_order","payload":{"gender":"male"}},
  {"op":"fill_order","slots":{"gender":"female"},"ask":"谁","draft_id":"%[3]s"}
  ]`, staff, queue, block)
-	messages, _ := historyFromRows([]dbgen.AiConversationMessage{{Role: ai.RoleAssistant, Content: "请点选", Choices: []byte(raw)}})
+	messages, _ := historyFromRows([]dbgen.AiConversationMessage{{Role: ai.RoleAssistant, Content: "请点选", Choices: []byte(raw)}}, nil)
 	want := fmt.Sprintf(`【已选槽位】{"op":"fill_rotation","ids":{"queue_id":"%s","staff_id":"%s"}}；{"op":"fill_block","ids":{"block_id":"%s","staff_id":"%s"}}`, queue, staff, block, staff)
 	if len(messages) != 2 || messages[1].Content != want {
 		t.Fatalf("history: %+v", messages)

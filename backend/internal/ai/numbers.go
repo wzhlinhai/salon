@@ -15,6 +15,9 @@ import (
 // UnverifiedMarker 是回答里有核对不过的数字、又不再打回时，追加在回答末尾的说明，后面跟数字（AppendUnverified）。
 const UnverifiedMarker = "以下数字未核对："
 
+// ImageNumbersMarker 是看着图片回答时、核对不过的数字的说明：多半是从图里读出来的，请员工对着原图看一眼。
+const ImageNumbersMarker = "以下数字是看图读的或没有核对，请对照原图："
+
 // MaxNumberBounces 是一次提问里最多把有未核对数字的回答打回几次；再不过就在回答末尾标注。
 const MaxNumberBounces = 2
 
@@ -74,7 +77,7 @@ func AddHistoryNumbers(history []Message, replies bool, out map[string]bool) {
 			AddFactNumbers(message.Summary, out)
 			AddFactNumbers(message.Request, out)
 		case RoleAssistant:
-			if replies && !strings.Contains(message.Content, UnverifiedMarker) {
+			if replies && !strings.Contains(message.Content, UnverifiedMarker) && !strings.Contains(message.Content, ImageNumbersMarker) {
 				AddFactNumbers(message.Content, out)
 			}
 		}
@@ -156,6 +159,11 @@ func insideAny(spans [][]int, start, end int) bool {
 // AppendUnverified 在回答末尾标注没核对的数字。
 func AppendUnverified(text string, numbers []string) string {
 	return text + "\n\n" + UnverifiedMarker + strings.Join(numbers, "、")
+}
+
+// AppendImageNumbers 在看图回答的末尾标注没核对的数字。
+func AppendImageNumbers(text string, numbers []string) string {
+	return text + "\n\n" + ImageNumbersMarker + strings.Join(numbers, "、")
 }
 
 // BounceAnswerDirectly 是打回提示的结尾：员工看不到被打回的那一版，所以要模型直接给出改正后的完整回答，不提上一版。

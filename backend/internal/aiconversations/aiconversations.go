@@ -41,6 +41,8 @@ const (
 	TaskPrefix = "【定时任务】"
 	// SelectedSlotsPrefix 是点选卡片返回缺项/冲突后留给下一轮的已选编号上下文：只含工具名和已确定的 UUID，绝不含顾客姓名或手机号。
 	SelectedSlotsPrefix = "【已选槽位】"
+	// SkillPrefix 是员工在输入框选了技能时，发给模型的话的固定开头，后面是「中文名（技能名）」和一句说明，换行后才是员工的话。
+	SkillPrefix = "【用技能】"
 )
 
 var (
@@ -106,8 +108,11 @@ type ConversationMessage struct {
 	Failed    bool               `json:"failed" doc:"这条 assistant 消息是失败说明：AI 没能回答，前端据此停止等待"`
 	Editing   *string            `json:"editing"`
 	Scheduled bool               `json:"scheduled" doc:"这句话是员工自己的定时任务到点发的，不是当场打的"`
+	Skill     string             `json:"skill" doc:"员工发这句话时选的技能的中文名；没选时为空"`
 	CreatedAt time.Time          `json:"created_at"`
 	Drafts    []drafts.DraftView `json:"drafts"`
+	// Attachments 是员工随这句话发的图片和文件，按发送顺序；没有时是空数组。
+	Attachments []Attachment `json:"attachments"`
 	// Analyses 是这条回答前 AI 跑的数据分析（#557），按运行顺序；没有时是空数组。
 	Analyses []ConversationAnalysis `json:"analyses"`
 	// Actions 是这条回答里 AI 直接办了的低风险操作（ADR-0014），按执行顺序；没有时是空数组。undoable 为 true 时可调 undo_ai_action 撤回。
@@ -243,7 +248,11 @@ func LoadHistory(ctx context.Context, q *dbgen.Queries, storeID, conversationID 
 	if err != nil {
 		return History{}, err
 	}
-	messages, ordinals := historyFromRows(rows)
+	attachments, err := attachmentMessages(ctx, q, storeID, rows)
+	if err != nil {
+		return History{}, err
+	}
+	messages, ordinals := historyFromRows(rows, attachments)
 	history.Messages = append(history.Messages, messages...)
 	history.Ordinals = append(history.Ordinals, ordinals...)
 	if firstKept == 0 {
@@ -315,13 +324,18 @@ func (s service) get(ctx context.Context, env ops.Env, in *ConversationIDInput) 
 	if err != nil {
 		return nil, err
 	}
+	files, err := attachmentsByMessage(ctx, env.Q, env.Caller.StoreID, rows)
+	if err != nil {
+		return nil, err
+	}
 	out := &ConversationDetail{ID: c.ID, Title: c.Title, Archived: c.ArchivedAt.Valid, Pending: pending, Messages: []ConversationMessage{}}
 	for i, m := range rows {
 		att := attachments[i]
 		out.Messages = append(out.Messages, ConversationMessage{
 			ID: m.ID, Role: m.Role, Content: m.Content, Failed: m.Failed, Editing: m.Editing, CreatedAt: m.CreatedAt.Time,
 			Scheduled: m.Sent != nil && strings.HasPrefix(*m.Sent, TaskPrefix),
-			Drafts:    att.Drafts, Analyses: att.Analyses, Actions: att.Actions, Choices: att.Choices, Cards: att.Cards,
+			Skill:     skillTitle(m.Sent), Attachments: append([]Attachment{}, files[m.ID]...),
+			Drafts: att.Drafts, Analyses: att.Analyses, Actions: att.Actions, Choices: att.Choices, Cards: att.Cards,
 		})
 	}
 	return out, nil
@@ -351,13 +365,13 @@ func (s service) setArchived(ctx context.Context, env ops.Env, id uuid.UUID, arc
 }
 
 // 撤回和归档一样是本人的界面整理，不改业务数据，按任务约定不写操作日志。
-// 被删回话里起草的草稿留在待确认；会话一条消息都不剩时连同会话一起删除。
+// 被删回话里起草的草稿留在待确认；撤回的那句带的附件退回「还没发出去」，可以跟着字放回输入框，之后几句的随消息一起删；会话一条消息都不剩时连同会话一起删除。
 func (s service) rewind(ctx context.Context, env ops.Env, in *RewindConversationInput) (*RewindConversationResult, error) {
 	c, err := lockOwn(ctx, env, in.ID)
 	if err != nil {
 		return nil, err
 	}
-	_, remaining, err := deleteFrom(ctx, env, c.ID, in.MessageID, "只能从自己说的话撤回")
+	_, _, remaining, err := deleteFrom(ctx, env, c.ID, in.MessageID, "只能从自己说的话撤回")
 	if err != nil {
 		return nil, err
 	}
@@ -378,25 +392,26 @@ func (s service) rewind(ctx context.Context, env ops.Env, in *RewindConversation
 }
 
 // ReplaceFrom 在修改一句话时删掉它和之后的消息，会话保留；修改的是第一句时标题跟着换成新内容。新的那句由调用方在同一个事务里照常发出。
-// AI 还在处理这个对话时拒绝：旧的回答会接在新的话后面。被删回话里起草的草稿留在待确认，和撤回一样。返回被改掉的那句原话。
-func ReplaceFrom(ctx context.Context, env ops.Env, conversationID, messageID uuid.UUID, content string) (dbgen.AiConversationMessage, error) {
+// AI 还在处理这个对话时拒绝：旧的回答会接在新的话后面。被删回话里起草的草稿留在待确认，和撤回一样。
+// 返回被改掉的那句原话和它带的附件，附件要由调用方挂到新的那句上。
+func ReplaceFrom(ctx context.Context, env ops.Env, conversationID, messageID uuid.UUID, content string) (dbgen.AiConversationMessage, []uuid.UUID, error) {
 	var none dbgen.AiConversationMessage
 	c, err := lockOwn(ctx, env, conversationID)
 	if err != nil {
-		return none, err
+		return none, nil, err
 	}
 	open, err := env.Q.ConversationHasOpenEvents(ctx, dbgen.ConversationHasOpenEventsParams{StoreID: env.Caller.StoreID, ConversationID: &c.ID})
 	if err != nil {
-		return none, err
+		return none, nil, err
 	}
 	if open {
-		return none, ops.Rule("AI 正在处理，请先停止再修改")
+		return none, nil, ops.Rule("AI 正在处理，请先停止再修改")
 	}
-	old, remaining, err := deleteFrom(ctx, env, c.ID, messageID, "只能修改自己说的话")
+	old, attachments, remaining, err := deleteFrom(ctx, env, c.ID, messageID, "只能修改自己说的话")
 	if err != nil || remaining > 0 {
-		return old, err
+		return old, attachments, err
 	}
-	return old, env.Q.SetAIConversationTitle(ctx, dbgen.SetAIConversationTitleParams{Title: conversationTitle(content), StoreID: env.Caller.StoreID, ID: c.ID})
+	return old, attachments, env.Q.SetAIConversationTitle(ctx, dbgen.SetAIConversationTitleParams{Title: conversationTitle(content), StoreID: env.Caller.StoreID, ID: c.ID})
 }
 
 func lockOwn(ctx context.Context, env ops.Env, id uuid.UUID) (dbgen.AiConversation, error) {
@@ -407,26 +422,30 @@ func lockOwn(ctx context.Context, env ops.Env, id uuid.UUID) (dbgen.AiConversati
 	return c, err
 }
 
-// deleteFrom 删掉会话里本人的一句话和它之后的全部消息，返回那句话和还剩几条；那条不是员工的话时按 notOwn 拒绝。调用前会话必须已锁住。
-func deleteFrom(ctx context.Context, env ops.Env, conversationID, messageID uuid.UUID, notOwn string) (dbgen.AiConversationMessage, int64, error) {
+// deleteFrom 删掉会话里本人的一句话和它之后的全部消息，返回那句话、它带的附件（已退回「还没发出去」）和还剩几条；那条不是员工的话时按 notOwn 拒绝。调用前会话必须已锁住。
+func deleteFrom(ctx context.Context, env ops.Env, conversationID, messageID uuid.UUID, notOwn string) (dbgen.AiConversationMessage, []uuid.UUID, int64, error) {
 	message, err := env.Q.GetAIConversationMessage(ctx, dbgen.GetAIConversationMessageParams{StoreID: env.Caller.StoreID, ConversationID: conversationID, ID: messageID})
 	if errors.Is(err, pgx.ErrNoRows) {
-		return message, 0, ops.ErrNotFound
+		return message, nil, 0, ops.ErrNotFound
 	}
 	if err != nil {
-		return message, 0, err
+		return message, nil, 0, err
 	}
 	if message.Role != ai.RoleUser {
-		return message, 0, ops.Rule(notOwn)
+		return message, nil, 0, ops.Rule(notOwn)
 	}
 	if message.Ordinal == nil {
-		return message, 0, fmt.Errorf("AI conversation message %s has no ordinal", message.ID)
+		return message, nil, 0, fmt.Errorf("AI conversation message %s has no ordinal", message.ID)
+	}
+	attachments, err := releaseAttachments(ctx, env, message.ID)
+	if err != nil {
+		return message, nil, 0, err
 	}
 	if err := env.Q.DeleteAIConversationMessagesFrom(ctx, dbgen.DeleteAIConversationMessagesFromParams{StoreID: env.Caller.StoreID, ConversationID: conversationID, Ordinal: message.Ordinal}); err != nil {
-		return message, 0, err
+		return message, nil, 0, err
 	}
 	remaining, err := env.Q.CountAIConversationMessages(ctx, dbgen.CountAIConversationMessagesParams{StoreID: env.Caller.StoreID, ConversationID: conversationID})
-	return message, remaining, err
+	return message, attachments, remaining, err
 }
 
 func conversationSummary(c dbgen.AiConversation) ConversationSummary {
@@ -456,15 +475,45 @@ func conversationTitle(content string) string {
 }
 
 // MessagesFromRows 把会话消息转成发给模型的消息，口径和 LoadHistory 一样；员工中途补充的话用它接进正在进行的回答。
-func MessagesFromRows(rows []dbgen.AiConversationMessage) []ai.Message {
-	messages, _ := historyFromRows(rows)
-	return messages
+func MessagesFromRows(ctx context.Context, q *dbgen.Queries, storeID uuid.UUID, rows []dbgen.AiConversationMessage) ([]ai.Message, error) {
+	attachments, err := attachmentMessages(ctx, q, storeID, rows)
+	if err != nil {
+		return nil, err
+	}
+	messages, _ := historyFromRows(rows, attachments)
+	return messages, nil
+}
+
+// SkillIntro 是员工选了技能时放在话前面的开头：让模型先读这份技能再办。
+func SkillIntro(skill ai.Skill) string {
+	return SkillPrefix + skill.Title + "（" + skill.Name + "）：先用 " + ai.LoadSkillName + " 读它，再按它办。\n"
+}
+
+// SentSkillIntro 取一句话发给模型时带的技能开头；没选技能时为空。
+func SentSkillIntro(sent *string) string {
+	if sent == nil || !strings.HasPrefix(*sent, SkillPrefix) {
+		return ""
+	}
+	intro, _, ok := strings.Cut(*sent, "\n")
+	if !ok {
+		return ""
+	}
+	return intro + "\n"
+}
+
+func skillTitle(sent *string) string {
+	title, _, _ := strings.Cut(strings.TrimPrefix(SentSkillIntro(sent), SkillPrefix), "）：先用 ")
+	// 中文名自己可能带括号，技能名不会：取最后一个括号之前的。
+	if i := strings.LastIndex(title, "（"); i >= 0 {
+		title = title[:i]
+	}
+	return title
 }
 
 // historyFromRows 把会话消息转成模型历史：用 sent ?? content，截到 MaxContentRunes，去掉空的；
-// 失败说明不是对话内容，不带；草稿处理结果当 user 消息带上，开头加 EventPrefix；员工的话带页面上下文时，紧跟一条 PagePrefix 开头的 user 消息。
+// 失败说明不是对话内容，不带；员工的话带附件时，紧跟 attachments 里它的那条消息；草稿处理结果当 user 消息带上，开头加 EventPrefix；员工的话带页面上下文时，紧跟一条 PagePrefix 开头的 user 消息。
 // ordinals 和 messages 一一对应。
-func historyFromRows(rows []dbgen.AiConversationMessage) (messages []ai.Message, ordinals []int64) {
+func historyFromRows(rows []dbgen.AiConversationMessage, attachments map[uuid.UUID]ai.Message) (messages []ai.Message, ordinals []int64) {
 	for _, row := range rows {
 		if row.Failed {
 			continue
@@ -487,6 +536,11 @@ func historyFromRows(rows []dbgen.AiConversationMessage) (messages []ai.Message,
 			ordinal = *row.Ordinal
 		}
 		ordinals = append(ordinals, ordinal)
+		// 附件和它的那句话同一个序号：压缩时一起留或一起进摘要。
+		if attached, ok := attachments[row.ID]; ok {
+			messages = append(messages, attached)
+			ordinals = append(ordinals, ordinal)
+		}
 		// 页面上下文紧跟员工这句话另起一条，和它同一个序号：压缩时两条一起留或一起进摘要。
 		if row.Role == ai.RoleUser && row.PageContext != nil && *row.PageContext != "" {
 			messages = append(messages, ai.Message{Role: ai.RoleUser, Content: PagePrefix + *row.PageContext})

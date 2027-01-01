@@ -24,12 +24,12 @@ type recordedEvent struct {
 	} `json:"payload"`
 }
 
-// StaffSpoke 判断一条 user 消息是不是员工本人说的话：系统转来的草稿结果、定时任务、页面上下文、摘要、召回的记忆、续写提示和数字核对的打回提示都不算。
+// StaffSpoke 判断一条 user 消息是不是员工本人说的话：系统转来的草稿结果、定时任务、页面上下文、附件、摘要、召回的记忆、续写提示和数字核对的打回提示都不算。
 func StaffSpoke(m ai.Message) bool {
 	if m.Role != ai.RoleUser || strings.TrimSpace(m.Content) == "" {
 		return false
 	}
-	for _, prefix := range []string{EventPrefix, TaskPrefix, PagePrefix, ai.SummaryPrefix, strings.TrimSpace(RecallHeader), ai.ContinueNotice, ai.NoticePrefix} {
+	for _, prefix := range []string{EventPrefix, TaskPrefix, PagePrefix, ai.AttachmentPrefix, ai.SummaryPrefix, strings.TrimSpace(RecallHeader), ai.ContinueNotice, ai.NoticePrefix} {
 		if strings.HasPrefix(m.Content, prefix) {
 			return false
 		}

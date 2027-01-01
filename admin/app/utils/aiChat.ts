@@ -4,6 +4,7 @@ import type { AiAnalysis } from './aiAnalysis'
 import type { FillCard } from './fillCard'
 import type { ResultCard } from './resultCard'
 import { applyStreamEvent, type StreamEvent, type StreamingReply } from './aiStream'
+import { attachmentKind, defaultContent, MAX_ATTACHMENTS, type AiAttachment, type AiSkill, type PendingAttachment } from './aiAttachment'
 import { newActionChanges } from './dataChanged'
 
 // 这个文件不用 Nuxt 的自动导入，单元测试（test/unit）能直接引；页面和组件用 composables/useAiChat.ts。
@@ -35,7 +36,18 @@ export interface ChatEntry {
   scheduled?: boolean
   // AI 正在回话时补充的话，服务端的记录里还没看到它：取回记录时留着，不被旧记录冲掉。
   local?: boolean
+  // 随这句话发的图片和文件；没有时不放。
+  attachments?: AiAttachment[]
+  // 这句话选的技能（显示的名字）；没选时不放。
+  skill?: string
 }
+
+// 一句话除了文字还带的东西。
+interface MessageExtras {
+  attachments: PendingAttachment[]
+  skill: AiSkill | null
+}
+const NO_EXTRAS: MessageExtras = { attachments: [], skill: null }
 
 // 正在用一句话修改的草稿。
 export interface DraftEditing {
@@ -60,6 +72,9 @@ export interface AiChatState {
   expanded: boolean
   // 面板输入框里的字。AI 还在回上一句时，从别处说的话先放在这里，不丢。
   input: string
+  // 输入框里加好还没发的附件和选的技能。
+  attachments: PendingAttachment[]
+  skill: AiSkill | null
   // 发出或打开时记下号码；换人登录、开新对话、换到别的对话都会换号，旧结果到达时丢弃。
   generation: number
   // 草稿确认或拒绝后正在取一次对话：这时不发新话、不撤回，免得取回的旧记录盖住刚说的话或把撤回的话换回来。
@@ -87,6 +102,8 @@ export function createAiChatState(): AiChatState {
     stopping: false,
     expanded: false,
     input: '',
+    attachments: [],
+    skill: null,
     generation: 0,
     syncing: false,
     reloadWanted: false,
@@ -103,6 +120,7 @@ export type ApiResult<T> = { data?: T, error?: unknown }
 export interface AiChatAdapter {
   hasUser: () => boolean
   sendMessage: (body: SendAIMessageInput) => Promise<ApiResult<{ conversation_id: string, title: string, message_id: string }>>
+  uploadAttachment: (file: File) => Promise<ApiResult<AiAttachment>>
   getConversation: (id: string) => Promise<ApiResult<ConversationDetail>>
   rewindConversation: (id: string, messageId: string) => Promise<ApiResult<{ emptied: boolean }>>
   stopConversation: (id: string) => Promise<ApiResult<{ stopped: boolean }>>
@@ -150,8 +168,21 @@ function toEntries(messages: ConversationDetail['messages'], undone: Set<string>
     choices: m.choices?.length ? m.choices : undefined,
     cards: m.cards?.length ? m.cards : undefined,
     failed: m.failed || undefined,
-    scheduled: m.scheduled || undefined
+    scheduled: m.scheduled || undefined,
+    attachments: m.attachments?.length ? m.attachments : undefined,
+    skill: m.skill || undefined
   }))
+}
+
+// 本页先显示出来的那一句，等服务端的记录来了再换掉。
+function localEntry(content: string, target: DraftEditing | null, extras: MessageExtras): ChatEntry {
+  return {
+    role: 'user',
+    content,
+    editing: target?.summary,
+    attachments: extras.attachments.length ? extras.attachments.map(({ id, kind, name, truncated }) => ({ id: id!, kind, name, truncated })) : undefined,
+    skill: extras.skill?.title
+  }
 }
 
 function draftIds(list: ChatEntry[]): Set<string> {
@@ -170,6 +201,7 @@ export function createAiChatSession(
   streamSlot: StreamSlot = { abort: null }
 ) {
   const s = stateRef.value
+  let nextAttachment = 0
 
   // 回执属于对话，不属于开关侧栏时会卸载的组件。只按服务端返回的结果更新原来那一笔。
   async function undoAction(action: ActionView) {
@@ -316,13 +348,15 @@ export function createAiChatSession(
   }
 
   // 发给服务端的一句话。draft_id 让后端允许这次对话改这张（之前起草的）草稿；不带时 AI 只能改本次对话起草的。
-  function messageBody(content: string, target: DraftEditing | null): SendAIMessageInput {
+  function messageBody(content: string, target: DraftEditing | null, extras: MessageExtras): SendAIMessageInput {
     return {
       conversation_id: s.conversationId ?? undefined,
       content,
       sent: target ? `请修改草稿 ${target.id}（${target.summary}）：${content}`.slice(0, MAX_MESSAGE) : undefined,
       editing: target?.summary,
       draft_id: target?.id,
+      attachment_ids: extras.attachments.length ? extras.attachments.map(a => a.id!) : undefined,
+      skill: extras.skill?.name,
       // 员工在哪个页面、正在看什么，随这句话带给 AI（见 usePageContext.ts）。
       context: adapter.currentPageContext()
     }
@@ -334,18 +368,69 @@ export function createAiChatSession(
     s.input = typed ? `${content}\n${typed}` : content
   }
 
+  // 没发出去的附件和技能放回输入框，重说时不用再选一遍；放不下的（这期间又加满了）不放。
+  function putBackExtras(extras: MessageExtras) {
+    s.attachments = [...extras.attachments, ...s.attachments].slice(0, MAX_ATTACHMENTS)
+    s.skill ??= extras.skill
+  }
+
+  // 往输入框里加图片或文件：马上占一个位置，传好了补上编号；传不成就去掉并说明原因。
+  async function attach(files: readonly File[]) {
+    const room = MAX_ATTACHMENTS - s.attachments.length
+    if (files.length > room) adapter.toast(`一句话最多带 ${MAX_ATTACHMENTS} 个附件`, 'error')
+    await Promise.all(files.slice(0, Math.max(0, room)).map(async (file) => {
+      const key = ++nextAttachment
+      s.attachments.push({ key, kind: attachmentKind(file), name: file.name || '图片', truncated: false })
+      let result: ApiResult<AiAttachment>
+      try {
+        result = await adapter.uploadAttachment(file)
+      } catch (error) {
+        result = { error }
+      }
+      // 传的过程中被去掉了，或者换了人登录。
+      const item = s.attachments.find(a => a.key === key)
+      if (!item) return
+      if (result.data) {
+        Object.assign(item, result.data)
+        return
+      }
+      s.attachments = s.attachments.filter(a => a.key !== key)
+      adapter.toast(adapter.describeError(result.error), 'error')
+    }))
+  }
+
+  function detach(key: number) {
+    s.attachments = s.attachments.filter(a => a.key !== key)
+  }
+
+  // 输入框里的东西现在能不能发：有字、有附件或选了技能，附件都传好了，AI 没在忙别的。
+  const canSubmit = () => (!!s.input.trim() || s.attachments.length > 0 || !!s.skill)
+    && s.attachments.every(a => a.id) && (!isBusy() || canSteer())
+
+  // 把输入框里的字、附件和技能一起发出去。
+  async function submit() {
+    if (!canSubmit()) return
+    const extras = { attachments: s.attachments, skill: s.skill }
+    const content = s.input.trim() || defaultContent(extras.attachments, extras.skill)
+    s.input = ''
+    s.attachments = []
+    s.skill = null
+    await send(content, extras)
+  }
+
   // AI 还在回话时补充一句：正在进行的回答会把它一起算上，没赶上的紧接着再回一次。
-  async function steer(content: string) {
+  async function steer(content: string, extras: MessageExtras) {
     const target = s.editing
     s.editing = null
     const current = s.generation
-    s.entries.push({ role: 'user', content, editing: target?.summary, local: true })
+    s.entries.push({ ...localEntry(content, target, extras), local: true })
     const added = s.entries.at(-1)!
-    const { data, error } = await adapter.sendMessage(messageBody(content, target))
+    const { data, error } = await adapter.sendMessage(messageBody(content, target, extras))
     if (current !== s.generation) return
     if (!data) {
       s.entries = s.entries.filter(e => e !== added)
       putBack(content)
+      putBackExtras(extras)
       if (target && !s.editing) s.editing = target
       adapter.toast(adapter.describeError(error), 'error')
       return
@@ -369,24 +454,25 @@ export function createAiChatSession(
     adapter.toast(adapter.describeError(error), 'error')
   }
 
-  async function send(text: string) {
+  async function send(text: string, extras: MessageExtras = NO_EXTRAS) {
     const content = text.trim().slice(0, MAX_MESSAGE)
     if (!content || !adapter.hasUser()) return
-    if (canSteer()) return steer(content)
+    if (canSteer()) return steer(content, extras)
     if (isBusy()) return
     const target = s.editing
     s.editing = null
     // 记下这句的位置：发出后给它补上消息编号（发出期间不能撤回，位置不会变）。
-    const at = s.entries.push({ role: 'user', content, editing: target?.summary }) - 1
+    const at = s.entries.push(localEntry(content, target, extras)) - 1
     const current = s.generation
     await withFlag('sending', current, async () => {
-      const { data, error } = await adapter.sendMessage(messageBody(content, target))
+      const { data, error } = await adapter.sendMessage(messageBody(content, target, extras))
       if (current !== s.generation) return
       if (!data) {
         s.entries.push({ role: 'assistant', content: adapter.describeError(error), failed: true })
         // 没发出去的那句服务端没存，标成失败，重说一遍即可。
         const asked = s.entries[at]
         if (asked) asked.failed = true
+        putBackExtras(extras)
         // 修改草稿那句没发成，重说时仍然是在改这张草稿。
         if (target && !s.editing) s.editing = target
         return
@@ -542,7 +628,7 @@ export function createAiChatSession(
     return true
   }
 
-  // 修改人说的一句话：在原处改完一次提交，服务端把这句和之后的消息换成新的，AI 照新的重新回答。
+  // 修改人说的一句话：在原处改完一次提交，服务端把这句和之后的消息换成新的（原来带的附件和技能照旧），AI 照新的重新回答。
   // 没提交成时什么都不变，提示原因并返回 false。
   async function revise(index: number, text: string): Promise<boolean> {
     const content = text.trim().slice(0, MAX_MESSAGE)
@@ -551,7 +637,7 @@ export function createAiChatSession(
     const messageId = entry.id
     const before = s.entries
     const current = s.generation
-    s.entries = [...before.slice(0, index), { role: 'user', content, editing: entry.editing }]
+    s.entries = [...before.slice(0, index), { role: 'user', content, editing: entry.editing, attachments: entry.attachments, skill: entry.skill }]
     return withFlag('sending', current, async () => {
       const { data, error } = await adapter.sendMessage({
         conversation_id: s.conversationId ?? undefined, content, replace_message_id: messageId, context: adapter.currentPageContext()
@@ -589,6 +675,8 @@ export function createAiChatSession(
     s.undoneActions = new Set<string>()
     s.undoingActions = []
     s.input = ''
+    s.attachments = []
+    s.skill = null
     s.open = false
   }
 
@@ -600,6 +688,8 @@ export function createAiChatSession(
     streaming: toRef(s, 'streaming'),
     editing: toRef(s, 'editing'),
     input: toRef(s, 'input'),
+    attachments: toRef(s, 'attachments'),
+    skill: toRef(s, 'skill'),
     conversationId: toRef(s, 'conversationId'),
     title: toRef(s, 'title'),
     loadingConversation: toRef(s, 'loadingConversation'),
@@ -610,6 +700,10 @@ export function createAiChatSession(
     undoAction,
     canSteer,
     stop,
+    attach,
+    detach,
+    canSubmit,
+    submit,
     send,
     ask,
     editDraft,

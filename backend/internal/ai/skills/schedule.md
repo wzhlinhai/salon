@@ -1,4 +1,5 @@
 name: schedule
+title: 预约排班
 summary: 查预约和空档、代约、改约、取消、私约占位、轮牌和员工排班
 runs: chat
 ---

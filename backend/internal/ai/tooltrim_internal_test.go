@@ -8,7 +8,7 @@ import (
 
 func markedSkill(t *testing.T, name, body string) Skill {
 	t.Helper()
-	skill, err := parseSkill(name+".md", skillFile("name: "+name+"\nsummary: 一句话用途\nruns: chat", body))
+	skill, err := parseSkill(name+".md", skillFile("name: "+name+"\ntitle: 演示\nsummary: 一句话用途\nruns: chat", body))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -66,7 +66,7 @@ func TestRuleMarksMustBeWellFormedAndUnique(t *testing.T) {
 		}
 	}
 	file := func(name, body string) *fstest.MapFile {
-		return &fstest.MapFile{Data: []byte(skillFile("name: "+name+"\nsummary: s\nruns: chat", body))}
+		return &fstest.MapFile{Data: []byte(skillFile("name: "+name+"\ntitle: 演示\nsummary: s\nruns: chat", body))}
 	}
 	_, err := loadSkills(fstest.MapFS{"skills/a.md": file("a", "{{k.a: 一}}"), "skills/b.md": file("b", "{{k.a: 二}}")})
 	if err == nil || !strings.Contains(err.Error(), "k.a") {

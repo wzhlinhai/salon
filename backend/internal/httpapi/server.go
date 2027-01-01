@@ -167,6 +167,7 @@ func New(pool *pgxpool.Pool, cfg Config) (*echo.Echo, *ops.Registry) {
 	aidirect.Register(reg)
 	aiconversations.RegisterStream(e, pool)
 	aiconversations.RegisterImages(e, pool)
+	aiconversations.RegisterAttachments(e, pool, cfg.Now)
 	groupbuy.Register(reg, cfg.Groupbuy)
 	stores.Register(reg)
 	staff.Register(reg)

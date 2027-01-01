@@ -1,4 +1,5 @@
 name: daily_close
+title: 日结对账
 summary: 日结怎么对、对不上先查什么、封账和撤销封账的规则
 runs: chat
 ---

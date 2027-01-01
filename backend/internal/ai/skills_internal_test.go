@@ -15,7 +15,7 @@ import (
 
 func skillFile(header, body string) string { return header + "\n---\n" + body }
 
-const goodHeader = "name: demo\nsummary: 一句话用途\nruns: chat store"
+const goodHeader = "name: demo\ntitle: 演示\nsummary: 一句话用途\nruns: chat store"
 
 func TestParseSkillHeader(t *testing.T) {
 	skill, err := parseSkill("demo.md", skillFile(goodHeader, "\n正文一\n"))
@@ -32,14 +32,15 @@ func TestParseSkillRejectsBadHeaders(t *testing.T) {
 		"no separator":     goodHeader + "\n正文",
 		"unknown key":      skillFile(goodHeader+"\nextra: x", "正文"),
 		"duplicate key":    skillFile(goodHeader+"\nsummary: 又一个", "正文"),
-		"missing colon":    skillFile("name: demo\nsummary s\nruns: chat", "正文"),
-		"name mismatch":    skillFile("name: other\nsummary: s\nruns: chat", "正文"),
-		"name not snake":   skillFile("name: Demo\nsummary: s\nruns: chat", "正文"),
-		"empty summary":    skillFile("name: demo\nsummary: \nruns: chat", "正文"),
-		"missing runs":     skillFile("name: demo\nsummary: s", "正文"),
-		"unknown run":      skillFile("name: demo\nsummary: s\nruns: chat digest", "正文"),
+		"missing colon":    skillFile("name: demo\ntitle: 演示\nsummary s\nruns: chat", "正文"),
+		"name mismatch":    skillFile("name: other\ntitle: 演示\nsummary: s\nruns: chat", "正文"),
+		"name not snake":   skillFile("name: Demo\ntitle: 演示\nsummary: s\nruns: chat", "正文"),
+		"missing title":    skillFile("name: demo\nsummary: s\nruns: chat", "正文"),
+		"empty summary":    skillFile("name: demo\ntitle: 演示\nsummary: \nruns: chat", "正文"),
+		"missing runs":     skillFile("name: demo\ntitle: 演示\nsummary: s", "正文"),
+		"unknown run":      skillFile("name: demo\ntitle: 演示\nsummary: s\nruns: chat digest", "正文"),
 		"empty body":       skillFile(goodHeader, " \n"),
-		"empty runs value": skillFile("name: demo\nsummary: s\nruns: ", "正文"),
+		"empty runs value": skillFile("name: demo\ntitle: 演示\nsummary: s\nruns: ", "正文"),
 	} {
 		if _, err := parseSkill("demo.md", text); err == nil {
 			t.Fatalf("%s: parsed without error", name)
@@ -49,7 +50,7 @@ func TestParseSkillRejectsBadHeaders(t *testing.T) {
 
 func TestLoadSkillsSortsByNameAndFailsOnBadFile(t *testing.T) {
 	good := func(name string) *fstest.MapFile {
-		return &fstest.MapFile{Data: []byte(skillFile("name: "+name+"\nsummary: s\nruns: chat", "正文"))}
+		return &fstest.MapFile{Data: []byte(skillFile("name: "+name+"\ntitle: 演示\nsummary: s\nruns: chat", "正文"))}
 	}
 	list, err := loadSkills(fstest.MapFS{"skills/b_two.md": good("b_two"), "skills/a_one.md": good("a_one")})
 	if err != nil || len(list) != 2 || list[0].Name != "a_one" || list[1].Name != "b_two" {
