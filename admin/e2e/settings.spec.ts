@@ -431,3 +431,62 @@ test('Ctrl K 搜到设置项，跳到那一组并亮一下那一行', async ({ p
   await expect(row).toHaveClass(/bg-row-hover/)
   await expect(row).not.toHaveClass(/bg-row-hover/, { timeout: 5000 })
 })
+
+// AI 成效：数来自 get_ai_health_metrics，这里用假数据看换算、换天数、没数据和出错。
+function aiResults(days: number, drafts: number) {
+  return {
+    days, from: '2026-06-01', to: '2026-06-07',
+    execution: {
+      chat_turns: drafts, drafts_total: drafts, drafts_confirmed: drafts && drafts - 2, drafts_confirmed_modified: 0, drafts_rejected: drafts && 2, drafts_expired: 0, direct_actions: 0, direct_undone: 0,
+      by_operation: drafts ? [{ operation: 'open_order', confirmed: drafts - 2, confirmed_modified: 0, rejected: 2, expired: 0, pending: 0, direct: 0, undone: 0 }] : []
+    },
+    slotfill: { total: 0, direct: 0, draft: 0, choice: 0, missing: 0, conflict: 0, error: 0, one_shot_rate: 0 },
+    tools: [],
+    proactive: { events_total: 0, runs_succeeded: 0, runs_failed: 0, reminders_sent: 0, reminders_acted: 0, backlog_pending: 0, dead_letter_failed: 0 },
+    latency_and_cost: { first_reply_p50_ms: 0, first_reply_p90_ms: 0, first_reply_p95_ms: 0, total_p50_ms: 0, total_p95_ms: 0, input_tokens: 0, cache_hit_tokens: 0, output_tokens: 0, cache_hit_rate: 0, estimated_cost_yuan: 0, daily_budget_used_pct: 0 },
+    online_quality: { sampled_turns: 0, judged_turns: 0, loop_rate: 0, avg_context_utilization_pct: 0, daily_trend: [] },
+    active_alerts: []
+  }
+}
+
+test('AI 成效：换天数只认最后点的那段，晚到的旧数不盖上来', async ({ page }) => {
+  const slow = deferred()
+  await page.route('**/api/ops/get_ai_health_metrics', async (route) => {
+    const { days } = route.request().postDataJSON() as { days: number }
+    if (days === 30) await slow.promise
+    await route.fulfill({ json: aiResults(days, days === 7 ? 10 : days === 30 ? 20 : 40) }).catch(() => {})
+  })
+  await loginOwner(page, '/settings/ai-results')
+  const view = page.getByTestId('ai-results')
+  await expect(view.locator('[data-figure=adopted]')).toHaveText('80%')
+  await expect(view.locator('[data-figure=one-shot]')).toHaveText('—')
+  await expect(view.locator('[data-operation=open_order]')).toContainText('开单')
+  await view.getByTestId('ai-results-range-30').click()
+  await expect(view.locator('[data-figure=adopted]')).toHaveCount(0)
+  await view.getByTestId('ai-results-range-90').click()
+  await expect(view.locator('[data-figure=adopted]')).toHaveText('95%')
+  const late = page.waitForResponse(r => r.url().includes('get_ai_health_metrics') && r.request().postDataJSON().days === 30)
+  slow.resolve()
+  await (await late).finished()
+  await expect(view.getByTestId('adopted-note')).toHaveText('40 份里确认了 38 份')
+})
+
+test('AI 成效：读取失败能重试，一次都没用过只写一句', async ({ page }) => {
+  let calls = 0
+  await page.route('**/api/ops/get_ai_health_metrics', route => calls++ ? route.fulfill({ json: aiResults(7, 0) }) : route.fulfill({ status: 500, json: { title: '读不到' } }))
+  await loginOwner(page, '/settings/ai-results')
+  const view = page.getByTestId('ai-results')
+  await view.getByRole('button', { name: '重试' }).click()
+  await expect(view.getByTestId('empty-state')).toHaveText('这段时间还没有人用过 AI')
+  await expect(view.locator('[data-figure]')).toHaveCount(0)
+})
+
+test('AI 成效：真接口读得到；没有经营报表权限的人看不到也进不去', async ({ page }) => {
+  await loginOwner(page, '/settings/ai-results')
+  await expect(page.getByTestId('ai-results').locator('[data-figure=adopted], [data-testid=empty-state]').first()).toBeVisible()
+  await loginRole(page, '发型师', '/settings')
+  await expect(section(page, 'ai')).toBeVisible()
+  await expect(section(page, 'ai-results')).toHaveCount(0)
+  await page.goto('/settings/ai-results')
+  await expect(page).toHaveURL('/forbidden')
+})

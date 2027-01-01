@@ -64,6 +64,26 @@ func TestAlertJudgeIsPureInput(t *testing.T) {
 			t.Errorf("missing breach %s in %+v", want, got)
 		}
 	}
+	// 提醒正文指向的页面要存在：命中率和撤回率在「设置」里的「AI 成效」；在线评分和循环页面上不展示，不让人去找。
+	c.onlineQuality = dbgen.AlertOnlineQualityRow{SampledTurns: 10, JudgedTurns: 10, LoopTurns: 2, AvgFaithfulness: 0.5, AvgRelevancy: 0.5}
+	seen := 0
+	for _, b := range judgeAlerts(c) {
+		switch b.metric {
+		case "slotfill_hit_rate", "direct_action_undo":
+			seen++
+			if !strings.HasSuffix(b.text, "具体看「设置」里的「AI 成效」。") {
+				t.Errorf("%s text = %q", b.metric, b.text)
+			}
+		case "online_faithfulness_drop", "online_relevancy_drop", "online_loop_spike":
+			seen++
+			if strings.Contains(b.text, "具体看") || strings.Contains(b.text, "AI 健康") {
+				t.Errorf("%s text = %q", b.metric, b.text)
+			}
+		}
+	}
+	if seen != 5 {
+		t.Errorf("checked %d alert texts, want 5", seen)
+	}
 	// 趋势：登录失效按平台报；错误 >=5 报。
 	if got := trendBreaches(trendAlertCounts{loginExpired: []string{"meituan"}, errors: 4}); len(got) != 1 || got[0].metric != "trend_login:meituan" || !strings.Contains(got[0].text, "重新登录") {
 		t.Fatalf("trend breaches = %+v", got)

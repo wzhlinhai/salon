@@ -52,7 +52,8 @@ export const SETTING_SECTIONS: SectionGroup[] = [
     items: [
       { key: 'ai', label: 'AI 助理' },
       { key: 'ai-memory', label: 'AI 记忆' },
-      { key: 'ai-skills', label: '门店流程' }
+      { key: 'ai-skills', label: '门店流程' },
+      { key: 'ai-results', label: 'AI 成效', permission: 'report.view' }
     ]
   },
   { label: '记录', items: [{ key: 'changes', label: '修改记录', permission: 'audit_log.view' }] }

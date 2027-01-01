@@ -80,7 +80,7 @@ const (
 	alertLatencyTimes      = 2
 	alertLatencyFloorMS    = 5000
 
-	// 填槽一次命中率下降：近 24 小时填槽位调用不少于 10 次且一次命中率（direct+draft）低于 50%。
+	// 填槽一次命中率下降：近 24 小时填槽位调用不少于 10 次且一次命中率（direct+draft）低于 50%。只数 fill_*，不数 submit_fill（同 AI 健康指标）。
 	alertSlotfillWindow    = 24 * time.Hour
 	alertSlotfillMinCalls  = 10
 	alertSlotfillMinHitPct = 50
@@ -273,23 +273,23 @@ func judgeAlerts(c alertCounts) []alertBreach {
 			c.memoryBehind, nightlyBehindAlertNights)})
 	}
 	if slotfillHitRateBreached(c.slotfillCalls, c.slotfillOneShot) {
-		out = append(out, alertBreach{alertMetricSlotfillHitRate, fmt.Sprintf("AI 填槽命中率下降：近 24 小时填槽调用 %d 次、一次命中 %d 次（%d%%，阈值 %d%%）。具体看「AI 健康观测」。",
+		out = append(out, alertBreach{alertMetricSlotfillHitRate, fmt.Sprintf("AI 填槽命中率下降：近 24 小时填槽调用 %d 次、一次命中 %d 次（%d%%，阈值 %d%%）。具体看「设置」里的「AI 成效」。",
 			c.slotfillCalls, c.slotfillOneShot, c.slotfillOneShot*100/c.slotfillCalls, alertSlotfillMinHitPct)})
 	}
 	if directUndoBreached(c.directActions, c.directUndone) {
-		out = append(out, alertBreach{alertMetricDirectUndo, fmt.Sprintf("AI 直接执行撤回率偏高：近 24 小时直接执行 %d 次、被撤回 %d 次（%d%%，阈值 %d%%）。具体看「AI 健康观测」。",
+		out = append(out, alertBreach{alertMetricDirectUndo, fmt.Sprintf("AI 直接执行撤回率偏高：近 24 小时直接执行 %d 次、被撤回 %d 次（%d%%，阈值 %d%%）。具体看「设置」里的「AI 成效」。",
 			c.directActions, c.directUndone, c.directUndone*100/c.directActions, alertDirectUndoPct)})
 	}
 	if onlineFaithfulnessBreached(c.onlineQuality) {
-		out = append(out, alertBreach{alertMetricOnlineFaithfulness, fmt.Sprintf("AI 回答忠实度下降：近 %d 个营业日在线评分 %d 次，平均忠实度 %.0f%%（低于阈值 %.0f%%）。具体看「AI 健康度」。",
+		out = append(out, alertBreach{alertMetricOnlineFaithfulness, fmt.Sprintf("AI 回答忠实度下降：近 %d 个营业日在线评分 %d 次，平均忠实度 %.0f%%（低于阈值 %.0f%%）。",
 			alertOnlineWindowDays, c.onlineQuality.JudgedTurns, c.onlineQuality.AvgFaithfulness*100, alertOnlineFaithfulnessMin*100)})
 	}
 	if onlineRelevancyBreached(c.onlineQuality) {
-		out = append(out, alertBreach{alertMetricOnlineRelevancy, fmt.Sprintf("AI 回答相关性下降：近 %d 个营业日在线评分 %d 次，平均相关性 %.0f%%（低于阈值 %.0f%%）。具体看「AI 健康度」。",
+		out = append(out, alertBreach{alertMetricOnlineRelevancy, fmt.Sprintf("AI 回答相关性下降：近 %d 个营业日在线评分 %d 次，平均相关性 %.0f%%（低于阈值 %.0f%%）。",
 			alertOnlineWindowDays, c.onlineQuality.JudgedTurns, c.onlineQuality.AvgRelevancy*100, alertOnlineRelevancyMin*100)})
 	}
 	if onlineLoopSpikeBreached(c.onlineQuality) {
-		out = append(out, alertBreach{alertMetricOnlineLoopSpike, fmt.Sprintf("AI 工具重复循环偏高：近 %d 个营业日抽样 %d 轮，检出重复循环 %d 轮（%d%%，高于阈值 %d%%）。具体看「AI 健康度」。",
+		out = append(out, alertBreach{alertMetricOnlineLoopSpike, fmt.Sprintf("AI 工具重复循环偏高：近 %d 个营业日抽样 %d 轮，检出重复循环 %d 轮（%d%%，高于阈值 %d%%）。",
 			alertOnlineWindowDays, c.onlineQuality.SampledTurns, c.onlineQuality.LoopTurns, c.onlineQuality.LoopTurns*100/c.onlineQuality.SampledTurns, alertOnlineLoopMaxPct)})
 	}
 	out = append(out, trendBreaches(c.trend)...)
