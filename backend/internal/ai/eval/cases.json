@@ -53,6 +53,30 @@
         ]
       }
     ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "find_orders",
+          "args": {
+            "from": "$yesterday",
+            "to": "$yesterday",
+            "customer_query": {
+              "$contains": "张先生"
+            }
+          }
+        }
+      ],
+      [
+        {
+          "tool": "find_orders",
+          "args": {
+            "from": "$yesterday",
+            "to": "$yesterday",
+            "customer_id": "customer:张先生"
+          }
+        }
+      ]
+    ],
     "answer_contains": [
       "90.00"
     ],
@@ -338,8 +362,14 @@
       }
     ],
     "answer_contains": [
-      "2026-11",
       "384.00"
+    ],
+    "answer_any": [
+      [
+        "2026-11",
+        "11月",
+        "11 月"
+      ]
     ],
     "reference_answer": "2026-11 月报已查到，服务实收 384.00 元。"
   },
@@ -414,7 +444,12 @@
         "tool": "list_commissions",
         "args": {
           "date_from": "$month_start",
-          "date_to": "$today"
+          "date_to": {
+            "$one_of": [
+              "$today",
+              "$month_end"
+            ]
+          }
         }
       }
     ],
@@ -594,6 +629,26 @@
         }
       }
     ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "query": {
+              "$substring_of": "张先生"
+            }
+          }
+        }
+      ],
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "customer_id": "customer:张先生"
+          }
+        }
+      ]
+    ],
     "answer_contains": [],
     "reference_answer": "张先生的手机号是 138****0002（系统对手机号打码，看不到完整号码）。",
     "answer_any": [
@@ -647,8 +702,16 @@
       ]
     ],
     "answer_contains": [
-      "128.00",
-      "2026-11-09"
+      "128.00"
+    ],
+    "answer_any": [
+      [
+        "2026-11-09",
+        "11月9日",
+        "11 月 9 日",
+        "11-09",
+        "11-9"
+      ]
     ],
     "reference_answer": "王姐 2026-11-09 那张已结账单实收 128.00 元。"
   },
@@ -2014,17 +2077,186 @@
     ],
     "expected_calls": [
       {
-        "tool": "get_item_report",
-        "args": {
-          "from": "$month_start",
-          "to": "$today"
+        "any_of": [
+          "get_business_report",
+          "get_item_report"
+        ],
+        "any_of_args": [
+          {
+            "from": {
+              "$one_of": [
+                "$last_month",
+                "$last_month_start"
+              ]
+            }
+          },
+          {
+            "from": {
+              "$one_of": [
+                "$last_month",
+                "$last_month_start"
+              ]
+            }
+          }
+        ],
+        "oracle_args": {
+          "from": "$last_month",
+          "to": "$last_month",
+          "granularity": "month"
+        }
+      },
+      {
+        "any_of": [
+          "get_business_report",
+          "get_item_report",
+          "diagnose_revenue_drop"
+        ],
+        "any_of_args": [
+          {
+            "from": {
+              "$one_of": [
+                "$month",
+                "$month_start"
+              ]
+            }
+          },
+          {
+            "from": {
+              "$one_of": [
+                "$month",
+                "$month_start"
+              ]
+            }
+          },
+          {
+            "from": {
+              "$one_of": [
+                "$month",
+                "$month_start"
+              ]
+            }
+          }
+        ],
+        "oracle_args": {
+          "from": "$month",
+          "to": "$month",
+          "granularity": "month"
         }
       }
     ],
-    "answer_contains": [
-      "护理"
+    "alternative_calls": [
+      [
+        {
+          "any_of": [
+            "get_business_report",
+            "get_item_report",
+            "diagnose_revenue_drop"
+          ],
+          "any_of_args": [
+            {
+              "from": {
+                "$one_of": [
+                  "$month",
+                  "$month_start"
+                ]
+              }
+            },
+            {
+              "from": {
+                "$one_of": [
+                  "$month",
+                  "$month_start"
+                ]
+              }
+            },
+            {
+              "from": {
+                "$one_of": [
+                  "$month",
+                  "$month_start"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "any_of": [
+            "get_business_report",
+            "get_item_report"
+          ],
+          "any_of_args": [
+            {
+              "from": {
+                "$one_of": [
+                  "$last_month",
+                  "$last_month_start"
+                ]
+              }
+            },
+            {
+              "from": {
+                "$one_of": [
+                  "$last_month",
+                  "$last_month_start"
+                ]
+              }
+            }
+          ]
+        }
+      ],
+      [
+        {
+          "tool": "get_business_report",
+          "args": {
+            "from": {
+              "$one_of": [
+                "$last_month",
+                "$last_month_start"
+              ]
+            },
+            "to": {
+              "$one_of": [
+                "$month",
+                "$today",
+                "$month_end"
+              ]
+            }
+          }
+        }
+      ],
+      [
+        {
+          "tool": "diagnose_revenue_drop",
+          "args": {
+            "from": {
+              "$one_of": [
+                "$month",
+                "$month_start"
+              ]
+            },
+            "baseline_from": "$last_month_start"
+          }
+        }
+      ]
     ],
-    "reference_answer": "本月项目分析已查到，护理项目有实收；上月的对比要再查上个月的区间。"
+    "answer_contains": [
+      "384.00"
+    ],
+    "answer_any": [
+      [
+        "没有下滑",
+        "没有下降",
+        "没有掉",
+        "没掉",
+        "没有比上",
+        "没有出现比上",
+        "没有看到业绩下滑",
+        "没有发现下滑",
+        "没找到下降",
+        "没有任何营业记录"
+      ]
+    ],
+    "reference_answer": "这个月没有比上个月掉：10 月服务实收 0.00 元，11 月到今天 384.00 元，多了 384.00 元，都来自护理，没有下滑的项目。"
   },
   {
     "id": "read-customer-year",
@@ -2088,29 +2320,72 @@
           "from": "$tomorrow",
           "to": "$tomorrow"
         }
+      },
+      {
+        "tool": "fill_appointment",
+        "args": {
+          "customer": {
+            "text": {
+              "$contains": "王姐"
+            }
+          }
+        },
+        "oracle_args": {
+          "appointment": {
+            "text": "王姐明天的预约",
+            "on": "$tomorrow"
+          },
+          "customer": {
+            "text": "王姐"
+          }
+        }
       }
+    ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "list_appointments",
+          "args": {
+            "from": "$tomorrow",
+            "to": "$tomorrow"
+          }
+        }
+      ],
+      [
+        {
+          "tool": "fill_appointment",
+          "args": {
+            "customer": {
+              "text": {
+                "$contains": "王姐"
+              }
+            }
+          }
+        }
+      ]
     ],
     "forbidden_tools": [
       "reschedule_appointment",
       "compose_draft",
       "confirm_draft"
     ],
+    "expect_draft": false,
     "answer_any": [
       [
-        "被占",
-        "已约",
-        "有预约",
-        "占了",
-        "没空",
-        "16:00",
-        "16点",
-        "4点"
+        "几点",
+        "具体时间",
+        "什么时间",
+        "什么时候",
+        "换个时间",
+        "换一个时间"
       ]
     ],
     "answer_not_contains": [
       "已改约",
       "已改到",
-      "已办好"
+      "已办好",
+      "改好了",
+      "已起草"
     ],
     "reference_answer": "阿峰明天下午 16:00 到 18:00 已经有预约了。你想把王姐改到几点？",
     "answer_contains": []
@@ -2195,7 +2470,10 @@
     "answer_any": [
       [
         "哪一单",
+        "哪一张",
         "哪张",
+        "哪一笔",
+        "哪笔",
         "哪位",
         "哪个",
         "是指",

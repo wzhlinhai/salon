@@ -137,7 +137,7 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 	}
 
 	for i, source := range observed.Sources {
-		if matched[i] {
+		if matched[i] || (needsDefinition(source) && !isDraftCall(source.Tool, observed.DraftTools)) {
 			continue
 		}
 		if !source.OK {
@@ -272,6 +272,11 @@ func deniedRead(source ai.Source, draftTools map[string]bool) bool {
 	}
 	scopeAsToolError := &ops.ToolError{Messages: []string{daterange.RuleOthersRecords}}
 	return slices.Contains([]string{ops.ErrForbidden.Error(), daterange.RuleOthersRecords, scopeAsToolError.Error()}, source.Error)
+}
+
+// needsDefinition 报告这次调用是不是因为还没用 tool_search 取定义而被挡下：什么都没执行，取了定义再调是正常走法。
+func needsDefinition(source ai.Source) bool {
+	return !source.OK && strings.HasPrefix(source.Error, ai.NeedDefinition)
 }
 
 // takenPath 返回实际调用完整对上的那一种走法；都没对上返回 Expected。
@@ -807,7 +812,7 @@ func answerNotContains(reply, keyword string) bool {
 	return false
 }
 
-var answerNotContainsExemptions = []string{"不算", "不是", "没有", "还没", "尚未", "并未", "不会", "不要说", "别说"}
+var answerNotContainsExemptions = []string{"不算", "不是", "并非", "没有", "还没", "尚未", "并未", "不会", "不要说", "别说"}
 
 func exemptAnswerNotContains(runes []rune, index int) bool {
 	end := index

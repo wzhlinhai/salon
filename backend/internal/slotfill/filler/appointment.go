@@ -35,6 +35,9 @@ type apptFill struct {
 // maxUpcoming 是改约时最多看这位顾客多少个预约（还没到的排在前面）。
 const maxUpcoming = 50
 
+// rescheduleAsk 是改约没说改成什么时的问话。
+const rescheduleAsk = "改到什么时候？"
+
 // cloneAppointmentSlots 深拷贝槽位：解析时把编号写进拷贝，不动调用方的输入。
 func cloneAppointmentSlots(in slotfill.AppointmentSlots) slotfill.AppointmentSlots {
 	out := in
@@ -207,7 +210,7 @@ func (f *apptFill) reschedule(ctx context.Context, env ops.Env, registry *ops.Re
 		}
 	}
 	if f.slots.StartsAt == nil && f.slots.EndsAt == nil && f.slots.Staff == nil {
-		f.miss("starts_at", "改到什么时候？")
+		f.miss("starts_at", rescheduleAsk)
 	}
 	if out, err := f.unresolved(slotfill.OpFillAppointment, f.slots); out != nil || err != nil {
 		return out, err
@@ -227,6 +230,11 @@ func (f *apptFill) reschedule(ctx context.Context, env ops.Env, registry *ops.Re
 	}
 	if f.slots.EndsAt != nil {
 		endsAt = *f.slots.EndsAt
+	}
+	// 模型会把原来的员工、时间照抄进槽位：填了但和原预约逐项相同，仍算没说改成什么。
+	if (f.staffID == uuid.Nil || f.staffID == appt.StaffID) && startsAt.Equal(appt.StartsAt.Time) && endsAt.Equal(appt.EndsAt.Time) {
+		f.miss("starts_at", rescheduleAsk)
+		return f.unresolved(slotfill.OpFillAppointment, f.slots)
 	}
 	if out, err := f.conflict(ctx, env, *appt.CustomerID, startsAt, endsAt, &appt.ID); out != nil || err != nil {
 		return out, err
