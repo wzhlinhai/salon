@@ -132,6 +132,12 @@ func resolveMatcherValues(value any) any {
 			if text, ok := v["$substring_of"].(string); ok {
 				return text
 			}
+			if text, ok := v["$contains"].(string); ok {
+				return text
+			}
+			if members, ok := v["$contains_all"].([]any); ok {
+				return resolveMatcherValues(members)
+			}
 			if options, ok := v["$one_of"].([]any); ok && len(options) > 0 {
 				return resolveMatcherValues(options[0])
 			}

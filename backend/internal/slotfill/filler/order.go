@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -35,10 +36,55 @@ func cloneSlots(in slotfill.OrderSlots) slotfill.OrderSlots {
 	out.Customer = clonePtr(in.Customer)
 	out.NewCustomer = clonePtr(in.NewCustomer)
 	out.Items = cloneFillItems(in.Items)
+	out.Staff = slices.Clone(in.Staff)
 	if in.Checkout != nil {
 		out.Checkout = &slotfill.OrderCheckoutSlots{Payments: cloneFillPayments(in.Checkout.Payments)}
 	}
 	return out
+}
+
+// spreadStaff 把整单的 staff 归一化到各个项目，之后的解析、卡片和存下的槽位都只看项目里的。
+// 项目全都没写时每个项目抄一份；有项目写了自己的，就要和整单的逐项相同，整单的丢掉。
+// 还没有项目时整单的原样留着，等补齐项目。
+func spreadStaff(s *slotfill.OrderSlots) error {
+	if len(s.Staff) == 0 || len(s.Items) == 0 {
+		return nil
+	}
+	own := false
+	for _, it := range s.Items {
+		if len(it.Staff) == 0 {
+			continue
+		}
+		if !slices.EqualFunc(it.Staff, s.Staff, sameFillStaff) {
+			return &ops.ToolError{Messages: []string{"整单的 staff 和项目里的 staff 不一样：把员工写到各自项目的 items[].staff 下，不要再填整单的 staff"}}
+		}
+		own = true
+	}
+	if !own {
+		for i := range s.Items {
+			s.Items[i].Staff = slices.Clone(s.Staff)
+		}
+	}
+	s.Staff = nil
+	return nil
+}
+
+func sameFillStaff(a, b slotfill.FillStaff) bool {
+	sameID := a.Who.ID == b.Who.ID || (a.Who.ID != nil && b.Who.ID != nil && *a.Who.ID == *b.Who.ID)
+	return sameID && a.Who.Text == b.Who.Text && a.Role == b.Role
+}
+
+// oneCustomer 处理 customer 和 new_customer 都填了的情况，返回应该保留的 customer。
+// 建新客时（creating），没带编号、叫法就是新客姓名或手机号的 customer 说的是同一个人，丢掉；其余照旧拒绝。
+func oneCustomer(customer *slotfill.FillRef, newCustomer *slotfill.FillNewCustomer, creating bool) (*slotfill.FillRef, error) {
+	if customer == nil || newCustomer == nil {
+		return customer, nil
+	}
+	text := strings.TrimSpace(customer.Text)
+	if creating && customer.ID == nil && text != "" && (text == strings.TrimSpace(newCustomer.Name) || text == newCustomer.Phone) {
+		return nil, nil
+	}
+	return nil, &ops.ToolError{Messages: []string{"customer 和 new_customer 只填一个：老顾客填 customer，员工说是新客才填 new_customer"}}
 }
 
 func idPtr(id uuid.UUID) *uuid.UUID { return &id }
@@ -47,11 +93,16 @@ func idPtr(id uuid.UUID) *uuid.UUID { return &id }
 // onCard 为真时是员工在卡片上点选后提交：缺性别也做成卡片上的点选，不在对话里问。
 // 缺项优先于点选：有缺的就只返回问话，点选等补齐后再出。
 func fillOrder(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.OrderSlots, state *fillRun[slotfill.OrderSlots]) (*FillResult, error) {
-	if in.Customer != nil && in.NewCustomer != nil {
-		return nil, &ops.ToolError{Messages: []string{"customer 和 new_customer 只填一个：老顾客填 customer，员工说是新客才填 new_customer"}}
+	customer, err := oneCustomer(in.Customer, in.NewCustomer, true)
+	if err != nil {
+		return nil, err
 	}
+	in.Customer = customer
 	f := &orderFill{slots: cloneSlots(in)}
 	state.final = &f.slots
+	if err := spreadStaff(&f.slots); err != nil {
+		return nil, err
+	}
 	onCard := state.card != nil
 	if err := f.resolveCustomer(ctx, env); err != nil {
 		return nil, err

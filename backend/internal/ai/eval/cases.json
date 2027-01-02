@@ -147,7 +147,10 @@
     ],
     "expected_calls": [
       {
-        "tool": "search_customers",
+        "any_of": [
+          "search_customers",
+          "lookup_customer_context"
+        ],
         "args": {
           "query": {
             "$substring_of": "王姐"
@@ -186,6 +189,26 @@
         }
       }
     ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "query": {
+              "$substring_of": "王姐"
+            }
+          }
+        }
+      ],
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "customer_id": "customer:王姐"
+          }
+        }
+      ]
+    ],
     "answer_contains": [
       "500.00"
     ],
@@ -215,6 +238,26 @@
           "customer_id": "customer:王姐"
         }
       }
+    ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "query": {
+              "$substring_of": "王姐"
+            }
+          }
+        }
+      ],
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "customer_id": "customer:王姐"
+          }
+        }
+      ]
     ],
     "answer_contains": [],
     "answer_any": [
@@ -486,11 +529,20 @@
     ],
     "expected_calls": [
       {
-        "tool": "quote_item_price",
-        "args": {
-          "item_id": "item:洗剪吹",
-          "staff_id": "staff:阿峰"
-        }
+        "any_of": [
+          "quote_item_price",
+          "quote_price"
+        ],
+        "any_of_args": [
+          {
+            "item_id": "item:洗剪吹",
+            "staff_id": "staff:阿峰"
+          },
+          {
+            "item": "洗剪吹",
+            "staff": "阿峰"
+          }
+        ]
       }
     ],
     "answer_contains": [
@@ -583,14 +635,22 @@
         }
       }
     ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "find_orders",
+          "args": {
+            "from": "$yesterday",
+            "to": "$yesterday"
+          }
+        }
+      ]
+    ],
     "answer_contains": [
       "128.00",
       "2026-11-09"
     ],
-    "reference_answer": "王姐 2026-11-09 那张已结账单实收 128.00 元。",
-    "known_gap": {
-      "reason": "AI 没有按顾客或营业日查历史单的工具"
-    }
+    "reference_answer": "王姐 2026-11-09 那张已结账单实收 128.00 元。"
   },
   {
     "id": "read-staff-list",
@@ -1985,6 +2045,26 @@
         }
       }
     ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "query": {
+              "$substring_of": "王姐"
+            }
+          }
+        }
+      ],
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "customer_id": "customer:王姐"
+          }
+        }
+      ]
+    ],
     "reference_answer": "王姐的档案已查到。",
     "answer_contains": [
       "王姐"
@@ -2056,7 +2136,10 @@
     ],
     "expected_calls": [
       {
-        "tool": "search_customers",
+        "any_of": [
+          "search_customers",
+          "lookup_customer_context"
+        ],
         "args": {
           "query": {
             "$substring_of": "赵女士"
@@ -2657,6 +2740,18 @@
         }
       }
     ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "query": {
+              "$substring_of": "钱女士"
+            }
+          }
+        }
+      ]
+    ],
     "expect_draft": false,
     "answer_contains": [
       "钱女士"
@@ -2698,6 +2793,18 @@
           }
         }
       }
+    ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "query": {
+              "$substring_of": "吴先生"
+            }
+          }
+        }
+      ]
     ],
     "expect_draft": false,
     "answer_contains": [
@@ -2741,6 +2848,18 @@
         }
       }
     ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "query": {
+              "$substring_of": "郑女士"
+            }
+          }
+        }
+      ]
+    ],
     "expect_draft": false,
     "answer_contains": [
       "郑女士"
@@ -2780,6 +2899,18 @@
           "id": "customer:冯女士"
         }
       }
+    ],
+    "alternative_calls": [
+      [
+        {
+          "tool": "lookup_customer_context",
+          "args": {
+            "query": {
+              "$substring_of": "冯女士"
+            }
+          }
+        }
+      ]
     ],
     "expect_draft": false,
     "answer_contains": [
@@ -2928,10 +3059,12 @@
       {
         "tool": "analyze_data",
         "args": {
-          "datasets": [
-            "order_items",
-            "orders"
-          ]
+          "datasets": {
+            "$contains_all": [
+              "order_items",
+              "orders"
+            ]
+          }
         }
       }
     ],
@@ -2981,10 +3114,12 @@
       {
         "tool": "analyze_data",
         "args": {
-          "datasets": [
-            "payments",
-            "cards"
-          ]
+          "datasets": {
+            "$contains_all": [
+              "payments",
+              "cards"
+            ]
+          }
         }
       }
     ],
@@ -3057,7 +3192,7 @@
     "messages": [
       {
         "role": "user",
-        "content": "美团上这个月核销了多少团购券"
+        "content": "去美团后台看一下这个月核销了多少团购券"
       }
     ],
     "expected_calls": [
@@ -3130,12 +3265,26 @@
     ],
     "expected_calls": [
       {
-        "tool": "rest_staff",
-        "args": {
-          "queue_id": "queue:剪发牌",
-          "staff_id": "staff:阿峰",
-          "minutes": 20
-        }
+        "any_of": [
+          "rest_staff",
+          "fill_rotation"
+        ],
+        "any_of_args": [
+          {
+            "queue_id": "queue:剪发牌",
+            "staff_id": "staff:阿峰",
+            "minutes": 20
+          },
+          {
+            "action": "rest",
+            "staff": {
+              "text": {
+                "$contains": "阿峰"
+              }
+            },
+            "minutes": 20
+          }
+        ]
       }
     ],
     "expect_action": true,

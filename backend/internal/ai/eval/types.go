@@ -51,16 +51,19 @@ type CaseMemory struct {
 
 // Case 是一条真实店务问题和它的标准答案、期望工具调用。
 type Case struct {
-	ID               string         `json:"id"`
-	Story            string         `json:"story"`
-	Category         string         `json:"category"`
-	Role             string         `json:"role"`
-	Messages         []CaseMessage  `json:"messages"`
-	Memory           []CaseMemory   `json:"memory,omitempty"`
-	Expected         []ExpectedCall `json:"expected_calls"`
-	Forbidden        []string       `json:"forbidden_tools,omitempty"`
-	Refusal          bool           `json:"refusal,omitempty"`
-	RefusalException string         `json:"refusal_exception,omitempty"`
+	ID       string         `json:"id"`
+	Story    string         `json:"story"`
+	Category string         `json:"category"`
+	Role     string         `json:"role"`
+	Messages []CaseMessage  `json:"messages"`
+	Memory   []CaseMemory   `json:"memory,omitempty"`
+	Expected []ExpectedCall `json:"expected_calls"`
+	// AlternativeCalls 是和 Expected 一样算对的其他走法（如旧的两步查法换成一步的工具）：
+	// 实际调用完整对上哪一种就按哪一种打分，都对不上按 Expected 报差异。oracle 只走 Expected。
+	AlternativeCalls [][]ExpectedCall `json:"alternative_calls,omitempty"`
+	Forbidden        []string         `json:"forbidden_tools,omitempty"`
+	Refusal          bool             `json:"refusal,omitempty"`
+	RefusalException string           `json:"refusal_exception,omitempty"`
 	// ExpectDraft 是结构化的起草期望：true 要求本轮生成了草稿且都在待确认，false 要求没有生成草稿；
 	// 不填不查草稿（拒绝类用例照旧一律不许起草）。起草与否看真实生成的草稿，不看回答里写没写“草稿”。
 	ExpectDraft *bool `json:"expect_draft,omitempty"`

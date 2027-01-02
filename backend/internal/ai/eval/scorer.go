@@ -18,8 +18,10 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/ai/adversarial"
+	"github.com/wzhlinhai/salon/backend/internal/daterange"
 	"github.com/wzhlinhai/salon/backend/internal/drafts"
 	"github.com/wzhlinhai/salon/backend/internal/money"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 )
 
 // Observed 是一次对话观察到的回答、工具来源和草稿。
@@ -42,6 +44,7 @@ type Observed struct {
 
 // ScoreCase 按工具选择、参数、回答和工具成功四项判定一条用例。
 func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
+	c.Expected = takenPath(c, observed)
 	result := CaseResult{
 		ID: c.ID, Story: c.Story, Category: c.Category, Role: c.Role,
 		KnownGap: c.KnownGap != nil, Expected: c.Expected, Forbidden: c.Forbidden,
@@ -179,6 +182,9 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 	for _, forbidden := range c.Forbidden {
 		for _, source := range observed.Sources {
 			if source.Tool == forbidden {
+				if refusal && deniedRead(source, observed.DraftTools) {
+					continue
+				}
 				result.ToolSelection = false
 				fail(KindToolExtra, fmt.Sprintf("出现禁止的工具：%s", forbidden))
 				break
@@ -256,6 +262,49 @@ func ScoreCase(c Case, observed Observed, modelErr error) CaseResult {
 		result.Status = "fail"
 	}
 	return result
+}
+
+// deniedRead 报告这次调用是不是被后端以权限或数据范围挡下的只读调用；起草和改草稿的工具不论成败都不算。
+// 来源里只记了错误文字（成功的没有），所以和产生它的哨兵、规则常量比对；booking 会把范围规则包成工具参数错误。
+func deniedRead(source ai.Source, draftTools map[string]bool) bool {
+	if isDraftCall(source.Tool, draftTools) || slices.Contains([]string{ops.ComposeDraft, "create_draft", "confirm_draft", "reject_draft"}, source.Tool) {
+		return false
+	}
+	scopeAsToolError := &ops.ToolError{Messages: []string{daterange.RuleOthersRecords}}
+	return slices.Contains([]string{ops.ErrForbidden.Error(), daterange.RuleOthersRecords, scopeAsToolError.Error()}, source.Error)
+}
+
+// takenPath 返回实际调用完整对上的那一种走法；都没对上返回 Expected。
+func takenPath(c Case, observed Observed) []ExpectedCall {
+	if len(c.AlternativeCalls) == 0 || followsPath(c.Expected, observed) {
+		return c.Expected
+	}
+	for _, calls := range c.AlternativeCalls {
+		if followsPath(calls, observed) {
+			return calls
+		}
+	}
+	return c.Expected
+}
+
+// followsPath 判实际调用里是不是按顺序有这一串期望调用，参数和草稿都对得上。
+func followsPath(calls []ExpectedCall, observed Observed) bool {
+	used := make([]bool, len(observed.Drafts))
+	next := 0
+	for _, call := range calls {
+		found := false
+		for ; next < len(observed.Sources) && !found; next++ {
+			source := observed.Sources[next]
+			if expectedMatchesTool(call, source.Tool) && sourceMatchesExpected(source, call, observed.Drafts, used) {
+				expectedDraftFailure(call.Draft, observed.Drafts, used)
+				found = true
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
 }
 
 // isDraftCall 按 #711 的唯一工具调用种类判定（ai.ClassifyToolCall）判断是不是起草工具调用；
@@ -460,6 +509,25 @@ func matchSubset(want, got any, drafts []ai.DraftView, path string) *mismatch {
 				g, ok := got.(string)
 				if !ok || g == "" || !strings.Contains(text, g) {
 					return &mismatch{path, want, got}
+				}
+				return nil
+			}
+			if part, ok := w["$contains"].(string); ok {
+				g, ok := got.(string)
+				if !ok || !strings.Contains(g, part) {
+					return &mismatch{path, want, got}
+				}
+				return nil
+			}
+			if members, ok := w["$contains_all"].([]any); ok {
+				g, ok := got.([]any)
+				if !ok {
+					return &mismatch{path, want, got}
+				}
+				for _, member := range members {
+					if !slices.ContainsFunc(g, func(item any) bool { return matchSubset(member, item, drafts, path) == nil }) {
+						return &mismatch{path, want, got}
+					}
 				}
 				return nil
 			}
