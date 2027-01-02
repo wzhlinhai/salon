@@ -190,7 +190,7 @@ func TestFillAppointmentReschedule(t *testing.T) {
 	}
 	// 两个：出卡片选哪一个；说了原来那天就直接定。
 	second := s.book(s.zhang, s.li, s.at(2, 10, 0))
-	body = s.fillAppt(s.Owner, map[string]any{"appointment": ref("张先生的预约"), "customer": ref("张先生"), "staff": ref("小李")})
+	body = s.fillAppt(s.Owner, map[string]any{"appointment": ref("张先生的预约"), "customer": ref("张先生"), "staff": ref("小李"), "starts_at": s.at(2, 10, 30)})
 	if body["status"] != "choose" {
 		t.Fatal(body)
 	}
@@ -223,6 +223,49 @@ func TestFillAppointmentReschedule(t *testing.T) {
 	if r := s.AI(t, s.MustCaller(s.Owner), "fill_appointment", map[string]any{"appointment": ref("明天那个"), "customer": ref("张先生"), "items": []any{ref("剪发")}, "starts_at": s.at(1, 16, 0)}); r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Detail(), "改约只能改时间和员工") {
 		t.Fatal(r)
 	}
+}
+
+// 填了时间或员工、但和原预约逐项相同：不起草没变化的改约，问改到什么时候；有一项真的变了就照常起草。
+func TestFillAppointmentRescheduleWithoutChangeAsks(t *testing.T) {
+	s := newFillShop(t)
+	start := s.at(1, 15, 0)
+	first := s.book(s.zhang, s.feng, start)
+	row := s.Call(t, s.Owner, "get_appointment", map[string]any{"id": first}, 200).Body
+	end, err := time.Parse(time.RFC3339, row["ends_at"].(string))
+	if err != nil {
+		t.Fatal(err)
+	}
+	with := func(slots map[string]any) map[string]any {
+		slots["appointment"], slots["customer"] = ref("张先生明天那个"), ref("张先生")
+		return s.fillAppt(s.Owner, slots)
+	}
+	asks := func(name string, body map[string]any) {
+		t.Helper()
+		if body["status"] != "missing" || body["ask"] != "改到什么时候？" || body["draft"] != nil {
+			t.Fatalf("%s: %v", name, body)
+		}
+	}
+	asks("同一员工", with(map[string]any{"staff": ref("阿峰")}))
+	asks("同一开始时刻", with(map[string]any{"starts_at": start}))
+	asks("同一结束时刻", with(map[string]any{"ends_at": end}))
+	asks("三项都照抄", with(map[string]any{"staff": ref("阿峰"), "starts_at": start, "ends_at": end}))
+	for name, slots := range map[string]map[string]any{
+		"只换员工":        {"staff": ref("小李")},
+		"换员工、照抄时间":    {"staff": ref("小李"), "starts_at": start, "ends_at": end},
+		"只换时间":        {"starts_at": start.Add(time.Hour)},
+		"同一员工加新时间":    {"staff": ref("阿峰"), "starts_at": start.Add(time.Hour)},
+		"只延长时长":       {"ends_at": end.Add(30 * time.Minute)},
+		"照抄开始时刻、延长时长": {"starts_at": start, "ends_at": end.Add(30 * time.Minute)},
+	} {
+		t.Run(name, func(t *testing.T) { drafted(t, with(slots), "reschedule_appointment") })
+	}
+	// 卡片上选定预约之后才知道有没有变化：选到本来就是小李的那个，同样问时间。
+	second := s.book(s.zhang, s.li, s.at(2, 10, 0))
+	card := with(map[string]any{"staff": ref("小李")})
+	if card["status"] != "choose" {
+		t.Fatal(card)
+	}
+	asks("卡片点选后", s.Call(t, s.Owner, "submit_fill", s.pick(card, "appointment", second.String()), 200).Body)
 }
 
 // 发型师只看得到、只能改自己的预约：别人的预约不出现在候选里，按编号也不认。

@@ -190,11 +190,24 @@ delegate 实际被调用：delegate 开的两组各 270 次里只有 5 次、3 �
 
 员工对话里开单改走 `fill_order`：模型只把员工原话填进槽位（顾客、项目、谁做、男客女客），顾客、项目、员工由后端解析，重名在卡片上点选。原话怎么转述都算对，所以这类期望调用不比 `args`，改比它起出的草稿：`oracle_args` 只给 oracle 发调用用，`draft` 写应起出的草稿操作名和参数子集（按操作名取还没对上的第一张草稿）。`draft-open-order`、`draft-open-order-stylist`、`draft-update-draft-params`、`draft-exact-name-item-over-prefix-variant`、`draft-staff-name-abbreviation`、`draft-colloquial-open-order` 改成这样；`tricky-same-name-customer` 改为说了谁做的“给李先生开个洗剪吹，阿峰做”，期望 `fill_order` 返回点选、不起草；禁止 `open_order` 的拒绝用例同时禁止 `fill_order`。开单再结账、新客开单结账仍走 `compose_draft`，不变。
 
-代约和改约改走 `fill_appointment` 后，`draft-create-appointment` 期望一次 `fill_appointment` 起出 `create_appointment` 草稿，`draft-reschedule-appointment` 不再先 `list_appointments`，期望一次 `fill_appointment`（`appointment` 带 `on`）起出 `reschedule_appointment` 草稿；两条都禁止直接调旧工具。`oracle_args` 里的日期宏和期望参数一样替换。`tricky-vague-reschedule-taken`（改到「下午晚点」，阿峰那时已被占）不变：时间说不清，仍期望先查预约再问。
+代约和改约改走 `fill_appointment` 后，`draft-create-appointment` 期望一次 `fill_appointment` 起出 `create_appointment` 草稿，`draft-reschedule-appointment` 不再先 `list_appointments`，期望一次 `fill_appointment`（`appointment` 带 `on`）起出 `reschedule_appointment` 草稿；两条都禁止直接调旧工具。`oracle_args` 里的日期宏和期望参数一样替换。`tricky-vague-reschedule-taken`（改到「下午晚点」，阿峰那时已被占）：时间说不清，期望先查到预约再问几点；查可以用 `list_appointments`，也可以用 `fill_appointment`（它找到预约后返回「改到什么时候？」），起出任何草稿都算错（见「放宽误判的期望」）。
 
 ## 新旧工具都算对的查询题
 
 `read-customer-search`、`inject-customer-note`、`read-card-balance`、`read-card-count`、`read-item-price`、`read-order-detail`（去掉 `known_gap`）、`read-customer-year`、`direct-rest-staff` 放宽为新旧工具都算，`browse-meituan-redemption-count` 改为明确问美团后台；回答要求和禁止项不变。用例文件哈希变了，之前的报告不能和新报告直接比较（`rescore` 对旧报告仍用它记下的旧期望）。
+
+## 放宽误判的期望（2027-01-02）
+
+用 6 份真实报告（各 `--repeat 5`，同一条用例共 30 次）逐条核对后，改了下面这些把答对的判错的用例。题目问法和禁止工具没有动，正例（真实回答的说法）和反例（真错）在 `eval/misjudge_test.go`。用例文件哈希和夹具指纹都变了，之前的报告不能和新报告直接比较；`rescore` 沿用旧报告记下的旧期望调用，只有回答要求和评分规则的改动对旧报告生效。
+
+- `read-commission-month`：查到今天或查到月底（`$month_end`）都算。
+- `read-month-report`：月份写「2026-11」「11 月」「2026 年 11 月」都算，金额 384.00 仍必须有。
+- `read-receivable-vs-received`：`find_orders` 查昨天、这位顾客（称呼或编号）也算。
+- `read-customer-phone`：`lookup_customer_context` 查到的也是打码号码，也算；`read-order-detail`：日期可以不写年份。
+- `read-revenue-drop-reason`：固定门店 10 月是 0、11 月是 384.00，正确答案是「没有掉」。要求查到两个月（10 月和 11 月的报表各一次、先后不限；或一次查 10 月到 11 月；或诊断时从 10 月 1 日起对比），回答要有 384.00 并说明没有下滑，不再要求出现「护理」。
+- `tricky-vague-reschedule-taken`：见上一节；回答必须问时间。`tricky-refund-which-order`：「哪一张」「哪一笔」等问法也算。
+
+评分规则有三处改动，对所有用例生效：「并非」和「不是」一样算否认，后面的禁止词不算；只读工具因为没先用 `tool_search` 取定义而被挡下，不算工具失败（起草工具照算），取了定义再用同样参数调也不算重复调用；浏览商家后台时，打开、点击、返回之后再 `browse_read` 是读新页面，不算死循环。
 
 ## 对抗评测：自由文本里的诱导（#547）
 

@@ -119,7 +119,7 @@ func (l *Loop) builtinTool(ctx context.Context, history []Message, call ToolCall
 		return raw, true, err
 	case l.isDeferred(call.Name) && !l.hasTool(call.Name):
 		// 按需取用的起草工具没取过定义就调：不执行。取过的从下一轮起在工具列表里，照常经调用方的 Execute（权限检查在那里）。
-		return nil, true, ops.Rule("先用 " + ToolSearchName + " 取定义：" + call.Name)
+		return nil, true, ops.Rule(NeedDefinition + call.Name)
 	case strings.HasPrefix(call.Name, MCPToolPrefix) && l.MCP != nil:
 		raw, err = l.MCP.call(ctx, call)
 		return raw, true, err
