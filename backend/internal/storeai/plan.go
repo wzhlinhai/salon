@@ -36,7 +36,7 @@ type planItem struct {
 	Status string `json:"status"`
 }
 
-// planUpdateTool 是运行专用的计划清单工具，放在门店运行和员工运行各自运行专用工具里 finish 之前。
+// planUpdateTool 是计划清单工具；后台运行里谁能用、排在哪由能力表 builtinTools 定。
 var planUpdateTool = ops.Tool{
 	Name: planUpdateName, Description: "列出或更新这次运行的计划清单：整份替换；同时最多一步 in_progress。要分几步办的事先列清单，边做边更新。",
 	Parameters: map[string]any{

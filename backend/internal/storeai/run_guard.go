@@ -83,7 +83,6 @@ func (rc *runContext) mutates(name string) bool {
 // endingTools 是进软收尾后还留给模型的工具：能让这次运行结束或交还给人的。
 // 门店运行 finish 和 hand_over；员工运行 finish 和 remind_me（把没办完的事写成提醒交给本人）；汇总运行 finish 和 send_digest。
 func (rc *runContext) endingTools() map[string]bool {
-	// #711：收尾工具由运行内置工具表 builtinTools 的 ending 属性按运行种类得到；汇总运行自己的 finish/send_digest 也是表里的 ending。
 	return endingToolsFor(rc.kind)
 }
 

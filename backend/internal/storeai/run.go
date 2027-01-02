@@ -578,32 +578,36 @@ func (rc *runContext) runKind() string {
 	}
 }
 
+// tools 是这次运行发给模型的工具清单。内置工具按能力表 builtinTools 取，汇总运行只有它们；
+// 门店运行和员工运行前面是注册表里的读工具，后面接各自按事件或权限才有的工具，以及派子运行、技能、外部工具和循环工具。
 func (rc *runContext) tools() []ops.Tool {
-	tools := rc.runner.Registry.ReadTools(rc.caller)
-	if rc.kind == RunStore {
-		tools = append(append(tools, aimemory.Tools()...), aimemory.SearchKnowledgeTool())
-		tools = append(tools, storeRunTools...)
-		tools = append(tools, rc.trendTools()...)
-		tools = append(append(tools, ai.DelegateTool), ai.LoadSkillTool)
-		return append(append(tools, rc.mcp.SearchTools()...), ai.LoopTools...)
-	}
+	builtin := builtinToolsFor(rc.kind)
 	if rc.kind == RunDigest {
-		return digestRunTools
+		return builtin
 	}
-	tools = append(append(tools, aimemory.Tools()...), aimemory.SearchKnowledgeTool())
-	tools = append(tools, employeeRunTools...)
+	tools := append(rc.runner.Registry.ReadTools(rc.caller), builtin...)
+	if rc.kind == RunStore {
+		tools = append(tools, rc.trendTools()...)
+	} else {
+		tools = append(tools, rc.draftTools()...)
+	}
+	// 这几个固定放在末尾：工具列表不随运行增减，前缀缓存才不失效。
+	tools = append(tools, ai.DelegateTool, ai.LoadSkillTool)
+	return append(append(tools, rc.mcp.SearchTools()...), ai.LoopTools...)
+}
+
+// draftTools 是员工运行才有的起草工具：本人权限内的单项起草，和起草一组多步写操作的 compose_draft。
+func (rc *runContext) draftTools() []ops.Tool {
+	var tools []ops.Tool
 	for _, tool := range rc.runner.Registry.Tools(rc.caller) {
 		if tool.Draft {
 			tools = append(tools, tool)
 		}
 	}
-	// 员工运行也能起草一组多步写操作（门店运行和汇总运行不能）。
 	if tool, ok := rc.runner.Registry.ComposeTool(rc.caller); ok {
 		tools = append(tools, tool)
 	}
-	// load_skill、read_tool_result 和 compact 固定放在末尾（汇总运行不带）：工具列表不随运行增减，前缀缓存才不失效。
-	tools = append(append(tools, ai.DelegateTool), ai.LoadSkillTool)
-	return append(append(tools, rc.mcp.SearchTools()...), ai.LoopTools...)
+	return tools
 }
 
 // employeeDrafting 报告这次运行是不是带起草工具的员工收件箱运行（只创建草稿，须由人确认；运行里起的草稿在保存结果的同一事务里关联到本人在这个对象上的话题父条提醒）：门店运行和汇总运行都不是。
@@ -648,52 +652,29 @@ func (rc *runContext) attachDrafts(ctx context.Context, q *dbgen.Queries) error 
 }
 
 func (rc *runContext) execute(ctx context.Context, name, args string) (json.RawMessage, error) {
-	// #711：内置工具的可见性与可执行性从同一张 builtinTools 表来：运行种类不匹配（或趋势事件不在本批）的内置工具一律不可执行。
-	if _, ok := builtinSpec(name); ok {
-		if !rc.builtinToolVisible(name) {
-			return nil, ops.Rule("工具不存在或不可用：" + name)
-		}
+	// 内置工具只在能力表声明它可见的运行里能执行（趋势工具还要本批有对应事件），下面的分支因此不再看运行种类。
+	if _, ok := builtinSpec(name); ok && !rc.builtinToolVisible(name) {
+		return nil, ops.Rule("工具不存在或不可用：" + name)
 	}
 	switch name {
 	case "finish":
 		return rc.finish(args)
 	case planUpdateName:
-		if rc.kind != RunDigest {
-			return planUpdate(args)
-		}
+		return planUpdate(args)
 	case "schedule_follow_up", "create_request", "hand_over", "cancel_request":
-		if rc.kind == RunStore {
-			return rc.executeStore(ctx, name, args)
-		}
+		return rc.executeStore(ctx, name, args)
 	case "assign_revisit":
-		if rc.kind == RunStore {
-			return rc.assignRevisit(ctx, args)
-		}
+		return rc.assignRevisit(ctx, args)
 	case "save_trend_brief":
-		// 只在带趋势简报事件的门店运行里能用：别的运行里这个工具不在工具表，模型凭空调也不行。
-		if rc.kind != RunStore || !hasTrendEvent(rc.events) {
-			return nil, ops.Rule("工具不存在或不可用：" + name)
-		}
 		return rc.saveTrendBrief(ctx, args)
 	case "add_trend_keywords", "add_trend_accounts":
-		if rc.kind == RunStore {
-			if !hasTrendDraftEvent(rc.events) {
-				return nil, ops.Rule("工具不存在或不可用：" + name)
-			}
-			return rc.draftTrendList(ctx, name, args)
-		}
+		return rc.draftTrendList(ctx, name, args)
 	case "remind_me":
-		if rc.kind == RunEmployee {
-			return rc.executeEmployee(ctx, name, args)
-		}
+		return rc.executeEmployee(ctx, name, args)
 	case "send_digest":
-		if rc.kind == RunDigest {
-			return rc.sendDigest(ctx, args)
-		}
+		return rc.sendDigest(ctx, args)
 	case "memory_list", "memory_read", "memory_write", "memory_delete", aimemory.SearchKnowledgeName:
-		if rc.kind != RunDigest {
-			return aimemory.NewTool(rc.in.Tx, rc.in.Inbox.ID, rc.in.Now, aimemory.RunEventID(rc.in.Events)).Call(ctx, name, args)
-		}
+		return aimemory.NewTool(rc.in.Tx, rc.in.Inbox.ID, rc.in.Now, aimemory.RunEventID(rc.in.Events)).Call(ctx, name, args)
 	}
 	if rc.employeeDrafting() && rc.runner.Registry.DraftTool(name) {
 		return rc.executeDraft(ctx, name, args)
@@ -1374,123 +1355,6 @@ func (rc *runContext) systemPrompt() string {
 	roles := strings.Join(rc.caller.Roles, "、")
 	person := ai.PromptBlock{Name: "employee", Layer: ai.LayerPerson, Text: fmt.Sprintf("\n\n本次员工：%s；角色：%s。", name, roles)}
 	return ai.AssemblePrompt(append(append([]ai.PromptBlock{ai.FixedBlock("employee_run", employeeRunFixedPrompt), ai.SkillCatalogBlock(ai.RunKindStaff), rc.mcp.PromptBlock()}, blocks...), person))
-}
-
-var finishRunTool = ops.Tool{
-	Name: "finish", Description: "结束这次运行：closed 表示这件事办完了；waiting 表示在等别人。",
-	Parameters: map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"status":      map[string]any{"type": "string", "enum": []string{"closed", "waiting"}},
-			"waiting_for": map[string]any{"type": "string", "maxLength": 100},
-		},
-		"required": []string{"status"},
-	},
-}
-
-var storeRunTools = []ops.Tool{
-	{
-		Name: "schedule_follow_up", Description: "给自己（门店收件箱）定一个跟进；同一对象已有跟进时替换。",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"subject_kind": map[string]any{"type": "string", "enum": []string{SubjectCouponRedemption, SubjectAftersale, aibriefs.SubjectPayrollMonth}},
-				"subject_id":   map[string]any{"type": "string", "format": "uuid"},
-				"minutes":      map[string]any{"type": "integer", "minimum": 5, "maximum": 1440},
-			},
-			"required": []string{"subject_kind", "subject_id", "minutes"},
-		},
-	},
-	{
-		Name: "create_request", Description: "把一件事交办给本店员工，同时按门店设置定这个交办的跟进。",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"to_staff_id":  map[string]any{"type": "string", "format": "uuid"},
-				"kind":         map[string]any{"type": "string", "enum": []string{"inform", "ask", "review"}},
-				"subject_kind": map[string]any{"type": "string", "enum": []string{SubjectCouponRedemption, SubjectAftersale, aibriefs.SubjectPayrollMonth}},
-				"subject_id":   map[string]any{"type": "string", "format": "uuid"},
-				"options":      map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
-				"due_at":       map[string]any{"type": "string", "format": "date-time"},
-			},
-			"required": []string{"to_staff_id", "kind", "subject_kind", "subject_id"},
-		},
-	},
-	{
-		Name: "hand_over", Description: "执行一条交办的下一步：再提醒、改交当班同岗位，或交店长；并按结果定下一次跟进。",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"request_id": map[string]any{"type": "string", "format": "uuid"},
-			},
-			"required": []string{"request_id"},
-		},
-	},
-	{
-		Name: "cancel_request", Description: "取消一条还没处理的交办。",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"request_id": map[string]any{"type": "string", "format": "uuid"},
-			},
-			"required": []string{"request_id"},
-		},
-	},
-	{
-		Name: "assign_revisit", Description: "把一位顾客今天的回访交给负责员工，附一句话术；话术用「{称呼}」代替顾客称呼，不写手机号，1 到 120 字。",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"staff_id":    map[string]any{"type": "string", "format": "uuid"},
-				"customer_id": map[string]any{"type": "string", "format": "uuid"},
-				"reason":      map[string]any{"type": "string", "enum": []string{RevisitReasonCardBalance, RevisitReasonLapsed}},
-				"script":      map[string]any{"type": "string", "minLength": 1, "maxLength": 120},
-			},
-			"required": []string{"staff_id", "customer_id", "reason", "script"},
-		},
-	},
-	planUpdateTool,
-	finishRunTool,
-}
-
-var employeeRunTools = []ops.Tool{
-	{
-		Name: "remind_me", Description: "给本人写一条 AI 提醒；提醒的档位由系统按时限算，不用你选。",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"subject_kind": map[string]any{"type": "string", "enum": []string{SubjectCouponRedemption, SubjectAftersale, aibriefs.SubjectPayrollMonth}},
-				"subject_id":   map[string]any{"type": "string", "format": "uuid"},
-				"body":         map[string]any{"type": "string", "minLength": 1, "maxLength": 200},
-			},
-			"required": []string{"subject_kind", "subject_id", "body"},
-		},
-	},
-	planUpdateTool,
-	finishRunTool,
-}
-
-var digestRunTools = []ops.Tool{
-	{
-		Name: "send_digest", Description: "把这次汇总写成一条给本人的消息；正文 1 到 200 字，不写顾客姓名和手机号。",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"body": map[string]any{"type": "string", "minLength": 1, "maxLength": 200},
-			},
-			"required": []string{"body"},
-		},
-	},
-	{
-		Name: "finish", Description: "结束这次运行；汇总不发时也结束。",
-		Parameters: map[string]any{
-			"type": "object",
-			"properties": map[string]any{
-				"status": map[string]any{"type": "string", "enum": []string{"closed"}},
-			},
-			"required": []string{"status"},
-		},
-	},
 }
 
 // withMetricsToolRecorder 在保留入库遥测的同时，把每次工具调用同步计入内部 Prometheus 计数器。

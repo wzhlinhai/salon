@@ -1,92 +1,114 @@
 package storeai
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"slices"
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/wzhlinhai/salon/backend/internal/ai"
-	"github.com/wzhlinhai/salon/backend/internal/aimemory"
+	"github.com/danielgtaylor/huma/v2/humatest"
+	"github.com/google/uuid"
+
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/storeobs"
+	"github.com/wzhlinhai/salon/backend/internal/trends"
 )
 
-// #711 表驱动核对：运行种类 × 内置工具，断言「可见 ⇔ 可执行」以及属性与改前一致。
-// baseline 是从改前（94e91f8）代码抄出的固定清单：storeRunTools/employeeRunTools/digestRunTools、isWriteTool、
-// classifierTools、endingTools、numberEchoTools、alertToolCatalogue。改后的 builtinTools 必须逐项一致。
-func TestRunToolTableMatchesBaseline(t *testing.T) {
-	// 每种运行固定工具表里的内置工具（不含注册表读/起草工具、MCP/循环自加工具）：改前 rc.tools() 固定拼接的内置清单。
-	baselineVisible := map[RunKind][]string{
-		RunStore:    {"memory_list", "memory_read", "memory_write", "memory_delete", "search_knowledge", "schedule_follow_up", "create_request", "hand_over", "cancel_request", "assign_revisit", "plan_update", "finish"},
-		RunEmployee: {"memory_list", "memory_read", "memory_write", "memory_delete", "search_knowledge", "remind_me", "plan_update", "finish"},
-		RunDigest:   {"send_digest", "finish"},
+// 每种运行发给模型的内置工具，手抄的名单，不从 builtinTools 推出来：表里改了可见运行、顺序或漏标 listed，这里就对不上。
+// 注册表是空的，所以 rc.tools() 里只有内置工具和固定放在末尾的四个。
+func TestRunToolsSendTheseBuiltinToolsInOrder(t *testing.T) {
+	memory := []string{"memory_list", "memory_read", "memory_write", "memory_delete", "search_knowledge"}
+	store := slices.Concat(memory, []string{"schedule_follow_up", "create_request", "hand_over", "cancel_request", "assign_revisit", "plan_update", "finish"})
+	tail := []string{"delegate", "load_skill", "read_tool_result", "compact"}
+	for _, tc := range []struct {
+		name string
+		kind RunKind
+		key  string
+		want []string
+	}{
+		{"store", RunStore, "", slices.Concat(store, tail)},
+		{"store with a trend brief event", RunStore, TrendBrief, slices.Concat(store, []string{"save_trend_brief"}, tail)},
+		{"employee", RunEmployee, "", slices.Concat(memory, []string{"remind_me", "plan_update", "finish"}, tail)},
+		{"digest", RunDigest, "", []string{"send_digest", "finish"}},
+	} {
+		rc := toolRun(tc.kind, ops.NewRegistry(nil, nil, time.Now), tc.key)
+		if got := toolNames(rc.tools()); !slices.Equal(got, tc.want) {
+			t.Errorf("%s run tools = %v, want %v", tc.name, got, tc.want)
+		}
 	}
-	// 改前 isWriteTool 返回 true 的名字（门店/员工/汇总写工具）。
+}
+
+// 三种运行都有 finish，汇总运行用它自己的那一条：说明不同，status 只能是 closed，没有 waiting_for。
+func TestRunToolsUseTheFinishOfTheirRun(t *testing.T) {
+	for kind, want := range map[RunKind]struct {
+		description string
+		status      []string
+		waitingFor  bool
+	}{
+		RunStore:    {"结束这次运行：closed 表示这件事办完了；waiting 表示在等别人。", []string{"closed", "waiting"}, true},
+		RunEmployee: {"结束这次运行：closed 表示这件事办完了；waiting 表示在等别人。", []string{"closed", "waiting"}, true},
+		RunDigest:   {"结束这次运行；汇总不发时也结束。", []string{"closed"}, false},
+	} {
+		tools := toolRun(kind, ops.NewRegistry(nil, nil, time.Now), "").tools()
+		finish := tools[slices.IndexFunc(tools, func(tool ops.Tool) bool { return tool.Name == "finish" })]
+		properties := finish.Parameters["properties"].(map[string]any)
+		status := properties["status"].(map[string]any)["enum"].([]string)
+		_, waitingFor := properties["waiting_for"]
+		if finish.Description != want.description || !slices.Equal(status, want.status) || waitingFor != want.waitingFor {
+			t.Errorf("%s finish = %q, status %v, waiting_for %v", kind, finish.Description, status, waitingFor)
+		}
+	}
+}
+
+// 可见 ⇔ 可执行：模型看到的内置工具都能执行，看不到的（别的运行的、本批没有对应趋势事件的）调了一律按「工具不存在或不可用」拒绝。
+// 参数给空对象、事务一律失败，能执行的工具因此报别的错或成功，不会碰数据库。
+func TestRunToolsVisibleIffExecutable(t *testing.T) {
+	_, api := humatest.New(t)
+	registry := ops.NewRegistry(nil, api, time.Now)
+	trends.Register(registry, nil)
+	// 这几个在声明可见的运行里也不由 rc.execute 执行：前五个归循环，escalate_to_store 声明了门店可见但不在清单里。
+	outsideExecute := []string{"read_tool_result", "compact", "delegate", "load_skill", "tool_search", "escalate_to_store"}
+	for _, kind := range []RunKind{RunStore, RunEmployee, RunDigest} {
+		for _, key := range []string{"", TrendBrief, TrendDraft} {
+			rc := toolRun(kind, registry, key)
+			sent := toolNames(rc.tools())
+			for _, name := range builtinNames(func(builtinToolAttrs) bool { return true }) {
+				if spec, _ := builtinSpec(name); spec.visibleIn(kind) && slices.Contains(outsideExecute, name) {
+					continue
+				}
+				if kind == RunEmployee && strings.HasPrefix(name, "add_trend_") {
+					// 员工运行里这两个是注册表给的普通起草工具，清单里有没有不由能力表定。
+					continue
+				}
+				visible := slices.Contains(sent, name)
+				_, err := rc.execute(t.Context(), name, `{}`)
+				refused := err != nil && strings.Contains(err.Error(), "工具不存在或不可用")
+				if refused == visible {
+					t.Errorf("%s run, event %q, %s: sent to the model = %v, execute error = %v", kind, key, name, visible, err)
+				}
+			}
+		}
+	}
+}
+
+// 能力表属性的基准，手抄的名单：写、分类器、收尾、数字回显、告警，以及不在固定清单里的工具声明给哪些运行。
+func TestRunToolTableMatchesBaseline(t *testing.T) {
+	// isWriteTool 返回 true 的名字（门店/员工/汇总写工具）。
 	baselineWrite := []string{"schedule_follow_up", "create_request", "hand_over", "cancel_request", "remind_me", "send_digest", "assign_revisit", "save_trend_brief", "add_trend_keywords", "add_trend_accounts"}
-	// 改前 classifierTools。
 	baselineClassifier := []string{"remind_me", "schedule_follow_up"}
-	// 改前 endingTools 按运行。
 	baselineEnding := map[RunKind][]string{
 		RunStore:    {"finish", "hand_over"},
 		RunDigest:   {"finish", "send_digest"},
 		RunEmployee: {"finish", "remind_me"},
 	}
-	// 改前 numberEchoTools。
 	baselineEcho := []string{"remind_me", "finish", "plan_update"}
 
-	// 1) 固定工具表：改后按表组出的清单与改前逐项相同（顺序也相同）。
-	for _, k := range []RunKind{RunStore, RunEmployee} {
-		got := builtinToolListFor(k)
-		if !slices.Equal(got, baselineVisible[k]) {
-			t.Errorf("%s: builtin table list = %v, want %v", k, got, baselineVisible[k])
-		}
-		var names []string
-		for _, tool := range builtinToolsFor(k) {
-			names = append(names, tool.Name)
-		}
-		if !slices.Equal(names, baselineVisible[k]) {
-			t.Errorf("%s: builtinToolsFor = %v, want %v", k, names, baselineVisible[k])
-		}
-	}
-	if got := builtinToolListFor(RunDigest); !slices.Equal(got, baselineVisible[RunDigest]) {
-		t.Errorf("digest list = %v", got)
-	}
-	var digestNames []string
-	for _, tool := range digestRunTools {
-		digestNames = append(digestNames, tool.Name)
-	}
-	if !slices.Equal(digestNames, baselineVisible[RunDigest]) {
-		t.Errorf("digestRunTools = %v", digestNames)
-	}
-
-	// 2) 可见 ⇔ 可执行：每个运行 × 每个内置工具（含趋势事件工具与循环工具）。
-	//    execute 的放行表是 rc.builtinToolVisible(name)，对表里的工具按运行种类 + 趋势事件条件；可见性等价于工具会出现在该运行的工具表（固定或条件）。
-	for _, k := range []RunKind{RunStore, RunEmployee, RunDigest} {
-		for _, name := range builtinToolNamesSorted() {
-			spec, _ := builtinSpec(name)
-			visible := spec.runs[k]
-			// 趋势工具：可见还需事件条件；用 rc.events 造对应事件分别核对。
-			if name == "save_trend_brief" || name == "add_trend_keywords" || name == "add_trend_accounts" {
-				// rc.tools 里这些按事件另给；表里只声明运行种类，单独见下。
-				rcStore := &runContext{kind: RunStore}
-				if got := rcStore.builtinToolVisible(name); got {
-					t.Errorf("%s: visible without trend event", name)
-				}
-				continue
-			}
-			rc := &runContext{kind: k}
-			executable := rc.builtinToolVisible(name)
-			if executable != visible {
-				t.Errorf("run %s tool %s: visible=%v executable=%v", k, name, visible, executable)
-			}
-		}
-	}
-
-	// 2b) 非固定表内置工具（循环/MCP/事件工具）的运行可见性基线：旧代码里它们由 rc.tools 按运行固定拼接或按事件筛选，
-	// 这里断言能力表 runs 与改前一致；任一工具 runs 被翻转会失败（不靠同源恒等）。
+	// 不在固定清单里的内置工具（循环、MCP、事件工具）声明给哪些运行。
 	baselineUnlistedRuns := map[string]map[RunKind]bool{
 		"save_trend_brief":   {RunStore: true},
 		"add_trend_keywords": {RunStore: true},
@@ -110,53 +132,31 @@ func TestRunToolTableMatchesBaseline(t *testing.T) {
 			}
 		}
 	}
-	// 2c) 告警名单精确等于改前内置+循环工具的并集（不能漏，也不能多出误标 alert 的工具）。
+	// 告警名单精确相等：不能漏，也不能多出误标 alert 的工具。
 	baselineAlert := []string{
 		"read_tool_result", "compact", "memory_list", "memory_read", "memory_write", "memory_delete", "search_knowledge",
 		"schedule_follow_up", "create_request", "hand_over", "cancel_request", "assign_revisit", "save_trend_brief",
 		"remind_me", "send_digest", "finish", "plan_update", "delegate", "load_skill", "tool_search", "escalate_to_store",
 	}
 	sort.Strings(baselineAlert)
-	gotAlert := alertBuiltinToolNames()
-	sort.Strings(gotAlert)
+	gotAlert := builtinNames(func(spec builtinToolAttrs) bool { return spec.alert })
 	if !slices.Equal(gotAlert, baselineAlert) {
 		t.Errorf("alert catalogue = %v, want exactly %v", gotAlert, baselineAlert)
 	}
-	// 3) 写判定：每个工具属性 write 与改前 isWriteTool 完全一致。
-	for _, name := range builtinToolNamesSorted() {
+	for _, name := range builtinNames(func(builtinToolAttrs) bool { return true }) {
 		spec, _ := builtinSpec(name)
 		want := slices.Contains(baselineWrite, name)
 		if spec.write != want || isWriteTool(name) != want {
 			t.Errorf("tool %s: write attr=%v isWriteTool=%v want=%v", name, spec.write, isWriteTool(name), want)
 		}
 	}
-	// 3b) 实际 execute 入口：运行种类不可见的内置工具直接按「工具不存在或不可用」拒绝（同一能力表）；可见的 finish 可执行。
-	for _, k := range []RunKind{RunStore, RunEmployee, RunDigest} {
-		rc := &runContext{kind: k}
-		for _, name := range builtinToolNamesSorted() {
-			spec, _ := builtinSpec(name)
-			if spec.runs[k] {
-				continue
-			}
-			_, err := rc.execute(t.Context(), name, `{}`)
-			if err == nil || !strings.Contains(err.Error(), "工具不存在或不可用") {
-				t.Errorf("run %s: execute(%s) = %v, want 工具不存在或不可用 (not visible)", k, name, err)
-			}
-		}
-		// finish 三种运行都可见且可执行（汇总/员工/门店共有的收尾）。
-		if raw, err := rc.execute(t.Context(), "finish", `{"status":"closed"}`); err != nil || raw == nil {
-			t.Errorf("run %s: execute(finish) = %s, %v", k, raw, err)
-		}
-	}
-	// 4) 分类器属性与改前一致。
-	for _, name := range builtinToolNamesSorted() {
+	for _, name := range builtinNames(func(builtinToolAttrs) bool { return true }) {
 		spec, _ := builtinSpec(name)
 		want := slices.Contains(baselineClassifier, name)
 		if spec.classifier != want || isClassifierTool(name) != want {
 			t.Errorf("tool %s: classifier=%v isClassifierTool=%v want=%v", name, spec.classifier, isClassifierTool(name), want)
 		}
 	}
-	// 5) 收尾工具按运行与改前一致。
 	for k, want := range baselineEnding {
 		rc := &runContext{kind: k}
 		got := rc.endingTools()
@@ -170,53 +170,26 @@ func TestRunToolTableMatchesBaseline(t *testing.T) {
 			}
 		}
 	}
-	// 6) 数字回显属性与改前一致。
-	for _, name := range builtinToolNamesSorted() {
+	for _, name := range builtinNames(func(builtinToolAttrs) bool { return true }) {
 		spec, _ := builtinSpec(name)
 		want := slices.Contains(baselineEcho, name)
 		if spec.numberEcho != want || numberEchoTool(name) != want {
 			t.Errorf("tool %s: numberEcho=%v want=%v", name, spec.numberEcho, want)
 		}
 	}
-	// 7) 告警名单：能力表 alert 的并集覆盖改前内置工具并集（memoryTools/storeRun/employee/digest/search/plan/saveTrend/escalate/Loop/LoadSkill/Delegate/ToolSearch + 趋势注册表工具经 Registry）。
-	var alert []string
-	for _, spec := range builtinTools {
-		if spec.alert {
-			alert = append(alert, spec.toolName())
-		}
-	}
-	slices.Sort(alert)
-	alert = slices.Compact(alert)
-	for _, tool := range append(append(append(append([]ops.Tool{}, aimemory.Tools()...), storeRunTools...), employeeRunTools...), digestRunTools...) {
-		if !slices.Contains(alert, tool.Name) {
-			t.Errorf("alert catalogue misses builtin %s", tool.Name)
-		}
-	}
-	for _, tool := range []ops.Tool{aimemory.SearchKnowledgeTool(), planUpdateTool, saveTrendBriefTool, escalateToStoreTool, ai.LoopTools[0], ai.LoopTools[1], ai.LoadSkillTool, ai.DelegateTool, ai.ToolSearchTool} {
-		if !slices.Contains(alert, tool.Name) {
-			t.Errorf("alert catalogue misses %s", tool.Name)
-		}
-	}
 }
 
-// 汇总运行的两个工具是它自己的定义（send_digest/finish 描述与员工不同）；finish 在表里只声明一次但两处同定义名。
 // storeobs 的评测用例校验（LoadClassifierSuite）自带的分类器工具名集合必须与 #711 工具能力表 classifier 属性一致（防两处漂移）。
 func TestEvalClassifierToolsMatchToolTable(t *testing.T) {
-	want := builtinClassifierToolNames()
+	want := builtinNames(func(spec builtinToolAttrs) bool { return spec.classifier })
 	got := storeobs.EvalClassifierToolNames()
 	if len(got) != len(want) {
 		t.Fatalf("storeobs eval classifier tools = %v, want %v", got, want)
 	}
-	for name := range want {
+	for _, name := range want {
 		if !got[name] {
 			t.Errorf("storeobs eval cases missing classifier tool %s", name)
 		}
-	}
-}
-
-func TestDigestToolListUnchanged(t *testing.T) {
-	if len(digestRunTools) != 2 || digestRunTools[0].Name != "send_digest" || digestRunTools[1].Name != "finish" || digestRunTools[0].Description == finishRunTool.Description {
-		t.Fatalf("digest tools = %+v", digestRunTools)
 	}
 }
 
@@ -247,16 +220,38 @@ func TestTrendToolVisibilityFollowsEvents(t *testing.T) {
 	}
 }
 
-func builtinToolNamesSorted() []string {
+// toolRun 造一次只用来取工具清单和执行内置工具的运行：事务一律失败，key 非空时本批有一条带这个 periodic_key 的事件。
+func toolRun(kind RunKind, registry *ops.Registry, key string) *runContext {
+	rc := &runContext{
+		runner: &Runner{Registry: registry}, kind: kind, caller: storeCaller(uuid.New(), uuid.New()), digest: &DigestContent{},
+		in: RunInput{Tx: func(context.Context, func(*dbgen.Queries) error) error { return errors.New("no database in this test") }},
+	}
+	if key != "" {
+		rc.events = []dbgen.AiInboxEvent{trendEventForTest(key)}
+	}
+	return rc
+}
+
+func toolNames(tools []ops.Tool) []string {
+	names := make([]string, len(tools))
+	for i, tool := range tools {
+		names[i] = tool.Name
+	}
+	return names
+}
+
+// builtinNames 是能力表里符合条件的工具名，排好序、去掉重名。
+func builtinNames(match func(builtinToolAttrs) bool) []string {
 	var names []string
 	for _, spec := range builtinTools {
-		if spec.toolName() != "" {
+		if match(spec) {
 			names = append(names, spec.toolName())
 		}
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return slices.Compact(names)
 }
+
 func mapKeys(m map[string]bool) []string {
 	var out []string
 	for k := range m {
