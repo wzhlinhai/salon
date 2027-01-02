@@ -15,6 +15,7 @@ import (
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
 	"github.com/wzhlinhai/salon/backend/internal/trends"
@@ -357,7 +358,7 @@ func TestSaveTrendBriefIsOnlyInTrendRuns(t *testing.T) {
 	s.collect(trendCollect2)
 	now := at("2026-12-07", 9, 0)
 	id := insertCouponRedemption(t, s.Shop, now)
-	emitCouponEventForTest(t, s.Shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, s.Shop, now, eventForModel, "coupon_redeemed:"+id.String(), id, "{}")
 	s.SetNow(now)
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("save_trend_brief", briefArgs(trendWeek2, "凭空写的简报。")),
@@ -526,7 +527,7 @@ func TestTrendDraftToolsAreOnlyInDraftRuns(t *testing.T) {
 	s := openTrendEmpty(t, true)
 	now := at("2026-12-07", 9, 0)
 	id := insertCouponRedemption(t, s.Shop, now)
-	emitCouponEventForTest(t, s.Shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, s.Shop, now, eventForModel, "coupon_redeemed:"+id.String(), id, "{}")
 	s.SetNow(now)
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("add_trend_keywords", map[string]any{"keywords": []any{"挑染"}}),
@@ -557,5 +558,30 @@ func TestTrendDraftNeedsSomeoneToConfirm(t *testing.T) {
 	}
 	if n := countRows(t, s.Shop, "SELECT count(*) FROM ai_drafts"); n != 0 {
 		t.Fatalf("drafts = %d", n)
+	}
+}
+
+// 员工运行发给模型的每个工具都能执行。老板权限最全，趋势名单起草原来就是这样混进清单、一调就被拒的。
+func TestEmployeeRunToolsAreAllExecutable(t *testing.T) {
+	shop := open(t)
+	now := at("2026-11-27", 10, 0)
+	shop.SetNow(now)
+	caller := shop.MustCaller(shop.Owner)
+	caller.Channel = ops.ChannelAI
+	drafts := 0
+	for _, tool := range shop.Registry.Tools(caller) {
+		if tool.Name == "add_trend_keywords" || tool.Name == "add_trend_accounts" {
+			drafts++
+		}
+	}
+	if drafts != 2 {
+		t.Fatalf("前提不成立：老板的注册表工具里应有两个趋势名单起草，得到 %d", drafts)
+	}
+	offered, refused := storeai.EmployeeRunToolsForTest(t.Context(), shop.Pool, shop.Registry, caller, now)
+	if len(refused) > 0 {
+		t.Fatalf("employee run offers tools it refuses to execute: %v", refused)
+	}
+	if !contains(offered, "compose_draft") || contains(offered, "add_trend_keywords") {
+		t.Fatalf("offered = %v, want the staff drafts without the trend list ones", offered)
 	}
 }

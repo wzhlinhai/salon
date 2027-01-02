@@ -49,12 +49,11 @@ var builtinTools = func() []builtinToolAttrs {
 		{tool: memTools[2], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
 		{tool: memTools[3], runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
 		{tool: aimemory.SearchKnowledgeTool(), runs: runsOf(RunStore, RunEmployee), alert: true, listed: true},
-		// 门店运行专用：跟进、交办、回访、趋势简报。
+		// 门店运行专用：跟进、交办、趋势简报。
 		{tool: scheduleFollowUpTool, runs: runsOf(RunStore), write: true, classifier: true, alert: true, listed: true},
 		{tool: createRequestTool, runs: runsOf(RunStore), write: true, alert: true, listed: true},
 		{tool: handOverTool, runs: runsOf(RunStore), write: true, ending: true, alert: true, listed: true},
 		{tool: cancelRequestTool, runs: runsOf(RunStore), write: true, alert: true, listed: true},
-		{tool: assignRevisitTool, runs: runsOf(RunStore), write: true, alert: true, listed: true},
 		{tool: saveTrendBriefTool, runs: runsOf(RunStore), write: true, alert: true},
 		// 员工运行专用：提醒本人。
 		{tool: remindMeTool, runs: runsOf(RunEmployee), write: true, classifier: true, ending: true, alert: true, numberEcho: true, listed: true},

@@ -43,6 +43,11 @@ func (r *Runner) runtimeHandlers() []runtimeHandler {
 			run:   r.runProactiveScanners,
 		},
 		{
+			name:  runtimeName("revisit_list"),
+			match: func(in RunInput) bool { return in.Inbox.StaffID == nil && onlyRevisitEvents(in.Events) },
+			run:   r.runRevisitList,
+		},
+		{
 			name: func(in RunInput) string {
 				if in.Inbox.StaffID == nil {
 					return "store_run"

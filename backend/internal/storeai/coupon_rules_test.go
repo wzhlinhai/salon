@@ -120,8 +120,79 @@ func TestCouponFollowUpDueAlreadyRevokedClosesWithoutModel(t *testing.T) {
 	}
 }
 
-func TestCouponFollowUpDueStillUnlinkedRunsModel(t *testing.T) {
+// 到点仍未关联：同一张券来两次也只给核销人建一条交办，时限是撤销时限，下次跟进按门店设置，不调模型。
+func TestCouponFollowUpDueStillUnlinkedInformsRedeemer(t *testing.T) {
 	shop, now, id := couponRuleSetup(t)
+	setAIHandoverSetting(t, shop, now, settings.KeyAIHandoverRemindMinutes, 20)
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, source("due"), id, "{}")
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, source("due"), id, "{}")
+	model := &scriptedModel{}
+	runOnce(t, shop, now, skipStaffRuns(newRunner(shop, model).Run))
+	if model.calls != 0 {
+		t.Fatalf("model was called %d times", model.calls)
+	}
+	due := couponRequestDue(t, shop, id, shop.Res.OwnerID)
+	if due == nil || !due.Equal(now.Add(time.Hour)) {
+		t.Fatalf("due = %v, want the revocable deadline", due)
+	}
+	timers := allTimers(t, shop, storeInbox(t, shop).ID)
+	if len(timers) != 1 || !timers[0].DueAt.Time.Equal(now.Add(20*time.Minute)) || !strings.Contains(string(timers[0].Payload), "request_id") {
+		t.Fatalf("timers = %+v", timers)
+	}
+	status, messages := couponSession(t, shop)
+	if status != "active" || !sameStrings(toolCallNames(messages), []string{"create_request"}) {
+		t.Fatalf("session = %s %v", status, toolCallNames(messages))
+	}
+
+	// 隔一轮再到点一次：交办还开着，不再建第二条。
+	later := now.Add(10 * time.Minute)
+	emitCouponEventForTest(t, shop, later, storeai.EventFollowUpDue, source("due"), id, "{}")
+	runOnce(t, shop, later, skipStaffRuns(newRunner(shop, model).Run))
+	if model.calls != 0 {
+		t.Fatalf("model was called %d times", model.calls)
+	}
+	couponRequestDue(t, shop, id, shop.Res.OwnerID)
+}
+
+// couponRequestDue 断言这张券上只有一条给 to 的通知类交办，返回它的时限。
+func couponRequestDue(t *testing.T, shop *optest.Shop, id, to uuid.UUID) *time.Time {
+	t.Helper()
+	if n := dbtest.Count(t, shop.Pool, shop.Res.TenantID, "ai_requests", "subject_id = $1", id); n != 1 {
+		t.Fatalf("requests = %d, want 1", n)
+	}
+	var kind string
+	var staff uuid.UUID
+	var due *time.Time
+	if err := shop.Pool.QueryRow(context.Background(), `SELECT kind, to_staff_id, due_at FROM ai_requests WHERE subject_id=$1`, id).Scan(&kind, &staff, &due); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "inform" || staff != to {
+		t.Fatalf("request = %s to %s", kind, staff)
+	}
+	return due
+}
+
+func TestCouponFollowUpDueWithoutKnownDeadlineLeavesDueEmpty(t *testing.T) {
+	shop, now, id := couponRuleSetup(t)
+	if _, err := shop.Pool.Exec(context.Background(), `UPDATE coupon_redemptions SET platform='meituan' WHERE id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, source("due"), id, "{}")
+	model := &scriptedModel{}
+	runOnce(t, shop, now, skipStaffRuns(newRunner(shop, model).Run))
+	if due := couponRequestDue(t, shop, id, shop.Res.OwnerID); due != nil || model.calls != 0 {
+		t.Fatalf("due = %v, model calls = %d", due, model.calls)
+	}
+}
+
+// 核销人已离职：代码不猜该给谁，交给模型另找人。
+func TestCouponFollowUpDueRedeemerLeftRunsModel(t *testing.T) {
+	shop, now, id := couponRuleSetup(t)
+	staff, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
+	if _, err := shop.Pool.Exec(context.Background(), `UPDATE coupon_redemptions SET redeemed_by=$2 WHERE id=$1`, id, staff); err != nil {
+		t.Fatal(err)
+	}
+	shop.Call(t, shop.Owner, "deactivate_staff", map[string]any{"staff_id": staff}, 200)
 	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, source("due"), id, "{}")
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("create_request", map[string]any{
@@ -129,12 +200,49 @@ func TestCouponFollowUpDueStillUnlinkedRunsModel(t *testing.T) {
 		}),
 		finalTurn("好"),
 	}}
-	runOnce(t, shop, now, newRunner(shop, model).Run)
+	runOnce(t, shop, now, skipStaffRuns(newRunner(shop, model).Run))
 	if model.calls != 2 {
 		t.Fatalf("model calls = %d", model.calls)
 	}
-	if requests := dbtest.Count(t, shop.Pool, shop.Res.TenantID, "ai_requests", "subject_id = $1", id); requests != 1 {
-		t.Fatalf("requests = %d", requests)
+	couponRequestDue(t, shop, id, shop.Res.OwnerID)
+}
+
+// 一批里几张券各办各的：未关联的建交办，已撤销的跳过。
+func TestCouponFollowUpDueHandlesEachCouponInTheBatch(t *testing.T) {
+	shop, now, first := couponRuleSetup(t)
+	second, revoked := insertCouponRedemption(t, shop, now), insertCouponRedemption(t, shop, now)
+	revokeRedemption(t, shop, revoked, now)
+	for _, id := range []uuid.UUID{revoked, first, second} {
+		emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, source("due"), id, "{}")
+	}
+	model := &scriptedModel{}
+	result, err := newRunner(shop, model).Run(t.Context(), storeai.RunInput{
+		TenantID: shop.Res.TenantID, StoreID: shop.Res.StoreID, Inbox: storeInbox(t, shop),
+		Events: allEvents(t, shop, storeInbox(t, shop).ID), Now: now,
+		Tx: func(ctx context.Context, fn func(q *dbgen.Queries) error) error {
+			return db.InTenant(ctx, shop.Pool, shop.Res.TenantID, fn)
+		},
+	})
+	if err != nil || model.calls != 0 || result.Status != "active" {
+		t.Fatalf("result = %+v, err = %v, model calls = %d", result, err, model.calls)
+	}
+	couponRequestDue(t, shop, first, shop.Res.OwnerID)
+	couponRequestDue(t, shop, second, shop.Res.OwnerID)
+	if n := dbtest.Count(t, shop.Pool, shop.Res.TenantID, "ai_requests", "subject_id = $1", revoked); n != 0 {
+		t.Fatalf("revoked coupon got %d requests", n)
+	}
+}
+
+// 券上的交办到点时券已撤销：转交被规则拒绝，由团购券规则收尾，不叫模型、不另建交办。
+func TestCouponHandoverDueAfterRevokeClosesWithoutModel(t *testing.T) {
+	e := newHandoverEnv(t)
+	request, subject := e.couponRequest(e.shop.Res.OwnerID)
+	revokeRedemption(t, e.shop, subject.ID, e.now)
+	e.emitHandoverDue(subject, request.ID)
+	model := &scriptedModel{}
+	runOnce(t, e.shop, e.now, skipStaffRuns(newRunner(e.shop, model).Run))
+	if status, _ := couponSession(t, e.shop); status != "closed" || model.calls != 0 || e.requests(subject) != 1 {
+		t.Fatalf("session = %s, model calls = %d, requests = %d", status, model.calls, e.requests(subject))
 	}
 }
 

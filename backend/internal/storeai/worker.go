@@ -627,6 +627,9 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 		} else if aiAlertEvent(event) {
 			// AI 告警检查也单独一组：纯代码读指标，不和别的无对象事件混跑。
 			key = "alert/" + event.ID.String()
+		} else if revisitPeriodicEvent(event) {
+			// 回访清单也单独一组：名单由代码排，不交给通用运行。
+			key = "revisit/" + event.ID.String()
 		}
 		at, ok := index[key]
 		if !ok {
@@ -642,13 +645,13 @@ func groupEvents(events []dbgen.AiInboxEvent) []eventGroup {
 	return groups
 }
 
-// followUpGroup 报告这一组运行能不能接排队输入：汇总事件不和其他事件混跑，所以不接。
+// followUpGroup 报告这一组运行能不能接排队输入：汇总、夜间整理、告警检查、回访清单都不和其他事件混跑，所以不接。
 func followUpGroup(group eventGroup) bool {
 	// 告警检查事件虽带门店对象，也不接排队输入、不进跟进。
 	if len(group.events) > 0 && aiAlertEvent(group.events[0]) {
 		return false
 	}
-	return !group.subject.Empty() || len(group.events) == 0 || (digestPeriodicKey(group.events[0]) == "" && !aimemory.IsNightlyEvent(group.events[0]) && !aiAlertEvent(group.events[0]))
+	return !group.subject.Empty() || len(group.events) == 0 || (digestPeriodicKey(group.events[0]) == "" && !aimemory.IsNightlyEvent(group.events[0]) && !aiAlertEvent(group.events[0]) && !revisitPeriodicEvent(group.events[0]))
 }
 
 // takeFollowUp 取同一分组键的新事件（一次运行属于一个会话，别的对象的事件留给下一轮认领）。

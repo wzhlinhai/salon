@@ -221,7 +221,7 @@ func TestRunPromptsDescribeAftersaleFlow(t *testing.T) {
 		t.Fatalf("model fallback when no eligible approver: calls = %d, want 1", len(store.messages))
 	}
 	prompt := store.systemPrompt()
-	for _, unwanted := range []string{"工资锁定前检查：", "团购券：收到", "回访清单：调"} {
+	for _, unwanted := range []string{"工资锁定前检查：", "团购券：", "交办跟进到点"} {
 		if strings.Contains(prompt, unwanted) {
 			t.Fatalf("aftersale fallback prompt includes unrelated instructions %q", unwanted)
 		}

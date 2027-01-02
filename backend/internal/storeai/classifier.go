@@ -350,13 +350,13 @@ func loadClassifierFacts(ctx context.Context, q *dbgen.Queries, storeID uuid.UUI
 	if row.RedeemedAt.Valid {
 		redeemedAt := row.RedeemedAt.Time
 		facts.RedeemedAt = &redeemedAt
-		facts.RevocableUntil = classifierRevocableUntil(row.Platform, redeemedAt)
+		facts.RevocableUntil = couponRevocableUntil(row.Platform, redeemedAt)
 	}
 	return facts, nil
 }
 
-// classifierRevocableUntil 与 groupbuy 共用 DouyinRevokeWindow，避免撤销窗口各存一份。
-func classifierRevocableUntil(platform string, redeemedAt time.Time) *time.Time {
+// couponRevocableUntil 是一张券的撤销时限，没有时限的平台返回 nil；与 groupbuy 共用 DouyinRevokeWindow，避免撤销窗口各存一份。
+func couponRevocableUntil(platform string, redeemedAt time.Time) *time.Time {
 	if platform != "douyin" {
 		return nil
 	}

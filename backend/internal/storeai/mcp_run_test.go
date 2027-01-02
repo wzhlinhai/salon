@@ -96,7 +96,7 @@ func TestStoreRunUsesMCPOnlyWhenConfiguredForStoreRuns(t *testing.T) {
 		now := at("2026-11-27", 10, 0)
 		fake := newMCPFake(t)
 		id := insertCouponRedemption(t, shop, now)
-		emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
+		emitCouponEventForTest(t, shop, now, eventForModel, "coupon_linked:"+id.String(), id, "{}")
 		turns := []ai.Message{finishTurn()}
 		if tc.want {
 			turns = []ai.Message{searchTurn(), toolTurn(mcpFullName, map[string]any{"topic": "烫发"}), finishTurn()}
@@ -133,7 +133,7 @@ func TestStoreRunDelegateSubRunsGetNoMCP(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	fake := newMCPFake(t)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, eventForModel, "coupon_linked:"+id.String(), id, "{}")
 	parent := &scriptedModel{turns: []ai.Message{delegateTurn("查热点"), finishTurn()}}
 	child := &scriptedModel{turns: []ai.Message{toolTurn(mcpFullName, map[string]any{"topic": "烫发"}), finalTurn("没有")}}
 	runner := runnerWithSubModel(shop, parent, child)

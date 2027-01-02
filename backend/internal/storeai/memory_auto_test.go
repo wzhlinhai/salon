@@ -368,7 +368,7 @@ func TestRecallIsPlacedAfterTheDailyBlock(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
 	seedNotes(t, shop, storeInbox(t, shop).ID, map[string]string{"cash": "# 团购券核对\n券 " + id.String() + " 要先核对"})
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, eventForModel, "coupon_linked:"+id.String(), id, "{}")
 	mc := &memoryClassifier{}
 	runOnce(t, shop, now, memoryRunner(shop, model, mc).Run)
 	prompt := model.systemPrompt()
@@ -407,7 +407,7 @@ func TestRecallIgnoresEventKeyNames(t *testing.T) {
 	})
 	seedFiller(t, shop, storeInbox(t, shop).ID)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, `{"subject":"咖啡券"}`)
+	emitCouponEventForTest(t, shop, now, eventForModel, "coupon_linked:"+id.String(), id, `{"subject":"咖啡券"}`)
 	mc := &memoryClassifier{}
 	runOnce(t, shop, now, memoryRunner(shop, model, mc).Run)
 	prompt := model.systemPrompt()
@@ -485,7 +485,7 @@ func TestARunDoesNotCallTheMemoryModelAfterwards(t *testing.T) {
 	now := at("2026-11-27", 10, 0)
 	staffID, _ := shop.Hire("小李", "002", "li01", shop.Role("发型师"))
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, eventForModel, "coupon_linked:"+id.String(), id, "{}")
 	createRequest(t, shop, now, storeai.CreateRequestInput{StoreID: shop.Res.StoreID, ToStaffID: staffID, Kind: "inform", Subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}})
 	model := &scriptedModel{turns: []ai.Message{finalTurn("以后这位顾客打五折"), finalTurn("安静")}}
 	mc := &memoryClassifier{}

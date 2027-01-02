@@ -16,7 +16,6 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/browser"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/platformconn"
-	"github.com/wzhlinhai/salon/backend/internal/storeai"
 )
 
 const browseLoginURL = "https://merchant.test/login"
@@ -160,7 +159,7 @@ func TestStoreRunNeverGetsBrowseTools(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, eventForModel, "coupon_linked:"+id.String(), id, "{}")
 	model := &scriptedModel{turns: []ai.Message{finishTurn()}}
 	runner := newRunner(shop, model)
 	runner.Browse = &browseFake{connected: []platformconn.Platform{platformconn.Meituan, platformconn.Dianping}}

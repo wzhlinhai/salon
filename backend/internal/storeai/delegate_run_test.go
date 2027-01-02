@@ -108,14 +108,14 @@ func TestStoreRunDelegateKeepsOnlyTheConclusionAndRecordsTheSubRun(t *testing.T)
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, eventForModel, "coupon_linked:"+id.String(), id, "{}")
 	parent := &scriptedModel{turns: []ai.Message{delegateTurn("查这张核销的情况"), finishTurn()}}
 	child := &scriptedModel{turns: []ai.Message{toolTurn("get_redemption", map[string]any{"key": "missing"}), finalTurn("没有这张核销")}}
 	runOnce(t, shop, now, runnerWithSubModel(shop, parent, child).Run)
 
 	// 子运行的工具只有只读工具、load_skill 和 LoopTools：门店运行的专用工具、记忆工具、delegate 都没有。
 	childTools := child.toolNames(0)
-	for _, name := range []string{"finish", "schedule_follow_up", "create_request", "hand_over", "cancel_request", "assign_revisit", "memory_write", "memory_read", "plan_update", ai.DelegateName, "compose_draft", "update_draft_params"} {
+	for _, name := range []string{"finish", "schedule_follow_up", "create_request", "hand_over", "cancel_request", "memory_write", "memory_read", "plan_update", ai.DelegateName, "compose_draft", "update_draft_params"} {
 		if slices.Contains(childTools, name) {
 			t.Fatalf("sub run tools = %v, must not contain %s", childTools, name)
 		}
@@ -254,7 +254,7 @@ func TestResumeOpensANewSubRunWhenNoneWasStored(t *testing.T) {
 func TestResumeWithNewEventsAnswersTheDelegateCallBeforeThem(t *testing.T) {
 	f, session := crashedWithDelegateCall(t)
 	seedSubRun(t, f, session, "done", "上次查到的结论", `[]`)
-	emitEvent(t, f.shop, storeInbox(t, f.shop), f.now, storeai.EventFollowUpDue, source("new"), f.subject, `{"which":"new"}`)
+	emitEvent(t, f.shop, storeInbox(t, f.shop), f.now, eventForModel, source("new"), f.subject, `{"which":"new"}`)
 	parent, child := &scriptedModel{turns: []ai.Message{finishTurn()}}, &scriptedModel{}
 	f.resumeWith(t, parent, child)
 

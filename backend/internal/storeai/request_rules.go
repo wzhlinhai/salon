@@ -105,7 +105,7 @@ func (rc *runContext) settleRequests(ctx context.Context) (RunResult, bool, erro
 			if err != nil {
 				return err
 			}
-			resRaw, err := json.Marshal(map[string]any{"request_id": out.Request.ID, "to_staff_id": out.Request.ToStaffID, "next_follow_up": out.NextFollowUp})
+			resRaw, err := createHandoffResultJSON(out)
 			if err != nil {
 				return err
 			}

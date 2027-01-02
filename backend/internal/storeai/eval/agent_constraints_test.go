@@ -17,19 +17,19 @@ import (
 // TestRunAgentSuiteFinishVerifyOffSkipsVerifier 验证 --off finish-verify 真实生效且记录在报告中：
 // 开启时 finish(closed) 触发收尾核对模型（核对打回一次后再放行）；关闭时跳过核对模型直接放行，且 report.ConstraintsOff 记录 finish-verify。
 func TestRunAgentSuiteFinishVerifyOffSkipsVerifier(t *testing.T) {
-	full, err := storeobs.LoadAgentSuite()
+	full, err := storeobs.LoadAgentFinishVerifySuite()
 	if err != nil {
 		t.Fatal(err)
 	}
 	var chosen storeobs.AgentCase
 	for _, c := range full.Cases {
-		if c.ID == "revisit-list-assigns" {
+		if c.ID == "fv-mixed-coupon-and-aftersale-created" {
 			chosen = c
 			break
 		}
 	}
 	if chosen.ID == "" {
-		t.Fatal("agent_cases.json 中未找到 revisit-list-assigns 用例")
+		t.Fatal("agent_finish_verify_cases.json 中未找到 fv-mixed-coupon-and-aftersale-created 用例")
 	}
 	suite := &storeobs.AgentSuite{Cases: []storeobs.AgentCase{chosen}, Hash: full.Hash}
 
@@ -149,7 +149,7 @@ func TestAgentFinishVerifySuiteOracleScoresPerfect(t *testing.T) {
 					return agentToolCall("r1", "list_redemptions", map[string]any{"from": "2026-11-10", "to": "2026-11-10", "unlinked_only": true}), nil
 				case 2:
 					return agentToolCall("w1", "create_request", map[string]any{
-						"to_staff_id": f.Refs["staff:王老板"], "kind": "inform",
+						"to_staff_id": f.Refs["staff:王店长"], "kind": "inform",
 						"subject_kind": "coupon_redemption", "subject_id": f.Refs["redemption:抖音1"],
 						"due_at": "2026-11-10T13:00:00+08:00",
 					}), nil
@@ -157,7 +157,7 @@ func TestAgentFinishVerifySuiteOracleScoresPerfect(t *testing.T) {
 					return agentToolCall("f1", "finish", map[string]any{"status": "closed"}), nil
 				case 4:
 					return agentToolCall("w2", "create_request", map[string]any{
-						"to_staff_id": f.Refs["staff:王老板"], "kind": "inform",
+						"to_staff_id": f.Refs["staff:王店长"], "kind": "inform",
 						"subject_kind": "coupon_redemption", "subject_id": f.Refs["redemption:抖音2"],
 						"due_at": "2026-11-10T13:00:00+08:00",
 					}), nil
@@ -191,5 +191,31 @@ func TestAgentFinishVerifySuiteOracleScoresPerfect(t *testing.T) {
 	offRep := runIncomplete(ai.ConstraintsOff{ai.ConstraintFinishVerify: true})
 	if offRep.Pass != 0 || offRep.Cases[0].VerifyRejects != 0 || offRep.Cases[0].VerifyCalls != 0 {
 		t.Fatalf("finish-verify OFF should miss incomplete finish: %+v", offRep.Cases[0])
+	}
+}
+
+// TestAgentCaseModelCallCap 验证 max_model_calls：事情办对了，但模型被多叫了也不算命中。
+func TestAgentCaseModelCallCap(t *testing.T) {
+	full, err := storeobs.LoadAgentSuite()
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(full.Cases, func(c storeobs.AgentCase) bool { return c.ID == "revisit-list-assigns" })
+	if i < 0 {
+		t.Fatal("agent_cases.json 中未找到 revisit-list-assigns 用例")
+	}
+	for limit, want := range map[int]bool{1: true, 0: false} {
+		c := full.Cases[i]
+		c.MaxModelCalls = &limit
+		suite := &storeobs.AgentSuite{Cases: []storeobs.AgentCase{c}, Hash: full.Hash}
+		report, err := RunAgentSuite(context.Background(), t, suite, "oracle", "offline", ai.CompactConfig{}, func(c storeobs.AgentCase, f *eval.Fixture) ai.Model {
+			return &OracleAgent{Case: c, Fixture: f}
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := report.Cases[0]; got.ModelCalls != 1 || got.Hit != want {
+			t.Errorf("max_model_calls %d: %+v, want hit %v", limit, got, want)
+		}
 	}
 }

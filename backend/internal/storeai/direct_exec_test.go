@@ -132,7 +132,7 @@ func TestStoreRunOffersNoLowRiskOperationAndNeverExecutes(t *testing.T) {
 	shop, queue, _ := rotationShop(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, eventForModel, "coupon_redeemed:"+id.String(), id, "{}")
 	model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 	names := model.toolNames(0)

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -12,12 +13,13 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
 // 团购券流程里按规则就能办完的几步不叫醒模型（工单 #478）：
 //   - coupon_redeemed、coupon_unlinked：照 schedule_follow_up 工具的同一条路径按门店设置定跟进，不结束会话（模型办完这步也是自然结束，会话保持 active）。
 //   - coupon_linked、coupon_revoked：finish closed。
-//   - 跟进到点：券已关联或已撤销就 finish closed；仍未关联才交给模型去交办。
+//   - 跟进到点：仍未关联的给核销人建交办，时限是撤销时限；都已关联或已撤销就 finish closed。核销人已不在店时交给模型另找人。
 //
 // 一批事件里混着别的事件、或规则定不了的情况，都照旧跑模型。
 
@@ -74,7 +76,7 @@ func (rc *runContext) couponUnlinked(ctx context.Context, id uuid.UUID) (unlinke
 			return err
 		}
 		found = true
-		unlinked = row.Status == "redeemed" && row.OrderID == nil
+		unlinked = couponIsUnlinked(row)
 		return nil
 	})
 	return unlinked, found, err
@@ -94,9 +96,7 @@ func (rc *runContext) settleCoupon(ctx context.Context) (RunResult, bool, error)
 		if err != nil {
 			return err
 		}
-		id := fmt.Sprintf("rule-%d", len(calls)+1)
-		calls = append(calls, ai.ToolCall{ID: id, Name: name, Arguments: args})
-		results = append(results, ai.Message{Role: ai.RoleTool, ToolCallID: id, Content: string(raw)})
+		recordCouponCall(&calls, &results, name, args, raw)
 		return nil
 	}
 	closeRun := func() error { return run("finish", `{"status":"closed"}`) }
@@ -106,7 +106,17 @@ func (rc *runContext) settleCoupon(ctx context.Context) (RunResult, bool, error)
 		if err := closeRun(); err != nil {
 			return RunResult{}, false, err
 		}
-	case couponRuleSchedule, couponRuleDue:
+	case couponRuleDue:
+		ok, err := rc.informRedeemers(ctx, &calls, &results)
+		if err != nil || !ok {
+			return RunResult{}, false, err
+		}
+		if len(calls) == 0 {
+			if err := closeRun(); err != nil {
+				return RunResult{}, false, err
+			}
+		}
+	case couponRuleSchedule:
 		scheduled := map[uuid.UUID]bool{}
 		for _, event := range rc.in.Events {
 			id := *event.SubjectID
@@ -118,10 +128,10 @@ func (rc *runContext) settleCoupon(ctx context.Context) (RunResult, bool, error)
 			if err != nil {
 				return RunResult{}, false, err
 			}
-			if !found || (kind == couponRuleDue && unlinked) {
+			if !found {
 				return RunResult{}, false, nil
 			}
-			if kind != couponRuleSchedule || !unlinked {
+			if !unlinked {
 				continue
 			}
 			args, err := json.Marshal(map[string]any{
@@ -167,4 +177,73 @@ func (rc *runContext) settleCoupon(ctx context.Context) (RunResult, bool, error)
 		status = "active"
 	}
 	return RunResult{Messages: saved, Status: status, WaitingFor: rc.waitingFor, EndReason: EndNatural}, true, nil
+}
+
+func recordCouponCall(calls *[]ai.ToolCall, results *[]ai.Message, name, args string, raw json.RawMessage) {
+	id := fmt.Sprintf("rule-%d", len(*calls)+1)
+	*calls = append(*calls, ai.ToolCall{ID: id, Name: name, Arguments: args})
+	*results = append(*results, ai.Message{Role: ai.RoleTool, ToolCallID: id, Content: string(raw)})
+}
+
+// informRedeemers 给这批到点仍未关联的券各建一条交办给核销人，整批一个事务；已关联或已撤销的跳过。
+// 返回假表示办不了（券不在本店、核销人已不在职等规则拒绝，或未关联的券上还有交办到点），已整批回滚，交给模型。
+func (rc *runContext) informRedeemers(ctx context.Context, calls *[]ai.ToolCall, results *[]ai.Message) (bool, error) {
+	next := rc.in.Now.Add(time.Duration(rc.rules.AIHandoverRemindMinutes()) * time.Minute)
+	err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
+		done := map[uuid.UUID]bool{}
+		for _, event := range rc.in.Events {
+			id := *event.SubjectID
+			handover := followUpRequestID(event) != uuid.Nil
+			if done[id] && !handover {
+				continue
+			}
+			done[id] = true
+			row, err := q.GetRedemptionByID(ctx, dbgen.GetRedemptionByIDParams{StoreID: rc.in.StoreID, ID: id})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errRequestRuleFallback
+			}
+			if err != nil {
+				return err
+			}
+			if !couponIsUnlinked(row) {
+				continue
+			}
+			if handover {
+				// 交办到点要走转交，不能另给核销人建一条。
+				return errRequestRuleFallback
+			}
+			subject := Subject{Kind: SubjectCouponRedemption, ID: id}
+			due := couponRevocableUntil(row.Platform, row.RedeemedAt.Time)
+			out, err := CreateHandoff(ctx, q, rc.in.Now, rc.in.StoreID, CreateHandoffInput{
+				ToStaffID: row.RedeemedBy, Kind: "inform", Subject: subject, DueAt: due, NextFollowUp: next,
+			})
+			if err != nil {
+				return toolStoreError(err)
+			}
+			args := map[string]any{"to_staff_id": row.RedeemedBy, "kind": "inform", "subject_kind": subject.Kind, "subject_id": id}
+			if due != nil {
+				args["due_at"] = due.In(settings.Location)
+			}
+			rawArgs, err := json.Marshal(args)
+			if err != nil {
+				return err
+			}
+			raw, err := createHandoffResultJSON(out)
+			if err != nil {
+				return err
+			}
+			recordCouponCall(calls, results, "create_request", string(rawArgs), raw)
+		}
+		return nil
+	})
+	var rule *ops.RuleError
+	if errors.Is(err, errRequestRuleFallback) || errors.As(err, &rule) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// couponIsUnlinked 报告这张券已核销、还没关联单据。
+func couponIsUnlinked(row dbgen.CouponRedemption) bool {
+	return row.Status == "redeemed" && row.OrderID == nil
 }
