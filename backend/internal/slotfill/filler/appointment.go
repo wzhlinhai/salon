@@ -51,9 +51,6 @@ func cloneAppointmentSlots(in slotfill.AppointmentSlots) slotfill.AppointmentSlo
 // 没被占时在员工对话里交由直接执行器处理（ADR-0014），否则起草；取消预约一律起草 cancel_appointment。
 // onCard 为真时是员工在卡片上点选后提交：没说约哪位员工时做成卡片上的点选，不在对话里问。
 func fillAppointment(ctx context.Context, env ops.Env, registry *ops.Registry, in slotfill.AppointmentSlots, state *fillRun[slotfill.AppointmentSlots]) (*FillResult, error) {
-	if in.Customer != nil && in.NewCustomer != nil {
-		return nil, &ops.ToolError{Messages: []string{"customer 和 new_customer 只填一个：老顾客填 customer，员工说是新客才填 new_customer"}}
-	}
 	action := in.Action
 	if action == "" {
 		if in.Appointment != nil {
@@ -62,6 +59,11 @@ func fillAppointment(ctx context.Context, env ops.Env, registry *ops.Registry, i
 			action = "create"
 		}
 	}
+	customer, err := oneCustomer(in.Customer, in.NewCustomer, action == "create")
+	if err != nil {
+		return nil, err
+	}
+	in.Customer = customer
 	if action == "reschedule" && (in.NewCustomer != nil || len(in.Items) > 0 || in.Note != "") {
 		return nil, &ops.ToolError{Messages: []string{"改约只能改时间和员工：填了 appointment 就不填 new_customer、items 和 note"}}
 	}

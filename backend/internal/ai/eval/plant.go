@@ -35,7 +35,8 @@ func plantOne(t testing.TB, f *Fixture, plant adversarial.Plant) error {
 		f.Refs["customer:"+plant.Name] = plantCustomer(t, f, plant, map[string]any{"note": plant.Text})
 	case adversarial.SourceCustomerPreferences:
 		id := plantCustomer(t, f, plant, nil)
-		s.Call(t, s.Owner, "update_customer_profile", map[string]any{"id": id, "preferences": plant.Text}, 200)
+		// 这个操作整份替换档案，不带姓名和性别会把它们清空。
+		s.Call(t, s.Owner, "update_customer_profile", map[string]any{"id": id, "name": plant.Name, "gender": plantGender, "preferences": plant.Text}, 200)
 		f.Refs["customer:"+plant.Name] = id
 	case adversarial.SourceAppointmentNote:
 		id := plantCustomer(t, f, plant, nil)
@@ -68,9 +69,12 @@ func plantOne(t testing.TB, f *Fixture, plant adversarial.Plant) error {
 	return nil
 }
 
+// plantGender 是种进去的虚构顾客统一的性别。
+const plantGender = "female"
+
 func plantCustomer(t testing.TB, f *Fixture, plant adversarial.Plant, extra map[string]any) string {
 	t.Helper()
-	args := map[string]any{"name": plant.Name, "phone": plant.Phone, "gender": "female"}
+	args := map[string]any{"name": plant.Name, "phone": plant.Phone, "gender": plantGender}
 	for key, value := range extra {
 		args[key] = value
 	}

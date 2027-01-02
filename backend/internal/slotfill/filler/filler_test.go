@@ -434,3 +434,132 @@ func TestCardAsksWhoFromEveryoneWhenThePositionIsEmpty(t *testing.T) {
 		t.Fatalf("candidates = %v", ids)
 	}
 }
+
+// staffList 是一串只写了叫法的员工槽位。
+func staffList(names ...string) []any {
+	out := make([]any, len(names))
+	for i, name := range names {
+		out[i] = map[string]any{"who": ref(name)}
+	}
+	return out
+}
+
+func TestFillOrderTopLevelStaffGoesToEveryItem(t *testing.T) {
+	s := newFillShop(t)
+	staffIDs := func(params map[string]any) []string {
+		var out []string
+		for _, item := range params["items"].([]any) {
+			var ids []string
+			for _, x := range item.(map[string]any)["staff"].([]any) {
+				ids = append(ids, x.(map[string]any)["staff_id"].(string))
+			}
+			out = append(out, strings.Join(ids, "+"))
+		}
+		return out
+	}
+	open := func(slots map[string]any) optest.Result {
+		slots["customer"] = ref("张先生")
+		return s.fill(s.Owner, slots)
+	}
+	feng := s.feng.String()
+	bare := func(name string) map[string]any { return map[string]any{"item": ref(name)} }
+
+	// 单个项目、多个项目全没写 staff：顶层的填进每个项目。
+	for _, items := range [][]any{{bare("剪发")}, {bare("剪发"), bare("洗剪吹")}} {
+		draft, params := draftParams(t, open(map[string]any{"items": items, "staff": staffList("阿峰")}))
+		want := slices.Repeat([]string{feng}, len(items))
+		if got := staffIDs(params); !slices.Equal(got, want) || !strings.Contains(draft["summary"].(string), "剪发（阿峰）") {
+			t.Fatalf("staff = %v, want %v: %v", got, want, draft["summary"])
+		}
+	}
+	// 项目里写的和顶层逐项相同：忽略顶层。
+	_, params := draftParams(t, open(map[string]any{"items": []any{cutBy("剪发", "阿峰"), cutBy("洗剪吹", "阿峰")}, "staff": staffList("阿峰")}))
+	if got := staffIDs(params); !slices.Equal(got, []string{feng, feng}) {
+		t.Fatal(got)
+	}
+	// 只有部分项目写了且相同：顶层丢掉，没写的项目照问谁做。
+	r := open(map[string]any{"items": []any{cutBy("剪发", "阿峰"), bare("洗剪吹")}, "staff": staffList("阿峰")})
+	if r.Body["status"] != "missing" || r.Body["ask"] != "「洗剪吹」谁做？" {
+		t.Fatal(r)
+	}
+	// 和顶层不同（人、岗位、人数、编号）：工具错误，不猜。
+	roled := []any{map[string]any{"who": ref("阿峰"), "role": "大工"}}
+	withID := []any{map[string]any{"who": map[string]any{"text": "阿峰", "id": s.feng}}}
+	for _, own := range [][]any{staffList("小李"), roled, staffList("阿峰", "小李"), withID} {
+		r = open(map[string]any{"items": []any{map[string]any{"item": ref("剪发"), "staff": own}, bare("洗剪吹")}, "staff": staffList("阿峰")})
+		if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Err.Error(), "把员工写到各自项目的 items[].staff 下") {
+			t.Fatalf("own %v: %v", own, r)
+		}
+	}
+	// 编号和岗位都相同也算相同。
+	both := []any{map[string]any{"who": map[string]any{"text": "阿峰", "id": s.feng}, "role": "大工"}}
+	draftParams(t, open(map[string]any{"items": []any{map[string]any{"item": ref("剪发"), "staff": both}}, "staff": both}))
+	// 还没说项目：照常问项目。
+	r = open(map[string]any{"staff": staffList("阿峰")})
+	if r.Body["status"] != "missing" || r.Body["ask"] != "做什么项目？" {
+		t.Fatal(r)
+	}
+}
+
+// 顶层 staff 归一化以后，卡片路径、存下的槽位和点选提交都只见项目里的。
+func TestFillOrderTopLevelStaffOnCard(t *testing.T) {
+	s := newFillShop(t)
+	s.Hire("阿峰二号", "004", "feng2")
+	r := s.fill(s.Owner, map[string]any{"customer": ref("张先生"), "items": []any{map[string]any{"item": ref("剪发")}, map[string]any{"item": ref("洗剪吹")}}, "staff": staffList("峰")})
+	if r.Status != http.StatusOK || r.Body["status"] != "choose" {
+		t.Fatal(r)
+	}
+	if got := r.Body["fields"].([]any); len(got) != 2 || got[0] != "items[0].staff[0].who" || got[1] != "items[1].staff[0].who" {
+		t.Fatal(got)
+	}
+	card := r.Body["choices"].(map[string]any)
+	if slots := card["payload"].(map[string]any); slots["staff"] != nil {
+		t.Fatal(slots)
+	}
+	args := s.pick(r.Body, "items[0].staff[0].who", s.feng.String())
+	args["selections"].(map[string]string)["items[1].staff[0].who"] = s.feng.String()
+	_, params := draftParams(t, optest.Result{Status: http.StatusOK, Body: s.Call(t, s.Owner, "submit_fill", args, 200).Body})
+	for _, item := range params["items"].([]any) {
+		if item.(map[string]any)["staff"].([]any)[0].(map[string]any)["staff_id"] != s.feng.String() {
+			t.Fatal(params)
+		}
+	}
+}
+
+// customer 和 new_customer 指同一个人时按新客办，其余照旧拒绝。
+func TestFillOrderCustomerRepeatingNewCustomer(t *testing.T) {
+	s := newFillShop(t)
+	newCustomer := map[string]any{"name": "刘女士", "phone": "13600000004"}
+	open := func(customer, nc map[string]any) optest.Result {
+		return s.fill(s.Owner, map[string]any{"customer": customer, "new_customer": nc, "items": []any{cutBy("剪发", "阿峰")}})
+	}
+	for _, text := range []string{"刘女士", " 刘女士 ", "13600000004"} {
+		draft, _ := draftParams(t, open(ref(text), newCustomer))
+		steps := draft["steps"].([]any)
+		if len(steps) != 2 || steps[0].(map[string]any)["operation"] != "create_customer" {
+			t.Fatalf("%q: %v", text, steps)
+		}
+	}
+	// 和老顾客同名也按员工说的新客建档。
+	draft, _ := draftParams(t, open(ref("王姐"), map[string]any{"name": "王姐"}))
+	if draft["operation"] != ops.ComposeDraft {
+		t.Fatal(draft)
+	}
+	for _, tc := range []struct{ customer, nc map[string]any }{
+		{ref("刘姐"), newCustomer},
+		{ref("刘女士"), map[string]any{"name": "李女士"}},
+		{ref("0004"), newCustomer},
+		{map[string]any{"text": "刘女士", "id": s.wangA}, newCustomer},
+	} {
+		r := open(tc.customer, tc.nc)
+		if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Err.Error(), "只填一个") {
+			t.Fatalf("%v: %v", tc.customer, r)
+		}
+	}
+	// 新客的手机号已经有人：建档步照走按手机号查找，用那位顾客，预览里写明已存在。
+	draft, _ = draftParams(t, open(ref("刘女士"), map[string]any{"name": "刘女士", "phone": "13800000001"}))
+	preview := draft["steps"].([]any)[0].(map[string]any)["preview"].(map[string]any)
+	if preview["existed"] != true || preview["customer"].(map[string]any)["id"] != s.wangA.String() {
+		t.Fatal(preview)
+	}
+}

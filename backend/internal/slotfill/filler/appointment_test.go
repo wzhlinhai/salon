@@ -347,3 +347,26 @@ func TestFillAppointmentStylistNotToldOthersSchedule(t *testing.T) {
 		t.Fatal(text)
 	}
 }
+
+// 新建预约时 customer 和 new_customer 指同一个人按新客办；改约、取消照旧拒绝。
+func TestFillAppointmentCustomerRepeatingNewCustomer(t *testing.T) {
+	s := newFillShop(t)
+	slots := map[string]any{"customer": ref("刘女士"), "new_customer": map[string]any{"name": "刘女士"}, "staff": ref("阿峰"), "starts_at": s.at(1, 17, 0)}
+	params := drafted(t, s.fillAppt(s.Owner, slots), "create_appointment")["params"].(map[string]any)
+	if params["customer_name"] != "刘女士" || params["customer_id"] != nil {
+		t.Fatal(params)
+	}
+	for _, action := range []string{"reschedule", "cancel"} {
+		slots["action"] = action
+		r := s.AI(t, s.MustCaller(s.Owner), "fill_appointment", slots)
+		if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Err.Error(), "只填一个") {
+			t.Fatalf("%s: %v", action, r)
+		}
+	}
+	delete(slots, "action")
+	slots["customer"] = ref("张先生")
+	r := s.AI(t, s.MustCaller(s.Owner), "fill_appointment", slots)
+	if r.Status != http.StatusUnprocessableEntity || !strings.Contains(r.Err.Error(), "只填一个") {
+		t.Fatal(r)
+	}
+}

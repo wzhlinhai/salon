@@ -8,7 +8,8 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
-const ruleOthersRecords = "只能查看自己的记录"
+// RuleOthersRecords 是只有本人数据范围的人查别人时的拒绝文字；评测按它认出“被数据范围挡下”。
+const RuleOthersRecords = "只能查看自己的记录"
 
 // Query 是一次按营业日范围查询的条件。
 type Query struct {
@@ -35,7 +36,7 @@ func Parse(caller ops.Caller, p ops.Permission, dateFrom, dateTo string, staffID
 	_, self := caller.ScopeFilter(p)
 	if self != nil {
 		if staffID != nil && *staffID != *self {
-			return Query{}, ops.Rule(ruleOthersRecords)
+			return Query{}, ops.Rule(RuleOthersRecords)
 		}
 		q.StaffID = self
 	}
@@ -48,7 +49,7 @@ func Parse(caller ops.Caller, p ops.Permission, dateFrom, dateTo string, staffID
 // CheckStaff 检查按人查询的权限范围：只有本人范围的调用人看别人时返回规则错误。
 func CheckStaff(caller ops.Caller, p ops.Permission, staffID uuid.UUID) error {
 	if _, self := caller.ScopeFilter(p); self != nil && staffID != *self {
-		return ops.Rule(ruleOthersRecords)
+		return ops.Rule(RuleOthersRecords)
 	}
 	return nil
 }

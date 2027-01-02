@@ -88,6 +88,7 @@ type OrderSlots struct {
 	Gender      string              `json:"gender,omitempty" enum:"male,female" doc:"员工说了男客、女客才填；没说不填，老顾客按档案"`
 	Designated  *bool               `json:"designated,omitempty" doc:"员工说了是否指定才填；说了员工没说指定就不填（按指定开）"`
 	Items       []FillItem          `json:"items,omitempty" maxItems:"30"`
+	Staff       []FillStaff         `json:"staff,omitempty" maxItems:"5" doc:"整单都是这几位做时可以填这里，等于给每个项目填"`
 	Checkout    *OrderCheckoutSlots `json:"checkout,omitempty" doc:"一句话要连着开单并结账时填；后端自动试算实收与折扣后起组合草稿"`
 	PaperDate   *string             `json:"paper_date,omitempty" format:"date" doc:"断网后补纸单时纸单上的营业日；正常开单不填"`
 	Utterance   string              `json:"utterance,omitempty" maxLength:"500" doc:"员工原话；没有可以不填"`

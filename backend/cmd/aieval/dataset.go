@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/google/uuid"
@@ -140,7 +141,7 @@ func inferCaseDimension(c eval.Case) string {
 func expectedToolNames(c eval.Case) []string {
 	var out []string
 	seen := map[string]bool{}
-	for _, call := range c.Expected {
+	for _, call := range slices.Concat(append([][]eval.ExpectedCall{c.Expected}, c.AlternativeCalls...)...) {
 		if call.Tool != "" && !seen[call.Tool] {
 			seen[call.Tool] = true
 			out = append(out, call.Tool)

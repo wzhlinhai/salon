@@ -9952,6 +9952,8 @@ export interface components {
              * @description 断网后补纸单时纸单上的营业日；正常开单不填
              */
             paper_date?: string;
+            /** @description 整单都是这几位做时可以填这里，等于给每个项目填 */
+            staff?: components["schemas"]["FillStaff"][];
             /** @description 面向人的草稿摘要；不填按顾客和项目生成 */
             summary?: string;
             /** @description 员工原话；没有可以不填 */
