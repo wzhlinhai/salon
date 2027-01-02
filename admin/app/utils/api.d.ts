@@ -10590,16 +10590,18 @@ export interface components {
             upgraded_to?: components["schemas"]["CardUpgradeType"];
         };
         RecordServiceInput: {
+            /** @description 要清空的项，只在明确要删掉原内容时填；同一项不能又填新值又清空 */
+            clear?: ("result" | "formula" | "feedback")[];
             /**
-             * @description 顾客反馈：satisfied=满意，neutral=一般，unsatisfied=不满意
+             * @description 顾客反馈：satisfied=满意，neutral=一般，unsatisfied=不满意；不填为不改
              * @enum {string}
              */
             feedback?: "satisfied" | "neutral" | "unsatisfied";
-            /** @description 配方，最多 500 字 */
+            /** @description 配方，最多 500 字；不填为不改，填了就替换原来的整段 */
             formula?: string;
             order_id: string;
             order_item_id: string;
-            /** @description 做成什么样，最多 500 字 */
+            /** @description 做成什么样，最多 500 字；不填为不改，填了就替换原来的整段 */
             result?: string;
         };
         RecordSettlementInput: {

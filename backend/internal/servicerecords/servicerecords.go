@@ -4,6 +4,7 @@ package servicerecords
 import (
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,13 +21,14 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/perm"
 )
 
-// RecordServiceInput 是记一次服务做成什么样、配方和顾客反馈的参数；三项整体替换，没填的清空。
+// RecordServiceInput 是记一次服务做成什么样、配方和顾客反馈的参数：只改填了的项，要清空的写进 clear。
 type RecordServiceInput struct {
 	OrderID     uuid.UUID `json:"order_id"`
 	OrderItemID uuid.UUID `json:"order_item_id"`
-	Result      *string   `json:"result,omitempty" maxLength:"500" doc:"做成什么样，最多 500 字"`
-	Formula     *string   `json:"formula,omitempty" maxLength:"500" doc:"配方，最多 500 字"`
-	Feedback    *string   `json:"feedback,omitempty" enum:"satisfied,neutral,unsatisfied" doc:"顾客反馈：satisfied=满意，neutral=一般，unsatisfied=不满意"`
+	Result      *string   `json:"result,omitempty" minLength:"1" maxLength:"500" doc:"做成什么样，最多 500 字；不填为不改，填了就替换原来的整段"`
+	Formula     *string   `json:"formula,omitempty" minLength:"1" maxLength:"500" doc:"配方，最多 500 字；不填为不改，填了就替换原来的整段"`
+	Feedback    *string   `json:"feedback,omitempty" enum:"satisfied,neutral,unsatisfied" doc:"顾客反馈：satisfied=满意，neutral=一般，unsatisfied=不满意；不填为不改"`
+	Clear       []string  `json:"clear,omitempty" enum:"result,formula,feedback" doc:"要清空的项，只在明确要删掉原内容时填；同一项不能又填新值又清空"`
 }
 
 // ServiceRecord 是一次服务的做成什么样、配方和顾客反馈。
@@ -98,7 +100,7 @@ func Register(r *ops.Registry) {
 	})
 }
 
-// recordService 在锁住单和服务项目行后整体替换这条服务记录。
+// recordService 在锁住单和服务项目行后，把填了的和要清空的项写进这条服务记录。
 func recordService(ctx context.Context, env ops.Env, in *RecordServiceInput) (*ServiceRecord, error) {
 	order, err := env.Q.GetServiceOrder(ctx, in.OrderID)
 	if err != nil {
@@ -137,27 +139,28 @@ func recordService(ctx context.Context, env ops.Env, in *RecordServiceInput) (*S
 	if item.ItemKind != "service" {
 		return nil, ops.Rule("卖品不记服务")
 	}
-	result, formula := text(in.Result), text(in.Formula)
-	feedback := text(in.Feedback)
-	if result == nil && formula == nil && feedback == nil {
-		return nil, ops.Rule("至少填写做成什么样、配方或顾客反馈中的一项")
-	}
 
 	if err := env.Q.LockServiceItem(ctx, dbgen.LockServiceItemParams{TenantID: env.Caller.TenantID, OrderItemID: item.ID}); err != nil {
 		return nil, err
 	}
 	var before *ServiceRecord
-	old, err := env.Q.LockServiceRecord(ctx, dbgen.LockServiceRecordParams{TenantID: env.Caller.TenantID, OrderItemID: item.ID})
+	row, err := env.Q.LockServiceRecord(ctx, dbgen.LockServiceRecordParams{TenantID: env.Caller.TenantID, OrderItemID: item.ID})
 	switch {
 	case err == nil:
-		view := recordView(order.ID, old)
+		view := recordView(order.ID, row)
 		before = &view
 	case !errors.Is(err, pgx.ErrNoRows):
 		return nil, err
 	}
+	if err := in.apply(&row); err != nil {
+		return nil, err
+	}
+	if row.Result == nil && row.Formula == nil && row.Feedback == nil {
+		return nil, ops.Rule("至少填写做成什么样、配方或顾客反馈中的一项")
+	}
 	saved, err := env.Q.UpsertServiceRecord(ctx, dbgen.UpsertServiceRecordParams{
 		TenantID: env.Caller.TenantID, StoreID: env.Caller.StoreID, OrderItemID: item.ID,
-		Result: result, Formula: formula, Feedback: feedback, RecordedBy: env.Caller.StaffID,
+		Result: row.Result, Formula: row.Formula, Feedback: row.Feedback, RecordedBy: env.Caller.StaffID,
 		CreatedAt: pgtype.Timestamptz{Time: env.Now, Valid: true},
 	})
 	if err != nil {
@@ -168,6 +171,25 @@ func recordService(ctx context.Context, env ops.Env, in *RecordServiceInput) (*S
 		return nil, err
 	}
 	return &after, nil
+}
+
+// apply 把填了的项写进 row、清空 clear 点名的项，其余不动。
+func (in *RecordServiceInput) apply(row *dbgen.ServiceRecord) error {
+	conflict := false
+	set := func(field string, dst **string, value *string) {
+		cleared := slices.Contains(in.Clear, field)
+		conflict = conflict || cleared && value != nil
+		if cleared || value != nil {
+			*dst = value
+		}
+	}
+	set("result", &row.Result, text(in.Result))
+	set("formula", &row.Formula, text(in.Formula))
+	set("feedback", &row.Feedback, in.Feedback)
+	if conflict {
+		return ops.Rule("同一项记录不能又填新值又清空")
+	}
+	return nil
 }
 
 // listServiceHistory 按顾客、本店和已结账筛选服务项目行，子项按批读取。
@@ -254,7 +276,7 @@ func recordView(orderID uuid.UUID, row dbgen.ServiceRecord) ServiceRecord {
 	}
 }
 
-// text 把空字符串和只有空白的字符串当成没填；非空值原样保留。
+// text 把只有空白的字符串当成没填；非空值原样保留。
 func text(v *string) *string {
 	if v == nil || strings.TrimSpace(*v) == "" {
 		return nil
