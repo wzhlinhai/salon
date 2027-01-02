@@ -152,21 +152,13 @@ function edit() {
   }))
 }
 
-// 资料是整体替换：没在改的字段原样带回去，免得被清空。
-function profileBody(id: string, patch: Partial<Record<'name' | 'gender' | 'source' | MemoryField, string>>) {
-  const c = customer.value!
-  const value = (key: 'name' | MemoryField) => (key in patch ? patch[key] : c[key]) || undefined
-  const gender = 'gender' in patch ? patch.gender : c.gender ?? NONE
-  const source = 'source' in patch ? patch.source : c.source?.id ?? NONE
+// 没传的字段后端不动；改成空的写进 clear，才会清空。
+function profileBody(id: string, patch: Partial<Record<'name' | 'gender' | 'source_id' | MemoryField, string>>) {
+  const entries = Object.entries(patch)
   return {
     id,
-    name: value('name'),
-    gender: gender === NONE ? undefined : gender as 'male' | 'female',
-    source_id: source === NONE ? undefined : source,
-    note: value('note'),
-    hair_texture: value('hair_texture'),
-    preferences: value('preferences'),
-    dislikes: value('dislikes')
+    ...Object.fromEntries(entries.filter(([, value]) => value)),
+    clear: entries.filter(([, value]) => !value).map(([key]) => key) as (keyof typeof patch)[]
   }
 }
 
@@ -175,7 +167,12 @@ async function saveProfile() {
     // 资料和别名一次保存。重开同一位顾客时，写完原来的内容，不能借用新表单或关掉它。
     if (!await act(id => api.POST('/api/ops/update_customer_profile', {
       body: {
-        ...profileBody(id, { name: profile.name, gender: profile.gender, source: profile.source, note: profile.note }),
+        ...profileBody(id, {
+          name: profile.name,
+          gender: profile.gender === NONE ? '' : profile.gender,
+          source_id: profile.source === NONE ? '' : profile.source,
+          note: profile.note
+        }),
         aliases: [...profile.aliases]
       }
     }), '资料已保存', () => load(false), current)) return

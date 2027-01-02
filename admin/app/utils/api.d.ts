@@ -11976,17 +11976,25 @@ export interface components {
         UpdateCustomerProfileInput: {
             /** @description 顾客的全部别名；不填为不改，空数组表示清空；和姓名一样的不存 */
             aliases?: string[];
-            /** @description 忌讳，最多 200 字 */
+            /** @description 要清空的字段名，只在明确要删掉原内容时填；同一字段不能又填新值又清空 */
+            clear?: ("name" | "gender" | "source_id" | "note" | "hair_texture" | "preferences" | "dislikes")[];
+            /** @description 忌讳，最多 200 字；不填为不改 */
             dislikes?: string;
-            /** @enum {string} */
+            /**
+             * @description 不填为不改
+             * @enum {string}
+             */
             gender?: "male" | "female";
-            /** @description 发质，最多 40 字 */
+            /** @description 发质，最多 40 字；不填为不改 */
             hair_texture?: string;
             id: string;
+            /** @description 不填为不改 */
             name?: string;
+            /** @description 不填为不改；填了就替换原来的整段备注 */
             note?: string;
-            /** @description 喜好，最多 200 字 */
+            /** @description 喜好，最多 200 字；不填为不改 */
             preferences?: string;
+            /** @description 不填为不改 */
             source_id?: string;
         };
         UpdateCustomerSourceInput: {

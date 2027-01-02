@@ -161,15 +161,12 @@ class RealStub(BaseStubState):
         return {"items": [c for c in self.customers if c["id"] in payload["ids"]]}
 
     def op_update_customer_profile(self, payload):
-        # 整行替换：payload 里没有的字段清空。
-        old = self._by(self.customers, payload["id"])
-        source = self._by(self.sources, payload.get("source_id"))
-        customer = {
-            "id": old["id"], "phone": old["phone"],
-            **{k: payload.get(k) for k in ("name", "gender", "note", "hair_texture", "preferences", "dislikes")},
-            "source": {"id": source["id"], "name": source["name"]} if source else None,
-        }
-        self.customers[self.customers.index(old)] = customer
+        # 只改 payload 里有的字段。
+        customer = self._by(self.customers, payload["id"])
+        customer.update({k: payload[k] for k in ("name", "gender", "note", "hair_texture", "preferences", "dislikes") if k in payload})
+        if "source_id" in payload:
+            source = self._by(self.sources, payload["source_id"])
+            customer["source"] = {"id": source["id"], "name": source["name"]}
         return customer
 
 
