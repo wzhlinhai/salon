@@ -1760,6 +1760,15 @@ test('结账后点记配方，在顾客档案记下配方和反馈，改了再�
   await page.reload()
   await expectTexts(last, '7/1 + 9% 双氧 1:1 停 25 分', '一般')
   await expect(last).not.toContainText('满意')
+
+  // 清空的项真的清空，没动的留着。
+  await last.getByRole('button', { name: `编辑${s.item.name}的记录` }).click()
+  await form.getByLabel('效果').fill('')
+  await form.getByRole('radio', { name: '不评价', exact: true }).check()
+  await form.getByRole('button', { name: '保存' }).click()
+  await expect(form).toHaveCount(0)
+  const history = await api<{ items: { record: { formula: string | null, result: string | null, feedback: string | null } }[] }>(s.token, 'list_service_history', { customer_id: s.customer.id })
+  expect(history.items[0]!.record).toMatchObject({ formula: '7/1 + 9% 双氧 1:1 停 25 分', result: null, feedback: null })
 })
 
 // 设计审查 P1-6：后端算好的撞单写在进行中的那一行上，「会晚 N 分（15:00 某某）」；撞了几条只写最早那条，再报个数。

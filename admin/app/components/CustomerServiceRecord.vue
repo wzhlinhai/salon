@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import type { components } from '~/utils/api'
 
-// 顾客档案里就地记一次服务：配方、做成什么样、顾客觉得怎样。保存是整条替换，空着的那项就是不记。
+// 顾客档案里就地记一次服务：配方、做成什么样、顾客觉得怎样。没传的项后端不动，所以空着的项写进 clear，才会清空。
 type HistoryItem = components['schemas']['ServiceHistoryItem']
 type Feedback = NonNullable<components['schemas']['RecordServiceInput']['feedback']>
 
@@ -32,14 +32,18 @@ const empty = computed(() => !form.formula.trim() && !form.result.trim() && form
 
 async function save() {
   if (saving.value || empty.value) return
+  const formula = form.formula.trim()
+  const result = form.result.trim()
+  const feedback = form.feedback === NONE ? undefined : form.feedback
   await saveAction.post(
     () => api.POST('/api/ops/record_service', {
       body: {
         order_id: props.item.order_id,
         order_item_id: props.item.order_item_id,
-        formula: form.formula.trim() || undefined,
-        result: form.result.trim() || undefined,
-        feedback: form.feedback === NONE ? undefined : form.feedback
+        formula: formula || undefined,
+        result: result || undefined,
+        feedback,
+        clear: [...(formula ? [] : ['formula' as const]), ...(result ? [] : ['result' as const]), ...(feedback ? [] : ['feedback' as const])]
       }
     }),
     (data) => {
