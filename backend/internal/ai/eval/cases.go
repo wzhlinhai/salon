@@ -106,7 +106,15 @@ func parseCasesWithBounds(raw []byte, minCount, maxCount int, label string) ([]C
 				return nil, fmt.Errorf("%s: 消息内容不能为空", c.ID)
 			}
 		}
-		for _, call := range c.Expected {
+		if len(c.AlternativeCalls) > 0 && len(c.Expected) == 0 {
+			return nil, fmt.Errorf("%s: alternative_calls 只能和 expected_calls 一起用", c.ID)
+		}
+		for _, calls := range c.AlternativeCalls {
+			if len(calls) == 0 {
+				return nil, fmt.Errorf("%s: alternative_calls 的每种走法不能为空", c.ID)
+			}
+		}
+		for _, call := range slices.Concat(append([][]ExpectedCall{c.Expected}, c.AlternativeCalls...)...) {
 			if (call.Tool == "") == (len(call.AnyOf) == 0) {
 				return nil, fmt.Errorf("%s: 每条期望调用必须且只能填 tool 或 any_of", c.ID)
 			}
@@ -161,49 +169,14 @@ func ResolveCase(c Case, f *Fixture) (Case, error) {
 	out.AnswerContains = make([]string, len(c.AnswerContains))
 	out.AnswerAny = make([][]string, len(c.AnswerAny))
 	out.AnswerNotContains = make([]string, len(c.AnswerNotContains))
-	out.Expected = make([]ExpectedCall, len(c.Expected))
-	for i := range c.Expected {
-		out.Expected[i] = c.Expected[i]
-		out.Expected[i].AnyOf = append([]string(nil), c.Expected[i].AnyOf...)
-		if c.Expected[i].Args != nil {
-			resolved, err := resolveValue(c.Expected[i].Args, f)
-			if err != nil {
-				return Case{}, fmt.Errorf("%s 第 %d 条期望调用：%w", c.ID, i+1, err)
-			}
-			out.Expected[i].Args = resolved.(map[string]any)
-		}
-		if c.Expected[i].Draft != nil {
-			draft := *c.Expected[i].Draft
-			if draft.Operation == "" {
-				return Case{}, fmt.Errorf("%s 第 %d 条期望调用：draft 缺少 operation", c.ID, i+1)
-			}
-			if draft.Params != nil {
-				resolved, err := resolveValue(draft.Params, f)
-				if err != nil {
-					return Case{}, fmt.Errorf("%s 第 %d 条期望调用的草稿：%w", c.ID, i+1, err)
-				}
-				draft.Params = resolved.(map[string]any)
-			}
-			out.Expected[i].Draft = &draft
-		}
-		if c.Expected[i].OracleArgs != nil {
-			// 填槽工具的时间槽要换成具体时刻（fill_appointment 的 starts_at），叫法原样不动。
-			resolved, err := resolveValue(c.Expected[i].OracleArgs, f)
-			if err != nil {
-				return Case{}, fmt.Errorf("%s 第 %d 条期望调用的 oracle 参数：%w", c.ID, i+1, err)
-			}
-			out.Expected[i].OracleArgs = resolved.(map[string]any)
-		}
-		out.Expected[i].AnyOfArgs = make([]map[string]any, len(c.Expected[i].AnyOfArgs))
-		for j, args := range c.Expected[i].AnyOfArgs {
-			if args == nil {
-				continue
-			}
-			resolved, err := resolveValue(args, f)
-			if err != nil {
-				return Case{}, fmt.Errorf("%s 第 %d 条期望调用第 %d 个备选：%w", c.ID, i+1, j+1, err)
-			}
-			out.Expected[i].AnyOfArgs[j] = resolved.(map[string]any)
+	var err error
+	if out.Expected, err = resolveCalls(c.ID, c.Expected, f); err != nil {
+		return Case{}, err
+	}
+	out.AlternativeCalls = make([][]ExpectedCall, len(c.AlternativeCalls))
+	for i, calls := range c.AlternativeCalls {
+		if out.AlternativeCalls[i], err = resolveCalls(c.ID, calls, f); err != nil {
+			return Case{}, err
 		}
 	}
 	for i, keyword := range c.AnswerContains {
@@ -229,6 +202,56 @@ func ResolveCase(c Case, f *Fixture) (Case, error) {
 			return Case{}, fmt.Errorf("%s answer_not_contains：%w", c.ID, err)
 		}
 		out.AnswerNotContains[i] = resolved
+	}
+	return out, nil
+}
+
+// resolveCalls 解析一种走法里各条期望调用的符号引用，不修改传入的调用。
+func resolveCalls(id string, calls []ExpectedCall, f *Fixture) ([]ExpectedCall, error) {
+	out := make([]ExpectedCall, len(calls))
+	for i := range calls {
+		out[i] = calls[i]
+		out[i].AnyOf = append([]string(nil), calls[i].AnyOf...)
+		if calls[i].Args != nil {
+			resolved, err := resolveValue(calls[i].Args, f)
+			if err != nil {
+				return nil, fmt.Errorf("%s 第 %d 条期望调用：%w", id, i+1, err)
+			}
+			out[i].Args = resolved.(map[string]any)
+		}
+		if calls[i].Draft != nil {
+			draft := *calls[i].Draft
+			if draft.Operation == "" {
+				return nil, fmt.Errorf("%s 第 %d 条期望调用：draft 缺少 operation", id, i+1)
+			}
+			if draft.Params != nil {
+				resolved, err := resolveValue(draft.Params, f)
+				if err != nil {
+					return nil, fmt.Errorf("%s 第 %d 条期望调用的草稿：%w", id, i+1, err)
+				}
+				draft.Params = resolved.(map[string]any)
+			}
+			out[i].Draft = &draft
+		}
+		if calls[i].OracleArgs != nil {
+			// 填槽工具的时间槽要换成具体时刻（fill_appointment 的 starts_at），叫法原样不动。
+			resolved, err := resolveValue(calls[i].OracleArgs, f)
+			if err != nil {
+				return nil, fmt.Errorf("%s 第 %d 条期望调用的 oracle 参数：%w", id, i+1, err)
+			}
+			out[i].OracleArgs = resolved.(map[string]any)
+		}
+		out[i].AnyOfArgs = make([]map[string]any, len(calls[i].AnyOfArgs))
+		for j, args := range calls[i].AnyOfArgs {
+			if args == nil {
+				continue
+			}
+			resolved, err := resolveValue(args, f)
+			if err != nil {
+				return nil, fmt.Errorf("%s 第 %d 条期望调用第 %d 个备选：%w", id, i+1, j+1, err)
+			}
+			out[i].AnyOfArgs[j] = resolved.(map[string]any)
+		}
 	}
 	return out, nil
 }

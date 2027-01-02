@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os/exec"
 	"runtime"
 	"slices"
@@ -267,25 +268,37 @@ func GitCommit() string {
 
 // analysisStub 是评测里 analyze_data 用的固定假执行器：评测看的是模型会不会选对数据集、写出像样的分析，
 // 不真跑 Python（执行器和沙箱由 internal/analysis 的测试保证）；线上有没有这个工具取决于有没有配执行器，评测按「配了」算。
-// 输出按收到的数据集组合给不同的固定结果：选错数据集拿到的是「数据集不对」，回答里就没有用例要的关键词，不能靠抄一个通用数字过关。
+// 输出按收到的数据集给不同的固定结果：多选几张表不影响，缺了需要的拿到的是「回答不了」，回答里就没有用例要的关键词，不能靠抄一个通用数字过关。
 type analysisStub struct{}
 
-var analysisStubOutputs = map[string]string{
-	"order_items.csv,orders.csv": "评测用的分析结果：染发顾客今年回购率 42%，去年 35%。",
-	"orders.csv":                 "评测用的分析结果：近两年订单按周几统计，周六最忙，平均每天 18 单；周二最闲，9 单；月度趋势图已生成。",
-	"cards.csv,payments.csv":     "评测用的分析结果：办卡顾客客单价 380 元，没办卡顾客 260 元，差 120 元。",
+// analysisStubOutputs 是各组必需的数据集和对应结果，按声明顺序输出。
+var analysisStubOutputs = []struct {
+	needs  []string
+	output string
+}{
+	{[]string{"order_items.csv", "orders.csv"}, "评测用的分析结果：染发顾客今年回购率 42%，去年 35%。"},
+	{[]string{"orders.csv"}, "评测用的分析结果：近两年订单按周几统计，周六最忙，平均每天 18 单；周二最闲，9 单；月度趋势图已生成。"},
+	{[]string{"cards.csv", "payments.csv"}, "评测用的分析结果：办卡顾客客单价 380 元，没办卡顾客 260 元，差 120 元。"},
 }
 
+// Run 给出必需数据集都在的结果；满足多组时取要求最多的，并列的一起给（只凭数据集分不出问的是哪一个）。
 func (analysisStub) Run(_ context.Context, files map[string][]byte, _ string) (analysis.Result, error) {
-	names := make([]string, 0, len(files))
-	for name := range files {
-		names = append(names, name)
+	most := 0
+	var outputs []string
+	for _, entry := range analysisStubOutputs {
+		if len(entry.needs) < most || slices.ContainsFunc(entry.needs, func(name string) bool { _, ok := files[name]; return !ok }) {
+			continue
+		}
+		if len(entry.needs) > most {
+			most, outputs = len(entry.needs), nil
+		}
+		outputs = append(outputs, entry.output)
 	}
-	slices.Sort(names)
-	if out, ok := analysisStubOutputs[strings.Join(names, ",")]; ok {
-		return analysis.Result{Output: out}, nil
+	if len(outputs) == 0 {
+		names := slices.Sorted(maps.Keys(files))
+		return analysis.Result{Output: "评测用的分析结果：选的数据集（" + strings.Join(names, "、") + "）回答不了这个问题，没有可用的结果。"}, nil
 	}
-	return analysis.Result{Output: "评测用的分析结果：选的数据集（" + strings.Join(names, "、") + "）回答不了这个问题，没有可用的结果。"}, nil
+	return analysis.Result{Output: strings.Join(outputs, "\n")}, nil
 }
 
 type countingModel struct {
@@ -538,7 +551,7 @@ func caseUsesTool(c Case, name string) bool {
 	if slices.Contains(c.Forbidden, name) {
 		return true
 	}
-	for _, exp := range c.Expected {
+	for _, exp := range slices.Concat(append([][]ExpectedCall{c.Expected}, c.AlternativeCalls...)...) {
 		if exp.Tool == name || slices.Contains(exp.AnyOf, name) {
 			return true
 		}

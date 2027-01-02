@@ -51,7 +51,8 @@ func Rescore(old Report, suite *Suite) (Report, RescoreNotes, error) {
 		if err := checkStaticStrings(c); err != nil {
 			return Report{}, notes, err
 		}
-		c.Expected = before.Expected
+		// 报告里记的是实跑时对上的那一种走法。
+		c.Expected, c.AlternativeCalls = before.Expected, nil
 		observed := Observed{
 			Reply:            before.Reply,
 			Sources:          before.Sources,

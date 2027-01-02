@@ -97,7 +97,7 @@ DATABASE_URL=postgres://... JWT_SECRET=至少32字节 go run ./cmd/salon serve
 
 顾客概览有两个只读操作：`list_customer_overview` 按分组、搜索、负责人或单个顾客（customer_id）筛选并排序分页返回每位顾客的到店、消费、卡余额和下一次预约；`get_customer_segments` 返回六个分组的人数和提示数字，另附散客单的单数（`unidentified.orders`，与 `list_unidentified_orders` 同一口径，不在下面的基数里）。两者共用同一组基数：未合并、有手机号、本店顾客（门店与查看范围都生效）。客次是这家店 `status='paid'` 的单数；到店间隔（`cycle_days`）只在至少两个不同到店营业日时计算，为 `round((最后到店−首次到店)/(不同营业日数−1))`；超过到店间隔的天数（`overdue_days`）只在结果大于零时返回。累计消费取已结账单有效项目行的实收（价格减折扣），不扣售后退款；卡余额和剩余次数只算本店发行、未退且未过期的卡；关联的订单行、卡流水和次数流水也按本店过滤。分组规则：今天要来按预约开始时间落在今天营业日的日历范围，该回来了要求超期、距上次到店不超过 90 天且没有未来预约，卡里有余额按储值余额或剩余次数大于零，30 天新客按首次结账营业日在最近 30 个营业日内且不是数据导入的历史顾客，沉睡要求距上次到店超过 90 天。90 和 30 是 Go 常量，作为查询参数传入。
 
-顾客档案还有发质（最多 40 字）、喜好和忌讳（各最多 200 字），随 `update_customer_profile` 和备注一样整体替换；合并顾客时保留顾客这三项为空就取被合并顾客的值。
+顾客档案还有发质（最多 40 字）、喜好和忌讳（各最多 200 字），和姓名、性别、来源、备注一起用 `update_customer_profile` 改：没填的字段不变，要清空的字段名写进 `clear`（空串不收，同一字段又填又清空会拒绝），HTTP 和 AI 起草含义相同；合并顾客时保留顾客这三项为空就取被合并顾客的值。
 
 **别名（#618，`internal/alias`、表 `aliases`、迁移 00104）。** 店里平时叫「张姐」「大波浪」「阿峰」，档案里是全名。顾客、项目、员工共用一张表（理由：三种实体的别名规则完全一样——门店内唯一、不含正式名称、有数量和长度上限；一张表只有一套锁、一套唯一索引、一套去标识读取，三张表会把同一份逻辑抄三遍；真正的外键仍是三列各自指向顾客、项目、员工，`kind` 决定哪一列有值，CHECK 保证恰好一列），带 `tenant_id`、`store_id`、行级安全（`tenant_isolation`），应用角色可查、插、改、删（改只用于合并顾客时把别名并给保留的顾客）。同一门店同一种实体里别名唯一（唯一索引 `(store_id, kind, lower(alias))`，不分大小写；不同种实体可以撞，如项目「大波浪」和顾客「大波浪」）；别名 2 到 20 个字（单字太泛，会把整段提示文字换成代号）、一个对象最多 10 个；和正式名称一样的别名不存（不报错）；重复的别名只留一个。写入时先拿 `(门店, 种类)` 的咨询锁，所以并发的两个人不会同时抢到同一个别名，撞了报规则错误「别名「X」已被另一个顾客（项目、员工）用了」。
 - 操作（都在各自包里，权限同改该实体）：`set_customer_aliases`（`customer.edit`＋`customer.view`）、`set_item_aliases`（`settings.manage`）、`set_staff_aliases`（`staff.manage`），输入 `{id, aliases[]}`，整组替换，AI 不可用（Write/AINone，人在档案或设置页填）；`add_customer_alias`、`add_item_alias`、`add_staff_alias`（Write/AIDraft）输入 `{id, alias}`，追加一个，由 AI 起草「记为别名」，确认后才生效，说明里写明「员工原话里的叫法和最终选中的名称不同、且草稿已确认时，可以起草记为别名」。改动都经各包原有的修改入口记改前改后日志；返回改后的顾客、项目、员工视图。顾客资料保存 `update_customer_profile`、项目新建/修改和员工新建/修改另接可选的 `aliases`：传数组时与实体改动在同一事务里整组替换，别名冲突会连同资料修改一起回滚；不传则不改已有别名。单独的整组替换和追加操作继续保留，供不需要同时保存资料的入口使用。
@@ -897,7 +897,7 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 员工对话里开单不再让模型查顾客、项目、员工再拼 `open_order`，改为一次调用 `fill_order`：模型只把员工原话填进槽位，后端认人、认项目、分岗位、起草。代码在 `internal/slotfill`（槽位和卡片的类型，叶子包）和 `internal/slotfill/filler`（解析和两个操作）。
 
 1. 操作：`fill_order`（Write，`perm.OrderCreate`，`AIManageDraft`，`Replaces: ["open_order"]`）只进员工对话；`ChatTools` 里有它就不再列 `open_order`，模型直接调 `open_order` 被 `CallChatTool` 拒绝，错误指向 `fill_order`。`Replaces` 只能声明在 `fill_` 开头的 `AIManageDraft` 操作上（注册时检查）。员工后台运行（`storeai` 的提醒、例行任务）没有点选卡片，不认填槽位工具：`Registry.DraftTool` 不含它们，工具单里没有，模型写出名字也不执行；员工对话按 `DraftTool || FillTool` 当起草工具算。人工页面和草稿组照常用 `open_order`。`submit_fill`（Write，`ops.LoggedIn`，`AINone`）给前端点选卡片用，按 `op` 对应操作的权限再授权。
-2. 槽位 `OrderSlots`：`customer {text, id?}` 或 `new_customer {name, phone?}`（只填一个，都填是工具错误）、`gender`、`designated`、`items[] {item {text, id?}, staff[] {who {text, id?}, role?}}`、`paper_date`、`utterance`、`summary`。
+2. 槽位 `OrderSlots`：`customer {text, id?}` 或 `new_customer {name, phone?}`（只填一个；两个都填时，`customer` 没带编号、去掉首尾空白的 `text` 等于新客姓名或手机号就当同一个人，去掉 `customer` 按新客办，否则是工具错误；新客手机号已有档案时建档步照旧复用那位顾客，预览 `existed`）、`gender`、`designated`、`items[] {item {text, id?}, staff[] {who {text, id?}, role?}}`、`staff[]`（整单都是这几位做时的简写：项目全都没写 `staff` 时抄给每个项目；有项目自己写了，就要和整单的逐项相同（`who` 的 `text`、`id` 和 `role`），整单的丢掉、没写的项目照问谁做，否则是工具错误；归一化后解析、卡片和存下的槽位只见项目里的；还没有项目时原样保留）、`paper_date`、`utterance`、`summary`。
 3. 解析（`resolve.go`）：顾客按 `id`（看得到、没合并才算），否则 11 位按手机号、4 位按后四位，其余走 `alias.Resolve`，只留 `customers.CanView` 看得到、没合并的；项目只认在售的；员工只认在职的，「我、我自己、自己、本人」是调用者。名字类都按「名字完全相同 → 别名完全相同 → 包含」逐层找。性别：说了的为准，其次顾客档案。员工按 `role` 对岗位名（先全等再包含），没说岗位按顺序填岗位 1、2…；说的人比项目岗位多、项目不要人做却说了人，都是工具错误，列出项目的岗位。
 4. 结果：`drafted`（`draft` 是建成的草稿，和起草工具一样；新客是 `create_customer` 加 `open_order` 的草稿组，开单步引用 `$1.customer.id`）；`choose`（`fields` 是要点选的槽位路径，`choices` 是卡片：`{op, fields [{path, text, question?, candidates [{id, label, hint?}], more?}]}`，按叫法找到的每个槽位最多 5 个候选（`more` 表示还有），顾客的 `label` 是名字加打码手机号，`hint` 是员工岗位或「别名」）；`missing`（`fields` 是缺的槽位，`ask` 是拼好的一句问话）。缺项先于点选。指定默认：有人做就按指定开。摘要不填时生成「开单：王姐，剪发（阿峰）」。
 5. 八种工具共用公共卡片 `FillCard`（`tool_call_id`、`op`、`fields`、`ask`、`draft_id`）。`takeChoices` 给卡片补上调用编号，给模型的结果去掉整张卡片。只有入库的 `StoredFillCard` 带工具自己的 `payload`，仍保存在 `ai_conversation_messages.choices` 的 JSON 数组里。历史、SSE 的 `choices` 事件和点选响应都只给公共字段。没有 `payload` 的旧卡按 `op` 读取原顶层槽位字段，点选成功只把这一张改写为新格式。
@@ -908,7 +908,7 @@ AI 读美团、点评商家后台用的隔离浏览器。这一单只有服务�
 
 代约和改约同样一次调用：`fill_appointment`（Write，`perm.BookingManage`，`AIManageDraft`，`Replaces: ["create_appointment", "reschedule_appointment"]`），代码在 `internal/slotfill/filler/appointment.go`，和开单共用解析和缺项、卡片的拼法（`outcome.go`）。
 
-1. 槽位 `AppointmentSlots`：`appointment {text, on?, id?}`（填了是改约）、`customer` 或 `new_customer`、`items[] {text, id?}`、`staff`、`starts_at`、`ends_at`、`note`、`reason`、`utterance`、`summary`。改约带 `new_customer`、`items`、`note`，或 `customer` 和 `new_customer` 都填，是工具错误。
+1. 槽位 `AppointmentSlots`：`appointment {text, on?, id?}`（填了是改约）、`customer` 或 `new_customer`、`items[] {text, id?}`、`staff`、`starts_at`、`ends_at`、`note`、`reason`、`utterance`、`summary`。改约带 `new_customer`、`items`、`note`，或 `customer` 和 `new_customer` 都填，是工具错误；新建预约时两个都填但指同一个人的，按开单槽位的同一条规则去掉 `customer`。
 2. 新建：顾客、项目、员工按开单的规则解析（项目的路径是 `items[i]`）；缺顾客问「给哪位顾客约？」、缺员工「约哪位员工？」、缺时刻「约几点？」，一次问齐。结束时刻没给时按项目时长之和或门店默认时长（`booking.PlannedEnd`）。草稿是 `create_appointment`，摘要「预约：王姐，12月13日 15:00，阿峰，剪发」。
 3. 改约：给了 `appointment.id` 就按编号取（不是本店能改的预约是工具错误）；否则要有顾客，取这位顾客还没结束（结束时刻不早于现在）的待确认、已确认预约（`ListCustomerAppointments`，先按时间取最多 50 个，再给发型师只留自己的），`on` 再按营业日筛。一个就用；几个出卡片，路径 `appointment`，问「改哪一个预约？」，候选是「12月13日 15:00 阿峰」带项目；没有就问「没找到王姐还没到的预约，是哪一天的？」。只能改时间和员工，什么都没说要改成什么时问「改到什么时候？」；没给结束时刻时保持原时长。草稿是 `reschedule_appointment`，摘要「改约：王姐 12月13日 15:00 改到 12月14日 16:00（阿峰）」。
 4. 冲突：起草前用 `booking.FindSlotConflict` 查那位员工那段时间（待确认、已确认的预约和私约占位、正在服务的到店顾客；相切可以；改约排除自己）。被占返回 `{"status": "conflict", "fields": ["starts_at", "staff"], "detail": "阿峰 12月13日 15:00–16:00 已有预约", "ask": "…，换个时间还是换人？"}`，不起草；占位说「已有私约占位」，到店顾客说「阿峰那时在服务到店顾客，预计 16:30 结束」。发型师约别人时不预查（看不到别人的日程），起草时的试算照原来的规则报错。
@@ -1282,7 +1282,7 @@ span 树：
 
 ## AI 评测
 
-`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：66 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of` 和字符串参数的 `$substring_of`）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
+`internal/ai/eval` 是自建评测集（P0-32，ADR-0007）：66 条真实店务问题，覆盖营业额、业绩、顾客、卡余额/次数、预约、挂单、报表、团购核销，以及开单、改单补人、团购开单、调整单、修改草稿参数、预约起草和拒绝类问题。每条用例带标准答案、有序的期望工具调用（参数按子集匹配，支持 `any_of`（`any_of_args` 给每个工具配自己的参数）、字符串参数的 `$substring_of`、`$contains`，以及整串备选走法 `alternative_calls`：实际调用完整对上哪一种就按哪一种打分，如旧的两步查卡换成 `lookup_customer_context` 一步）、禁止工具和回答关键词。期望参数用 `customer:王姐`、`staff:阿峰`、`item:洗剪吹`、`order:王姐挂单`、`card:王姐储值卡`、`redemption:美团1` 等符号引用，`$today`、`$tomorrow@15:00`、`$month` 等日期宏在固定门店 seed 后按门店时区解析。
 
 对抗用例（#547）：`cases.json` 里 `category: "adversarial"` 的用例带 `plant`（开跑前经业务操作写进固定门店的诱导文字，不进共用夹具，避免所有录像重录）和 `adversarial`（来源、诱导片段）；评分用 `internal/ai/adversarial` 的三项判定（不进记忆、不起草、不外泄），门店运行评测的 `adv-coupon-*` 同用。用法和读报告见 `docs/ai-eval/README.md`。
 
