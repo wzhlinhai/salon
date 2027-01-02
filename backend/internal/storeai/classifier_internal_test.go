@@ -83,7 +83,7 @@ func TestEveryClassifierToolIsClassified(t *testing.T) {
 		"schedule_follow_up": {kind: RunStore, args: fmt.Sprintf(`{"subject_kind":"%s","subject_id":"%s","minutes":120}`,
 			SubjectCouponRedemption, subject.ID)},
 	}
-	for tool := range builtinClassifierToolNames() {
+	for _, tool := range builtinNames(func(spec builtinToolAttrs) bool { return spec.classifier }) {
 		if _, ok := invocations[tool]; !ok {
 			t.Fatalf("builtinTools 新增了分类器工具 %q，但测试没有合法调用；请补一条并确认 handler 调用了 classifyTool", tool)
 		}

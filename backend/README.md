@@ -1064,7 +1064,7 @@ payload 只有 `aftersale_id`、`order_id`、`type`、`status`、`order_business
 
 ### 分类器
 
-工具是否需要过分类器（#711）统一由 `internal/storeai/tools_catalog.go` 的 `builtinTools` 能力表声明：每个运行内置工具在一处列出可见于哪些运行（门店 `RunStore`/员工 `RunEmployee`/汇总 `RunDigest`，由 `runContext.kind` 这个 `RunKind` 值决定工具表、收尾工具和写判定）、是否写、是否过分类器、是否收尾、是否进告警名单、是否数字回显；`classifier` 为 true 的现在有 `remind_me` 和 `schedule_follow_up`（改前 `run.go` 的 `classifierTools` 已并入表）。工具定义（描述/参数）仍各写一份，`rc.tools()` 按表给固定工具列表、`rc.execute` 用同一表放行内置工具（运行种类不符或趋势事件不在本批返回「工具不存在或不可用」），`isWriteTool`、收尾工具、告警名单、数字回显也查这张表。参数解码和格式校验通过后，先做只读检查：`schedule_follow_up` 查对象在本店且未关联、未撤销；`remind_me` 再查这个对象有交给本人的 open 待办。检查不通过直接返回原来的 `ops.Rule`，不调分类器、不写判断记录。检查通过后调用 `Classify`，写业务数据的事务里保留同一检查。拦下时工具返回 `ops.Rule`「分类器没放行：<原因>。换一种做法，或者不发。」，不写业务数据；判断记录本身另起事务提交。
+工具是否需要过分类器（#711）统一由 `internal/storeai/tools_catalog.go` 的 `builtinTools` 能力表声明：每个运行内置工具在一处列出可见于哪些运行（门店 `RunStore`/员工 `RunEmployee`/汇总 `RunDigest`，由 `runContext.kind` 这个 `RunKind` 值决定工具表、收尾工具和写判定）、是否写、是否过分类器、是否收尾、是否进告警名单、是否数字回显；`classifier` 为 true 的现在有 `remind_me` 和 `schedule_follow_up`。工具定义（描述/参数）仍各写一份，三种运行的 `rc.tools()` 都按表的声明顺序取内置工具发给模型、`rc.execute` 用同一表放行内置工具（运行种类不符或趋势事件不在本批返回「工具不存在或不可用」），`isWriteTool`、收尾工具、告警名单、数字回显也查这张表。参数解码和格式校验通过后，先做只读检查：`schedule_follow_up` 查对象在本店且未关联、未撤销；`remind_me` 再查这个对象有交给本人的 open 待办。检查不通过直接返回原来的 `ops.Rule`，不调分类器、不写判断记录。检查通过后调用 `Classify`，写业务数据的事务里保留同一检查。拦下时工具返回 `ops.Rule`「分类器没放行：<原因>。换一种做法，或者不发。」，不写业务数据；判断记录本身另起事务提交。
 
 先跑代码规则，命中就记 `source=rule` 并拦下，不再调模型：
 
