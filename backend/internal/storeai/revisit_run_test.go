@@ -2,7 +2,9 @@ package storeai_test
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,8 +13,11 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/ai/aitest"
+	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/dbtest"
+	"github.com/wzhlinhai/salon/backend/internal/ops"
 	"github.com/wzhlinhai/salon/backend/internal/optest"
 	"github.com/wzhlinhai/salon/backend/internal/settings"
 	"github.com/wzhlinhai/salon/backend/internal/storeai"
@@ -42,37 +47,92 @@ func (s *revisitShop) emitRevisitEvent() {
 	emitEvent(s.t, s.Shop, storeInbox(s.t, s.Shop), s.now, storeai.EventPeriodicDue, source("revisit"), storeai.Subject{}, `{"periodic_key":"revisit_list"}`)
 }
 
-// runStore 处理门店收件箱里的事件，模型按 turns 依次回答。
-func (s *revisitShop) runStore(turns ...ai.Message) *scriptedModel {
-	s.t.Helper()
-	model := &scriptedModel{turns: turns}
-	runOnce(s.t, s.Shop, s.now, newRunner(s.Shop, model).Run)
-	return model
+// scriptItem 是模型收到的一条：序号和事实。
+type scriptItem struct {
+	N       int     `json:"n"`
+	Reason  string  `json:"reason"`
+	Days    int     `json:"days_since_last_visit"`
+	Count   *int    `json:"remaining_count"`
+	Amount  *string `json:"remaining_amount"`
+	Problem string  `json:"problem"`
 }
 
-// assign 让门店运行调一次 assign_revisit，返回工具回给模型的内容。
-func (s *revisitShop) assign(args map[string]any) string {
+const goodScript = "{称呼}，好久没见，这周有空来坐坐吗？"
+
+// answerAll 给每个序号回同一句话术。
+func answerAll(items []scriptItem, script string) string {
+	out := make([]map[string]any, 0, len(items))
+	for _, item := range items {
+		out = append(out, map[string]any{"n": item.N, "script": script})
+	}
+	raw, _ := json.Marshal(map[string]any{"items": out})
+	return string(raw)
+}
+
+// scriptModel 是写话术的假模型：reply 收到第几次调用和输入里的各条，返回模型的原文。
+func scriptModel(reply func(call int, items []scriptItem) string) *aitest.Model {
+	return aitest.NewModel(func(_ context.Context, call int, messages []ai.Message, _ []ops.Tool) (ai.Message, error) {
+		var input struct {
+			Items []scriptItem `json:"items"`
+		}
+		if err := json.Unmarshal([]byte(messages[len(messages)-1].Content), &input); err != nil {
+			return ai.Message{}, err
+		}
+		return aitest.Assistant(reply(call, input.Items)), nil
+	})
+}
+
+func goodScripts() *aitest.Model {
+	return scriptModel(func(_ int, items []scriptItem) string { return answerAll(items, goodScript) })
+}
+
+// runList 放一条回访清单事件并跑完；事件必须办完。
+func (s *revisitShop) runList(model ai.Model) {
 	s.t.Helper()
 	s.emitRevisitEvent()
-	model := s.runStore(toolTurn("assign_revisit", args), finalTurn("好"))
-	messages := toolMessages(model)
-	if len(messages) != 1 {
-		s.t.Fatalf("tool messages = %v", messages)
+	runOnce(s.t, s.Shop, s.now, newRunner(s.Shop, model).Run)
+	s.requireListDone()
+}
+
+func (s *revisitShop) requireListDone() {
+	s.t.Helper()
+	for _, status := range eventStatus(s.t, s.Shop, storeInbox(s.t, s.Shop).ID) {
+		if status != "done" {
+			s.t.Fatalf("store events = %v", eventStatus(s.t, s.Shop, storeInbox(s.t, s.Shop).ID))
+		}
 	}
-	return messages[0]
+}
+
+// lapsedCustomers 造 n 位好久没来的顾客，负责人都是 staff，没来的天数从 100 起各不相同。
+func (s *revisitShop) lapsedCustomers(staff uuid.UUID, n int) map[int]uuid.UUID {
+	s.t.Helper()
+	byDays := map[int]uuid.UUID{}
+	for i := range n {
+		c := s.customer("顾客"+itoa(i), fmt.Sprintf("1380000%04d", i+1))
+		s.visit(c, staff, 100+i)
+		byDays[100+i] = c
+	}
+	return byDays
+}
+
+// assigned 数今天分给 staff 的回访。
+func (s *revisitShop) assigned(staff uuid.UUID) int {
+	s.t.Helper()
+	return dbtest.Count(s.t, s.Pool, s.Res.TenantID, "ai_revisits", "staff_id = $1 AND business_date = '2026-11-27'", staff)
+}
+
+func (s *revisitShop) script(customer uuid.UUID) string {
+	s.t.Helper()
+	var script string
+	if err := s.Pool.QueryRow(context.Background(), `SELECT script FROM ai_revisits WHERE customer_id=$1`, customer).Scan(&script); err != nil {
+		s.t.Fatal(err)
+	}
+	return script
 }
 
 func (s *revisitShop) rows(customer uuid.UUID) int {
 	s.t.Helper()
 	return dbtest.Count(s.t, s.Pool, s.Res.TenantID, "ai_revisits", "customer_id = $1", customer)
-}
-
-func (s *revisitShop) args(staff, customer uuid.UUID, mutate func(map[string]any)) map[string]any {
-	args := map[string]any{"staff_id": staff, "customer_id": customer, "reason": "lapsed", "script": "{称呼}，好久没见，这周有空来坐坐吗？"}
-	if mutate != nil {
-		mutate(args)
-	}
-	return args
 }
 
 func TestRevisitTimerFollowsSettings(t *testing.T) {
@@ -119,36 +179,267 @@ func TestRevisitPerStaffZeroRunsNoModel(t *testing.T) {
 	s := openRevisit(t)
 	s.setSetting(settings.KeyAIRevisitPerStaff, 0)
 	s.emitRevisitEvent()
-	model := s.runStore()
-	if model.calls != 0 {
-		t.Fatalf("model called %d times with per_staff = 0", model.calls)
+	s.visit(s.customer("张先生", "13800000001"), s.a, 70)
+	model := goodScripts()
+	runOnce(t, s.Shop, s.now, newRunner(s.Shop, model).Run)
+	if model.Calls() != 0 {
+		t.Fatalf("model called %d times with per_staff = 0", model.Calls())
 	}
 	if statuses := eventStatus(t, s.Shop, storeInbox(t, s.Shop).ID); len(statuses) != 1 || statuses[0] != "done" {
 		t.Fatalf("events = %v", statuses)
 	}
 }
 
-func TestRevisitRunListsAndAssigns(t *testing.T) {
+// 清单由代码排，模型只被叫一次写话术：不给工具，输入里没有编号、姓名和手机号；过程照样记进运行记录和用量。
+func TestRevisitRunAssignsWithOneScriptCall(t *testing.T) {
 	s := openRevisit(t)
 	customer := s.customer("张先生", "13800000001")
 	s.visit(customer, s.a, 70)
-	s.emitRevisitEvent()
-	model := s.runStore(
-		toolTurn("list_revisit_candidates", map[string]any{}),
-		toolTurn("assign_revisit", s.args(s.a, customer, nil)),
-		finalTurn("清单已出"),
-	)
-	if model.calls != 3 {
-		t.Fatalf("model calls = %d", model.calls)
+	s.storedCard(customer, "200.00")
+	model := scriptModel(func(_ int, items []scriptItem) string {
+		if len(items) != 1 || items[0].Reason != "card_balance" || items[0].Days != 70 || items[0].Amount == nil {
+			t.Errorf("items = %+v", items)
+		}
+		return answerAll(items, "{称呼}，您 70 天没来了，卡里还有余额，这周有空吗？")
+	})
+	s.runList(model)
+	if model.Calls() != 1 {
+		t.Fatalf("model calls = %d", model.Calls())
 	}
-	if got := s.rows(customer); got != 1 {
-		t.Fatalf("revisit rows = %d", got)
+	request := model.Request(1)
+	if !request.JSONMode || len(request.Tools) != 0 {
+		t.Fatalf("script call: json mode %v, tools %d", request.JSONMode, len(request.Tools))
 	}
-	if statuses := eventStatus(t, s.Shop, storeInbox(t, s.Shop).ID); len(statuses) != 1 || statuses[0] != "done" {
-		t.Fatalf("events = %v", statuses)
+	for _, message := range request.Messages {
+		for _, private := range []string{customer.String(), s.a.String(), "张先生", "13800000001", "阿峰"} {
+			if strings.Contains(message.Content, private) {
+				t.Fatalf("script input leaks %q: %s", private, message.Content)
+			}
+		}
+	}
+	var reason, status, script string
+	var staff uuid.UUID
+	var day time.Time
+	if err := s.Pool.QueryRow(context.Background(), `SELECT reason,status,script,staff_id,business_date FROM ai_revisits WHERE customer_id=$1`, customer).Scan(&reason, &status, &script, &staff, &day); err != nil {
+		t.Fatal(err)
+	}
+	if reason != "card_balance" || status != "open" || staff != s.a || script != "{称呼}，您 70 天没来了，卡里还有余额，这周有空吗？" || day.Format(settings.DateLayout) != "2026-11-27" {
+		t.Fatalf("row = %s %s %s %s %s", reason, status, script, staff, day)
+	}
+	session, messages := couponSession(t, s.Shop)
+	if session != "closed" || !sameStrings(toolCallNames(messages), []string{"assign_revisit", "finish"}) || !strings.Contains(string(mustJSON(t, messages)), "script_by") {
+		t.Fatalf("session = %s %v", session, toolCallNames(messages))
+	}
+	if n := dbtest.Count(t, s.Pool, s.Res.TenantID, "ai_model_calls", "run_kind = 'store'"); n != 1 {
+		t.Fatalf("recorded model calls = %d", n)
 	}
 }
 
+func mustJSON(t *testing.T, v any) []byte {
+	t.Helper()
+	raw, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// 每人到上限为止，今天已有的算进去；同一天再到点一次也不会多分。
+func TestRevisitRunStopsAtPerStaffAcrossRuns(t *testing.T) {
+	s := openRevisit(t)
+	s.lapsedCustomers(s.a, 5)
+	s.insertRevisit(0, s.a, s.customer("早上已列", "13900000001"), "open")
+	model := goodScripts()
+	s.runList(model)
+	if s.assigned(s.a) != 3 || model.Calls() != 1 {
+		t.Fatalf("assigned = %d, model calls = %d", s.assigned(s.a), model.Calls())
+	}
+	s.runList(model)
+	if s.assigned(s.a) != 3 || model.Calls() != 1 {
+		t.Fatalf("after the second run: assigned = %d, model calls = %d", s.assigned(s.a), model.Calls())
+	}
+}
+
+// 写入时被规则拒绝的（这里是写话术期间别处先列了他）跳过，同一次运行里再取一批补上。
+func TestRevisitRunRefillsAfterRejection(t *testing.T) {
+	s := openRevisit(t)
+	byDays := s.lapsedCustomers(s.a, 4)
+	var taken uuid.UUID
+	var sizes []int
+	s.runList(scriptModel(func(call int, items []scriptItem) string {
+		sizes = append(sizes, len(items))
+		if call == 1 {
+			taken = byDays[items[0].Days]
+			s.insertRevisit(0, s.b, taken, "open")
+		}
+		return answerAll(items, goodScript)
+	}))
+	if len(sizes) != 2 || sizes[0] != 3 || sizes[1] != 1 {
+		t.Fatalf("batch sizes = %v, want 3 then 1", sizes)
+	}
+	if s.assigned(s.a) != 3 || s.rows(taken) != 1 {
+		t.Fatalf("assigned = %d, rows of the taken customer = %d", s.assigned(s.a), s.rows(taken))
+	}
+}
+
+// 候选一直在、但每次写入都被拒绝（负责员工已停用，卡快到期）：每位只试一次，运行会停下来，别人的照常分。
+func TestRevisitRunStopsWhenEveryCandidateIsRejected(t *testing.T) {
+	s := openRevisit(t)
+	gone, _ := s.Hire("离职员工", "009", "gone", s.Role("发型师"))
+	expiring := s.customer("快到期", "13800000001")
+	s.visit(expiring, gone, 5)
+	s.storedCard(expiring, "200.00")
+	if _, err := s.Pool.Exec(context.Background(), `UPDATE cards SET expires_on='2026-12-01' WHERE customer_id=$1`, expiring); err != nil {
+		t.Fatal(err)
+	}
+	s.Call(t, s.Owner, "deactivate_staff", map[string]any{"staff_id": gone}, 200)
+	if got := s.candidateFor(expiring); got == nil || got["staff_id"] != gone.String() {
+		t.Fatalf("前提不成立：候选里应有负责员工已停用的快到期顾客，得到 %v", got)
+	}
+	other := s.customer("正常顾客", "13800000002")
+	s.visit(other, s.a, 70)
+	model := goodScripts()
+	s.runList(model)
+	if model.Calls() != 1 || s.rows(expiring) != 0 || s.rows(other) != 1 {
+		t.Fatalf("model calls = %d, rows = %d and %d", model.Calls(), s.rows(expiring), s.rows(other))
+	}
+}
+
+// 不合格的话术写不进库：先带着原因重写一次，还不行换固定话术。多余的序号丢掉。
+func TestRevisitRunRewritesThenFallsBackToFixedScript(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// bad 是模型第一次的原文。
+		bad func(items []scriptItem) string
+	}{
+		{"phone number", func(items []scriptItem) string { return answerAll(items, "{称呼}，打 13800138000 约一下") }},
+		{"another customer's number", func(items []scriptItem) string { return answerAll(items, "{称呼}，您 999 天没来了") }},
+		{"only an extra number", func([]scriptItem) string { return `{"items":[{"n":7,"script":"{称呼}，序号不对的话术"}]}` }},
+		{"not json", func([]scriptItem) string { return "好的，这就写" }},
+	} {
+		for _, rewritten := range []bool{true, false} {
+			t.Run(fmt.Sprintf("%s rewritten=%v", tc.name, rewritten), func(t *testing.T) {
+				s := openRevisit(t)
+				customer := s.customer("张先生", "13800000001")
+				s.visit(customer, s.a, 70)
+				model := scriptModel(func(call int, items []scriptItem) string {
+					if call == 2 && items[0].Problem == "" {
+						t.Error("the rewrite must say what was wrong")
+					}
+					if call == 2 && rewritten {
+						return answerAll(items, goodScript)
+					}
+					return tc.bad(items)
+				})
+				s.runList(model)
+				got := s.script(customer)
+				if model.Calls() != 2 || (got == goodScript) != rewritten {
+					t.Fatalf("model calls = %d, script = %q", model.Calls(), got)
+				}
+				if !rewritten && !strings.Contains(got, "好久没见您了") {
+					t.Fatalf("script = %q, want the fixed one", got)
+				}
+			})
+		}
+	}
+}
+
+// 合格的留下，只重写不合格的那几条。
+func TestRevisitRunRewritesOnlyTheBadOnes(t *testing.T) {
+	s := openRevisit(t)
+	byDays := s.lapsedCustomers(s.a, 2)
+	swapped := 0
+	model := scriptModel(func(call int, items []scriptItem) string {
+		if call == 2 {
+			if len(items) != 1 || items[0].Days != swapped {
+				t.Errorf("rewrite items = %+v, want only the one with %d days", items, swapped)
+			}
+			return answerAll(items, goodScript)
+		}
+		// 第一条写自己的天数，第二条错用了第一条的天数。
+		swapped = items[1].Days
+		own := "{称呼}，您 " + itoa(items[0].Days) + " 天没来了"
+		return answerAll(items, own)
+	})
+	s.runList(model)
+	if model.Calls() != 2 || s.script(byDays[swapped]) != goodScript {
+		t.Fatalf("model calls = %d, script = %q", model.Calls(), s.script(byDays[swapped]))
+	}
+}
+
+// 模型报错、没配模型、到每日上限：全部用固定话术，清单照出，报错后这次运行不再叫模型。
+func TestRevisitRunWithoutUsableModelUsesFixedScripts(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setup func(s *revisitShop) (*aitest.Model, *storeai.Runner)
+		calls int
+	}{
+		{"model error", func(s *revisitShop) (*aitest.Model, *storeai.Runner) {
+			model := aitest.Err(errors.New("模型超时"))
+			return model, newRunner(s.Shop, model)
+		}, 1},
+		{"no model", func(s *revisitShop) (*aitest.Model, *storeai.Runner) {
+			return aitest.Err(nil), newRunner(s.Shop, nil)
+		}, 0},
+		{"daily limit", func(s *revisitShop) (*aitest.Model, *storeai.Runner) {
+			setDailyLimit(s.t, s.Shop, 10)
+			spendToday(s.t, s.Shop, s.now.Add(-time.Hour), 11)
+			model := goodScripts()
+			return model, limitedRunner(s.t, s.Shop, model, s.now)
+		}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := openRevisit(t)
+			byDays := s.lapsedCustomers(s.a, 3)
+			s.emitRevisitEvent()
+			model, runner := tc.setup(s)
+			runOnce(t, s.Shop, s.now, runner.Run)
+			s.requireListDone()
+			if model.Calls() != tc.calls {
+				t.Fatalf("model calls = %d, want %d", model.Calls(), tc.calls)
+			}
+			for _, customer := range byDays {
+				if script := s.script(customer); !strings.Contains(script, "好久没见您了") {
+					t.Fatalf("script = %q, want the fixed one", script)
+				}
+			}
+		})
+	}
+}
+
+// 写完清单、事件还没标完成就出错：重跑不会给同一位再分一次，也不会超上限。
+func TestRevisitRunRetryDoesNotAssignAgain(t *testing.T) {
+	s := openRevisit(t)
+	s.lapsedCustomers(s.a, 5)
+	s.emitRevisitEvent()
+	run := newRunner(s.Shop, goodScripts()).Run
+	runOnce(t, s.Shop, s.now, func(ctx context.Context, in storeai.RunInput) (storeai.RunResult, error) {
+		if _, err := run(ctx, in); err != nil {
+			return storeai.RunResult{}, err
+		}
+		return storeai.RunResult{}, errors.New("提交后崩溃")
+	})
+	runOnce(t, s.Shop, s.now.Add(10*time.Minute), run)
+	s.requireListDone()
+	if s.assigned(s.a) != 3 {
+		t.Fatalf("assigned = %d, want 3", s.assigned(s.a))
+	}
+}
+
+// 一家门店出清单，别的门店的候选顾客一位也不动。
+func TestRevisitRunLeavesOtherStoresAlone(t *testing.T) {
+	s, other := openRevisit(t), openRevisit(t)
+	foreign := other.customer("别店顾客", "13800000001")
+	other.visit(foreign, other.a, 70)
+	s.visit(s.customer("本店顾客", "13800000001"), s.a, 70)
+	model := goodScripts()
+	s.runList(model)
+	if s.assigned(s.a) != 1 || other.rows(foreign) != 0 || model.Calls() != 1 {
+		t.Fatalf("assigned = %d, other store rows = %d, model calls = %d", s.assigned(s.a), other.rows(foreign), model.Calls())
+	}
+}
+
+// 写入前在锁里再查一遍：这些拒绝只有候选取出后情况变了才碰得到，直接调写入来断言。
 func TestRevisitAssignRejects(t *testing.T) {
 	s := openRevisit(t)
 	_, otherStaff, otherCustomer := s.seedOtherStoreCustomer()
@@ -161,54 +452,29 @@ func TestRevisitAssignRejects(t *testing.T) {
 	extra := s.customer("第四位", "13800000009")
 	gone, _ := s.Hire("离职员工", "009", "gone", s.Role("发型师"))
 	s.Call(t, s.Owner, "deactivate_staff", map[string]any{"staff_id": gone}, 200)
-
-	long := strings.Repeat("字", 121)
-	cases := []struct {
-		name   string
-		args   map[string]any
-		reason string
-		cust   uuid.UUID
+	for _, tc := range []struct {
+		name            string
+		staff, customer uuid.UUID
+		reason          string
 	}{
-		{"missing ids", s.args(uuid.Nil, customer, nil), "要指定员工和顾客", customer},
-		{"bad reason", s.args(s.a, customer, func(m map[string]any) { m["reason"] = "vip" }), "回访原因只能是 card_expiring、card_balance 或 lapsed", customer},
-		{"empty script", s.args(s.a, customer, func(m map[string]any) { m["script"] = "  " }), "话术须在 1 到 120 字之间", customer},
-		{"long script", s.args(s.a, customer, func(m map[string]any) { m["script"] = "{称呼}" + long }), "话术须在 1 到 120 字之间", customer},
-		{"phone in script", s.args(s.a, customer, func(m map[string]any) { m["script"] = "{称呼}，打 13800138000 约一下" }), "话术里不能写手机号", customer},
-		{"digits in script", s.args(s.a, customer, func(m map[string]any) { m["script"] = "{称呼}，号码12345678901" }), "话术里不能写手机号", customer},
-		{"no placeholder", s.args(s.a, customer, func(m map[string]any) { m["script"] = "好久没见，来坐坐吧" }), "话术里要用「{称呼}」代替顾客称呼", customer},
-		{"other store staff", s.args(otherStaff, customer, nil), "员工不是本店在职员工", customer},
-		{"resigned staff", s.args(gone, customer, nil), "员工不是本店在职员工", customer},
-		{"other store customer", s.args(s.a, otherCustomer, nil), "顾客不在本店", otherCustomer},
-		{"cooldown", s.args(s.a, cooled, nil), "这位顾客近期已列进回访清单，冷却期内不再列", cooled},
-		{"staff limit", s.args(s.b, extra, nil), "这位员工今天的回访清单已满", extra},
-	}
-	for _, tc := range cases {
+		{"missing ids", uuid.Nil, customer, "员工不是本店在职员工"},
+		{"other store staff", otherStaff, customer, "员工不是本店在职员工"},
+		{"resigned staff", gone, customer, "员工不是本店在职员工"},
+		{"other store customer", s.a, otherCustomer, "顾客不在本店"},
+		{"cooldown", s.a, cooled, "这位顾客近期已列进回访清单，冷却期内不再列"},
+		{"staff limit", s.b, extra, "这位员工今天的回访清单已满"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			before := s.rows(tc.cust)
-			if got := s.assign(tc.args); !strings.Contains(got, tc.reason) {
-				t.Fatalf("tool result = %s, want %q", got, tc.reason)
+			before := s.rows(tc.customer)
+			err := storeai.AssignRevisitForTest(t.Context(), s.Pool, s.Res.TenantID, s.Res.StoreID, s.now,
+				storeai.RevisitCandidate{StaffID: tc.staff, CustomerID: tc.customer, Reason: storeai.RevisitReasonLapsed}, goodScript)
+			if err == nil || !strings.Contains(err.Error(), tc.reason) {
+				t.Fatalf("assign = %v, want %q", err, tc.reason)
 			}
-			if after := s.rows(tc.cust); after != before {
+			if after := s.rows(tc.customer); after != before {
 				t.Fatalf("rejected assign wrote a row: %d -> %d", before, after)
 			}
 		})
-	}
-}
-
-func TestRevisitAssignWritesRow(t *testing.T) {
-	s := openRevisit(t)
-	customer := s.customer("张先生", "13800000001")
-	if got := s.assign(s.args(s.a, customer, func(m map[string]any) { m["reason"] = "card_balance" })); !strings.Contains(got, "revisit_id") {
-		t.Fatalf("tool result = %s", got)
-	}
-	var reason, status, script string
-	var staff uuid.UUID
-	var day time.Time
-	if err := s.Pool.QueryRow(context.Background(), `SELECT reason,status,script,staff_id,business_date FROM ai_revisits WHERE customer_id=$1`, customer).Scan(&reason, &status, &script, &staff, &day); err != nil {
-		t.Fatal(err)
-	}
-	if reason != "card_balance" || status != "open" || staff != s.a || !strings.Contains(script, "{称呼}") || day.Format(settings.DateLayout) != "2026-11-27" {
-		t.Fatalf("row = %s %s %s %s %s", reason, status, script, staff, day)
 	}
 }
 
@@ -333,20 +599,6 @@ func TestRevisitListsQueryCountIsConstant(t *testing.T) {
 	}
 }
 
-func TestRevisitRunKeepsWriteWhenModelFailsAfterwards(t *testing.T) {
-	s := openRevisit(t)
-	customer := s.customer("张先生", "13800000001")
-	s.emitRevisitEvent()
-	model := &scriptedModel{turns: []ai.Message{toolTurn("assign_revisit", s.args(s.a, customer, nil))}, errAt: 2, err: errors.New("模型超时")}
-	runOnce(t, s.Shop, s.now, newRunner(s.Shop, model).Run)
-	if got := s.rows(customer); got != 1 {
-		t.Fatalf("revisit rows = %d", got)
-	}
-	if statuses := eventStatus(t, s.Shop, storeInbox(t, s.Shop).ID); len(statuses) != 1 || statuses[0] != "done" {
-		t.Fatalf("events = %v", statuses)
-	}
-}
-
 func TestRevisitTableConstraints(t *testing.T) {
 	s := openRevisit(t)
 	customer := s.customer("张先生", "13800000001")
@@ -407,8 +659,8 @@ func TestMarkRevisitOtherStaffRowIsNotLocked(t *testing.T) {
 	}
 }
 
-// TestRevisitRunListsWholeStore 门店 AI 跑回访清单时看全店候选：负责人是谁都列出来，不按员工收窄。
-func TestRevisitRunListsWholeStore(t *testing.T) {
+// 门店运行看全店候选：负责人是谁都分，不按员工收窄；没有负责人的给最近服务的员工。
+func TestRevisitRunCoversWholeStore(t *testing.T) {
 	s := openRevisit(t)
 	customers := []uuid.UUID{s.customer("阿峰负责", "13800000001"), s.customer("小李负责", "13800000002"), s.customer("没有负责人", "13800000003")}
 	for _, c := range customers {
@@ -416,19 +668,28 @@ func TestRevisitRunListsWholeStore(t *testing.T) {
 	}
 	s.responsible(s.a, customers[0])
 	s.responsible(s.b, customers[1])
-	s.emitRevisitEvent()
-	model := s.runStore(toolTurn("list_revisit_candidates", map[string]any{}), finalTurn("清单已出"))
-	if model.calls != 2 {
-		t.Fatalf("model calls = %d", model.calls)
-	}
-	sent := model.messages[1]
-	result := sent[len(sent)-1]
-	if result.Role != ai.RoleTool {
-		t.Fatalf("last message = %+v", result)
-	}
+	s.runList(goodScripts())
 	for _, c := range customers {
-		if !strings.Contains(result.Content, c.String()) {
-			t.Fatalf("store run must see every candidate, missing %s in %s", c, result.Content)
+		if s.rows(c) != 1 {
+			t.Fatalf("store run must assign every candidate, missing %s", c)
 		}
+	}
+}
+
+// 回访清单事件混进通用门店运行时报错重试，不能悄悄标成办完。
+func TestStoreRunRefusesMixedRevisitEvents(t *testing.T) {
+	s := openRevisit(t)
+	s.emitRevisitEvent()
+	inbox := storeInbox(t, s.Shop)
+	emitEvent(t, s.Shop, inbox, s.now, eventForModel, source("other"), storeai.Subject{}, "{}")
+	model := &scriptedModel{}
+	_, err := newRunner(s.Shop, model).Run(t.Context(), storeai.RunInput{
+		TenantID: s.Res.TenantID, StoreID: s.Res.StoreID, Inbox: inbox, Events: allEvents(t, s.Shop, inbox.ID), Now: s.now,
+		Tx: func(ctx context.Context, fn func(*dbgen.Queries) error) error {
+			return db.InTenant(ctx, s.Pool, s.Res.TenantID, fn)
+		},
+	})
+	if err == nil || !strings.Contains(err.Error(), "must run separately") || model.calls != 0 {
+		t.Fatalf("err = %v, model calls = %d", err, model.calls)
 	}
 }

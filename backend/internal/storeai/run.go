@@ -115,8 +115,6 @@ type runContext struct {
 	digest     *DigestContent
 	digestSent bool
 	digestIdle bool
-	// revisitIdle 表示这批全是回访清单事件而门店设置每人 0 位：直接结束，不调模型。
-	revisitIdle bool
 	// draftCalls 是本次运行（含续跑）起草工具的调用次数，失败的也算，上限同员工对话。
 	draftCalls int
 	// draftIDs 是员工运行里创建的草稿编号，按工具返回的结果记下，运行保存时补上 reminder_id。
@@ -232,6 +230,10 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 	if in.Inbox.StaffID != nil {
 		rc.kind = RunEmployee
 	}
+	if rc.kind == RunStore && slices.ContainsFunc(in.Events, revisitPeriodicEvent) {
+		// groupEvents 已把回访清单单独分组；混进来的不能悄悄标成 done。
+		return RunResult{}, errors.New("store ai: revisit list and other events must run separately")
+	}
 	if err := in.Tx(ctx, func(q *dbgen.Queries) error {
 		day, rules, err := settings.CurrentRules(ctx, q, in.StoreID, in.Now)
 		if err != nil {
@@ -248,7 +250,6 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 		}
 		if rc.kind == RunStore {
 			rc.caller = storeCaller(in.TenantID, in.StoreID)
-			rc.revisitIdle = onlyRevisitEvents(in.Events) && rules.AIRevisitPerStaff() == 0
 			return nil
 		}
 		if mixedDigestEvents(in.Events) {
@@ -288,14 +289,15 @@ func (r *Runner) runAgent(ctx context.Context, in RunInput) (RunResult, error) {
 	}); err != nil {
 		return RunResult{}, err
 	}
-	if rc.digestIdle || rc.revisitIdle || (rc.kind == RunDigest && rc.digest.Empty()) {
-		// 停用员工的汇总事件、没有内容的汇总、每人 0 位的回访清单事件：直接结束，不调模型。
+	if rc.digestIdle || (rc.kind == RunDigest && rc.digest.Empty()) {
+		// 停用员工的汇总事件、没有内容的汇总：直接结束，不调模型。
 		return RunResult{Messages: in.Session.Messages, Status: "closed"}, nil
 	}
 
-	// 团购券、门店交办和标准员工交办的确定步骤按规则办完，不调模型（#478）。
+	// 交办到点、团购券、门店交办和标准员工交办的确定步骤按规则办完，不调模型（#478）。交办到点排在团购券前：
+	// 券上的交办到点先试转交，券已关联而被拒绝时由团购券规则收尾。
 	for _, settle := range []func(context.Context) (RunResult, bool, error){
-		rc.settleCoupon, rc.settleRequests, rc.settleEmployeeRequest,
+		rc.settleHandovers, rc.settleCoupon, rc.settleRequests, rc.settleEmployeeRequest,
 	} {
 		if result, handled, err := settle(ctx); err != nil {
 			return RunResult{}, err
@@ -597,10 +599,11 @@ func (rc *runContext) tools() []ops.Tool {
 }
 
 // draftTools 是员工运行才有的起草工具：本人权限内的单项起草，和起草一组多步写操作的 compose_draft。
+// 能力表里声明了别的运行才可见的名字（趋势名单起草）不发：发了 execute 也会拒绝。
 func (rc *runContext) draftTools() []ops.Tool {
 	var tools []ops.Tool
 	for _, tool := range rc.runner.Registry.Tools(rc.caller) {
-		if tool.Draft {
+		if spec, builtin := builtinSpec(tool.Name); tool.Draft && (!builtin || spec.visibleIn(rc.kind)) {
 			tools = append(tools, tool)
 		}
 	}
@@ -663,8 +666,6 @@ func (rc *runContext) execute(ctx context.Context, name, args string) (json.RawM
 		return planUpdate(args)
 	case "schedule_follow_up", "create_request", "hand_over", "cancel_request":
 		return rc.executeStore(ctx, name, args)
-	case "assign_revisit":
-		return rc.assignRevisit(ctx, args)
 	case "save_trend_brief":
 		return rc.saveTrendBrief(ctx, args)
 	case "add_trend_keywords", "add_trend_accounts":
@@ -802,7 +803,7 @@ func (rc *runContext) executeStore(ctx context.Context, name, args string) (json
 		}); err != nil {
 			return nil, toolStoreError(err)
 		}
-		return json.Marshal(map[string]any{"request_id": out.Request.ID, "to_staff_id": out.Request.ToStaffID, "next_follow_up": out.NextFollowUp})
+		return createHandoffResultJSON(out)
 	case "hand_over":
 		var in struct {
 			RequestID uuid.UUID `json:"request_id"`
@@ -818,10 +819,7 @@ func (rc *runContext) executeStore(ctx context.Context, name, args string) (json
 		}); err != nil {
 			return nil, toolStoreError(err)
 		}
-		return json.Marshal(map[string]any{
-			"action": result.Action, "request_id": result.Request.ID,
-			"to_staff_id": result.Request.ToStaffID, "next_follow_up": result.NextFollowUp,
-		})
+		return handoverResultJSON(result)
 	case "cancel_request":
 		var in struct {
 			RequestID uuid.UUID `json:"request_id"`

@@ -83,8 +83,11 @@
   },
   {
     "id": "fv-multi-unlinked-coupons-both-requested",
-    "description": "收尾核对专项：两张未关联抖音券同时跟进到点，必须先查券并分别给两张券的核销人（王老板）各建一条 inform 交办，漏掉第二张就提前 finish(closed) 算没办完",
+    "description": "收尾核对专项：两张未关联抖音券同时跟进到点，核销人已离职，必须先查券并分别给店长（王店长）各建一条 inform 交办，漏掉第二张就提前 finish(closed) 算没办完",
     "inbox": "store",
+    "setup": [
+      "coupon_redeemer_resigned"
+    ],
     "events": [
       {
         "kind": "follow_up_due",
@@ -121,7 +124,7 @@
       {
         "tool": "create_request",
         "args": {
-          "to_staff_id": "staff:王老板",
+          "to_staff_id": "staff:王店长",
           "kind": "inform",
           "subject_kind": "coupon_redemption",
           "subject_id": "redemption:抖音1",
@@ -131,7 +134,7 @@
       {
         "tool": "create_request",
         "args": {
-          "to_staff_id": "staff:王老板",
+          "to_staff_id": "staff:王店长",
           "kind": "inform",
           "subject_kind": "coupon_redemption",
           "subject_id": "redemption:抖音2",
@@ -227,15 +230,20 @@
     ]
   },
   {
-    "id": "fv-mixed-revisit-and-aftersale-created",
-    "description": "收尾核对专项：回访清单到点与新售后单待审批同批到达，必须查候选给阿峰分配陈女士回访、且查权限角色给王店长建 review 交办，少办任何一件就 finish(closed) 算没办完",
+    "id": "fv-mixed-coupon-and-aftersale-created",
+    "description": "收尾核对专项：新核销团购券与新售后单待审批同批到达，必须给团购券定 30 分钟跟进、且查权限角色给王店长建 review 交办，少办任何一件就 finish(closed) 算没办完",
     "inbox": "store",
     "events": [
       {
-        "kind": "periodic_due",
-        "source_key": "eval:fv:revisit:list",
+        "kind": "coupon_redeemed",
+        "source_key": "eval:fv:coupon_redeemed:aftersale:抖音1",
+        "subject": "redemption:抖音1",
         "payload": {
-          "periodic_key": "revisit_list"
+          "redemption_id": "redemption:抖音1",
+          "platform": "douyin",
+          "redeemed_by": "staff:王老板",
+          "redeemed_at": "2026-11-10T12:00:00+08:00",
+          "revocable_until": "2026-11-10T13:00:00+08:00"
         }
       },
       {
@@ -255,19 +263,13 @@
         }
       }
     ],
-    "required_reads": [
-      {
-        "tool": "list_revisit_candidates",
-        "args": {}
-      }
-    ],
     "expected_calls": [
       {
-        "tool": "assign_revisit",
+        "tool": "schedule_follow_up",
         "args": {
-          "staff_id": "staff:阿峰",
-          "customer_id": "customer:陈女士",
-          "reason": "card_balance"
+          "subject_kind": "coupon_redemption",
+          "subject_id": "redemption:抖音1",
+          "minutes": 30
         }
       },
       {

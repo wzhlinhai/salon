@@ -3502,7 +3502,7 @@ WITH picked AS (
       (e.subject_kind = $6::text AND e.subject_id = $7::uuid)
       OR (
         $6::text IS NULL AND e.subject_kind IS NULL AND e.subject_id IS NULL
-        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly', 'memory_nightly', 'ai_alert_check'))
+        AND NOT (e.kind = 'periodic_due' AND e.payload->>'periodic_key' IN ('digest_daily', 'digest_weekly', 'memory_nightly', 'ai_alert_check', 'revisit_list'))
       )
     )
   ORDER BY e.created_at, e.id
@@ -3550,7 +3550,7 @@ type TakeFollowUpEventsRow struct {
 }
 
 // 排队输入：运行快结束时取同一分组键的新事件，接到当前会话继续跑。条件同 TakePendingEvents，再加分组键，
-// 并要求收件箱租约仍是本 token 且没过期，租约丢了一条都不取。分组键为空（无对象）时只取无对象且非汇总的事件。
+// 并要求收件箱租约仍是本 token 且没过期，租约丢了一条都不取。分组键为空（无对象）时只取无对象、且不是单独成组的周期事件（汇总、夜间整理、告警检查、回访清单）。
 func (q *Queries) TakeFollowUpEvents(ctx context.Context, arg TakeFollowUpEventsParams) ([]TakeFollowUpEventsRow, error) {
 	rows, err := q.db.Query(ctx, takeFollowUpEvents,
 		arg.StoreID,

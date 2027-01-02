@@ -60,21 +60,6 @@ var cancelRequestTool = ops.Tool{
 	},
 }
 
-// assignRevisitTool 是门店运行分派当天回访的工具。
-var assignRevisitTool = ops.Tool{
-	Name: "assign_revisit", Description: "把一位顾客今天的回访交给负责员工，附一句话术；话术用「{称呼}」代替顾客称呼，不写手机号，1 到 120 字。",
-	Parameters: map[string]any{
-		"type": "object",
-		"properties": map[string]any{
-			"staff_id":    map[string]any{"type": "string", "format": "uuid"},
-			"customer_id": map[string]any{"type": "string", "format": "uuid"},
-			"reason":      map[string]any{"type": "string", "enum": []string{RevisitReasonCardBalance, RevisitReasonLapsed}},
-			"script":      map[string]any{"type": "string", "minLength": 1, "maxLength": 120},
-		},
-		"required": []string{"staff_id", "customer_id", "reason", "script"},
-	},
-}
-
 // remindMeTool 是员工运行给本人写提醒的工具。
 var remindMeTool = ops.Tool{
 	Name: "remind_me", Description: "给本人写一条 AI 提醒；提醒的档位由系统按时限算，不用你选。",

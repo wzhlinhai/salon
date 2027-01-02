@@ -22,6 +22,9 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/storeobs"
 )
 
+// eventForModel 是规则路径都不办的门店事件：只关心模型那一段的测试用它叫起门店运行。
+const eventForModel = storeai.EventRequestAnswered
+
 func open(t *testing.T) *optest.Shop {
 	t.Helper()
 	return optest.OpenShop(t)

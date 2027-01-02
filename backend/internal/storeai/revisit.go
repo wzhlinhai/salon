@@ -2,7 +2,6 @@ package storeai
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"regexp"
 	"strings"
@@ -13,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
+	"github.com/wzhlinhai/salon/backend/internal/ai"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/inboxevent"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
@@ -419,44 +419,41 @@ func remainingFacts(count int64, amount string) (*int64, *string) {
 	return c, a
 }
 
-// assignRevisit 是门店运行的 assign_revisit 工具：把一位顾客的回访交给负责员工，附一句话术。
-// 同一营业日的写入用咨询锁排队，上限、冷却期和每顾客一条的检查都在锁内做。
-func (rc *runContext) assignRevisit(ctx context.Context, args string) (json.RawMessage, error) {
-	var in struct {
-		StaffID    uuid.UUID `json:"staff_id"`
-		CustomerID uuid.UUID `json:"customer_id"`
-		Reason     string    `json:"reason"`
-		Script     string    `json:"script"`
+// revisitScriptProblem 检查一句话术，合格返回空串，否则是一句原因（重写时给模型看）。facts 是这位顾客可以写进话术的数字。
+func revisitScriptProblem(script string, facts map[string]bool) string {
+	if n := utf8.RuneCountInString(script); n < 1 || n > revisitScriptMaxRunes {
+		return "话术须在 1 到 120 字之间"
 	}
-	if err := decodeArgs(args, &in); err != nil {
-		return nil, err
+	if elevenDigits.MatchString(script) || containsMobilePhone(script) {
+		return "话术里不能写手机号"
 	}
-	if in.StaffID == uuid.Nil || in.CustomerID == uuid.Nil {
-		return nil, ops.Rule("要指定员工和顾客")
+	if !strings.Contains(script, RevisitNamePlaceholder) {
+		return "话术里要用「{称呼}」代替顾客称呼"
 	}
-	if in.Reason != RevisitReasonCardBalance && in.Reason != RevisitReasonLapsed && in.Reason != RevisitReasonCardExpiring {
-		return nil, ops.Rule("回访原因只能是 card_expiring、card_balance 或 lapsed")
+	if chineseQuantityPattern.MatchString(script) {
+		return "话术里的数量请用阿拉伯数字"
 	}
+	for _, number := range ai.TextNumbers(script) {
+		if !facts[number] {
+			return "话术里的数字 " + number + " 不是这位顾客的"
+		}
+	}
+	return ""
+}
+
+// assignRevisit 把一位候选顾客今天的回访交给负责员工，附一句已检查过的话术。
+// 同一营业日的写入用咨询锁排队，上限、冷却期和每顾客一条的检查都在锁内做；不让列的返回 ops.Rule。
+func (rc *runContext) assignRevisit(ctx context.Context, in RevisitCandidate, script string) (uuid.UUID, error) {
 	dbReason := in.Reason
 	if dbReason == RevisitReasonCardExpiring {
 		// ai_revisits.reason 表约束仅允许 card_balance / lapsed；到期卡在库里归为 card_balance。
 		dbReason = RevisitReasonCardBalance
 	}
-	script := strings.TrimSpace(in.Script)
-	if n := utf8.RuneCountInString(script); n < 1 || n > revisitScriptMaxRunes {
-		return nil, ops.Rule("话术须在 1 到 120 字之间")
-	}
-	if elevenDigits.MatchString(script) || containsMobilePhone(script) {
-		return nil, ops.Rule("话术里不能写手机号")
-	}
-	if !strings.Contains(script, RevisitNamePlaceholder) {
-		return nil, ops.Rule("话术里要用「{称呼}」代替顾客称呼")
-	}
 	perStaff := rc.rules.AIRevisitPerStaff()
 	cooldown := rc.rules.AIRevisitCooldownDays()
 	day := pgtype.Date{Time: rc.businessDay, Valid: true}
 	var id uuid.UUID
-	if err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
+	err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
 		if err := q.LockRevisitDay(ctx, dbgen.LockRevisitDayParams{StoreID: rc.in.StoreID, BusinessDate: day}); err != nil {
 			return err
 		}
@@ -512,10 +509,8 @@ func (rc *runContext) assignRevisit(ctx context.Context, args string) (json.RawM
 			CustomerID: in.CustomerID, Reason: dbReason, Script: script, CreatedAt: timestamp(rc.in.Now),
 		})
 		return err
-	}); err != nil {
-		return nil, err
-	}
-	return json.Marshal(map[string]any{"revisit_id": id, "staff_id": in.StaffID, "customer_id": in.CustomerID})
+	})
+	return id, err
 }
 
 // MyRevisit 是本人今天的一条回访：话术里的「{称呼}」已换成顾客称呼。

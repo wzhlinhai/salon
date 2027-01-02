@@ -360,7 +360,7 @@ func TestClassifierPrecheckSkipsClassifier(t *testing.T) {
 		shop := open(t)
 		now := at("2026-11-27", 10, 0)
 		missing := uuid.New()
-		emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+missing.String(), missing, "{}")
+		emitCouponEventForTest(t, shop, now, eventForModel, "coupon_redeemed:"+missing.String(), missing, "{}")
 		main := &scriptedModel{turns: []ai.Message{
 			toolTurn("schedule_follow_up", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": missing, "minutes": 30}),
 			finalTurn("结束"),
@@ -413,7 +413,7 @@ func TestClassifiedToolsNeedClassifier(t *testing.T) {
 		shop := open(t)
 		now := at("2026-11-27", 10, 0)
 		subject := insertCouponRedemption(t, shop, now)
-		emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "follow_up_due:"+subject.String(), subject, "{}")
+		emitCouponEventForTest(t, shop, now, eventForModel, "follow_up_due:"+subject.String(), subject, "{}")
 		main := &scriptedModel{turns: []ai.Message{
 			toolTurn("schedule_follow_up", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "minutes": 30}),
 			finalTurn("定好跟进"),
@@ -438,7 +438,7 @@ func TestUnclassifiedToolsSkipClassifier(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	subject := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_linked:"+subject.String(), subject, "{}")
+	emitCouponEventForTest(t, shop, now, eventForModel, "coupon_linked:"+subject.String(), subject, "{}")
 	main := &scriptedModel{turns: []ai.Message{toolTurn("finish", map[string]any{"status": "waiting", "waiting_for": "等员工"}), finalTurn("结束")}}
 	classifier := &countingClassifier{}
 	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return main }, Classifier: func() ai.Model { return classifier }, Logger: discardLogger()}
@@ -484,7 +484,7 @@ func TestClassifierBlockDoesNotWrite(t *testing.T) {
 		shop := open(t)
 		now := at("2026-11-27", 10, 0)
 		subject := insertCouponRedemption(t, shop, now)
-		emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "follow_up_due:"+subject.String(), subject, "{}")
+		emitCouponEventForTest(t, shop, now, eventForModel, "follow_up_due:"+subject.String(), subject, "{}")
 		main := &scriptedModel{turns: []ai.Message{
 			toolTurn("schedule_follow_up", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": subject, "minutes": 90}),
 			finalTurn("结束"),

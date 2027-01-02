@@ -2,6 +2,8 @@ package storeai
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -12,6 +14,7 @@ import (
 	"github.com/wzhlinhai/salon/backend/internal/db"
 	"github.com/wzhlinhai/salon/backend/internal/db/dbgen"
 	"github.com/wzhlinhai/salon/backend/internal/ops"
+	"github.com/wzhlinhai/salon/backend/internal/settings"
 )
 
 // LoadSessionToolResultForTest 按后台会话的归属读一条存档的工具结果，让外部测试包断言归属条件。
@@ -117,3 +120,39 @@ func StaffNamesForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeI
 
 // LateArrivalDueForTest 是下一次迟到扫描的时刻。
 var LateArrivalDueForTest = lateArrivalDue
+
+// AssignRevisitForTest 直接写一位的回访，让外部测试包逐条断言锁内的检查：代码取的候选正常走不到这些拒绝。
+func AssignRevisitForTest(ctx context.Context, pool *pgxpool.Pool, tenantID, storeID uuid.UUID, now time.Time, pick RevisitCandidate, script string) error {
+	rc := &runContext{in: RunInput{TenantID: tenantID, StoreID: storeID, Now: now, Tx: func(ctx context.Context, fn func(*dbgen.Queries) error) error {
+		return db.InTenant(ctx, pool, tenantID, fn)
+	}}}
+	if err := rc.in.Tx(ctx, func(q *dbgen.Queries) error {
+		var err error
+		rc.businessDay, rc.rules, err = settings.CurrentRules(ctx, q, storeID, now)
+		return err
+	}); err != nil {
+		return err
+	}
+	_, err := rc.assignRevisit(ctx, pick, script)
+	return err
+}
+
+// EmployeeRunToolsForTest 列出员工运行发给模型的工具，和其中一执行就被当成不可用的。由工具循环执行的四个不经 rc.execute，不查。
+func EmployeeRunToolsForTest(ctx context.Context, pool *pgxpool.Pool, registry *ops.Registry, caller ops.Caller, now time.Time) (offered, refused []string) {
+	rc := &runContext{runner: &Runner{Registry: registry}, kind: RunEmployee, caller: caller, in: RunInput{
+		TenantID: caller.TenantID, StoreID: caller.StoreID, Now: now, Inbox: dbgen.AiInbox{StaffID: &caller.StaffID},
+		Tx: func(ctx context.Context, fn func(*dbgen.Queries) error) error {
+			return db.InTenant(ctx, pool, caller.TenantID, fn)
+		},
+	}}
+	for _, tool := range rc.tools() {
+		offered = append(offered, tool.Name)
+		if slices.Contains([]string{"read_tool_result", "compact", "delegate", "load_skill"}, tool.Name) {
+			continue
+		}
+		if _, err := rc.execute(ctx, tool.Name, `{}`); err != nil && strings.Contains(err.Error(), "工具不存在或不可用") {
+			refused = append(refused, tool.Name)
+		}
+	}
+	return offered, refused
+}

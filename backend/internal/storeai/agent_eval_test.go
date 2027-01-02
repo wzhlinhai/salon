@@ -38,10 +38,15 @@ func TestAgentOracleScoresPerfect(t *testing.T) {
 	for _, id := range []string{
 		"aftersale-created-requests-approver", "aftersale-resolved-redo-informs-staff", "aftersale-resolved-refund-finishes",
 		"payroll-precheck-hands-over", "payroll-precheck-nothing",
+		"followup-due-unlinked-requests-redeemer", "handover-followup-due",
 	} {
 		if n := len(cassette.Cases[id].Calls); n != 0 {
 			t.Errorf("%s model calls = %d, want 0", id, n)
 		}
+	}
+	// 回访清单由代码排，模型只被叫一次写话术。
+	if n := len(cassette.Cases["revisit-list-assigns"].Calls); n != 1 {
+		t.Errorf("revisit-list-assigns model calls = %d, want 1", n)
 	}
 	if *updateClassifierCassette {
 		if err := storeai.SaveEvalCassette(agentCassettePath, cassette); err != nil {

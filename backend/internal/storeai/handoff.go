@@ -36,7 +36,7 @@ type CreateHandoffResult struct {
 }
 
 // CreateHandoff 在调用方已有的事务 q 里执行「锁对象 → 业务校验 → 同对象同人去重 → 建交办 → 排跟进定时器」。
-// 模型工具 create_request、规则路径 settleRequests 和员工升级 handleStaffEscalationEvent 共用这一处（#712）。
+// 模型工具 create_request、规则路径 settleRequests、informRedeemers 和员工升级 handleStaffEscalationEvent 共用这一处（#712）。
 func CreateHandoff(ctx context.Context, q *dbgen.Queries, now time.Time, storeID uuid.UUID, in CreateHandoffInput) (CreateHandoffResult, error) {
 	if in.ToStaffID == uuid.Nil {
 		return CreateHandoffResult{}, ops.Rule("要指定收件人")
@@ -73,6 +73,11 @@ func CreateHandoff(ctx context.Context, q *dbgen.Queries, now time.Time, storeID
 	}
 	next := in.NextFollowUp
 	return CreateHandoffResult{Request: req, NextFollowUp: &next}, nil
+}
+
+// createHandoffResultJSON 是建交办的结果写法，create_request 工具和规则路径共用。
+func createHandoffResultJSON(out CreateHandoffResult) (json.RawMessage, error) {
+	return json.Marshal(map[string]any{"request_id": out.Request.ID, "to_staff_id": out.Request.ToStaffID, "next_follow_up": out.NextFollowUp})
 }
 
 // HandOverHandoff 在事务 q 里执行「查本店交办 → 锁对象 → 按策略转交 → 若转给新人则继承升级来源并排跟进」。

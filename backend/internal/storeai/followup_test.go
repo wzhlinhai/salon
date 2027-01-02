@@ -48,7 +48,7 @@ func newFollowUpFixture(t *testing.T) *followUpFixture {
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
 	f := &followUpFixture{shop: shop, inbox: storeInbox(t, shop), now: now, subject: storeai.Subject{Kind: storeai.SubjectCouponRedemption, ID: id}}
-	emitEvent(t, shop, f.inbox, now, storeai.EventFollowUpDue, source("first"), f.subject, `{"which":"first"}`)
+	emitEvent(t, shop, f.inbox, now, eventForModel, source("first"), f.subject, `{"which":"first"}`)
 	return f
 }
 
@@ -78,7 +78,7 @@ func (f *followUpFixture) tx() func(context.Context, func(*dbgen.Queries) error)
 
 func (f *followUpFixture) lateSameSubject(t *testing.T) func() {
 	return func() {
-		emitEvent(t, f.shop, f.inbox, f.now, storeai.EventFollowUpDue, source("late"), f.subject, `{"which":"late"}`)
+		emitEvent(t, f.shop, f.inbox, f.now, eventForModel, source("late"), f.subject, `{"which":"late"}`)
 	}
 }
 
@@ -133,9 +133,9 @@ func TestFollowUpLeavesOtherSubjectsAlone(t *testing.T) {
 	f := newFollowUpFixture(t)
 	other := uniqueSubject(storeai.SubjectCouponRedemption)
 	model, runs := f.run(t, []ai.Message{finalTurn("只看这一条")}, func() {
-		emitEvent(t, f.shop, f.inbox, f.now, storeai.EventFollowUpDue, source("other"), other, "{}")
+		emitEvent(t, f.shop, f.inbox, f.now, eventForModel, source("other"), other, "{}")
 		emitEvent(t, f.shop, f.inbox, f.now, storeai.EventRequest, source("nosubject"), storeai.Subject{}, "{}")
-		emitEvent(t, f.shop, f.inbox, f.now, storeai.EventFollowUpDue, source("otherkind"), storeai.Subject{Kind: storeai.SubjectAftersale, ID: f.subject.ID}, "{}")
+		emitEvent(t, f.shop, f.inbox, f.now, eventForModel, source("otherkind"), storeai.Subject{Kind: storeai.SubjectAftersale, ID: f.subject.ID}, "{}")
 	})
 	if runs != 1 || model.calls != 1 {
 		t.Fatalf("runs = %d, model calls = %d, want 1 and 1", runs, model.calls)
@@ -163,8 +163,9 @@ func TestFollowUpWithoutSubjectSkipsDigestEvents(t *testing.T) {
 			return
 		}
 		emitEvent(t, shop, inbox, now, storeai.EventRequest, source("late"), storeai.Subject{}, `{"which":"late"}`)
-		emitEvent(t, shop, inbox, now, storeai.EventFollowUpDue, source("subject"), uniqueSubject(storeai.SubjectCouponRedemption), "{}")
+		emitEvent(t, shop, inbox, now, eventForModel, source("subject"), uniqueSubject(storeai.SubjectCouponRedemption), "{}")
 		emitEvent(t, shop, inbox, now, storeai.EventPeriodicDue, source("digest"), storeai.Subject{}, `{"periodic_key":"`+storeai.DigestDaily+`"}`)
+		emitEvent(t, shop, inbox, now, storeai.EventPeriodicDue, source("revisit"), storeai.Subject{}, `{"periodic_key":"`+storeai.RevisitList+`"}`)
 	})
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 	if scripted.calls != 2 {
@@ -174,7 +175,7 @@ func TestFollowUpWithoutSubjectSkipsDigestEvents(t *testing.T) {
 	if late := eventBySource(t, events, "late"); late.Status != "done" {
 		t.Fatalf("late no-subject event status = %s, want done", late.Status)
 	}
-	for _, prefix := range []string{"digest", "subject"} {
+	for _, prefix := range []string{"digest", "revisit", "subject"} {
 		if event := eventBySource(t, events, prefix); event.Status != "pending" || event.Attempts != 0 {
 			t.Fatalf("event %s = status %s, attempts %d, want untouched pending", prefix, event.Status, event.Attempts)
 		}
@@ -277,7 +278,7 @@ func TestFollowUpEventsFailWithTheRun(t *testing.T) {
 	}}
 	model := beforeCall(scripted, func(call int) {
 		if call == 0 {
-			emitEvent(t, f.shop, inbox, f.now, storeai.EventFollowUpDue, source("late"), subject, "{}")
+			emitEvent(t, f.shop, inbox, f.now, eventForModel, source("late"), subject, "{}")
 		}
 	})
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
@@ -375,7 +376,7 @@ func TestFollowUpNotTakenWhenRunHitsALimit(t *testing.T) {
 	}}
 	model := beforeCall(scripted, func(call int) {
 		if call == 0 {
-			emitEvent(t, f.shop, inbox, f.now, storeai.EventFollowUpDue, source("late"), subject, "{}")
+			emitEvent(t, f.shop, inbox, f.now, eventForModel, source("late"), subject, "{}")
 		}
 	})
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
@@ -396,7 +397,7 @@ func TestFollowUpAfterNaturalEndAllowsTheSameCallAgain(t *testing.T) {
 	}}
 	model := beforeCall(scripted, func(call int) {
 		if call == 1 {
-			emitEvent(t, f.shop, inbox, f.now, storeai.EventFollowUpDue, source("late"), subject, "{}")
+			emitEvent(t, f.shop, inbox, f.now, eventForModel, source("late"), subject, "{}")
 		}
 	})
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
@@ -475,7 +476,7 @@ func TestFollowUpStaffInboxFiltersAndLoadsFacts(t *testing.T) {
 func TestFollowUpLeavesNotYetDueEventsPending(t *testing.T) {
 	f := newFollowUpFixture(t)
 	model, runs := f.run(t, []ai.Message{finalTurn("只看这一条")}, func() {
-		emitEvent(t, f.shop, f.inbox, f.now.Add(time.Hour), storeai.EventFollowUpDue, source("later"), f.subject, `{"which":"later"}`)
+		emitEvent(t, f.shop, f.inbox, f.now.Add(time.Hour), eventForModel, source("later"), f.subject, `{"which":"later"}`)
 	})
 	if runs != 1 || model.calls != 1 {
 		t.Fatalf("runs = %d, model calls = %d, want 1 and 1", runs, model.calls)
@@ -495,7 +496,7 @@ func TestFollowUpEndlessInputStopsTheRunAsALimitHit(t *testing.T) {
 	scripted := &scriptedModel{turns: turns}
 	model := beforeCall(scripted, func(call int) {
 		// 每次调模型前都来一条新的同对象事件：BeforeStop 每次都能接上，一直排队下去。
-		emitEvent(t, f.shop, f.inbox, f.now, storeai.EventFollowUpDue, source(fmt.Sprintf("late-%d", call)), f.subject, `{}`)
+		emitEvent(t, f.shop, f.inbox, f.now, eventForModel, source(fmt.Sprintf("late-%d", call)), f.subject, `{}`)
 	})
 	runOnce(t, f.shop, f.now, newRunner(f.shop, model).Run)
 	if want := ai.MaxStopContinues + 1; scripted.calls != want {

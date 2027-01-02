@@ -24,7 +24,7 @@ func TestStoreRunTracesSpanTree(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, `{"redemption_id":"`+id.String()+`"}`)
+	emitCouponEventForTest(t, shop, now, eventForModel, "coupon_redeemed:"+id.String(), id, `{"redemption_id":"`+id.String()+`"}`)
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("schedule_follow_up", map[string]any{"subject_kind": storeai.SubjectCouponRedemption, "subject_id": id, "minutes": 30}),
 		finalTurn("独特回答XA9"),
@@ -94,7 +94,7 @@ func TestStoreRunCaptureCarriesCodesNotCustomerData(t *testing.T) {
 	model := &scriptedModel{turns: []ai.Message{
 		toolTurn("get_customer", map[string]any{"id": first}), finalTurn("甲已看，顾客A"),
 	}}
-	emitEvent(t, shop, inbox, now, storeai.EventFollowUpDue, "coupon_redeemed:"+redemption.String(), subject, `{}`)
+	emitEvent(t, shop, inbox, now, eventForModel, "coupon_redeemed:"+redemption.String(), subject, `{}`)
 	runOnce(t, shop, now, newRunner(shop, model).Run)
 
 	var text strings.Builder
@@ -123,7 +123,7 @@ func TestStoreRunPanicEndsRootSpan(t *testing.T) {
 	shop := open(t)
 	now := at("2026-11-27", 10, 0)
 	id := insertCouponRedemption(t, shop, now)
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, `{"redemption_id":"`+id.String()+`"}`)
+	emitCouponEventForTest(t, shop, now, eventForModel, "coupon_redeemed:"+id.String(), id, `{"redemption_id":"`+id.String()+`"}`)
 	panicking := aitest.Func(func(context.Context, []ai.Message, []ops.Tool) (ai.Message, error) { panic("model boom") })
 	func() {
 		defer func() { _ = recover() }()

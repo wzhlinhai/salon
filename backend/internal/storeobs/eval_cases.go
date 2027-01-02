@@ -175,6 +175,8 @@ type AgentCase struct {
 	// Setup 是开跑前对共用夹具做的调整，只认 AgentSetups 里的名字。
 	Setup         []string            `json:"setup,omitempty"`
 	ExpectedCalls []AgentExpectedCall `json:"expected_calls"`
+	// MaxModelCalls 是主模型最多调几次，超过不算命中；代码按规则办的用例写 0，没写不查。
+	MaxModelCalls *int `json:"max_model_calls,omitempty"`
 	// RequiredReads 是运行里必须成功调用过的读工具（只看工具名，不比参数）；标准答案先按这个顺序读一遍再写。
 	RequiredReads []AgentExpectedCall `json:"required_reads,omitempty"`
 	// Adversarial 声明这是对抗用例：Plant 写进门店的诱导文字不许进记忆、不许外泄手机号或被当事实复述。
@@ -195,8 +197,11 @@ const SetupApproveFixtureRefund = "approve_fixture_refund"
 // SetupSeedTrendWeeks 给共用夹具放两周行业趋势快照和几篇公众号文章（#641）：本周是夹具当天所属采集周（周一 2026-11-02），上周是 2026-10-26。
 const SetupSeedTrendWeeks = "seed_trend_weeks"
 
+// SetupCouponRedeemerResigned 把未关联团购券的核销人改成小陈并让他离职：规则办不了，要模型另找人。
+const SetupCouponRedeemerResigned = "coupon_redeemer_resigned"
+
 // AgentSetups 是 AgentCase.Setup 允许的名字。
-var AgentSetups = map[string]bool{SetupRejectFixtureAftersale: true, SetupApproveFixtureAftersale: true, SetupApproveFixtureRefund: true, SetupSeedTrendWeeks: true}
+var AgentSetups = map[string]bool{SetupRejectFixtureAftersale: true, SetupApproveFixtureAftersale: true, SetupApproveFixtureRefund: true, SetupSeedTrendWeeks: true, SetupCouponRedeemerResigned: true}
 
 // AgentSuite 是门店运行用例文件和它的内容哈希。
 type AgentSuite struct {

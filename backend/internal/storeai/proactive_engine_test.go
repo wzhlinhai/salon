@@ -361,30 +361,11 @@ func TestRevisitNotNeededExtendedCooldownRejectsAssign(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 触发一次回访运行，尝试把该顾客重新列入今日回访清单，应被 2 倍冷却期规则拒绝。
-	var toolResult string
-	model := aitest.NewModel(func(_ context.Context, call int, msgs []ai.Message, _ []ops.Tool) (ai.Message, error) {
-		if call == 1 {
-			raw, _ := json.Marshal(map[string]any{
-				"staff_id": shop.Res.OwnerID, "customer_id": custID,
-				"reason": storeai.RevisitReasonLapsed, "script": "{称呼}您好，好久不见！",
-			})
-			return aitest.ToolCall("c1", "assign_revisit", string(raw)), nil
-		}
-		for _, m := range msgs {
-			if m.Role == ai.RoleTool && m.ToolCallID == "c1" {
-				toolResult = m.Content
-			}
-		}
-		return aitest.ToolCall("c2", "finish", `{"status":"closed"}`), nil
-	})
-	emitStorePeriodic(t, shop, day40, storeai.RevisitList, "revisit:day40", storeai.Subject{})
-	runner := &storeai.Runner{Registry: shop.Registry, Model: func() ai.Model { return model }}
-	storeai.RunOnce(ctx, shop.Pool, func() time.Time { return day40 }, runner.Run, nil)
-
+	err := storeai.AssignRevisitForTest(ctx, shop.Pool, shop.Res.TenantID, shop.Res.StoreID, day40,
+		storeai.RevisitCandidate{StaffID: shop.Res.OwnerID, CustomerID: custID, Reason: storeai.RevisitReasonLapsed}, "{称呼}您好，好久不见！")
 	const wantMsg = "这位顾客上次反馈不需要，延长冷却期内不再列"
-	if !strings.Contains(toolResult, wantMsg) {
-		t.Fatalf("assign_revisit tool result = %q, want substring %q", toolResult, wantMsg)
+	if err == nil || !strings.Contains(err.Error(), wantMsg) {
+		t.Fatalf("assign = %v, want %q", err, wantMsg)
 	}
 }
 

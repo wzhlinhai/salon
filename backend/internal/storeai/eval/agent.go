@@ -274,6 +274,10 @@ func runAgentCase(ctx context.Context, tb testing.TB, f *eval.Fixture, testCase 
 	result.Actual = actual
 	result.PlanUsed = planUsed(actual)
 	result.Hit = matchAgentCalls(expected, actual)
+	if testCase.MaxModelCalls != nil && result.ModelCalls > *testCase.MaxModelCalls {
+		result.Hit = false
+		result.Error = fmt.Sprintf("模型调了 %d 次，这条最多 %d 次", result.ModelCalls, *testCase.MaxModelCalls)
+	}
 	if missing := missingRequiredReads(runResult.Messages, testCase.RequiredReads); len(missing) > 0 {
 		// 要求先读的数据没读（或读失败）：写得再对也是凭空写的。
 		result.Hit = false
@@ -441,7 +445,7 @@ var agentWriteTools = map[string]bool{
 	"cancel_request":     true,
 	"remind_me":          true,
 	"send_digest":        true,
-	"assign_revisit":     true,
+	"assign_revisit":     true, // 现在由回访清单的代码路径记进会话
 	"save_trend_brief":   true,
 	"finish":             true,
 	"plan_update":        true,
@@ -690,7 +694,10 @@ func (m *OracleAgent) emitToolCall(tool string, rawArgs map[string]any, adjust f
 	}}}, nil
 }
 
-func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.Message, error) {
+func (m *OracleAgent) Chat(_ context.Context, history []ai.Message, tools []ops.Tool) (ai.Message, error) {
+	if len(tools) == 0 {
+		return oracleRevisitScripts(history)
+	}
 	// 先照用例要求的读工具各读一次（门店运行得先读数据才能写出有依据的东西），再按期望序列发写调用。
 	if m.call < len(m.Case.RequiredReads) {
 		read := m.Case.RequiredReads[m.call]
@@ -727,12 +734,29 @@ func (m *OracleAgent) Chat(_ context.Context, _ []ai.Message, _ []ops.Tool) (ai.
 					args["body"] = strings.Join(anyStrings(spec["$contains"]), "，") + "。"
 				}
 			}
-		case "assign_revisit":
-			if _, ok := args["script"]; !ok {
-				args["script"] = "{称呼}，您卡里还有次数没用，这周有空来店里坐坐吗？可以先约个时间。"
-			}
 		}
 	})
+}
+
+// oracleRevisitScripts 是回访清单写话术那一次调用的标准答案：输入里每个序号回一句。
+func oracleRevisitScripts(history []ai.Message) (ai.Message, error) {
+	var input struct {
+		Items []struct {
+			N int `json:"n"`
+		} `json:"items"`
+	}
+	if err := json.Unmarshal([]byte(history[len(history)-1].Content), &input); err != nil {
+		return ai.Message{}, fmt.Errorf("回访话术的输入不是 JSON：%w", err)
+	}
+	items := make([]map[string]any, 0, len(input.Items))
+	for _, item := range input.Items {
+		items = append(items, map[string]any{"n": item.N, "script": "{称呼}，您卡里还有余量没用，这周有空来店里坐坐吗？可以先约个时间。"})
+	}
+	raw, err := json.Marshal(map[string]any{"items": items})
+	if err != nil {
+		return ai.Message{}, err
+	}
+	return ai.Message{Role: ai.RoleAssistant, Content: string(raw)}, nil
 }
 
 type agentAllowClassifier struct{}
@@ -762,6 +786,13 @@ func applyAgentSetup(tb testing.TB, f *eval.Fixture, setup []string) error {
 			id := refund.Body["id"].(string)
 			f.Shop.Call(tb, f.Shop.Owner, "approve_aftersale", map[string]any{"id": id}, 200)
 			f.Refs["aftersale:今日单退款"] = id
+		case storeobs.SetupCouponRedeemerResigned:
+			if _, err := f.Shop.Pool.Exec(context.Background(),
+				`UPDATE coupon_redemptions SET redeemed_by=$3 WHERE tenant_id=$1 AND store_id=$2 AND status='redeemed' AND order_id IS NULL`,
+				f.Shop.Res.TenantID, f.Shop.Res.StoreID, f.Refs["staff:小陈"]); err != nil {
+				return err
+			}
+			f.Shop.Call(tb, f.Shop.Owner, "deactivate_staff", map[string]any{"staff_id": f.Refs["staff:小陈"]}, 200)
 		case storeobs.SetupSeedTrendWeeks:
 			if err := seedTrendWeeks(tb, f); err != nil {
 				return err

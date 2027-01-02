@@ -31,7 +31,7 @@ func TestStoreRunPromptStartsWithFixedInstructions(t *testing.T) {
 	for _, day := range []string{"2026-11-27", "2026-12-03"} {
 		now := at(day, 10, 0)
 		id := insertCouponRedemption(t, shop, now)
-		emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
+		emitCouponEventForTest(t, shop, now, eventForModel, "coupon_redeemed:"+id.String(), id, "{}")
 		model := &scriptedModel{turns: []ai.Message{finalTurn("安静")}}
 		runOnce(t, shop, now, newRunner(shop, model).Run)
 		prompts = append(prompts, model.systemPrompt())
@@ -65,13 +65,13 @@ func TestEmployeeRunPromptStartsWithFixedInstructions(t *testing.T) {
 
 func TestRunToolOrderIsStable(t *testing.T) {
 	shop := open(t)
-	runTools := map[string]bool{"schedule_follow_up": true, "create_request": true, "hand_over": true, "cancel_request": true, "assign_revisit": true, "plan_update": true, "finish": true, "load_skill": true, "delegate": true, "read_tool_result": true, "compact": true,
+	runTools := map[string]bool{"schedule_follow_up": true, "create_request": true, "hand_over": true, "cancel_request": true, "plan_update": true, "finish": true, "load_skill": true, "delegate": true, "read_tool_result": true, "compact": true,
 		"memory_list": true, "memory_read": true, "memory_write": true, "memory_delete": true, aimemory.SearchKnowledgeName: true}
 	var first []string
 	for i, day := range []string{"2026-11-27", "2026-11-28"} {
 		now := at(day, 10, 0)
 		id := insertCouponRedemption(t, shop, now)
-		emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "coupon_redeemed:"+id.String(), id, "{}")
+		emitCouponEventForTest(t, shop, now, eventForModel, "coupon_redeemed:"+id.String(), id, "{}")
 		// 第二天 10:00 老板的日报定时器（第一天那轮建的，09:30 到期）也到了，前一天的券未入账让日报不为空、会调模型；
 		// 它和门店收件箱并发跑、共用这个模型，谁先调不固定。所以多备一轮回答，并按门店运行的提示词挑出门店那次调用。
 		model := &scriptedModel{turns: []ai.Message{finalTurn("安静"), finalTurn("安静")}}
@@ -132,8 +132,7 @@ func newLimitFixture(t *testing.T) *limitFixture {
 		},
 	})
 	id := insertCouponRedemption(t, shop, now)
-	// 跟进到点而券仍未关联：这样的事件按规则办不了，才会交给模型（coupon_redeemed 等由系统办，不调模型）。
-	emitCouponEventForTest(t, shop, now, storeai.EventFollowUpDue, "follow_up_due:"+id.String(), id, "{}")
+	emitCouponEventForTest(t, shop, now, eventForModel, "follow_up_due:"+id.String(), id, "{}")
 	return &limitFixture{shop: shop, now: now, id: id, counter: counter}
 }
 
@@ -168,7 +167,7 @@ func (f *limitFixture) requireRunFailed(t *testing.T, model *scriptedModel, want
 		t.Fatalf("last_error = %v, want %q", events[0].LastError, reason)
 	}
 	bodies := failureRows(t, f.shop, f.shop.Res.OwnerID)
-	if len(bodies) != 1 || !strings.Contains(bodies[0], "撞上运行上限："+reason) || !strings.Contains(bodies[0], "跟进到点") {
+	if len(bodies) != 1 || !strings.Contains(bodies[0], "撞上运行上限："+reason) || !strings.Contains(bodies[0], "交办已回复") {
 		t.Fatalf("owner reminders = %v", bodies)
 	}
 	sessions := allSessions(t, f.shop, inbox.ID)
@@ -307,7 +306,7 @@ func TestRunResumesSessionAfterLimitWithCompleteHistory(t *testing.T) {
 			first := &scriptedModel{turns: turns(f)}
 			runOnce(t, f.shop, f.now, newRunner(f.shop, first).Run)
 			later := f.now.Add(time.Hour)
-			emitCouponEventForTest(t, f.shop, later, storeai.EventFollowUpDue, "coupon_unlinked:"+f.id.String(), f.id, "{}")
+			emitCouponEventForTest(t, f.shop, later, eventForModel, "coupon_unlinked:"+f.id.String(), f.id, "{}")
 			second := &scriptedModel{turns: []ai.Message{finalTurn("接上了")}}
 			runOnce(t, f.shop, later, newRunner(f.shop, second).Run)
 			if second.calls != 1 {

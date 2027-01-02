@@ -23,7 +23,7 @@ import (
 // 注册表是空的，所以 rc.tools() 里只有内置工具和固定放在末尾的四个。
 func TestRunToolsSendTheseBuiltinToolsInOrder(t *testing.T) {
 	memory := []string{"memory_list", "memory_read", "memory_write", "memory_delete", "search_knowledge"}
-	store := slices.Concat(memory, []string{"schedule_follow_up", "create_request", "hand_over", "cancel_request", "assign_revisit", "plan_update", "finish"})
+	store := slices.Concat(memory, []string{"schedule_follow_up", "create_request", "hand_over", "cancel_request", "plan_update", "finish"})
 	tail := []string{"delegate", "load_skill", "read_tool_result", "compact"}
 	for _, tc := range []struct {
 		name string
@@ -81,10 +81,6 @@ func TestRunToolsVisibleIffExecutable(t *testing.T) {
 				if spec, _ := builtinSpec(name); spec.visibleIn(kind) && slices.Contains(outsideExecute, name) {
 					continue
 				}
-				if kind == RunEmployee && strings.HasPrefix(name, "add_trend_") {
-					// 员工运行里这两个是注册表给的普通起草工具，清单里有没有不由能力表定。
-					continue
-				}
 				visible := slices.Contains(sent, name)
 				_, err := rc.execute(t.Context(), name, `{}`)
 				refused := err != nil && strings.Contains(err.Error(), "工具不存在或不可用")
@@ -99,7 +95,7 @@ func TestRunToolsVisibleIffExecutable(t *testing.T) {
 // 能力表属性的基准，手抄的名单：写、分类器、收尾、数字回显、告警，以及不在固定清单里的工具声明给哪些运行。
 func TestRunToolTableMatchesBaseline(t *testing.T) {
 	// isWriteTool 返回 true 的名字（门店/员工/汇总写工具）。
-	baselineWrite := []string{"schedule_follow_up", "create_request", "hand_over", "cancel_request", "remind_me", "send_digest", "assign_revisit", "save_trend_brief", "add_trend_keywords", "add_trend_accounts"}
+	baselineWrite := []string{"schedule_follow_up", "create_request", "hand_over", "cancel_request", "remind_me", "send_digest", "save_trend_brief", "add_trend_keywords", "add_trend_accounts"}
 	baselineClassifier := []string{"remind_me", "schedule_follow_up"}
 	baselineEnding := map[RunKind][]string{
 		RunStore:    {"finish", "hand_over"},
@@ -135,7 +131,7 @@ func TestRunToolTableMatchesBaseline(t *testing.T) {
 	// 告警名单精确相等：不能漏，也不能多出误标 alert 的工具。
 	baselineAlert := []string{
 		"read_tool_result", "compact", "memory_list", "memory_read", "memory_write", "memory_delete", "search_knowledge",
-		"schedule_follow_up", "create_request", "hand_over", "cancel_request", "assign_revisit", "save_trend_brief",
+		"schedule_follow_up", "create_request", "hand_over", "cancel_request", "save_trend_brief",
 		"remind_me", "send_digest", "finish", "plan_update", "delegate", "load_skill", "tool_search", "escalate_to_store",
 	}
 	sort.Strings(baselineAlert)

@@ -36,6 +36,7 @@ func TestRuntimeHandlersMatchInOrder(t *testing.T) {
 		},
 		{name: "memory nightly", in: RunInput{Events: []dbgen.AiInboxEvent{periodicEvent(t, aimemory.MemoryNightly)}}, want: "memory_nightly"},
 		{name: "ai alerts", in: RunInput{Events: []dbgen.AiInboxEvent{periodicEvent(t, storeobs.AIAlertCheck)}}, want: "ai_alerts"},
+		{name: "revisit list", in: RunInput{Events: []dbgen.AiInboxEvent{periodicEvent(t, RevisitList)}}, want: "revisit_list"},
 		{name: "proactive scanner", in: RunInput{Events: []dbgen.AiInboxEvent{{Kind: EventAppointmentSelfBooked}}}, want: "proactive_scanners"},
 		{name: "staff fallback", in: RunInput{Inbox: dbgen.AiInbox{StaffID: &staff}, Events: []dbgen.AiInboxEvent{{Kind: EventRequest}}}, want: "staff_run"},
 		{name: "store fallback", in: RunInput{Events: []dbgen.AiInboxEvent{{Kind: EventRequest}}}, want: "store_run"},
