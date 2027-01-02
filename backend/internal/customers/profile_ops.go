@@ -30,17 +30,18 @@ type CreateCustomerResult struct {
 	Existed  bool     `json:"existed"`
 }
 
-// UpdateCustomerProfileInput 是顾客资料的完整替换参数。
+// UpdateCustomerProfileInput 是修改顾客资料的参数：只改填了的字段，要清空的写进 clear。
 type UpdateCustomerProfileInput struct {
 	ID          uuid.UUID  `json:"id"`
-	Name        *string    `json:"name,omitempty"`
-	Gender      *string    `json:"gender,omitempty" enum:"male,female"`
-	SourceID    *uuid.UUID `json:"source_id,omitempty"`
-	Note        *string    `json:"note,omitempty"`
-	HairTexture *string    `json:"hair_texture,omitempty" maxLength:"40" doc:"发质，最多 40 字"`
-	Preferences *string    `json:"preferences,omitempty" maxLength:"200" doc:"喜好，最多 200 字"`
-	Dislikes    *string    `json:"dislikes,omitempty" maxLength:"200" doc:"忌讳，最多 200 字"`
+	Name        *string    `json:"name,omitempty" minLength:"1" doc:"不填为不改"`
+	Gender      *string    `json:"gender,omitempty" enum:"male,female" doc:"不填为不改"`
+	SourceID    *uuid.UUID `json:"source_id,omitempty" doc:"不填为不改"`
+	Note        *string    `json:"note,omitempty" minLength:"1" doc:"不填为不改；填了就替换原来的整段备注"`
+	HairTexture *string    `json:"hair_texture,omitempty" minLength:"1" maxLength:"40" doc:"发质，最多 40 字；不填为不改"`
+	Preferences *string    `json:"preferences,omitempty" minLength:"1" maxLength:"200" doc:"喜好，最多 200 字；不填为不改"`
+	Dislikes    *string    `json:"dislikes,omitempty" minLength:"1" maxLength:"200" doc:"忌讳，最多 200 字；不填为不改"`
 	Aliases     *[]string  `json:"aliases,omitempty" maxItems:"10" doc:"顾客的全部别名；不填为不改，空数组表示清空；和姓名一样的不存"`
+	Clear       []string   `json:"clear,omitempty" enum:"name,gender,source_id,note,hair_texture,preferences,dislikes" doc:"要清空的字段名，只在明确要删掉原内容时填；同一字段不能又填新值又清空"`
 }
 
 // CustomerPhoneInput 是补充或修改顾客手机号的参数。
@@ -75,13 +76,9 @@ func registerProfiles(r *ops.Registry) {
 				if err := checkSource(ctx, env, in.SourceID, row.SourceID); err != nil {
 					return err
 				}
-				row.Name = in.Name
-				row.Gender = in.Gender
-				row.SourceID = in.SourceID
-				row.Note = in.Note
-				row.HairTexture = in.HairTexture
-				row.Preferences = in.Preferences
-				row.Dislikes = in.Dislikes
+				if err := in.apply(row); err != nil {
+					return err
+				}
 				if in.Aliases != nil {
 					if _, _, err := alias.Replace(ctx, env, customerEntity(row), *in.Aliases); err != nil {
 						return err
@@ -106,6 +103,33 @@ func registerProfiles(r *ops.Registry) {
 			return updatePhone(ctx, env, in, false)
 		},
 	})
+}
+
+// apply 把填了的字段写进 row、清空 clear 点名的字段，其余不动。
+func (in *UpdateCustomerProfileInput) apply(row *dbgen.Customer) error {
+	conflict := false
+	set := func(field string, dst **string, value *string) {
+		cleared := slices.Contains(in.Clear, field)
+		conflict = conflict || cleared && value != nil
+		if cleared || value != nil {
+			*dst = value
+		}
+	}
+	set("name", &row.Name, in.Name)
+	set("gender", &row.Gender, in.Gender)
+	set("note", &row.Note, in.Note)
+	set("hair_texture", &row.HairTexture, in.HairTexture)
+	set("preferences", &row.Preferences, in.Preferences)
+	set("dislikes", &row.Dislikes, in.Dislikes)
+	clearSource := slices.Contains(in.Clear, "source_id")
+	conflict = conflict || clearSource && in.SourceID != nil
+	if clearSource || in.SourceID != nil {
+		row.SourceID = in.SourceID
+	}
+	if conflict {
+		return ops.Rule("同一项资料不能又填新值又清空")
+	}
+	return nil
 }
 
 // updatePhone 在锁定并检查查看范围后，补充或修改顾客手机号。

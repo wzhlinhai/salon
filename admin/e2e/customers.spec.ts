@@ -1105,6 +1105,30 @@ test('档案里就地改记住的事，只改这一条', async ({ page }) => {
   expect([after.preferences, after.hair_texture, after.note, after.name]).toEqual(['自然棕', '细软', '原备注', customer.name])
 })
 
+test('资料里主动清空的字段真的清空，别的不动', async ({ page }) => {
+  const token = await ownerToken()
+  const customer = await phoneCustomer(token, `清空资料${Date.now()}`, { gender: 'female', note: '原备注' })
+  await api(token, 'update_customer_profile', { id: customer.id, hair_texture: '细软', preferences: '短发' })
+  await loginOwner(page, `/customers/${customer.id}`)
+  const memory = page.getByTestId('customer-memory')
+  await memory.getByRole('button', { name: /^编辑偏好：/ }).click()
+  await memory.getByLabel('偏好', { exact: true }).fill('')
+  await memory.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(memory.locator('[data-memory="preferences"]')).toHaveCount(0)
+  let after = await api(token, 'get_customer', { id: customer.id })
+  expect([after.preferences, after.hair_texture, after.note, after.name]).toEqual([null, '细软', '原备注', customer.name])
+
+  await page.getByTestId('customer-profile').getByRole('button', { name: '修改资料', exact: true }).click()
+  const dialog = page.getByRole('dialog', { name: '修改顾客资料', exact: true })
+  await dialog.getByLabel('备注', { exact: true }).fill('')
+  await dialog.getByRole('combobox', { name: '性别', exact: true }).click()
+  await page.getByRole('option', { name: '未填写', exact: true }).click()
+  await dialog.getByRole('button', { name: '保存', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  after = await api(token, 'get_customer', { id: customer.id })
+  expect([after.note, after.gender, after.hair_texture, after.name]).toEqual([null, null, '细软', customer.name])
+})
+
 test('修改资料里加别名，档案页显示「也叫」，按别名能搜到这位顾客（#618）', async ({ page }) => {
   const { staff: manager, token } = await hireWithToken('店长')
   const suffix = Date.now()

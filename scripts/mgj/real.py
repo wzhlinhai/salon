@@ -580,11 +580,7 @@ def _apply_customer_sources(client, data, detail, source_ids):
             if (customer.get("source") or {}).get("id") == target:
                 counts["existing"] += 1
                 continue
-            payload = {"id": customer["id"], "source_id": target}
-            for key in ("name", "gender", "note", "hair_texture", "preferences", "dislikes"):
-                if customer.get(key) is not None:
-                    payload[key] = customer[key]
-            client.op("update_customer_profile", payload)
+            client.op("update_customer_profile", {"id": customer["id"], "source_id": target})
             counts["set"] += 1
     return dict(counts)
 
