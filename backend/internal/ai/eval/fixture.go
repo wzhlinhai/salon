@@ -262,6 +262,12 @@ func (f *Fixture) ResolveString(value string) (string, error) {
 		return f.Now.Format("2006-01"), nil
 	case "$month_start":
 		return time.Date(f.Now.Year(), f.Now.Month(), 1, 0, 0, 0, 0, settings.Location).Format(settings.DateLayout), nil
+	case "$month_end":
+		return monthDay(f.Now, 1, 0).Format(settings.DateLayout), nil
+	case "$last_month":
+		return monthDay(f.Now, -1, 1).Format("2006-01"), nil
+	case "$last_month_start":
+		return monthDay(f.Now, -1, 1).Format(settings.DateLayout), nil
 	}
 	for prefix, days := range map[string]int{"$tomorrow@": 1, "$day_after@": 2} {
 		if clock, ok := strings.CutPrefix(value, prefix); ok {
@@ -275,6 +281,11 @@ func (f *Fixture) ResolveString(value string) (string, error) {
 		return "", fmt.Errorf("未知符号引用 %q", value)
 	}
 	return value, nil
+}
+
+// monthDay 是 now 所在月往后数 months 个月的第 day 天，day 为 0 是前一个月的最后一天。
+func monthDay(now time.Time, months, day int) time.Time {
+	return time.Date(now.Year(), now.Month()+time.Month(months), day, 0, 0, 0, 0, settings.Location)
 }
 
 // stepRefPattern 匹配草稿组步骤参数里整个值就是对前面步骤结果的引用。

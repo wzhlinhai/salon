@@ -18,6 +18,8 @@ import (
 const (
 	// ToolSearchName 是取工具定义的工具名（外部工具，和 tool-trim 下按需取用的起草工具）；它由 Loop 自己执行，只在有可取的工具时出现，放在 load_skill 之后、LoopTools 之前。
 	ToolSearchName = "tool_search"
+	// NeedDefinition 是按需取用的工具没取定义就被调用时的拒绝提示开头，后接工具名；这样的调用没有执行。
+	NeedDefinition = "先用 " + ToolSearchName + " 取定义："
 	// MaxMCPCalls 是一次运行（或一次提问）里调外部工具的次数上限，被拒绝的调用也算。
 	MaxMCPCalls = 10
 	// maxToolSearchNames 是 tool_search 一次最多取几个工具的定义。
@@ -176,7 +178,7 @@ func (r *MCPRun) call(ctx context.Context, call ToolCall) (json.RawMessage, erro
 		return nil, ops.Rule("没有名为 " + call.Name + " 的外部工具；可用的外部工具：" + strings.Join(r.names, "、"))
 	}
 	if !r.fetched[call.Name] {
-		return nil, ops.Rule("先用 " + ToolSearchName + " 取定义：" + call.Name)
+		return nil, ops.Rule(NeedDefinition + call.Name)
 	}
 	r.calls++
 	if r.calls > MaxMCPCalls {

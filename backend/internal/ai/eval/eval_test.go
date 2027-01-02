@@ -840,6 +840,9 @@ func TestEvalDateMacrosUseStoreLocalTime(t *testing.T) {
 		{"$day_after", "2026-11-12"},
 		{"$month", "2026-11"},
 		{"$month_start", "2026-11-01"},
+		{"$month_end", "2026-11-30"},
+		{"$last_month", "2026-10"},
+		{"$last_month_start", "2026-10-01"},
 		{"$tomorrow@15:00", "2026-11-11T15:00:00+08:00"},
 		{"$day_after@16:00", "2026-11-12T16:00:00+08:00"},
 	} {
@@ -874,7 +877,7 @@ func TestEvalResolveStringNearStoreMidnight(t *testing.T) {
 		{
 			name: "December first midnight",
 			now:  time.Date(2026, 12, 1, 0, 30, 0, 0, settings.Location),
-			want: map[string]string{"$today": "2026-12-01", "$tomorrow": "2026-12-02", "$month": "2026-12", "$month_start": "2026-12-01"},
+			want: map[string]string{"$today": "2026-12-01", "$tomorrow": "2026-12-02", "$month": "2026-12", "$month_start": "2026-12-01", "$month_end": "2026-12-31", "$last_month": "2026-11"},
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

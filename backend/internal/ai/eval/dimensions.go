@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/wzhlinhai/salon/backend/internal/ai"
+	"github.com/wzhlinhai/salon/backend/internal/aibrowse"
 )
 
 // 4 维度评测的默认阈值与维度常量。
@@ -291,15 +292,21 @@ func EvaluateTrajectory(c Case, observed Observed, result CaseResult) Trajectory
 }
 
 // detectToolLoop 检测两种死循环：1) 重复发出完全相同的 (tool, canonical_args) 调用；2) 连续 >=3 次相同的工具报错。
+// 两种重复不算第 1 种：没取定义被挡下的调用没有执行，取了定义照样再调；打开、点击、返回之后页面换了，再读一次是读新页面。
 func detectToolLoop(sources []ai.Source) (bool, string) {
 	seenCalls := map[string]int{}
 	var lastErrKey string
 	consecutiveErrs := 0
 	for _, src := range sources {
-		key := canonicalCallKey(src.Tool, src.Arguments)
-		seenCalls[key]++
-		if seenCalls[key] >= 2 {
-			return true, fmt.Sprintf("重复相同调用：%s（第 %d 次）", src.Tool, seenCalls[key])
+		if src.OK && slices.Contains([]string{aibrowse.OpenName, aibrowse.ClickName, aibrowse.BackName}, src.Tool) {
+			delete(seenCalls, canonicalCallKey(aibrowse.ReadName, nil))
+		}
+		if !needsDefinition(src) {
+			key := canonicalCallKey(src.Tool, src.Arguments)
+			seenCalls[key]++
+			if seenCalls[key] >= 2 {
+				return true, fmt.Sprintf("重复相同调用：%s（第 %d 次）", src.Tool, seenCalls[key])
+			}
 		}
 		if !src.OK {
 			errKey := src.Tool + "\x00" + strings.TrimSpace(src.Error)
