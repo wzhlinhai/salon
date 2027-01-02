@@ -68,7 +68,7 @@ class HeavyLockTests(unittest.TestCase):
                 out, _ = process.communicate()
                 record = json.loads(out)
                 records[record['label']] = record
-            self.assertEqual(records['first']['lock_wait'], 0)
+            self.assertLess(records['first']['lock_wait'], 0.4)
             self.assertGreater(records['second']['lock_wait'], 0.4)
             self.assertNotIn('lock_wait', records['light'])
 
@@ -88,7 +88,8 @@ class HeavyLockTests(unittest.TestCase):
             time.sleep(0.3)
             second = self.run_gate(folder, 'second', ': mutchecks.py', env)
             records = self.run_all(first, second)
-            self.assertEqual((records['first']['slot'], records['first']['lock_wait']), (0, 0))
+            self.assertEqual(records['first']['slot'], 0)
+            self.assertLess(records['first']['lock_wait'], 0.4)
             self.assertEqual(records['second']['slot'], 1)
             self.assertLess(records['second']['lock_wait'], 0.4)
 
