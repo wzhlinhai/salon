@@ -2,6 +2,7 @@ package servicerecords_test
 
 import (
 	"context"
+	"fmt"
 	"reflect"
 	"strings"
 	"testing"
@@ -107,7 +108,7 @@ func TestRecordService(t *testing.T) {
 		t.Fatal(r)
 	}
 	updated := s.record(id(o["id"]), id(item["id"]), str("只修发尾"), nil, nil)
-	if updated.Status != 200 || updated.Body["result"] != "只修发尾" || updated.Body["formula"] != nil || updated.Body["feedback"] != nil {
+	if updated.Status != 200 || updated.Body["result"] != "只修发尾" || updated.Body["formula"] != "6/45 + 9%" || updated.Body["feedback"] != "satisfied" {
 		t.Fatal(updated)
 	}
 
@@ -118,12 +119,131 @@ func TestRecordService(t *testing.T) {
 	}
 	before := latest["before"].(map[string]any)
 	after := latest["after"].(map[string]any)
-	if before["result"] != "剪短打薄" || before["formula"] != "6/45 + 9%" || after["result"] != "只修发尾" || after["formula"] != nil {
+	if before["result"] != "剪短打薄" || before["formula"] != "6/45 + 9%" || after["result"] != "只修发尾" || after["formula"] != "6/45 + 9%" {
 		t.Fatal(latest)
 	}
 	first := entries[1].(map[string]any)
 	if first["action"] != "record_service" || first["before"] != nil {
 		t.Fatal(first)
+	}
+}
+
+// fields 取一条服务记录的三项内容。
+func fields(record map[string]any) map[string]any {
+	return map[string]any{"result": record["result"], "formula": record["formula"], "feedback": record["feedback"]}
+}
+
+// saved 取本店测试顾客某个服务项目行现在存着的三项内容。
+func (s *shop) saved(itemID any) map[string]any {
+	s.t.Helper()
+	for _, raw := range s.call("list_service_history", map[string]any{"customer_id": s.customer}, 200)["items"].([]any) {
+		if item := raw.(map[string]any); item["order_item_id"] == itemID {
+			return fields(item["record"].(map[string]any))
+		}
+	}
+	s.t.Fatal("service item not listed", itemID)
+	return nil
+}
+
+// 只填一项时另外两项留着，点名清空一项时也只清这一项；HTTP 和 AI 起草再确认的含义一样。
+func TestRecordServiceKeepsOmittedAndClears(t *testing.T) {
+	s := open(t)
+	o := s.paid(s.order(s.service, s.customer))
+	item := line(o)["id"]
+	paths := map[string]func(map[string]any){
+		"HTTP": func(args map[string]any) { s.call("record_service", args, 200) },
+		"AI": func(args map[string]any) {
+			draft := s.AI(t, s.MustCaller(s.Owner), "record_service", args)
+			if draft.Status != 200 {
+				t.Fatal(draft)
+			}
+			s.call("confirm_draft", map[string]any{"id": draft.Body["id"], "version": draft.Body["version"]}, 200)
+		},
+	}
+	for path, record := range paths {
+		for field, value := range map[string]string{"result": "新效果", "formula": "新配方", "feedback": "neutral"} {
+			for name, change := range map[string]struct {
+				args map[string]any
+				want any
+			}{
+				"fill":  {map[string]any{field: value}, value},
+				"clear": {map[string]any{"clear": []string{field}}, nil},
+			} {
+				t.Run(path+"/"+name+"/"+field, func(t *testing.T) {
+					want := fields(s.record(id(o["id"]), id(item), str("剪短打薄"), str("6/45 + 9%"), str("satisfied")).Body)
+					want[field] = change.want
+					change.args["order_id"], change.args["order_item_id"] = o["id"], item
+					record(change.args)
+					if got := s.saved(item); !reflect.DeepEqual(got, want) {
+						t.Fatalf("got %v, want %v", got, want)
+					}
+				})
+			}
+		}
+	}
+}
+
+// 又填又清空、空串、不认识的项和清到三项全空都拒绝，记录不变。
+func TestRecordServiceClearRejections(t *testing.T) {
+	s := open(t)
+	o := s.paid(s.order(s.service, s.customer))
+	item := line(o)["id"]
+	before := fields(s.record(id(o["id"]), id(item), str("剪短打薄"), str("6/45 + 9%"), nil).Body)
+	call := func(args map[string]any) optest.Result {
+		args["order_id"], args["order_item_id"] = o["id"], item
+		return s.HTTPWithToken(t, s.Owner, "record_service", args)
+	}
+	for field, value := range map[string]string{"result": "新效果", "formula": "新配方", "feedback": "neutral"} {
+		if r := call(map[string]any{field: value, "clear": []string{field}}); r.Status != 409 || r.Detail() != "同一项记录不能又填新值又清空" {
+			t.Fatal(field, r)
+		}
+	}
+	for _, field := range []string{"result", "formula"} {
+		if r := call(map[string]any{field: ""}); r.Status != 422 || !strings.Contains(fmt.Sprint(r.Body), "expected length >= 1") {
+			t.Fatal(field, r)
+		}
+	}
+	for name, args := range map[string]map[string]any{
+		"empty feedback": {"feedback": ""},
+		"unknown clear":  {"clear": []string{"recorded_by"}},
+	} {
+		if r := call(args); r.Status != 422 || !strings.Contains(fmt.Sprint(r.Body), "expected value to be one of") {
+			t.Fatal(name, r)
+		}
+	}
+	if r := call(map[string]any{"clear": []string{"result", "formula"}}); r.Status != 409 || r.Detail() != "至少填写做成什么样、配方或顾客反馈中的一项" {
+		t.Fatal(r)
+	}
+	if got := s.saved(item); !reflect.DeepEqual(got, before) {
+		t.Fatalf("got %v, want %v", got, before)
+	}
+}
+
+// 两个人同时给还没有记录的项目各补一项，后写的要等前一个写完再合并，不能把它盖掉。
+func TestRecordServiceMergesConcurrentFirstRecord(t *testing.T) {
+	s := open(t)
+	o := s.paid(s.order(s.service, s.customer))
+	item := line(o)["id"]
+	tx := dbtest.AppTx(t, s.Pool, s.Res.TenantID)
+	q := dbgen.New(tx)
+	if err := q.LockServiceItem(context.Background(), dbgen.LockServiceItemParams{TenantID: s.Res.TenantID, OrderItemID: id(item)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := q.UpsertServiceRecord(context.Background(), dbgen.UpsertServiceRecordParams{
+		TenantID: s.Res.TenantID, StoreID: s.Res.StoreID, OrderItemID: id(item), Result: str("先写的效果"),
+		RecordedBy: s.Res.OwnerID, CreatedAt: pgtype.Timestamptz{Time: time.Now(), Valid: true},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan optest.Result, 1)
+	go func() {
+		done <- s.HTTPWithToken(t, s.Owner, "record_service", map[string]any{"order_id": o["id"], "order_item_id": item, "formula": "后写的配方"})
+	}()
+	optest.AssertWaiting(t, s.Pool, done, 1)
+	dbtest.Commit(t, tx)
+	r := optest.WaitResult(t, done, 200)
+	if r.Body["result"] != "先写的效果" || r.Body["formula"] != "后写的配方" {
+		t.Fatal(r)
 	}
 }
 
