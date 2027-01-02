@@ -425,6 +425,11 @@ func TestStorePromptUsesAISettings(t *testing.T) {
 	if !strings.Contains(prompt, "redeemed_by") || !strings.Contains(prompt, "unlinked_only=true") {
 		t.Fatalf("prompt lacks follow-up redeemer instructions: %s", prompt)
 	}
+	for _, want := range []string{"给这张券定跟进，不用先查券", "只办本批事件里的券", "不给它们定跟进或建交办"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt lacks %q: %s", want, prompt)
+		}
+	}
 }
 
 func TestEmployeePromptIncludesRequestFlow(t *testing.T) {
